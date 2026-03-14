@@ -1,0 +1,208 @@
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Sequence
+import time
+from typing import Any
+
+import httpx
+import structlog
+
+from src.enrichment.exceptions import (
+    GrokAPIError,
+    GrokAuthError,
+    GrokModelNotFoundError,
+    GrokRateLimitError,
+    GrokServerError,
+    GrokTimeoutError,
+)
+
+logger = structlog.get_logger()
+
+
+class GrokClient:
+    BASE_URL = "https://api.x.ai"
+    MODEL_CACHE_TTL = 3600
+
+    def __init__(
+        self,
+        api_key: str,
+        base_url: str | None = None,
+        timeout: float = 15.0,
+        max_retries: int = 3,
+        model_cache_ttl: int = MODEL_CACHE_TTL,
+    ):
+        self.api_key = api_key
+        self.base_url = (base_url or self.BASE_URL).rstrip("/")
+        self.timeout = timeout
+        self.max_retries = max_retries
+        self.model_cache_ttl = model_cache_ttl
+        self._cached_models: list[str] = []
+        self._cache_expires_at: float = 0.0
+
+    def _headers(self) -> dict[str, str]:
+        return {
+            "Authorization": f"Bearer {self.api_key}",
+            "Content-Type": "application/json",
+        }
+
+    def _is_model_cache_valid(self) -> bool:
+        return bool(self._cached_models) and time.time() < self._cache_expires_at
+
+    async def get_model_list(self) -> list[str]:
+        if self._is_model_cache_valid():
+            return list(self._cached_models)
+
+        async with httpx.AsyncClient(timeout=self.timeout) as client:
+            try:
+                response = await client.get(
+                    f"{self.base_url}/v1/models",
+                    headers=self._headers(),
+                )
+            except httpx.TimeoutException as exc:
+                raise GrokTimeoutError("Timeout while fetching Grok model list") from exc
+            except httpx.HTTPError as exc:
+                raise GrokAPIError(f"Failed to fetch Grok model list: {exc}") from exc
+
+        self._raise_for_response_error(response=response)
+
+        payload = response.json()
+        raw_models = payload.get("data", payload)
+        if not isinstance(raw_models, list):
+            raise GrokAPIError("Invalid /v1/models payload from Grok API")
+
+        parsed_models: list[tuple[str, int]] = []
+        for item in raw_models:
+            if not isinstance(item, dict):
+                continue
+            model_id = item.get("id")
+            if not isinstance(model_id, str) or not model_id.strip():
+                continue
+            created = item.get("created", 0)
+            try:
+                created_ts = int(created)
+            except (TypeError, ValueError):
+                created_ts = 0
+            parsed_models.append((model_id.strip(), created_ts))
+
+        parsed_models.sort(key=lambda entry: entry[1], reverse=True)
+        models: list[str] = []
+        seen: set[str] = set()
+        for model_id, _ in parsed_models:
+            if model_id in seen:
+                continue
+            seen.add(model_id)
+            models.append(model_id)
+
+        if not models:
+            raise GrokModelNotFoundError("No Grok models returned by /v1/models")
+
+        self._cached_models = models
+        self._cache_expires_at = time.time() + self.model_cache_ttl
+        return list(models)
+
+    async def get_latest_model(self) -> str:
+        models = await self.get_model_list()
+        if not models:
+            raise GrokModelNotFoundError("No Grok model available")
+        return models[0]
+
+    async def chat_complete(
+        self,
+        model: str,
+        messages: list[dict[str, Any]],
+        search_parameters: dict[str, Any] | None = None,
+        response_format: dict[str, Any] | None = None,
+    ) -> str:
+        payload: dict[str, Any] = {
+            "model": model,
+            "messages": messages,
+        }
+        if search_parameters is not None:
+            payload["search_parameters"] = search_parameters
+        if response_format is not None:
+            payload["response_format"] = response_format
+
+        for attempt in range(self.max_retries + 1):
+            try:
+                async with httpx.AsyncClient(timeout=self.timeout) as client:
+                    response = await client.post(
+                        f"{self.base_url}/v1/chat/completions",
+                        headers=self._headers(),
+                        json=payload,
+                    )
+            except httpx.TimeoutException as exc:
+                if attempt < self.max_retries:
+                    await asyncio.sleep(2**attempt)
+                    continue
+                raise GrokTimeoutError("Grok chat completion timed out after retries") from exc
+            except httpx.HTTPError as exc:
+                if attempt < self.max_retries:
+                    await asyncio.sleep(2**attempt)
+                    continue
+                raise GrokAPIError(f"Grok chat completion failed: {exc}") from exc
+
+            if response.status_code >= 500:
+                if attempt < self.max_retries:
+                    logger.warning(
+                        "grok.server_retry",
+                        status_code=response.status_code,
+                        attempt=attempt + 1,
+                    )
+                    await asyncio.sleep(2**attempt)
+                    continue
+                raise GrokServerError(
+                    f"Grok server error {response.status_code}: {response.text[:300]}",
+                )
+
+            self._raise_for_response_error(response=response, model=model)
+            return self._extract_message_content(response.json())
+
+        raise GrokAPIError("Unexpected retry exhaustion in chat_complete")
+
+    @staticmethod
+    def _extract_message_content(payload: dict[str, Any]) -> str:
+        choices = payload.get("choices")
+        if not isinstance(choices, Sequence) or not choices:
+            raise GrokAPIError("Grok response missing choices")
+
+        first_choice = choices[0]
+        if not isinstance(first_choice, dict):
+            raise GrokAPIError("Grok response has malformed choice payload")
+
+        message = first_choice.get("message", {})
+        if not isinstance(message, dict):
+            raise GrokAPIError("Grok response missing message payload")
+
+        content = message.get("content")
+        if isinstance(content, str) and content.strip():
+            return content.strip()
+
+        if isinstance(content, list):
+            parts: list[str] = []
+            for part in content:
+                if not isinstance(part, dict):
+                    continue
+                text = part.get("text")
+                if isinstance(text, str) and text.strip():
+                    parts.append(text.strip())
+            if parts:
+                return "\n".join(parts)
+
+        raise GrokAPIError("Grok response does not include message content")
+
+    def _raise_for_response_error(self, response: httpx.Response, model: str | None = None) -> None:
+        status = response.status_code
+        detail = response.text[:300]
+        if status in (401, 403):
+            raise GrokAuthError(f"Grok auth failed ({status}): {detail}")
+        if status == 404:
+            if model:
+                raise GrokModelNotFoundError(f"Grok model not found: {model}")
+            raise GrokModelNotFoundError(f"Grok endpoint not found (404): {detail}")
+        if status == 429:
+            raise GrokRateLimitError(f"Grok rate limit hit: {detail}")
+        if status >= 500:
+            raise GrokServerError(f"Grok server error {status}: {detail}")
+        if status >= 400:
+            raise GrokAPIError(f"Grok API error {status}: {detail}")

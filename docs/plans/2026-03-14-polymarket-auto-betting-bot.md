@@ -6,13 +6,13 @@
 
 **Architecture:** Event-driven pipeline across 6 Python services communicating via AWS SQS. Each service is independently deployable on ECS Fargate. Fail-closed on any external API error — no trade placed if data is missing or stale.
 
-**Tech Stack:** Python 3.12, pytest, pydantic v2, SQLAlchemy 2 + Alembic, httpx (async), boto3, structlog, asyncio, PostgreSQL 15, AWS SQS/S3/Secrets Manager/CloudWatch/EventBridge, Docker/ECS Fargate.
+**Tech Stack:** Python 3.12, pytest, pydantic v2, DynamoDB (boto3), httpx (async), boto3, structlog, asyncio, AWS SQS/S3/Secrets Manager/CloudWatch/EventBridge, Docker/ECS Fargate.
 
 ---
 
 ## Phase 1 — Foundation
 
-### Task 1: Python project scaffold
+### ✅ Task 1: Python project scaffold
 
 **Files:**
 - Create: `pyproject.toml`
@@ -37,8 +37,6 @@ dependencies = [
     "pydantic-settings>=2.3",
     "httpx>=0.27",
     "boto3>=1.34",
-    "sqlalchemy>=2.0",
-    "alembic>=1.13",
     "structlog>=24.1",
     "python-dotenv>=1.0",
     "tenacity>=8.3",
@@ -108,8 +106,9 @@ class Settings(BaseSettings):
     sizing_mode: SizingMode = SizingMode.PERCENT
     confidence_threshold: float = 0.60
 
-    # DB
-    database_url: str = "postgresql+psycopg2://bot:bot@localhost:5432/botdb"
+    # DynamoDB
+    dynamodb_table_prefix: str = "polymarket-bot"
+    dynamodb_endpoint_url: str = ""
 
     # SQS
     sqs_market_candidates_url: str = ""
@@ -162,51 +161,33 @@ git commit -m "feat: project scaffold with config and test setup"
 
 ---
 
-### Task 2: Database schema and migrations
+### ✅ Task 2: DynamoDB table contracts and bootstrap
 
 **Files:**
 - Create: `src/db/models.py`
 - Create: `src/db/engine.py`
-- Create: `alembic.ini`
-- Create: `alembic/env.py`
-- Create: `alembic/versions/001_initial_schema.py`
+- Create: `src/db/seed.py`
 - Create: `tests/db/test_models.py`
 
 **Step 1: Write failing test**
 
 ```python
 # tests/db/test_models.py
-import pytest
-from sqlalchemy import create_engine, inspect
-from src.db.engine import get_engine
-from src.db.models import Base, MarketSnapshot, ExternalSignal, Opportunity
-from src.db.models import RiskProfileConfig, TradeDecision, Position
+from moto import mock_aws
+from src.db.engine import ensure_tables_exist, get_dynamodb_client, resolve_table_name
+from src.db.models import TABLE_DEFINITIONS
 
 
+@mock_aws
 def test_all_tables_created():
-    engine = create_engine("sqlite:///:memory:")
-    Base.metadata.create_all(engine)
-    inspector = inspect(engine)
-    tables = inspector.get_table_names()
-    assert "market_snapshots" in tables
-    assert "external_signals" in tables
-    assert "opportunities" in tables
-    assert "risk_profile_configs" in tables
-    assert "trade_decisions" in tables
-    assert "positions" in tables
-
-
-def test_market_snapshot_columns():
-    engine = create_engine("sqlite:///:memory:")
-    Base.metadata.create_all(engine)
-    inspector = inspect(engine)
-    cols = {c["name"] for c in inspector.get_columns("market_snapshots")}
-    assert {"id", "market_id", "condition_id", "token_yes", "token_no",
-            "sport", "spread", "liquidity", "volume", "resolve_time",
-            "created_at"}.issubset(cols)
+    client = get_dynamodb_client()
+    ensure_tables_exist(client=client, prefix="test-bot")
+    tables = set(client.list_tables().get("TableNames", []))
+    expected = {resolve_table_name(name, prefix="test-bot") for name in TABLE_DEFINITIONS}
+    assert expected.issubset(tables)
 ```
 
-**Step 2: Run test — expect FAIL**
+**Step 2: Run test - expect FAIL**
 
 ```bash
 pytest tests/db/test_models.py -v
@@ -216,203 +197,72 @@ Expected: `ModuleNotFoundError: No module named 'src.db'`
 **Step 3: Create `src/db/models.py`**
 
 ```python
-from datetime import datetime
-from decimal import Decimal
-from enum import Enum as PyEnum
-import uuid
-
-from sqlalchemy import (
-    Column, String, Numeric, DateTime, Boolean, Integer,
-    Float, Text, ForeignKey, Enum
-)
-from sqlalchemy.dialects.postgresql import UUID
-from sqlalchemy.orm import DeclarativeBase, relationship
+from dataclasses import dataclass
 
 
-class Base(DeclarativeBase):
-    pass
+@dataclass(frozen=True)
+class DynamoTableDefinition:
+    logical_name: str
+    partition_key: str = "pk"
+    sort_key: str = "sk"
 
 
-class MarketSnapshot(Base):
-    __tablename__ = "market_snapshots"
-
-    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    market_id = Column(String(100), nullable=False, index=True)
-    condition_id = Column(String(100), nullable=False)
-    token_yes = Column(String(100), nullable=False)
-    token_no = Column(String(100), nullable=False)
-    sport = Column(String(50), nullable=False)
-    spread = Column(Numeric(10, 6), nullable=False)
-    liquidity = Column(Numeric(20, 6), nullable=False)
-    volume = Column(Numeric(20, 6), nullable=False)
-    resolve_time = Column(DateTime, nullable=False)
-    raw_payload = Column(Text, nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
-
-
-class GrokStatus(str, PyEnum):
-    SUCCESS = "success"
-    TIMEOUT = "timeout"
-    ERROR = "error"
-
-
-class ExternalSignal(Base):
-    __tablename__ = "external_signals"
-
-    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    market_id = Column(String(100), nullable=False, index=True)
-    grok_status = Column(Enum(GrokStatus), nullable=False)
-    agreement_ratio = Column(Float, nullable=True)
-    confidence_score = Column(Float, nullable=True)
-    source_quality = Column(Float, nullable=True)
-    raw_payload_ref = Column(String(500), nullable=True)  # S3 key
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
-
-
-class Opportunity(Base):
-    __tablename__ = "opportunities"
-
-    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    market_id = Column(String(100), nullable=False, index=True)
-    side = Column(String(10), nullable=False)  # YES / NO
-    implied_prob_market = Column(Float, nullable=False)
-    implied_prob_grok = Column(Float, nullable=False)
-    edge_score = Column(Float, nullable=False)
-    final_confidence = Column(Float, nullable=False)
-    rank = Column(Integer, nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
-
-
-class RiskProfileConfig(Base):
-    __tablename__ = "risk_profile_configs"
-
-    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    name = Column(String(50), unique=True, nullable=False)
-    max_loss_day_pct = Column(Float, nullable=False)
-    max_stake_trade_pct = Column(Float, nullable=False)
-    max_open_positions = Column(Integer, nullable=False)
-    kelly_fraction = Column(Float, nullable=False)
-    kelly_cap_pct = Column(Float, nullable=False)
-
-
-class TradeAction(str, PyEnum):
-    ENTER = "ENTER"
-    SKIP = "SKIP"
-    EXIT = "EXIT"
-
-
-class TradeDecision(Base):
-    __tablename__ = "trade_decisions"
-
-    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    market_id = Column(String(100), nullable=False, index=True)
-    action = Column(Enum(TradeAction), nullable=False)
-    reasons = Column(Text, nullable=False)  # JSON list
-    profile = Column(String(50), nullable=False)
-    sizing_mode = Column(String(20), nullable=False)
-    stake_usdc = Column(Numeric(20, 6), nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
-
-
-class PositionState(str, PyEnum):
-    OPEN = "OPEN"
-    CLOSED = "CLOSED"
-    PENDING = "PENDING"
-
-
-class Position(Base):
-    __tablename__ = "positions"
-
-    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    order_id = Column(String(200), nullable=True, unique=True)
-    market_id = Column(String(100), nullable=False, index=True)
-    entry_price = Column(Numeric(10, 6), nullable=False)
-    size = Column(Numeric(20, 6), nullable=False)
-    pnl_unrealized = Column(Numeric(20, 6), default=0)
-    state = Column(Enum(PositionState), nullable=False, default=PositionState.PENDING)
-    exit_reason = Column(String(100), nullable=True)
-    opened_at = Column(DateTime, default=datetime.utcnow, nullable=False)
-    closed_at = Column(DateTime, nullable=True)
+TABLE_DEFINITIONS = {
+    "market_snapshots": DynamoTableDefinition(logical_name="market_snapshots"),
+    "external_signals": DynamoTableDefinition(logical_name="external_signals"),
+    "opportunities": DynamoTableDefinition(logical_name="opportunities"),
+    "risk_profile_configs": DynamoTableDefinition(logical_name="risk_profile_configs"),
+    "trade_decisions": DynamoTableDefinition(logical_name="trade_decisions"),
+    "positions": DynamoTableDefinition(logical_name="positions"),
+}
 ```
 
 **Step 4: Create `src/db/engine.py`**
 
 ```python
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker, Session
+import boto3
 from src.config import settings
 
 
-def get_engine():
-    return create_engine(settings.database_url, pool_pre_ping=True)
+def get_dynamodb_client():
+    kwargs = {"region_name": settings.aws_region}
+    if settings.dynamodb_endpoint_url:
+        kwargs["endpoint_url"] = settings.dynamodb_endpoint_url
+    return boto3.client("dynamodb", **kwargs)
 
 
-def get_session_factory():
-    engine = get_engine()
-    return sessionmaker(bind=engine, expire_on_commit=False)
+def resolve_table_name(logical_name: str, prefix: str | None = None) -> str:
+    table_prefix = prefix or settings.dynamodb_table_prefix
+    return f"{table_prefix}-{logical_name.replace('_', '-')}"
 ```
 
-**Step 5: Run test — expect PASS**
+**Step 5: Seed default risk profiles**
+
+Create `src/db/seed.py`:
+
+```python
+PROFILES = [
+    {"name": "light", "max_loss_day_pct": 2.0, "max_stake_trade_pct": 1.0, "max_open_positions": 3, "kelly_fraction": 0.25, "kelly_cap_pct": 2.0},
+    {"name": "balanced", "max_loss_day_pct": 5.0, "max_stake_trade_pct": 3.0, "max_open_positions": 7, "kelly_fraction": 0.5, "kelly_cap_pct": 5.0},
+    {"name": "aggressive", "max_loss_day_pct": 10.0, "max_stake_trade_pct": 7.0, "max_open_positions": 15, "kelly_fraction": 0.75, "kelly_cap_pct": 10.0},
+]
+```
+
+**Step 6: Run test - expect PASS**
 
 ```bash
 pytest tests/db/test_models.py -v
 ```
 
-**Step 6: Seed default risk profiles**
-
-Create `src/db/seed.py`:
-
-```python
-from sqlalchemy.orm import Session
-from src.db.models import RiskProfileConfig
-
-
-PROFILES = [
-    RiskProfileConfig(
-        name="light",
-        max_loss_day_pct=2.0,
-        max_stake_trade_pct=1.0,
-        max_open_positions=3,
-        kelly_fraction=0.25,
-        kelly_cap_pct=2.0,
-    ),
-    RiskProfileConfig(
-        name="balanced",
-        max_loss_day_pct=5.0,
-        max_stake_trade_pct=3.0,
-        max_open_positions=7,
-        kelly_fraction=0.5,
-        kelly_cap_pct=5.0,
-    ),
-    RiskProfileConfig(
-        name="aggressive",
-        max_loss_day_pct=10.0,
-        max_stake_trade_pct=7.0,
-        max_open_positions=15,
-        kelly_fraction=0.75,
-        kelly_cap_pct=10.0,
-    ),
-]
-
-
-def seed_risk_profiles(session: Session) -> None:
-    for profile in PROFILES:
-        exists = session.query(RiskProfileConfig).filter_by(name=profile.name).first()
-        if not exists:
-            session.add(profile)
-    session.commit()
-```
-
 **Step 7: Commit**
 
 ```bash
-git add src/db/ tests/db/ alembic.ini alembic/
-git commit -m "feat: database models and seed data for all core entities"
+git add src/db/ tests/db/
+git commit -m "feat: dynamodb table contracts and seed data for core entities"
 ```
 
 ---
-
-### Task 3: SQS event contracts (Pydantic schemas)
+### ✅ Task 3: SQS event contracts (Pydantic schemas)
 
 **Files:**
 - Create: `src/events/schemas.py`
@@ -558,7 +408,7 @@ git commit -m "feat: pydantic event contracts for all pipeline stages"
 
 ---
 
-### Task 4: SQS messaging adapter
+### ✅ Task 4: SQS messaging adapter
 
 **Files:**
 - Create: `src/messaging/sqs.py`
@@ -688,7 +538,7 @@ git commit -m "feat: SQS publisher and consumer adapters"
 
 ## Phase 2 — Market Ingestion Service
 
-### Task 5: Polymarket API client
+### ✅ Task 5: Polymarket API client
 
 **Files:**
 - Create: `src/ingestion/polymarket_client.py`
@@ -900,7 +750,7 @@ git commit -m "feat: Polymarket market ingestion with sports filtering"
 
 ## Phase 3 — Signal Enrichment Service (Grok)
 
-### Task 6: Grok API adapter — strict fail-closed
+### ✅ Task 6: Grok API adapter — strict fail-closed
 
 **Files:**
 - Create: `src/enrichment/grok_client.py`
@@ -1518,7 +1368,7 @@ git commit -m "feat: risk gate and Kelly/percent position sizing"
 
 ## Phase 5 — Execution and Position Manager
 
-### Task 9: Polymarket CLOB order execution
+### ✅ Task 9: Polymarket CLOB order execution
 
 **Files:**
 - Create: `src/execution/clob_client.py`
@@ -2353,8 +2203,6 @@ COPY pyproject.toml ./
 RUN pip install --no-cache-dir -e ".[dev]"
 
 COPY src/ ./src/
-COPY alembic/ ./alembic/
-COPY alembic.ini ./
 
 ENV PYTHONUNBUFFERED=1
 ENV PYTHONDONTWRITEBYTECODE=1
@@ -2368,24 +2216,10 @@ CMD ["python", "-m", "src.ingestion.worker"]
 version: "3.9"
 
 services:
-  db:
-    image: postgres:15-alpine
-    environment:
-      POSTGRES_USER: bot
-      POSTGRES_PASSWORD: bot
-      POSTGRES_DB: botdb
-    ports:
-      - "5432:5432"
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U bot"]
-      interval: 5s
-      timeout: 3s
-      retries: 5
-
   localstack:
     image: localstack/localstack:3.4
     environment:
-      - SERVICES=sqs,s3,secretsmanager,ssm
+      - SERVICES=sqs,s3,secretsmanager,ssm,dynamodb
       - DEFAULT_REGION=ap-southeast-1
     ports:
       - "4566:4566"
@@ -2395,30 +2229,30 @@ services:
     command: python -m src.ingestion.worker
     env_file: .env
     environment:
-      DATABASE_URL: postgresql+psycopg2://bot:bot@db:5432/botdb
+      DYNAMODB_TABLE_PREFIX: polymarket-bot
+      DYNAMODB_ENDPOINT_URL: http://localstack:4566
     depends_on:
-      db:
-        condition: service_healthy
+      - localstack
 
   enrichment:
     build: .
     command: python -m src.enrichment.worker
     env_file: .env
     environment:
-      DATABASE_URL: postgresql+psycopg2://bot:bot@db:5432/botdb
+      DYNAMODB_TABLE_PREFIX: polymarket-bot
+      DYNAMODB_ENDPOINT_URL: http://localstack:4566
     depends_on:
-      db:
-        condition: service_healthy
+      - localstack
 
   scoring:
     build: .
     command: python -m src.pipeline.worker
     env_file: .env
     environment:
-      DATABASE_URL: postgresql+psycopg2://bot:bot@db:5432/botdb
+      DYNAMODB_TABLE_PREFIX: polymarket-bot
+      DYNAMODB_ENDPOINT_URL: http://localstack:4566
     depends_on:
-      db:
-        condition: service_healthy
+      - localstack
 ```
 
 **Step 3: Create `.dockerignore`**
@@ -2437,9 +2271,9 @@ docs/
 
 ```bash
 docker compose build
-docker compose up db localstack -d
+docker compose up localstack -d
 ```
-Expected: postgres and localstack start with no errors.
+Expected: localstack starts with no errors (including DynamoDB endpoint).
 
 **Step 5: Commit**
 
@@ -2734,10 +2568,11 @@ polimarket-bet/
 │   └── paper_trading/
 │       └── harness.py
 ├── tests/             # mirrors src/ structure
-├── alembic/
+
 ├── docs/plans/
 ├── Dockerfile
 ├── docker-compose.yml
 ├── pyproject.toml
 └── .env.example
 ```
+

@@ -1,10 +1,14 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Literal
 import uuid
 
 from pydantic import BaseModel, Field, field_validator
+
+
+def utc_now() -> datetime:
+    return datetime.now(timezone.utc)
 
 
 class MarketCandidateEvent(BaseModel):
@@ -19,7 +23,7 @@ class MarketCandidateEvent(BaseModel):
     volume: float
     resolve_time: datetime
     implied_prob_yes: float
-    created_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=utc_now)
 
 
 class EnrichedSignalEvent(BaseModel):
@@ -29,8 +33,10 @@ class EnrichedSignalEvent(BaseModel):
     agreement_ratio: float | None = None
     confidence_score: float | None = None
     source_quality: float | None = None
+    grok_model: str | None = None
+    raw_analysis: str | None = None
     raw_payload_ref: str | None = None
-    created_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=utc_now)
 
     @field_validator("agreement_ratio", "confidence_score", "source_quality")
     @classmethod
@@ -49,7 +55,7 @@ class TradeDecisionEvent(BaseModel):
     profile: str
     sizing_mode: str
     reasons: list[str]
-    created_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=utc_now)
 
 
 class ExecutionResultEvent(BaseModel):
@@ -60,4 +66,4 @@ class ExecutionResultEvent(BaseModel):
     fill_price: float | None = None
     fill_size: float | None = None
     error_message: str | None = None
-    created_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=utc_now)

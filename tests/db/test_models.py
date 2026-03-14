@@ -1,45 +1,46 @@
-from sqlalchemy import create_engine, inspect
+from moto import mock_aws
 
-from src.db.engine import get_engine
-from src.db.models import (
-    Base,
-    ExternalSignal,
-    MarketSnapshot,
-    Opportunity,
-    Position,
-    RiskProfileConfig,
-    TradeDecision,
+from src.db.engine import (
+    ensure_tables_exist,
+    get_dynamodb_client,
+    get_dynamodb_resource,
+    get_table,
+    resolve_table_name,
 )
+from src.db.models import TABLE_DEFINITIONS
+from src.db.seed import seed_risk_profiles
 
 
+@mock_aws
 def test_all_tables_created() -> None:
-    engine = create_engine("sqlite:///:memory:")
-    Base.metadata.create_all(engine)
-    inspector = inspect(engine)
-    tables = inspector.get_table_names()
-    assert "market_snapshots" in tables
-    assert "external_signals" in tables
-    assert "opportunities" in tables
-    assert "risk_profile_configs" in tables
-    assert "trade_decisions" in tables
-    assert "positions" in tables
+    client = get_dynamodb_client()
+    ensure_tables_exist(client=client, prefix="test-bot")
+    tables = set(client.list_tables().get("TableNames", []))
+    expected = {resolve_table_name(name, prefix="test-bot") for name in TABLE_DEFINITIONS}
+    assert expected.issubset(tables)
 
 
-def test_market_snapshot_columns() -> None:
-    engine = create_engine("sqlite:///:memory:")
-    Base.metadata.create_all(engine)
-    inspector = inspect(engine)
-    cols = {c["name"] for c in inspector.get_columns("market_snapshots")}
-    assert {
-        "id",
-        "market_id",
-        "condition_id",
-        "token_yes",
-        "token_no",
-        "sport",
-        "spread",
-        "liquidity",
-        "volume",
-        "resolve_time",
-        "created_at",
-    }.issubset(cols)
+@mock_aws
+def test_table_key_schema() -> None:
+    client = get_dynamodb_client()
+    ensure_tables_exist(client=client, prefix="test-bot")
+
+    table_name = resolve_table_name("market_snapshots", prefix="test-bot")
+    table_desc = client.describe_table(TableName=table_name)["Table"]
+    key_schema = {entry["AttributeName"]: entry["KeyType"] for entry in table_desc["KeySchema"]}
+    assert key_schema == {"pk": "HASH", "sk": "RANGE"}
+
+
+@mock_aws
+def test_seed_risk_profiles_idempotent() -> None:
+    client = get_dynamodb_client()
+    resource = get_dynamodb_resource()
+    ensure_tables_exist(client=client, prefix="test-bot")
+    table = get_table("risk_profile_configs", resource=resource, prefix="test-bot")
+
+    seed_risk_profiles(table=table)
+    seed_risk_profiles(table=table)
+
+    items = table.scan()["Items"]
+    assert len(items) == 3
+    assert {item["sk"] for item in items} == {"light", "balanced", "aggressive"}

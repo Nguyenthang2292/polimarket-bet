@@ -25,7 +25,7 @@
 - Polymarket API access and trading credentials are valid.
 - Grok API provides stable enough output for structured scoring.
 - User accepts market and operational risk of fully automated betting.
-- AWS account is ready and can provision ECS, SQS, RDS, S3, Secrets Manager, CloudWatch.
+- AWS account is ready and can provision ECS, SQS, DynamoDB, S3, Secrets Manager, CloudWatch.
 - Bot runs in a region where market access is legally allowed.
 
 ## 4. Non-Functional Requirements
@@ -137,7 +137,7 @@ Preferred approach: Event-Driven Pipeline.
 ### 11.1 Services
 - ECS Fargate: ingestion, enrichment, scoring, risk, execution workers.
 - SQS + DLQ: inter-stage messaging.
-- RDS PostgreSQL: transactional state and trade history.
+- DynamoDB: transactional state and trade history (single-table style per bounded context table).
 - S3: raw enrichment payloads and archived snapshots.
 - EventBridge: periodic scheduling.
 - Secrets Manager: credentials and signing secrets.

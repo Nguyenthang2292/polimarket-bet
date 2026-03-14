@@ -30,7 +30,14 @@ class Settings(BaseSettings):
     # Grok
     grok_api_key: str
     grok_base_url: str = "https://api.x.ai"
+    grok_timeout: float = 15.0
+    grok_max_retries: int = 3
+    grok_search_max_results: int = 20
     grok_timeout_seconds: float = 15.0
+
+    # Gemini text fallback
+    gemini_text_api_key: str = ""
+    gemini_text_model: str = "gemini-2.0-flash"
 
     # AWS
     aws_region: str = "ap-southeast-1"
@@ -44,8 +51,9 @@ class Settings(BaseSettings):
     sizing_mode: SizingMode = SizingMode.PERCENT
     confidence_threshold: float = 0.60
 
-    # DB
-    database_url: str = "postgresql+psycopg2://bot:bot@localhost:5432/botdb"
+    # DynamoDB
+    dynamodb_table_prefix: str = "polymarket-bot"
+    dynamodb_endpoint_url: str = ""
 
     # SQS
     sqs_market_candidates_url: str = ""

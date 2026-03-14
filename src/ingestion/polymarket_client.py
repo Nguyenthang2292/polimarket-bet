@@ -11,22 +11,11 @@ from src.events.schemas import MarketCandidateEvent
 logger = structlog.get_logger()
 
 GAMMA_BASE = "https://gamma-api.polymarket.com"
-SPORTS_TAGS = {
-    "soccer",
-    "football",
-    "basketball",
-    "baseball",
-    "hockey",
-    "tennis",
-    "mma",
-    "boxing",
-    "golf",
-    "nba",
-    "nfl",
-    "nhl",
-    "mlb",
-    "cricket",
-    "rugby",
+SPORTS_ENDPOINT = f"{GAMMA_BASE}/sports"
+MARKETS_ENDPOINT = f"{GAMMA_BASE}/markets"
+MARKETS_QUERY_PARAMS = {
+    "active": "true",
+    "closed": "false",
 }
 
 
@@ -40,16 +29,8 @@ class PolymarketClient:
 
     async def fetch_sports_markets(self) -> list[MarketCandidateEvent]:
         async with httpx.AsyncClient(timeout=self.timeout) as client:
-            response = await client.get(f"{GAMMA_BASE}/markets")
-
-        if response.status_code != 200:
-            raise PolymarketAPIError(
-                f"Gamma API returned {response.status_code}: {response.text[:200]}",
-            )
-
-        raw_markets = response.json()
-        if not isinstance(raw_markets, list):
-            raise PolymarketAPIError("Gamma API returned invalid payload (expected list).")
+            sports_tags_by_id = await self._fetch_sports_tags_by_id(client)
+            raw_markets = await self._fetch_markets(client)
 
         parsed: list[MarketCandidateEvent] = []
         for market in raw_markets:
@@ -57,12 +38,12 @@ class PolymarketClient:
                 logger.warning("ingestion.skip_market_invalid_payload", payload=market)
                 continue
 
-            tags = self._extract_tags(market.get("tags", []))
-            if not tags.intersection(SPORTS_TAGS):
+            tag_ids = self._extract_tag_ids(market.get("tags", []))
+            if not tag_ids.intersection(set(sports_tags_by_id.keys())):
                 continue
 
             try:
-                parsed.append(self._parse_market(market, tags))
+                parsed.append(self._parse_market(market, tag_ids, sports_tags_by_id))
             except (TypeError, ValueError, KeyError) as exc:
                 logger.warning(
                     "ingestion.skip_market_parse_error",
@@ -73,19 +54,91 @@ class PolymarketClient:
         logger.info("ingestion.fetched_sports_markets", count=len(parsed))
         return parsed
 
-    def _parse_market(self, market: dict[str, Any], tags: set[str]) -> MarketCandidateEvent:
+    async def _fetch_sports_tags_by_id(self, client: httpx.AsyncClient) -> dict[str, str]:
+        try:
+            response = await client.get(SPORTS_ENDPOINT)
+        except httpx.HTTPError as exc:
+            raise PolymarketAPIError(f"Gamma /sports request failed: {exc}") from exc
+
+        if response.status_code != 200:
+            raise PolymarketAPIError(
+                f"Gamma /sports returned {response.status_code}: {response.text[:200]}",
+            )
+
+        payload = response.json()
+        if not isinstance(payload, list):
+            raise PolymarketAPIError("Gamma /sports returned invalid payload (expected list).")
+
+        sports_tags_by_id: dict[str, str] = {}
+        for item in payload:
+            if not isinstance(item, dict):
+                continue
+
+            raw_id = item.get("id", item.get("tag_id"))
+            if raw_id is None:
+                continue
+
+            tag_id = str(raw_id).strip().lower()
+            if not tag_id:
+                continue
+
+            sport_name = (
+                str(item.get("slug") or item.get("name") or item.get("label") or "unknown")
+                .strip()
+                .lower()
+            )
+            sports_tags_by_id[tag_id] = sport_name
+
+        if not sports_tags_by_id:
+            raise PolymarketAPIError("Gamma /sports returned no usable sport tag IDs.")
+
+        return sports_tags_by_id
+
+    async def _fetch_markets(self, client: httpx.AsyncClient) -> list[dict[str, Any]]:
+        try:
+            response = await client.get(MARKETS_ENDPOINT, params=MARKETS_QUERY_PARAMS)
+        except httpx.HTTPError as exc:
+            raise PolymarketAPIError(f"Gamma /markets request failed: {exc}") from exc
+
+        if response.status_code != 200:
+            raise PolymarketAPIError(
+                f"Gamma /markets returned {response.status_code}: {response.text[:200]}",
+            )
+
+        payload = response.json()
+        if not isinstance(payload, list):
+            raise PolymarketAPIError("Gamma /markets returned invalid payload (expected list).")
+
+        return payload
+
+    def _parse_market(
+        self,
+        market: dict[str, Any],
+        tag_ids: set[str],
+        sports_tags_by_id: dict[str, str],
+    ) -> MarketCandidateEvent:
         token_ids = market["clobTokenIds"]
         if not isinstance(token_ids, list) or len(token_ids) < 2:
             raise ValueError("Invalid clobTokenIds.")
 
-        best_bid = float(market.get("bestBid", 0.0))
-        best_ask = float(market.get("bestAsk", 0.0))
+        best_bid_raw = market.get("bestBid")
+        best_ask_raw = market.get("bestAsk")
+        if best_bid_raw is None or best_ask_raw is None:
+            raise ValueError("Missing bestBid/bestAsk.")
+
+        best_bid = float(best_bid_raw)
+        best_ask = float(best_ask_raw)
+        if not (0.0 <= best_bid <= 1.0 and 0.0 <= best_ask <= 1.0):
+            raise ValueError("Invalid bestBid/bestAsk range.")
+
         implied_prob_yes = (best_bid + best_ask) / 2.0
+        if not (0.0 <= implied_prob_yes <= 1.0):
+            raise ValueError("Invalid implied probability range.")
 
         resolve_time_raw = str(market["endDate"]).replace("Z", "+00:00")
         resolve_time = datetime.fromisoformat(resolve_time_raw)
 
-        sport = next((tag for tag in tags if tag in SPORTS_TAGS), "unknown")
+        sport = next((sports_tags_by_id[tag_id] for tag_id in tag_ids if tag_id in sports_tags_by_id), "unknown")
 
         return MarketCandidateEvent(
             market_id=str(market["id"]),
@@ -101,25 +154,21 @@ class PolymarketClient:
         )
 
     @staticmethod
-    def _extract_tags(raw_tags: Any) -> set[str]:
+    def _extract_tag_ids(raw_tags: Any) -> set[str]:
         if not isinstance(raw_tags, list):
             return set()
 
-        tags: set[str] = set()
+        tag_ids: set[str] = set()
         for tag in raw_tags:
             if isinstance(tag, dict):
-                tag_id = str(tag.get("id", "")).strip().lower()
-                tag_slug = str(tag.get("slug", "")).strip().lower()
-                tag_label = str(tag.get("label", "")).strip().lower()
-                if tag_id:
-                    tags.add(tag_id)
-                if tag_slug:
-                    tags.add(tag_slug)
-                if tag_label:
-                    tags.add(tag_label)
+                raw_id = tag.get("id", tag.get("tag_id"))
+                if raw_id is not None:
+                    cleaned_id = str(raw_id).strip().lower()
+                    if cleaned_id:
+                        tag_ids.add(cleaned_id)
             elif isinstance(tag, str):
                 cleaned = tag.strip().lower()
                 if cleaned:
-                    tags.add(cleaned)
-        return tags
+                    tag_ids.add(cleaned)
+        return tag_ids
 

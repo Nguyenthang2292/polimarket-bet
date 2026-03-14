@@ -1,0 +1,102 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from decimal import Decimal, ROUND_DOWN
+
+from py_clob_client.client import ClobClient
+from py_clob_client.clob_types import ApiCreds, OrderArgs
+from py_clob_client.order_builder.constants import BUY, SELL
+import structlog
+
+logger = structlog.get_logger()
+
+
+class OrderBuilderError(Exception):
+    """Raised when building a signed order fails."""
+
+
+@dataclass(frozen=True)
+class LimitOrderRequest:
+    token_id: str
+    side: str
+    price: float
+    size: float
+    tick_size: str = "0.01"
+    neg_risk: bool = False
+
+
+class SignedOrderBuilder:
+    """Build signed EIP-712 orders using py-clob-client."""
+
+    def __init__(
+        self,
+        host: str,
+        chain_id: int,
+        private_key: str,
+        api_key: str,
+        api_secret: str,
+        api_passphrase: str,
+        signature_type: int,
+        funder_address: str,
+    ):
+        creds = ApiCreds(
+            api_key=api_key,
+            api_secret=api_secret,
+            api_passphrase=api_passphrase,
+        )
+        self._client = ClobClient(
+            host=host,
+            chain_id=chain_id,
+            key=private_key,
+            creds=creds,
+            signature_type=signature_type,
+            funder=funder_address,
+        )
+
+    def build_limit_order(self, request: LimitOrderRequest) -> dict:
+        if request.price <= 0:
+            raise OrderBuilderError("Order price must be greater than 0.")
+        if request.size <= 0:
+            raise OrderBuilderError("Order size must be greater than 0.")
+
+        client_side = self._map_side(request.side)
+        normalized_price = self._normalize_price(request.price, request.tick_size)
+
+        try:
+            signed_order = self._client.create_order(
+                OrderArgs(
+                    token_id=request.token_id,
+                    side=client_side,
+                    price=normalized_price,
+                    size=request.size,
+                ),
+                options={
+                    "tick_size": request.tick_size,
+                    "neg_risk": request.neg_risk,
+                },
+            )
+        except Exception as exc:  # pragma: no cover - upstream SDK exceptions vary
+            raise OrderBuilderError(f"Failed to build signed order: {exc}") from exc
+
+        if "signature" not in signed_order:
+            raise OrderBuilderError("SDK returned unsigned order payload.")
+        if "feeRateBps" not in signed_order:
+            raise OrderBuilderError("SDK order payload missing feeRateBps.")
+
+        return signed_order
+
+    @staticmethod
+    def _map_side(side: str):
+        normalized = side.strip().upper()
+        if normalized in {"BUY", "YES"}:
+            return BUY
+        if normalized in {"SELL", "NO"}:
+            return SELL
+        raise OrderBuilderError(f"Unsupported side: {side}")
+
+    @staticmethod
+    def _normalize_price(price: float, tick_size: str) -> float:
+        tick = Decimal(tick_size)
+        value = Decimal(str(price))
+        normalized = value.quantize(tick, rounding=ROUND_DOWN)
+        return float(normalized)
