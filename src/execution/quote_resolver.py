@@ -1,0 +1,149 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from decimal import Decimal
+from typing import Any
+
+import httpx
+import structlog
+
+from src.events.schemas import TradeDecisionEvent
+from src.execution.trade_executor import ExecutionQuote
+
+logger = structlog.get_logger()
+
+GAMMA_BASE = "https://gamma-api.polymarket.com"
+CLOB_BASE = "https://clob.polymarket.com"
+
+
+class QuoteResolutionError(Exception):
+    """Raised when market metadata or executable quote cannot be resolved."""
+
+
+@dataclass(frozen=True)
+class ResolvedMarket:
+    token_id: str
+    tick_size: str
+    neg_risk: bool
+    fallback_price: float | None
+
+
+class PolymarketQuoteResolver:
+    def __init__(
+        self,
+        gamma_base: str = GAMMA_BASE,
+        clob_base: str = CLOB_BASE,
+        timeout: float = 10.0,
+    ):
+        self.gamma_base = gamma_base.rstrip("/")
+        self.clob_base = clob_base.rstrip("/")
+        self.timeout = timeout
+
+    async def resolve(self, decision: TradeDecisionEvent) -> ExecutionQuote:
+        if decision.side not in {"YES", "NO"}:
+            raise QuoteResolutionError(f"Unsupported decision side: {decision.side}")
+
+        async with httpx.AsyncClient(timeout=self.timeout) as client:
+            market = await self._fetch_market(client, decision.market_id)
+            resolved_market = self._resolve_market_metadata(market, decision.side)
+            midpoint = await self._fetch_midpoint(client, resolved_market.token_id)
+
+        price = midpoint if midpoint is not None else resolved_market.fallback_price
+        if price is None:
+            raise QuoteResolutionError("Unable to determine executable quote price.")
+        if not (0.0 < price < 1.0):
+            raise QuoteResolutionError(f"Resolved price out of range: {price}")
+
+        return ExecutionQuote(
+            token_id=resolved_market.token_id,
+            price=price,
+            tick_size=resolved_market.tick_size,
+            neg_risk=resolved_market.neg_risk,
+        )
+
+    async def _fetch_market(self, client: httpx.AsyncClient, market_id: str) -> dict[str, Any]:
+        response = await client.get(f"{self.gamma_base}/markets/{market_id}")
+        if response.status_code != 200:
+            raise QuoteResolutionError(
+                f"Gamma market lookup failed {response.status_code}: {response.text[:200]}",
+            )
+
+        payload = response.json()
+        if not isinstance(payload, dict):
+            raise QuoteResolutionError("Gamma market payload is invalid.")
+
+        return payload
+
+    @staticmethod
+    def _resolve_market_metadata(market: dict[str, Any], side: str) -> ResolvedMarket:
+        token_ids = market.get("clobTokenIds") or market.get("clob_token_ids")
+        if not isinstance(token_ids, list) or len(token_ids) < 2:
+            raise QuoteResolutionError("Market missing clobTokenIds.")
+
+        token_id = str(token_ids[0] if side == "YES" else token_ids[1])
+        tick_size = str(market.get("minimum_tick_size") or market.get("minimumTickSize") or "0.01")
+        neg_risk = bool(market.get("neg_risk", market.get("negRisk", False)))
+        fallback_price = PolymarketQuoteResolver._fallback_price(market, side)
+
+        return ResolvedMarket(
+            token_id=token_id,
+            tick_size=tick_size,
+            neg_risk=neg_risk,
+            fallback_price=fallback_price,
+        )
+
+    async def _fetch_midpoint(self, client: httpx.AsyncClient, token_id: str) -> float | None:
+        response = await client.get(
+            f"{self.clob_base}/midpoint",
+            params={"token_id": token_id},
+        )
+
+        if response.status_code != 200:
+            logger.warning(
+                "execution.midpoint_unavailable",
+                token_id=token_id,
+                status_code=response.status_code,
+            )
+            return None
+
+        payload = response.json()
+        candidates = []
+        if isinstance(payload, dict):
+            candidates = [
+                payload.get("mid"),
+                payload.get("midpoint"),
+                payload.get("price"),
+                payload.get("value"),
+            ]
+
+        for candidate in candidates:
+            try:
+                if candidate is None:
+                    continue
+                return float(candidate)
+            except (TypeError, ValueError):
+                continue
+        return None
+
+    @staticmethod
+    def _fallback_price(market: dict[str, Any], side: str) -> float | None:
+        def parse_float(value: Any) -> float | None:
+            try:
+                if value is None:
+                    return None
+                return float(value)
+            except (TypeError, ValueError):
+                return None
+
+        best_bid = parse_float(market.get("bestBid"))
+        best_ask = parse_float(market.get("bestAsk"))
+
+        if side == "YES":
+            return best_ask or best_bid
+
+        # For NO side, Gamma may not expose NO-side top-of-book directly.
+        if best_bid is not None:
+            return 1.0 - best_bid
+        if best_ask is not None:
+            return 1.0 - best_ask
+        return None

@@ -1,0 +1,101 @@
+from __future__ import annotations
+
+from unittest.mock import MagicMock
+
+import pytest
+
+from src.execution.order_builder import LimitOrderRequest, OrderBuilderError, SignedOrderBuilder
+
+
+class FakeSDKClient:
+    def __init__(self, **kwargs):
+        self.kwargs = kwargs
+        self.last_order_args = None
+        self.last_options = None
+
+    def create_order(self, order_args, options):
+        self.last_order_args = order_args
+        self.last_options = options
+        return {
+            "signature": "0xsig",
+            "feeRateBps": 12,
+            "tokenId": str(order_args.token_id),
+            "price": str(order_args.price),
+            "size": str(order_args.size),
+        }
+
+
+def make_builder(monkeypatch: pytest.MonkeyPatch) -> tuple[SignedOrderBuilder, FakeSDKClient]:
+    created = {}
+
+    def fake_client_ctor(**kwargs):
+        client = FakeSDKClient(**kwargs)
+        created["client"] = client
+        return client
+
+    monkeypatch.setattr("src.execution.order_builder.ClobClient", fake_client_ctor)
+
+    builder = SignedOrderBuilder(
+        host="https://clob.polymarket.com",
+        chain_id=137,
+        private_key="0xpk",
+        api_key="k",
+        api_secret="s",
+        api_passphrase="p",
+        signature_type=2,
+        funder_address="0xfunder",
+    )
+    return builder, created["client"]
+
+
+def test_build_limit_order_success(monkeypatch: pytest.MonkeyPatch) -> None:
+    builder, sdk_client = make_builder(monkeypatch)
+
+    signed = builder.build_limit_order(
+        LimitOrderRequest(
+            token_id="123",
+            side="YES",
+            price=0.6549,
+            size=100.0,
+            tick_size="0.01",
+            neg_risk=True,
+        ),
+    )
+
+    assert signed["signature"] == "0xsig"
+    assert signed["feeRateBps"] == 12
+    assert sdk_client.last_options == {"tick_size": "0.01", "neg_risk": True}
+    assert float(sdk_client.last_order_args.price) == pytest.approx(0.65)
+
+
+def test_build_limit_order_invalid_side(monkeypatch: pytest.MonkeyPatch) -> None:
+    builder, _ = make_builder(monkeypatch)
+
+    with pytest.raises(OrderBuilderError, match="Unsupported side"):
+        builder.build_limit_order(
+            LimitOrderRequest(
+                token_id="123",
+                side="HOLD",
+                price=0.5,
+                size=100,
+            ),
+        )
+
+
+def test_build_limit_order_missing_fee_rate(monkeypatch: pytest.MonkeyPatch) -> None:
+    builder, sdk_client = make_builder(monkeypatch)
+
+    def no_fee(*args, **kwargs):
+        return {"signature": "0xsig"}
+
+    sdk_client.create_order = no_fee
+
+    with pytest.raises(OrderBuilderError, match="feeRateBps"):
+        builder.build_limit_order(
+            LimitOrderRequest(
+                token_id="123",
+                side="BUY",
+                price=0.5,
+                size=100,
+            ),
+        )

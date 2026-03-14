@@ -1,0 +1,61 @@
+from __future__ import annotations
+
+from decimal import Decimal
+
+from botocore.exceptions import ClientError
+
+from src.db.engine import get_table
+from src.db.models import RiskProfileConfig
+
+
+PROFILES = [
+    RiskProfileConfig(
+        name="light",
+        max_loss_day_pct=2.0,
+        max_stake_trade_pct=1.0,
+        max_open_positions=3,
+        kelly_fraction=0.25,
+        kelly_cap_pct=2.0,
+    ),
+    RiskProfileConfig(
+        name="balanced",
+        max_loss_day_pct=5.0,
+        max_stake_trade_pct=3.0,
+        max_open_positions=7,
+        kelly_fraction=0.5,
+        kelly_cap_pct=5.0,
+    ),
+    RiskProfileConfig(
+        name="aggressive",
+        max_loss_day_pct=10.0,
+        max_stake_trade_pct=7.0,
+        max_open_positions=15,
+        kelly_fraction=0.75,
+        kelly_cap_pct=10.0,
+    ),
+]
+
+
+def seed_risk_profiles(*, table=None, prefix: str | None = None) -> None:
+    risk_table = table or get_table("risk_profile_configs", prefix=prefix)
+
+    for profile in PROFILES:
+        item = {
+            "pk": "RISK_PROFILE",
+            "sk": profile.name,
+            "name": profile.name,
+            "max_loss_day_pct": Decimal(str(profile.max_loss_day_pct)),
+            "max_stake_trade_pct": Decimal(str(profile.max_stake_trade_pct)),
+            "max_open_positions": profile.max_open_positions,
+            "kelly_fraction": Decimal(str(profile.kelly_fraction)),
+            "kelly_cap_pct": Decimal(str(profile.kelly_cap_pct)),
+        }
+        try:
+            risk_table.put_item(
+                Item=item,
+                ConditionExpression="attribute_not_exists(pk) AND attribute_not_exists(sk)",
+            )
+        except ClientError as exc:
+            error_code = exc.response.get("Error", {}).get("Code", "")
+            if error_code != "ConditionalCheckFailedException":
+                raise
