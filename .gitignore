@@ -3,6 +3,10 @@
 .env.*
 !.env.example
 
+# Local agent configs
+/.agents/
+/.claude/
+
 # Python
 __pycache__/
 *.pyc
