@@ -71,6 +71,9 @@ async def test_post_signed_order_includes_l2_headers() -> None:
     payload = json.loads(request.content.decode("utf-8"))
     assert payload["order"]["signature"] == "0xsig"
     assert payload["order"]["feeRateBps"] == 0
+    assert payload["owner"] == "k"
+    assert payload["orderType"] == "GTC"
+    assert payload["postOnly"] is False
 
 
 @pytest.mark.asyncio
@@ -115,3 +118,16 @@ async def test_get_fee_rate_bps_http_error() -> None:
     client = make_client(dry_run=False)
     with pytest.raises(CLOBError, match="fee-rate failed"):
         await client.get_fee_rate_bps("0xYES")
+
+
+@respx.mock
+@pytest.mark.asyncio
+async def test_get_fee_rate_bps_supports_base_fee_key() -> None:
+    respx.get(f"{CLOB_BASE}/fee-rate").mock(
+        return_value=httpx.Response(200, json={"base_fee": 7}),
+    )
+
+    client = make_client(dry_run=False)
+    fee = await client.get_fee_rate_bps("0xYES")
+
+    assert fee == 7

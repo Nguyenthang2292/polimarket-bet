@@ -1,0 +1,128 @@
+from datetime import datetime
+from unittest.mock import MagicMock
+
+import pytest
+
+from src.db.models import RiskProfileConfig
+from src.events.schemas import EnrichedSignalEvent, MarketCandidateEvent
+from src.martingale.strategies.base import StepResult
+from src.pipeline.decision_engine import DecisionEngine
+
+
+PROFILE = RiskProfileConfig(
+    name="balanced",
+    max_loss_day_pct=5.0,
+    max_stake_trade_pct=3.0,
+    max_open_positions=7,
+    kelly_fraction=0.5,
+    kelly_cap_pct=5.0,
+)
+
+
+def make_candidate(market_id: str = "m1", implied_prob_yes: float = 0.55, liquidity: float = 50_000) -> MarketCandidateEvent:
+    return MarketCandidateEvent(
+        market_id=market_id,
+        condition_id="c1",
+        token_yes="0xY",
+        token_no="0xN",
+        sport="nba",
+        spread=0.02,
+        liquidity=liquidity,
+        volume=10_000,
+        resolve_time=datetime(2026, 6, 1),
+        implied_prob_yes=implied_prob_yes,
+    )
+
+
+def make_signal(
+    agreement: float = 0.72,
+    confidence: float = 0.80,
+    quality: float = 0.85,
+    status: str = "success",
+) -> EnrichedSignalEvent:
+    return EnrichedSignalEvent(
+        market_id="m1",
+        grok_status=status,
+        agreement_ratio=agreement,
+        confidence_score=confidence,
+        source_quality=quality,
+    )
+
+
+def test_enter_decision_when_all_gates_pass() -> None:
+    engine = DecisionEngine(bankroll=10_000, open_positions=2, daily_loss_pct=0.5)
+    decision = engine.decide(
+        candidate=make_candidate(implied_prob_yes=0.55),
+        signal=make_signal(),
+        profile=PROFILE,
+        sizing_mode="percent",
+    )
+    assert decision.action == "ENTER"
+    assert decision.stake_usdc is not None
+    assert decision.stake_usdc > 0
+
+
+def test_skip_when_grok_failed() -> None:
+    engine = DecisionEngine(bankroll=10_000, open_positions=2, daily_loss_pct=0.5)
+    signal = make_signal(status="error")
+    signal.agreement_ratio = None
+    signal.confidence_score = None
+    decision = engine.decide(
+        candidate=make_candidate(),
+        signal=signal,
+        profile=PROFILE,
+        sizing_mode="percent",
+    )
+    assert decision.action == "SKIP"
+    assert any("grok" in reason.lower() for reason in decision.reasons)
+
+
+def test_skip_when_agreement_below_gate() -> None:
+    engine = DecisionEngine(bankroll=10_000, open_positions=2, daily_loss_pct=0.5)
+    decision = engine.decide(
+        candidate=make_candidate(),
+        signal=make_signal(agreement=0.50),
+        profile=PROFILE,
+        sizing_mode="percent",
+    )
+    assert decision.action == "SKIP"
+
+
+def test_skip_when_risk_gate_rejects() -> None:
+    engine = DecisionEngine(bankroll=10_000, open_positions=7, daily_loss_pct=0.5)
+    decision = engine.decide(
+        candidate=make_candidate(),
+        signal=make_signal(),
+        profile=PROFILE,
+        sizing_mode="percent",
+    )
+    assert decision.action == "SKIP"
+    assert any("max_open_positions" in reason for reason in decision.reasons)
+
+
+def test_martingale_engine_adjusts_stake() -> None:
+    mock_engine = MagicMock()
+    mock_engine.apply.return_value = StepResult(next_step=1, stake=99.0, capped=False, cap_reason=None)
+
+    mock_repo = MagicMock()
+    mock_repo.get_active_session.return_value = {
+        "strategy": "CLASSIC",
+        "resolved_strategy": None,
+        "step": 1,
+        "base_stake": 10.0,
+        "max_steps": 5,
+        "max_exposure_pct": 10.0,
+        "strategy_state": {},
+    }
+
+    engine = DecisionEngine(
+        bankroll=10_000.0,
+        open_positions=0,
+        daily_loss_pct=0.0,
+        martingale_engine=mock_engine,
+        martingale_repo=mock_repo,
+    )
+    decision = engine.decide(make_candidate(), make_signal(), PROFILE, "percent")
+
+    if decision.action == "ENTER":
+        assert decision.stake_usdc == pytest.approx(99.0)

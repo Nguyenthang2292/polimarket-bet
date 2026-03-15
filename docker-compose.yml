@@ -1,0 +1,40 @@
+version: "3.9"
+
+services:
+  localstack:
+    image: localstack/localstack:3.4
+    environment:
+      - SERVICES=sqs,s3,secretsmanager,ssm,dynamodb
+      - DEFAULT_REGION=ap-southeast-1
+    ports:
+      - "4566:4566"
+
+  ingestion:
+    build: .
+    command: python -m src.ingestion.worker
+    env_file: .env
+    environment:
+      DYNAMODB_TABLE_PREFIX: polymarket-bot
+      DYNAMODB_ENDPOINT_URL: http://localstack:4566
+    depends_on:
+      - localstack
+
+  enrichment:
+    build: .
+    command: python -m src.enrichment.worker
+    env_file: .env
+    environment:
+      DYNAMODB_TABLE_PREFIX: polymarket-bot
+      DYNAMODB_ENDPOINT_URL: http://localstack:4566
+    depends_on:
+      - localstack
+
+  scoring:
+    build: .
+    command: python -m src.pipeline.worker
+    env_file: .env
+    environment:
+      DYNAMODB_TABLE_PREFIX: polymarket-bot
+      DYNAMODB_ENDPOINT_URL: http://localstack:4566
+    depends_on:
+      - localstack

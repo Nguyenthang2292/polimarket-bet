@@ -17,6 +17,7 @@ MARKETS_QUERY_PARAMS = {
     "active": "true",
     "closed": "false",
 }
+MARKETS_PAGE_LIMIT = 500
 
 
 class PolymarketAPIError(Exception):
@@ -95,21 +96,41 @@ class PolymarketClient:
         return sports_tags_by_id
 
     async def _fetch_markets(self, client: httpx.AsyncClient) -> list[dict[str, Any]]:
-        try:
-            response = await client.get(MARKETS_ENDPOINT, params=MARKETS_QUERY_PARAMS)
-        except httpx.HTTPError as exc:
-            raise PolymarketAPIError(f"Gamma /markets request failed: {exc}") from exc
+        markets: list[dict[str, Any]] = []
+        offset = 0
 
-        if response.status_code != 200:
-            raise PolymarketAPIError(
-                f"Gamma /markets returned {response.status_code}: {response.text[:200]}",
-            )
+        while True:
+            params = {
+                **MARKETS_QUERY_PARAMS,
+                "limit": str(MARKETS_PAGE_LIMIT),
+                "offset": str(offset),
+            }
 
-        payload = response.json()
-        if not isinstance(payload, list):
-            raise PolymarketAPIError("Gamma /markets returned invalid payload (expected list).")
+            try:
+                response = await client.get(MARKETS_ENDPOINT, params=params)
+            except httpx.HTTPError as exc:
+                raise PolymarketAPIError(f"Gamma /markets request failed: {exc}") from exc
 
-        return payload
+            if response.status_code != 200:
+                raise PolymarketAPIError(
+                    f"Gamma /markets returned {response.status_code}: {response.text[:200]}",
+                )
+
+            payload = response.json()
+            if not isinstance(payload, list):
+                raise PolymarketAPIError("Gamma /markets returned invalid payload (expected list).")
+
+            if not payload:
+                break
+
+            markets.extend(payload)
+
+            if len(payload) < MARKETS_PAGE_LIMIT:
+                break
+
+            offset += MARKETS_PAGE_LIMIT
+
+        return markets
 
     def _parse_market(
         self,

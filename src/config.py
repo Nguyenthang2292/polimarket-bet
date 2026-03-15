@@ -37,7 +37,7 @@ class Settings(BaseSettings):
 
     # Gemini text fallback
     gemini_text_api_key: str = ""
-    gemini_text_model: str = "gemini-2.0-flash"
+    gemini_text_model: str = "auto"
 
     # AWS
     aws_region: str = "ap-southeast-1"
@@ -51,6 +51,16 @@ class Settings(BaseSettings):
     sizing_mode: SizingMode = SizingMode.PERCENT
     confidence_threshold: float = 0.60
 
+    # Martingale
+    martingale_strategy: str = "CLASSIC"
+    martingale_max_steps_light: int = 3
+    martingale_max_steps_balanced: int = 5
+    martingale_max_steps_aggressive: int = 8
+    martingale_max_exposure_pct_light: float = 5.0
+    martingale_max_exposure_pct_balanced: float = 10.0
+    martingale_max_exposure_pct_aggressive: float = 20.0
+    martingale_enabled: bool = False
+
     # DynamoDB
     dynamodb_table_prefix: str = "polymarket-bot"
     dynamodb_endpoint_url: str = ""
@@ -62,4 +72,4 @@ class Settings(BaseSettings):
     sqs_execution_results_url: str = ""
 
 
-settings = Settings()
+settings = Settings()  # type: ignore[call-arg]

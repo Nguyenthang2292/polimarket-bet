@@ -76,6 +76,9 @@ class RiskProfileConfig(BaseModel):
     max_open_positions: int
     kelly_fraction: float
     kelly_cap_pct: float
+    martingale_strategy: str = "CLASSIC"
+    martingale_max_steps: int = 5
+    martingale_max_exposure_pct: float = 10.0
 
 
 class TradeDecision(BaseModel):
@@ -102,6 +105,55 @@ class Position(BaseModel):
     closed_at: datetime | None = None
 
 
+class MartingaleSessionStatus(str, Enum):
+    ACTIVE = "ACTIVE"
+    COMPLETED = "COMPLETED"
+    ABANDONED = "ABANDONED"
+
+
+class MartingaleEventType(str, Enum):
+    SESSION_STARTED = "SESSION_STARTED"
+    STEP_ADVANCED = "STEP_ADVANCED"
+    STEP_HELD = "STEP_HELD"
+    SESSION_RESET = "SESSION_RESET"
+    CAP_HIT = "CAP_HIT"
+    SESSION_ABANDONED = "SESSION_ABANDONED"
+
+
+class MartingaleSession(BaseModel):
+    session_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    strategy: str
+    resolved_strategy: str | None = None
+    status: MartingaleSessionStatus = MartingaleSessionStatus.ACTIVE
+    step: int = 0
+    base_stake: float
+    current_stake: float
+    accumulated_pnl: float = 0.0
+    max_steps: int
+    max_exposure_pct: float
+    profile: str
+    strategy_state: dict = Field(default_factory=dict)
+    trigger_position_id: str
+    started_at: datetime = Field(default_factory=utc_now)
+    completed_at: datetime | None = None
+
+
+class MartingaleEvent(BaseModel):
+    event_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    session_id: str
+    event_type: MartingaleEventType
+    position_id: str
+    realized_pnl: float
+    accumulated_pnl: float
+    step_before: int
+    step_after: int
+    stake_before: float
+    stake_after: float
+    cap_hit: bool = False
+    cap_reason: str | None = None
+    created_at: datetime = Field(default_factory=utc_now)
+
+
 @dataclass(frozen=True)
 class DynamoTableDefinition:
     logical_name: str
@@ -116,4 +168,6 @@ TABLE_DEFINITIONS: dict[str, DynamoTableDefinition] = {
     "risk_profile_configs": DynamoTableDefinition(logical_name="risk_profile_configs"),
     "trade_decisions": DynamoTableDefinition(logical_name="trade_decisions"),
     "positions": DynamoTableDefinition(logical_name="positions"),
+    "martingale_sessions": DynamoTableDefinition(logical_name="martingale_sessions"),
+    "martingale_events": DynamoTableDefinition(logical_name="martingale_events"),
 }

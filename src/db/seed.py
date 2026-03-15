@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from decimal import Decimal
 
-from botocore.exceptions import ClientError
+from botocore.exceptions import ClientError  # type: ignore[import-untyped]
 
 from src.db.engine import get_table
 from src.db.models import RiskProfileConfig
@@ -16,6 +16,9 @@ PROFILES = [
         max_open_positions=3,
         kelly_fraction=0.25,
         kelly_cap_pct=2.0,
+        martingale_strategy="CLASSIC",
+        martingale_max_steps=3,
+        martingale_max_exposure_pct=5.0,
     ),
     RiskProfileConfig(
         name="balanced",
@@ -24,6 +27,9 @@ PROFILES = [
         max_open_positions=7,
         kelly_fraction=0.5,
         kelly_cap_pct=5.0,
+        martingale_strategy="CLASSIC",
+        martingale_max_steps=5,
+        martingale_max_exposure_pct=10.0,
     ),
     RiskProfileConfig(
         name="aggressive",
@@ -32,6 +38,9 @@ PROFILES = [
         max_open_positions=15,
         kelly_fraction=0.75,
         kelly_cap_pct=10.0,
+        martingale_strategy="CLASSIC",
+        martingale_max_steps=8,
+        martingale_max_exposure_pct=20.0,
     ),
 ]
 
@@ -49,6 +58,9 @@ def seed_risk_profiles(*, table=None, prefix: str | None = None) -> None:
             "max_open_positions": profile.max_open_positions,
             "kelly_fraction": Decimal(str(profile.kelly_fraction)),
             "kelly_cap_pct": Decimal(str(profile.kelly_cap_pct)),
+            "martingale_max_steps": profile.martingale_max_steps,
+            "martingale_max_exposure_pct": Decimal(str(profile.martingale_max_exposure_pct)),
+            "martingale_strategy": profile.martingale_strategy or "CLASSIC",
         }
         try:
             risk_table.put_item(

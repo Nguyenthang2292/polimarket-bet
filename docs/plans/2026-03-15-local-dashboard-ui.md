@@ -1,16 +1,16 @@
-# Local Dashboard UI Implementation Plan
+﻿# Local Dashboard UI Implementation Plan
 
 > **For Claude:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task.
 
 **Goal:** Build a Dear PyGui local developer dashboard with 5 panels (Control, AWS, Pipeline, Logs, Positions) using MVC + Event Bus architecture.
 
-**Architecture:** Three decoupled layers — Model (DynamoReader, AWSReader, LogCapture, ControlProxy), EventBus (thread-safe pub/sub with manual drain loop), View (5 DPG panels behind a sidebar). Background thread polls AWS/DynamoDB every 2s and publishes events; main DPG render loop drains the queue each frame.
+**Architecture:** Three decoupled layers â€” Model (DynamoReader, AWSReader, LogCapture, ControlProxy), EventBus (thread-safe pub/sub with manual drain loop), View (5 DPG panels behind a sidebar). Background thread polls AWS/DynamoDB every 2s and publishes events; main DPG render loop drains the queue each frame.
 
-**Tech Stack:** Python 3.12, Dear PyGui ≥ 2.0, boto3, structlog, pytest + moto
+**Tech Stack:** Python 3.12, Dear PyGui â‰¥ 2.0, boto3, structlog, pytest + moto
 
 ---
 
-## Task 1: Add dependency and create module skeleton
+## [DONE] Task 1: Add dependency and create module skeleton
 
 **Files:**
 - Modify: `pyproject.toml`
@@ -60,7 +60,7 @@ git commit -m "feat(gui): scaffold module structure and add dearpygui dependency
 
 ---
 
-## Task 2: EventBus
+## [DONE] Task 2: EventBus
 
 The core of the architecture. Thread-safe publish/subscribe with a `drain()` method for the main thread render loop.
 
@@ -120,7 +120,7 @@ def test_drain_only_processes_queued_events():
     bus.publish("DATA_UPDATED", 2)
     bus.drain()
     assert received == [1, 2]
-    # drain again — nothing new
+    # drain again â€” nothing new
     bus.drain()
     assert received == [1, 2]
 
@@ -162,7 +162,7 @@ class AppEventBus:
         self._queue.put((event_type, payload))
 
     def drain(self) -> None:
-        """Call from main thread only — processes all queued events."""
+        """Call from main thread only â€” processes all queued events."""
         while True:
             try:
                 event_type, payload = self._queue.get_nowait()
@@ -189,7 +189,7 @@ git commit -m "feat(gui): add thread-safe AppEventBus with drain loop"
 
 ---
 
-## Task 3: ControlProxy
+## [DONE] Task 3: ControlProxy
 
 Wraps `KillSwitch`, `CircuitBreaker`, and in-memory `Settings` mutations. All side-effectful actions go through here.
 
@@ -341,7 +341,7 @@ git commit -m "feat(gui): add ControlProxy wrapping KillSwitch, CircuitBreaker, 
 
 ---
 
-## Task 4: DynamoReader
+## [DONE] Task 4: DynamoReader
 
 Reads positions and martingale sessions from DynamoDB. Uses moto for tests.
 
@@ -480,7 +480,7 @@ git commit -m "feat(gui): add DynamoReader for positions and martingale sessions
 
 ---
 
-## Task 5: AWSReader
+## [DONE] Task 5: AWSReader
 
 Reads SQS queue depths, ECS task statuses, and CloudWatch metric values.
 
@@ -673,7 +673,7 @@ git commit -m "feat(gui): add AWSReader for SQS depths, ECS tasks, CloudWatch me
 
 ---
 
-## Task 6: LogCapture
+## [DONE] Task 6: LogCapture
 
 Intercepts structlog output by injecting a custom processor into the chain.
 
@@ -790,7 +790,7 @@ git commit -m "feat(gui): add LogCapture structlog processor interceptor"
 
 ---
 
-## Task 7: BackgroundPoller
+## [DONE] Task 7: BackgroundPoller
 
 Daemon thread that calls DynamoReader + AWSReader every 2s and publishes events.
 
@@ -940,7 +940,7 @@ git commit -m "feat(gui): add BackgroundPoller daemon thread with error recovery
 
 ---
 
-## Task 8: App skeleton + Sidebar
+## [DONE] Task 8: App skeleton + Sidebar
 
 DPG viewport, sidebar with 5 icons, manual render loop, panel switching. No tests (DPG rendering is verified manually).
 
@@ -958,7 +958,7 @@ import dearpygui.dearpygui as dpg
 from src.gui.event_bus import AppEventBus
 
 PANELS = ["control", "aws", "pipeline", "logs", "positions"]
-PANEL_LABELS = {"control": "⚙", "aws": "☁", "pipeline": "▶", "logs": "≡", "positions": "📊"}
+PANEL_LABELS = {"control": "âš™", "aws": "â˜", "pipeline": "â–¶", "logs": "â‰¡", "positions": "ðŸ“Š"}
 PANEL_COLORS = {
     "control": (247, 37, 133),
     "aws": (76, 201, 240),
@@ -1119,7 +1119,7 @@ git commit -m "feat(gui): add App skeleton with sidebar and manual render loop"
 
 ---
 
-## Task 9: BasePanel + ControlPanel
+## [DONE] Task 9: BasePanel + ControlPanel
 
 Define the `BasePanel` interface, then implement the Control panel with all widgets.
 
@@ -1173,14 +1173,14 @@ class ControlPanel(BasePanel):
 
     def build(self, visible: bool = True) -> None:
         with dpg.child_window(tag=self._tag, show=visible, border=False):
-            dpg.add_text("⚙ CONTROL PANEL", color=(247, 37, 133))
+            dpg.add_text("âš™ CONTROL PANEL", color=(247, 37, 133))
             dpg.add_separator()
             dpg.add_spacer(height=8)
 
             # Kill Switch
             with dpg.group(horizontal=True):
                 dpg.add_button(
-                    label="🔴 ACTIVATE KILL SWITCH",
+                    label="ðŸ”´ ACTIVATE KILL SWITCH",
                     callback=self._on_kill_switch,
                     width=200,
                 )
@@ -1193,7 +1193,7 @@ class ControlPanel(BasePanel):
             dpg.add_text("Circuit Breaker", color=(255, 214, 10))
             dpg.add_text("", tag="cb_state_text")
             dpg.add_progress_bar(tag="cb_progress", default_value=0.0, width=300)
-            dpg.add_button(label="↺ Reset Circuit Breaker", callback=self._on_cb_reset)
+            dpg.add_button(label="â†º Reset Circuit Breaker", callback=self._on_cb_reset)
             self._bus.subscribe("DATA_UPDATED", self._refresh_circuit_breaker)
 
             dpg.add_spacer(height=12)
@@ -1294,7 +1294,7 @@ git commit -m "feat(gui): implement ControlPanel with kill switch, circuit break
 
 ---
 
-## Task 10: AWSPanel
+## [DONE] Task 10: AWSPanel
 
 **Files:**
 - Create: `src/gui/panels/aws.py`
@@ -1319,7 +1319,7 @@ class AWSPanel(BasePanel):
 
     def build(self, visible: bool = True) -> None:
         with dpg.child_window(tag=self._tag, show=visible, border=False):
-            dpg.add_text("☁ AWS PANEL", color=(76, 201, 240))
+            dpg.add_text("â˜ AWS PANEL", color=(76, 201, 240))
             dpg.add_separator()
             dpg.add_spacer(height=8)
 
@@ -1328,12 +1328,12 @@ class AWSPanel(BasePanel):
             for name in QUEUE_NAMES:
                 with dpg.group(horizontal=True):
                     dpg.add_text(f"{name}:", indent=10)
-                    dpg.add_text("—", tag=f"sqs_{name}")
+                    dpg.add_text("â€”", tag=f"sqs_{name}")
             dpg.add_spacer(height=12)
 
             # ECS
             dpg.add_text("ECS Tasks", color=(76, 201, 240))
-            dpg.add_text("—", tag="ecs_tasks_text")
+            dpg.add_text("â€”", tag="ecs_tasks_text")
             dpg.add_spacer(height=12)
 
             # CloudWatch
@@ -1341,7 +1341,7 @@ class AWSPanel(BasePanel):
             for metric in METRIC_NAMES:
                 with dpg.group(horizontal=True):
                     dpg.add_text(f"{metric}:", indent=10)
-                    dpg.add_text("—", tag=f"cw_{metric}")
+                    dpg.add_text("â€”", tag=f"cw_{metric}")
 
             self._bus.subscribe("AWS_STATUS", self._on_aws_status)
 
@@ -1364,7 +1364,7 @@ class AWSPanel(BasePanel):
         metrics = payload.get("metrics", {})
         for metric in METRIC_NAMES:
             val = metrics.get(metric)
-            dpg.set_value(f"cw_{metric}", f"{val:.2f}" if val is not None else "—")
+            dpg.set_value(f"cw_{metric}", f"{val:.2f}" if val is not None else "â€”")
 ```
 
 **Step 2: Launch and verify**
@@ -1373,7 +1373,7 @@ class AWSPanel(BasePanel):
 uv run python -m src.gui
 ```
 
-Expected: AWS panel shows "—" placeholders that update every 2s if AWS credentials are present.
+Expected: AWS panel shows "â€”" placeholders that update every 2s if AWS credentials are present.
 
 **Step 3: Commit**
 
@@ -1384,7 +1384,7 @@ git commit -m "feat(gui): implement AWSPanel with SQS depths, ECS tasks, CloudWa
 
 ---
 
-## Task 11: PipelinePanel
+## [DONE] Task 11: PipelinePanel
 
 **Files:**
 - Create: `src/gui/panels/pipeline.py`
@@ -1411,12 +1411,12 @@ class PipelinePanel(BasePanel):
 
     def build(self, visible: bool = True) -> None:
         with dpg.child_window(tag=self._tag, show=visible, border=False):
-            dpg.add_text("▶ PIPELINE TEST PANEL", color=(123, 237, 159))
+            dpg.add_text("â–¶ PIPELINE TEST PANEL", color=(123, 237, 159))
             dpg.add_separator()
             dpg.add_spacer(height=8)
 
             # Buttons
-            dpg.add_button(label="▶ Run Ingestion", callback=self._run_ingestion, width=200)
+            dpg.add_button(label="â–¶ Run Ingestion", callback=self._run_ingestion, width=200)
             dpg.add_spacer(height=4)
 
             # Scoring inputs
@@ -1428,7 +1428,7 @@ class PipelinePanel(BasePanel):
             dpg.add_input_float(label="source_quality", tag="score_sq", default_value=0.8, width=200)
             dpg.add_input_float(label="signal_stability", tag="score_ss", default_value=0.75, width=200)
             dpg.add_input_float(label="liquidity", tag="score_liq", default_value=50000.0, width=200)
-            dpg.add_button(label="▶ Run Scoring", callback=self._run_scoring, width=200)
+            dpg.add_button(label="â–¶ Run Scoring", callback=self._run_scoring, width=200)
             dpg.add_spacer(height=4)
 
             # Risk gate inputs
@@ -1437,7 +1437,7 @@ class PipelinePanel(BasePanel):
             dpg.add_input_float(label="daily_loss_pct", tag="rg_loss", default_value=0.0, width=200)
             dpg.add_input_float(label="spread", tag="rg_spread", default_value=0.01, width=200)
             dpg.add_input_float(label="liquidity", tag="rg_liq", default_value=50000.0, width=200)
-            dpg.add_button(label="▶ Run Risk Gate", callback=self._run_risk_gate, width=200)
+            dpg.add_button(label="â–¶ Run Risk Gate", callback=self._run_risk_gate, width=200)
             dpg.add_spacer(height=8)
 
             # Output console
@@ -1545,7 +1545,7 @@ git commit -m "feat(gui): implement PipelinePanel with scoring, risk gate, inges
 
 ---
 
-## Task 12: LogPanel
+## [DONE] Task 12: LogPanel
 
 **Files:**
 - Create: `src/gui/panels/logs.py`
@@ -1585,7 +1585,7 @@ class LogPanel(BasePanel):
 
     def build(self, visible: bool = True) -> None:
         with dpg.child_window(tag=self._tag, show=visible, border=False):
-            dpg.add_text("≡ LIVE LOGS", color=(255, 214, 10))
+            dpg.add_text("â‰¡ LIVE LOGS", color=(255, 214, 10))
             dpg.add_separator()
             dpg.add_spacer(height=4)
 
@@ -1667,7 +1667,7 @@ git commit -m "feat(gui): implement LogPanel with level filter and live structlo
 
 ---
 
-## Task 13: PositionsPanel
+## [DONE] Task 13: PositionsPanel
 
 **Files:**
 - Create: `src/gui/panels/positions.py`
@@ -1692,17 +1692,17 @@ class PositionsPanel(BasePanel):
 
     def build(self, visible: bool = True) -> None:
         with dpg.child_window(tag=self._tag, show=visible, border=False):
-            dpg.add_text("📊 POSITIONS & PnL", color=(181, 228, 140))
+            dpg.add_text("ðŸ“Š POSITIONS & PnL", color=(181, 228, 140))
             dpg.add_separator()
             dpg.add_spacer(height=8)
 
             # Summary row
             with dpg.group(horizontal=True):
-                dpg.add_text("Open Positions:"); dpg.add_text("—", tag="pos_count", color=(123, 237, 159))
+                dpg.add_text("Open Positions:"); dpg.add_text("â€”", tag="pos_count", color=(123, 237, 159))
                 dpg.add_spacer(width=20)
-                dpg.add_text("Daily PnL:"); dpg.add_text("—", tag="pos_pnl", color=(123, 237, 159))
+                dpg.add_text("Daily PnL:"); dpg.add_text("â€”", tag="pos_pnl", color=(123, 237, 159))
                 dpg.add_spacer(width=20)
-                dpg.add_text("Martingale Step:"); dpg.add_text("—", tag="pos_mart_step")
+                dpg.add_text("Martingale Step:"); dpg.add_text("â€”", tag="pos_mart_step")
             dpg.add_spacer(height=4)
             with dpg.group(horizontal=True):
                 dpg.add_text("Bankroll (USDC):")
@@ -1743,21 +1743,21 @@ class PositionsPanel(BasePanel):
             max_steps = session.get("max_steps", "?")
             dpg.set_value("pos_mart_step", f"{step}/{max_steps}")
         else:
-            dpg.set_value("pos_mart_step", "—")
+            dpg.set_value("pos_mart_step", "â€”")
 
         # Rebuild table rows
         dpg.delete_item("positions_table", children_only=True, slot=1)
         now = datetime.now(timezone.utc)
         for pos in positions:
             with dpg.table_row(parent="positions_table"):
-                dpg.add_text(str(pos.get("market_id", "—")))
-                dpg.add_text(str(pos.get("side", "—")))
+                dpg.add_text(str(pos.get("market_id", "â€”")))
+                dpg.add_text(str(pos.get("side", "â€”")))
                 dpg.add_text(f"{float(pos.get('entry_price', 0)):.4f}")
                 dpg.add_text(f"{float(pos.get('size', 0)):.2f}")
                 pnl = float(pos.get("pnl_unrealized", 0))
                 pnl_color = (123, 237, 159) if pnl >= 0 else (247, 37, 133)
                 dpg.add_text(f"{pnl:+.2f}", color=pnl_color)
-                dpg.add_text(str(pos.get("state", "—")))
+                dpg.add_text(str(pos.get("state", "â€”")))
                 opened = pos.get("opened_at")
                 if opened:
                     try:
@@ -1765,9 +1765,9 @@ class PositionsPanel(BasePanel):
                         age = int((now - dt).total_seconds() // 60)
                         dpg.add_text(f"{age}m")
                     except Exception:
-                        dpg.add_text("—")
+                        dpg.add_text("â€”")
                 else:
-                    dpg.add_text("—")
+                    dpg.add_text("â€”")
 
     def _on_aws_status(self, payload: dict[str, Any]) -> None:
         metrics = payload.get("metrics", {})
@@ -1795,7 +1795,7 @@ git commit -m "feat(gui): implement PositionsPanel with DynamoDB table and PnL s
 
 ---
 
-## Task 14: Wire panels into `__main__.py` + end-to-end smoke test
+## [DONE] Task 14: Wire panels into `__main__.py` + end-to-end smoke test
 
 **Files:**
 - Modify: `src/gui/__main__.py` (remove stub imports, confirm all panels registered)
@@ -1838,7 +1838,7 @@ git add .gitignore
 
 ```bash
 git add src/gui/
-git commit -m "feat(gui): complete local dashboard — all 5 panels wired and smoke-tested"
+git commit -m "feat(gui): complete local dashboard â€” all 5 panels wired and smoke-tested"
 ```
 
 ---

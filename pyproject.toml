@@ -16,6 +16,7 @@ dependencies = [
     "tenacity>=8.3",
     "py-clob-client>=0.25.0",
     "google-genai>=0.7.0",
+    "google>=3.0.0",
 ]
 
 [project.optional-dependencies]
@@ -23,9 +24,17 @@ dev = [
     "pytest>=8.2",
     "pytest-asyncio>=0.23",
     "pytest-cov>=5.0",
-    "moto[sqs,s3,secretsmanager]>=5.0",
+    "moto[sqs,s3,secretsmanager,dynamodb]>=5.0",
     "respx>=0.21",
     "factory-boy>=3.3",
+]
+gui = [
+    "dearpygui>=2.0.0",
+]
+iching = [
+    "playwright>=1.44",
+    "beautifulsoup4>=4.12",
+    "pillow>=10.0",
 ]
 
 [tool.pytest.ini_options]

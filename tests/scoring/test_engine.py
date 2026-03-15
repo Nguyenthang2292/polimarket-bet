@@ -1,0 +1,68 @@
+import pytest
+
+from src.scoring.engine import ScoringEngine
+
+
+def test_edge_score_calculation() -> None:
+    engine = ScoringEngine()
+    score = engine.compute(
+        market_id="mkt-001",
+        implied_prob_market=0.60,
+        implied_prob_grok=0.75,
+        agreement_ratio=0.72,
+        source_quality=0.85,
+        signal_stability=0.80,
+        liquidity=100_000,
+    )
+    assert score.edge_score == pytest.approx(0.15, abs=0.001)
+
+
+def test_final_confidence_weighted_sum() -> None:
+    engine = ScoringEngine()
+    score = engine.compute(
+        market_id="mkt-001",
+        implied_prob_market=0.60,
+        implied_prob_grok=0.75,
+        agreement_ratio=0.80,
+        source_quality=0.90,
+        signal_stability=0.85,
+        liquidity=200_000,
+    )
+    assert 0.0 <= score.final_confidence <= 1.0
+    assert score.final_confidence > 0.75
+
+
+def test_agreement_ratio_gate_blocks() -> None:
+    engine = ScoringEngine()
+    score = engine.compute(
+        market_id="mkt-001",
+        implied_prob_market=0.60,
+        implied_prob_grok=0.80,
+        agreement_ratio=0.55,
+        source_quality=0.90,
+        signal_stability=0.85,
+        liquidity=200_000,
+    )
+    assert score.passes_gate is False
+
+
+def test_agreement_ratio_gate_passes() -> None:
+    engine = ScoringEngine()
+    score = engine.compute(
+        market_id="mkt-001",
+        implied_prob_market=0.55,
+        implied_prob_grok=0.72,
+        agreement_ratio=0.65,
+        source_quality=0.80,
+        signal_stability=0.75,
+        liquidity=50_000,
+    )
+    assert score.passes_gate is True
+
+
+def test_low_liquidity_penalizes_confidence() -> None:
+    engine = ScoringEngine()
+    score_high_liq = engine.compute("m", 0.55, 0.72, 0.70, 0.80, 0.75, 500_000)
+    score_low_liq = engine.compute("m", 0.55, 0.72, 0.70, 0.80, 0.75, 500)
+    assert score_high_liq.final_confidence > score_low_liq.final_confidence
+

@@ -88,7 +88,7 @@ def build_default_service() -> EnrichmentService:
     if gemini_text_api_key:
         gemini_client = GeminiTextClient(
             api_key=gemini_text_api_key,
-            model=getattr(settings, "gemini_text_model", "gemini-2.0-flash"),
+            model=getattr(settings, "gemini_text_model", "auto"),
         )
 
     extractor = SignalExtractor(grok_client=grok_client, gemini_client=gemini_client)

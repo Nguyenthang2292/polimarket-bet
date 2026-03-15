@@ -979,7 +979,7 @@ git commit -m "feat: Grok enrichment adapter with strict fail-closed error handl
 
 ## Phase 4 — Scoring and Risk Service
 
-### Task 7: Confidence scoring engine
+### [x] Task 7: Confidence scoring engine
 
 **Files:**
 - Create: `src/scoring/engine.py`
@@ -1145,7 +1145,7 @@ git commit -m "feat: confidence scoring engine with gate and liquidity quality"
 
 ---
 
-### Task 8: Risk gate and position sizing
+### [x] Task 8: Risk gate and position sizing
 
 **Files:**
 - Create: `src/risk/gate.py`
@@ -1679,7 +1679,7 @@ git commit -m "feat: position lifecycle manager with time and profit exits"
 
 ## Phase 6 — Pipeline Orchestration
 
-### Task 11: Decision engine (wires scoring + risk + sizing)
+### [x] Task 11: Decision engine (wires scoring + risk + sizing)
 
 **Files:**
 - Create: `src/pipeline/decision_engine.py`
@@ -1904,7 +1904,7 @@ git commit -m "feat: decision engine wiring scoring, risk gate, and position siz
 
 ## Phase 7 — Control Plane and Circuit Breakers
 
-### Task 12: Circuit breaker and kill switch
+### [x] Task 12: Circuit breaker and kill switch
 
 **Files:**
 - Create: `src/control/circuit_breaker.py`
@@ -2058,7 +2058,7 @@ git commit -m "feat: circuit breaker and kill switch control plane"
 
 ## Phase 8 — Observability
 
-### Task 13: Structured logging and CloudWatch metrics
+### [x] Task 13: Structured logging and CloudWatch metrics
 
 **Files:**
 - Create: `src/observability/logging_setup.py`
@@ -2185,7 +2185,7 @@ git commit -m "feat: CloudWatch metrics publisher and structured JSON logging"
 
 ## Phase 9 — Dockerisation and ECS Wiring
 
-### Task 14: Dockerfile and docker-compose for local dev
+### [x] Task 14: Dockerfile and docker-compose for local dev
 
 **Files:**
 - Create: `Dockerfile`
@@ -2286,7 +2286,7 @@ git commit -m "feat: Docker and compose setup for local multi-service dev"
 
 ## Phase 10 — Integration Tests
 
-### Task 15: End-to-end pipeline integration test
+### [x] Task 15: End-to-end pipeline integration test
 
 **Files:**
 - Create: `tests/integration/test_pipeline_e2e.py`
@@ -2386,7 +2386,7 @@ git commit -m "test: end-to-end pipeline integration tests"
 
 ## Phase 11 — Paper Trading and Go-Live Gate
 
-### Task 16: Paper trading harness
+### [x] Task 16: Paper trading harness
 
 **Files:**
 - Create: `src/paper_trading/harness.py`
@@ -2575,4 +2575,5 @@ polimarket-bet/
 ├── pyproject.toml
 └── .env.example
 ```
+
 

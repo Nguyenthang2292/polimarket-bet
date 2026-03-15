@@ -149,7 +149,7 @@ class GrokClient:
 class GeminiTextClient:
     """Text-only Gemini client. No vision, no image handling."""
 
-    def __init__(self, api_key: str, model: str = "gemini-2.0-flash"): ...
+    def __init__(self, api_key: str, model: str = "gemini-3-flash-preview"): ...
 
     async def complete(self, prompt: str) -> str:
         """Single text completion — không cần model selection động"""
@@ -401,7 +401,7 @@ grok_max_retries: int = 3
 grok_search_max_results: int = 20
 
 gemini_text_api_key: str              # có thể dùng chung với Gemini chart key
-gemini_text_model: str = "gemini-2.0-flash"
+gemini_text_model: str = "gemini-3-flash-preview"
 ```
 
 Thêm vào `.env.example`:

@@ -7,6 +7,7 @@ import hashlib
 import hmac
 import json
 import time
+from typing import Any
 import uuid
 
 import httpx
@@ -55,26 +56,53 @@ class CLOBClient:
         self.timeout = timeout
 
     def _secret_bytes(self) -> bytes:
+        # Polymarket API secrets are base64-url encoded in SDK flows.
+        # Accept both padded and unpadded forms for robustness.
+        padded_secret = self.api_secret + ("=" * (-len(self.api_secret) % 4))
         try:
-            return base64.b64decode(self.api_secret, validate=True)
+            return base64.urlsafe_b64decode(padded_secret)
         except (binascii.Error, ValueError):
             return self.api_secret.encode("utf-8")
 
-    def _build_l2_headers(self, method: str, path: str, body: str) -> dict[str, str]:
+    def _build_l2_headers(
+        self,
+        method: str,
+        path: str,
+        body: str,
+        poly_address: str,
+    ) -> dict[str, str]:
         ts = str(int(time.time()))
         message = f"{ts}{method.upper()}{path}{body}"
-        signature = hmac.new(
+        digest = hmac.new(
             self._secret_bytes(),
             message.encode("utf-8"),
             hashlib.sha256,
-        ).hexdigest()
+        ).digest()
+        signature = base64.urlsafe_b64encode(digest).decode("utf-8")
         return {
-            "POLY_ADDRESS": self.funder_address,
+            "POLY_ADDRESS": poly_address,
             "POLY_SIGNATURE": signature,
             "POLY_TIMESTAMP": ts,
             "POLY_API_KEY": self.api_key,
             "POLY_PASSPHRASE": self.api_passphrase,
         }
+
+    def _resolve_poly_address(self, signed_order: dict[str, Any]) -> str:
+        # Prefer signer as documented, fallback to maker for compatibility
+        # with payload variants, then configured funder address as a last resort.
+        signer = signed_order.get("signer")
+        if isinstance(signer, str) and signer.strip():
+            return signer
+
+        maker = signed_order.get("maker")
+        if isinstance(maker, str) and maker.strip():
+            return maker
+
+        logger.warning(
+            "clob.missing_signer_and_maker_in_order",
+            fallback_poly_address=self.funder_address,
+        )
+        return self.funder_address
 
     async def get_fee_rate_bps(self, token_id: str) -> int:
         async with httpx.AsyncClient(timeout=self.timeout) as client:
@@ -89,13 +117,21 @@ class CLOBClient:
             )
 
         payload = response.json()
-        raw_value = payload.get("feeRateBps", payload.get("fee_rate_bps", 0))
+        raw_value = payload.get(
+            "feeRateBps",
+            payload.get("fee_rate_bps", payload.get("base_fee", 0)),
+        )
         try:
             return int(raw_value)
         except (TypeError, ValueError) as exc:
             raise CLOBError(f"Invalid fee rate payload: {payload}") from exc
 
-    async def post_signed_order(self, signed_order: dict) -> OrderResult:
+    async def post_signed_order(
+        self,
+        signed_order: dict[str, Any],
+        order_type: str = "GTC",
+        post_only: bool = False,
+    ) -> OrderResult:
         if "signature" not in signed_order:
             raise CLOBError("Signed order payload is required (missing 'signature').")
         if "feeRateBps" not in signed_order:
@@ -109,8 +145,21 @@ class CLOBClient:
                 status="DRY_RUN",
             )
 
-        body = json.dumps({"order": signed_order}, separators=(",", ":"))
-        headers = self._build_l2_headers("POST", "/order", body)
+        body = json.dumps(
+            {
+                "order": signed_order,
+                "owner": self.api_key,
+                "orderType": order_type,
+                "postOnly": post_only,
+            },
+            separators=(",", ":"),
+        )
+        headers = self._build_l2_headers(
+            "POST",
+            "/order",
+            body,
+            poly_address=self._resolve_poly_address(signed_order),
+        )
         headers["Content-Type"] = "application/json"
 
         async with httpx.AsyncClient(timeout=self.timeout) as client:
@@ -142,7 +191,16 @@ class CLOBClient:
 def _optional_float(value: object) -> float | None:
     if value is None:
         return None
-    try:
-        return float(value)
-    except (TypeError, ValueError):
+
+    # JSON payload values are `object`-typed; only pass float-compatible
+    # primitives to `float()` to keep static typing strict.
+    if isinstance(value, bool):
         return None
+
+    if isinstance(value, (int, float, str, bytes, bytearray)):
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return None
+
+    return None

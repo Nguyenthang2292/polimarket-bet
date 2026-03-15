@@ -28,33 +28,65 @@ class _Response:
     candidates: list[_Candidate] | None = None
 
 
+@dataclass
+class _ModelSpec:
+    name: str
+    supported_generation_methods: list[str] | None = None
+
+
 class _FakeModels:
-    def __init__(self, response: _Response):
+    def __init__(self, response: _Response, available_models: list[_ModelSpec] | None = None):
         self.response = response
         self.called_with: dict[str, str] = {}
+        self.available_models = available_models or []
 
     def generate_content(self, *, model: str, contents: str) -> _Response:
         self.called_with = {"model": model, "contents": contents}
         return self.response
 
+    def list(self) -> list[_ModelSpec]:
+        return self.available_models
+
 
 class _FakeClient:
-    def __init__(self, response: _Response):
-        self.models = _FakeModels(response=response)
+    def __init__(self, response: _Response, available_models: list[_ModelSpec] | None = None):
+        self.models = _FakeModels(response=response, available_models=available_models)
 
 
 @pytest.mark.asyncio
 async def test_complete_returns_response_text() -> None:
     fake_client = _FakeClient(_Response(text="  hello world  "))
-    client = GeminiTextClient(api_key="k", model="gemini-2.0-flash", client=fake_client)
+    client = GeminiTextClient(api_key="k", model="gemini-3-flash-preview", client=fake_client)
 
     output = await client.complete("prompt")
 
     assert output == "hello world"
     assert fake_client.models.called_with == {
-        "model": "gemini-2.0-flash",
+        "model": "gemini-3-flash-preview",
         "contents": "prompt",
     }
+
+
+@pytest.mark.asyncio
+async def test_complete_auto_uses_latest_model_from_api() -> None:
+    fake_client = _FakeClient(
+        _Response(text="latest"),
+        available_models=[
+            _ModelSpec(name="models/gemini-3-flash-preview", supported_generation_methods=["generateContent"]),
+            _ModelSpec(name="models/gemini-2.5-pro-exp-03-25", supported_generation_methods=["generateContent"]),
+            _ModelSpec(name="models/gemini-embedding-001", supported_generation_methods=["embedContent"]),
+        ],
+    )
+    client = GeminiTextClient(api_key="k", model="auto", client=fake_client)
+
+    output = await client.complete("prompt")
+
+    assert output == "latest"
+    assert fake_client.models.called_with == {
+        "model": "gemini-3-flash-preview",
+        "contents": "prompt",
+    }
+    assert client.model == "gemini-3-flash-preview"
 
 
 def test_parse_response_falls_back_to_candidate_parts() -> None:
@@ -73,3 +105,17 @@ def test_parse_response_raises_when_no_text_found() -> None:
     client = GeminiTextClient(api_key="k", client=_FakeClient(_Response(text="unused")))
     with pytest.raises(ValueError, match="does not contain text"):
         client._parse_response(_Response(text=None, candidates=[]))
+
+
+@pytest.mark.asyncio
+async def test_complete_auto_raises_when_no_generation_model_found() -> None:
+    fake_client = _FakeClient(
+        _Response(text="unused"),
+        available_models=[
+            _ModelSpec(name="models/gemini-embedding-001", supported_generation_methods=["embedContent"]),
+        ],
+    )
+    client = GeminiTextClient(api_key="k", model="latest", client=fake_client)
+
+    with pytest.raises(ValueError, match="Unable to discover"):
+        await client.complete("prompt")

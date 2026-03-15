@@ -1,0 +1,61 @@
+﻿"""One-time script: submits a test divination and saves result HTML for parser design."""
+
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+
+from playwright.async_api import TimeoutError as PlaywrightTimeoutError
+from playwright.async_api import async_playwright
+
+
+async def main() -> None:
+    async with async_playwright() as p:
+        browser = await p.chromium.launch(headless=True)
+        page = await browser.new_page()
+
+        await page.goto("https://simkinhdich.com/boi-dich/luc-hao", wait_until="domcontentloaded")
+
+        await page.check("#IsTietKhi")
+
+        test_lines = [
+            {"solid": "1", "dong": False},
+            {"solid": "0", "dong": False},
+            {"solid": "1", "dong": True},
+            {"solid": "1", "dong": False},
+            {"solid": "0", "dong": False},
+            {"solid": "1", "dong": False},
+        ]
+        for i, line in enumerate(test_lines, 1):
+            await page.select_option(f"#Hao{i}", line["solid"])
+            if line["dong"]:
+                await page.check(f"#HaoDong{i}")
+
+        await page.click("[name='submitsearch']")
+        await page.wait_for_load_state("networkidle")
+
+        try:
+            await page.wait_for_selector("div.ketqualapque", timeout=60000)
+        except PlaywrightTimeoutError:
+            print("Timeout waiting for div.ketqualapque; saving debug snapshot anyway")
+
+        html = await page.content()
+        out = Path("scripts/iching_result_sample.html")
+        out.write_text(html, encoding="utf-8")
+        print(f"Saved {len(html)} chars to {out}")
+
+        container_count = await page.locator("div.ketqualapque").count()
+        table_count = await page.locator("div.ketqualapque table.tbl-lap-que").count()
+        print(f"Found containers={container_count}, tables={table_count}")
+
+        if container_count > 0:
+            result_html = await page.inner_html("div.ketqualapque")
+            result_out = Path("scripts/iching_result_section.html")
+            result_out.write_text(result_html, encoding="utf-8")
+            print(f"Result section saved to {result_out}")
+
+        await browser.close()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
