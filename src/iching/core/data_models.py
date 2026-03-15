@@ -3,7 +3,7 @@ Data models for I Ching result extraction.
 """
 
 from dataclasses import dataclass
-from typing import List, Optional
+from typing import Any, List, Optional
 
 
 @dataclass(frozen=True)
@@ -34,15 +34,11 @@ class IChingResult:
 
     def __post_init__(self):
         """Thực thi các ràng buộc miền cho IChingResult."""
-        # Kiểm tra nhat_than nếu không phải None: phải là string không rỗng
-        if self.nhat_than is not None:
-            if not str(self.nhat_than).strip():
-                raise ValueError("nhat_than must be a non-empty string")
+        if not self.nhat_than.strip():
+            raise ValueError("nhat_than must be a non-empty string")
 
-        # Kiểm tra nguyet_lenh nếu không phải None: phải là string không rỗng
-        if self.nguyet_lenh is not None:
-            if not str(self.nguyet_lenh).strip():
-                raise ValueError("nguyet_lenh must be a non-empty string")
+        if not self.nguyet_lenh.strip():
+            raise ValueError("nguyet_lenh must be a non-empty string")
 
         # Validate que_trai: may contain at most 6 HaoInfo entries (0..6 allowed)
         # and must not contain duplicate hao numbers
@@ -51,7 +47,7 @@ class IChingResult:
 
         # Kiểm tra mỗi HaoInfo.hao trong que_trai là 1-6 (validate range before duplicate check)
         for hao_info in self.que_trai:
-            if not isinstance(hao_info.hao, int) or hao_info.hao < 1 or hao_info.hao > 6:
+            if hao_info.hao < 1 or hao_info.hao > 6:
                 raise ValueError(f"que_trai: HaoInfo.hao must be an integer in range 1-6, got {hao_info.hao}")
 
         # Check for duplicate hao numbers
@@ -66,7 +62,7 @@ class IChingResult:
 
         # Kiểm tra mỗi HaoInfo.hao trong que_phai là 1-6 (validate range before duplicate check)
         for hao_info in self.que_phai:
-            if not isinstance(hao_info.hao, int) or hao_info.hao < 1 or hao_info.hao > 6:
+            if hao_info.hao < 1 or hao_info.hao > 6:
                 raise ValueError(f"que_phai: HaoInfo.hao must be an integer in range 1-6, got {hao_info.hao}")
 
         # Check for duplicate hao numbers after range validation
@@ -77,23 +73,21 @@ class IChingResult:
 
         # Kiểm tra the_vi_tri là None hoặc 1-6
         if self.the_vi_tri is not None:
-            if not isinstance(self.the_vi_tri, int) or self.the_vi_tri < 1 or self.the_vi_tri > 6:
+            if self.the_vi_tri < 1 or self.the_vi_tri > 6:
                 raise ValueError(f"the_vi_tri must be None or an integer in range 1-6, got {self.the_vi_tri}")
 
         # Kiểm tra ung_vi_tri là None hoặc 1-6
         if self.ung_vi_tri is not None:
-            if not isinstance(self.ung_vi_tri, int) or self.ung_vi_tri < 1 or self.ung_vi_tri > 6:
+            if self.ung_vi_tri < 1 or self.ung_vi_tri > 6:
                 raise ValueError(f"ung_vi_tri must be None or an integer in range 1-6, got {self.ung_vi_tri}")
 
         # Kiểm tra tk_vi_tri nếu có: mỗi entry phải là 1-6
         if self.tk_vi_tri is not None:
-            if not isinstance(self.tk_vi_tri, list):
-                raise ValueError(f"tk_vi_tri must be None or a list of integers, got {type(self.tk_vi_tri).__name__}")
             for idx, vi_tri in enumerate(self.tk_vi_tri):
-                if not isinstance(vi_tri, int) or vi_tri < 1 or vi_tri > 6:
+                if vi_tri < 1 or vi_tri > 6:
                     raise ValueError(f"tk_vi_tri[{idx}] must be an integer in range 1-6, got {vi_tri}")
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> dict[str, Any]:
         """Chuyển đổi sang dictionary."""
         return {
             "nhat_than": self.nhat_than,
@@ -118,7 +112,7 @@ class IChingResult:
         }
 
     @classmethod
-    def from_dict(cls, data: dict) -> "IChingResult":
+    def from_dict(cls, data: dict[str, Any]) -> "IChingResult":
         """Tạo IChingResult từ dictionary."""
         # Coerce hao to int - let ValueError bubble if conversion fails
         que_trai = [
@@ -144,8 +138,16 @@ class IChingResult:
         ]
 
         # Required fields: raise KeyError if missing
-        nhat_than = data["nhat_than"]
-        nguyet_lenh = data["nguyet_lenh"]
+        nhat_than_raw = data["nhat_than"]
+        nguyet_lenh_raw = data["nguyet_lenh"]
+
+        if not isinstance(nhat_than_raw, str):
+            raise TypeError("nhat_than must be a string")
+        if not isinstance(nguyet_lenh_raw, str):
+            raise TypeError("nguyet_lenh must be a string")
+
+        nhat_than = nhat_than_raw
+        nguyet_lenh = nguyet_lenh_raw
 
         # Validate required fields are not empty
         if not nhat_than:

@@ -4,9 +4,15 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
+from typing import TypedDict
 
-from playwright.async_api import TimeoutError as PlaywrightTimeoutError
-from playwright.async_api import async_playwright
+from playwright.async_api import TimeoutError as PlaywrightTimeoutError  # type: ignore[import-not-found]
+from playwright.async_api import async_playwright  # type: ignore[import-not-found]
+
+
+class _LineSpec(TypedDict):
+    solid: str
+    dong: bool
 
 
 async def main() -> None:
@@ -18,7 +24,7 @@ async def main() -> None:
 
         await page.check("#IsTietKhi")
 
-        test_lines = [
+        test_lines: list[_LineSpec] = [
             {"solid": "1", "dong": False},
             {"solid": "0", "dong": False},
             {"solid": "1", "dong": True},

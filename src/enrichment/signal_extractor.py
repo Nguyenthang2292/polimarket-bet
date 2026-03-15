@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import json
 import re
-from typing import Any
+from typing import Any, cast
 
 from src.enrichment.exceptions import ExtractionFailedError, GrokAPIError
 from src.enrichment.gemini_text_client import GeminiTextClient
@@ -55,9 +55,14 @@ class SignalExtractor:
         return self._parse_signal_payload(payload)
 
     async def _extract_with_gemini(self, raw_analysis: str) -> dict[str, float]:
+        client = self.gemini_client
+        if client is None:
+            raise ValueError("Gemini client is not configured")
+
         messages = MarketPromptBuilder.build_extraction_prompt(raw_analysis)
         prompt = "\n\n".join(message["content"] for message in messages)
-        payload = await self.gemini_client.complete(prompt)
+        assert client is not None  # for type checkers
+        payload = await client.complete(prompt)
         return self._parse_signal_payload(payload)
 
     def _parse_signal_payload(self, payload: str) -> dict[str, float]:
@@ -76,11 +81,12 @@ class SignalExtractor:
 
         if not isinstance(parsed, dict):
             raise ValueError("Signal payload must be a JSON object")
+        parsed_payload = cast(dict[str, object], parsed)
 
         required = ("agreement_ratio", "confidence_score", "source_quality")
         normalized: dict[str, float] = {}
         for field in required:
-            value = parsed.get(field)
+            value = parsed_payload.get(field)
             if not isinstance(value, (int, float)):
                 raise ValueError(f"Signal field {field} must be numeric")
             normalized[field] = float(value)

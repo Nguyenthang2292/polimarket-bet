@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -22,9 +23,9 @@ async def test_extract_returns_grok_signal_when_valid() -> None:
     extractor = SignalExtractor(grok_client=grok_client, gemini_client=gemini_client)
     signal = await extractor.extract(raw_analysis="raw", model="grok-4")
 
-    assert signal.agreement_ratio == pytest.approx(0.71)
-    assert signal.confidence_score == pytest.approx(0.66)
-    assert signal.source_quality == pytest.approx(0.55)
+    assert math.isclose(signal.agreement_ratio, 0.71)
+    assert math.isclose(signal.confidence_score, 0.66)
+    assert math.isclose(signal.source_quality, 0.55)
     gemini_client.complete.assert_not_called()
 
 
@@ -42,9 +43,9 @@ async def test_extract_falls_back_to_gemini_when_grok_invalid() -> None:
     extractor = SignalExtractor(grok_client=grok_client, gemini_client=gemini_client)
     signal = await extractor.extract(raw_analysis="raw", model="grok-4")
 
-    assert signal.agreement_ratio == pytest.approx(0.24)
-    assert signal.confidence_score == pytest.approx(0.51)
-    assert signal.source_quality == pytest.approx(0.72)
+    assert math.isclose(signal.agreement_ratio, 0.24)
+    assert math.isclose(signal.confidence_score, 0.51)
+    assert math.isclose(signal.source_quality, 0.72)
     gemini_client.complete.assert_called_once()
 
 
@@ -60,8 +61,8 @@ async def test_extract_raises_when_both_extractors_fail() -> None:
         await extractor.extract(raw_analysis="raw", model="grok-4")
 
 
-def test_parse_signal_payload_handles_markdown_code_fence() -> None:
-    extractor = SignalExtractor(grok_client=MagicMock(), gemini_client=None)
+@pytest.mark.asyncio
+async def test_extract_handles_markdown_code_fence_payload() -> None:
     payload = """```json
 {
   "agreement_ratio": 0.3,
@@ -69,11 +70,13 @@ def test_parse_signal_payload_handles_markdown_code_fence() -> None:
   "source_quality": 0.5
 }
 ```"""
+    grok_client = MagicMock()
+    grok_client.chat_complete = AsyncMock(return_value=payload)
 
-    parsed = extractor._parse_signal_payload(payload)
+    extractor = SignalExtractor(grok_client=grok_client, gemini_client=None)
+    signal = await extractor.extract(raw_analysis="raw", model="grok-4")
 
-    assert parsed == {
-        "agreement_ratio": 0.3,
-        "confidence_score": 0.4,
-        "source_quality": 0.5,
-    }
+    assert math.isclose(signal.agreement_ratio, 0.3)
+    assert math.isclose(signal.confidence_score, 0.4)
+    assert math.isclose(signal.source_quality, 0.5)
+    grok_client.chat_complete.assert_called_once()

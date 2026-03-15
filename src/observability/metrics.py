@@ -1,27 +1,28 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from typing import Any
 
-import boto3
-import structlog
+import boto3  # type: ignore[import-untyped]
+import structlog  # type: ignore[import-not-found]
 
 
 logger = structlog.get_logger()
 
 
 class MetricsPublisher:
-    def __init__(self, namespace: str = "PolymarketBot", client=None):
+    def __init__(self, namespace: str = "PolymarketBot", client: Any = None) -> None:
         self.namespace = namespace
-        self.client = client or boto3.client("cloudwatch")
+        self.client: Any = client or boto3.client("cloudwatch")  # pyright: ignore[reportUnknownMemberType]
 
     def _put(
         self,
         metric_name: str,
         value: float = 1.0,
         unit: str = "Count",
-        dimensions: list | None = None,
+        dimensions: list[dict[str, str]] | None = None,
     ) -> None:
-        self.client.put_metric_data(
+        self.client.put_metric_data(  # pyright: ignore[reportUnknownMemberType]
             Namespace=self.namespace,
             MetricData=[
                 {

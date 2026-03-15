@@ -22,7 +22,7 @@ RECTANGLE_MIDDLE_END: int = 113
 
 # Font
 FONT_SIZE: int = 14
-FONT_PATHS: dict = {
+FONT_PATHS: dict[str, list[str]] = {
     "Windows": [
         "C:/Windows/Fonts/arialuni.ttf",
         "C:/Windows/Fonts/arial.ttf",
@@ -50,3 +50,6 @@ SCROLL_DELAY_LONG: float = 1.0
 
 # Target website
 ICHING_URL: str = "https://simkinhdich.com/boi-dich/luc-hao"
+
+# RAG knowledge base
+KNOWLEDGE_DIR: Path = Path(__file__).parent / "knowledge" / "luc-hao"

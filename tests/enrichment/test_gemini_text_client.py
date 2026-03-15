@@ -89,22 +89,32 @@ async def test_complete_auto_uses_latest_model_from_api() -> None:
     assert client.model == "gemini-3-flash-preview"
 
 
-def test_parse_response_falls_back_to_candidate_parts() -> None:
+@pytest.mark.asyncio
+async def test_complete_falls_back_to_candidate_parts() -> None:
     fake_response = _Response(
         text=None,
         candidates=[_Candidate(content=_Content(parts=[_Part(text="a"), _Part(text="b")]))],
     )
-    client = GeminiTextClient(api_key="k", client=_FakeClient(_Response(text="unused")))
+    client = GeminiTextClient(
+        api_key="k",
+        model="gemini-3-flash-preview",
+        client=_FakeClient(fake_response),
+    )
 
-    output = client._parse_response(fake_response)
+    output = await client.complete("prompt")
 
     assert output == "a\nb"
 
 
-def test_parse_response_raises_when_no_text_found() -> None:
-    client = GeminiTextClient(api_key="k", client=_FakeClient(_Response(text="unused")))
+@pytest.mark.asyncio
+async def test_complete_raises_when_no_text_found() -> None:
+    client = GeminiTextClient(
+        api_key="k",
+        model="gemini-3-flash-preview",
+        client=_FakeClient(_Response(text=None, candidates=[])),
+    )
     with pytest.raises(ValueError, match="does not contain text"):
-        client._parse_response(_Response(text=None, candidates=[]))
+        await client.complete("prompt")
 
 
 @pytest.mark.asyncio

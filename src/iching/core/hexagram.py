@@ -2,12 +2,14 @@
 Core I Ching hexagram generation logic.
 """
 
+import logging
 import random
 from typing import Dict, List, Tuple
 
 from src.iching._config import GROUP_SIZE, HEXAGRAM_STRING_LENGTH, NUM_LINES
-from src.iching._logging import log_info, log_success
 from src.iching.core.image_generator import create_hexagram_image
+
+_log = logging.getLogger(__name__)
 
 
 def generate_ns_string(length: int = HEXAGRAM_STRING_LENGTH) -> str:
@@ -73,8 +75,8 @@ def prepare_hexagram() -> List[Dict[str, bool]]:
     """
     random_string = generate_ns_string()
     grouped_string = group_string(random_string)
-    log_info(f"Chuỗi ngẫu nhiên {HEXAGRAM_STRING_LENGTH} ký tự N/S: {random_string}")
-    log_info(f"Chuỗi được nhóm thành {NUM_LINES} nhóm {GROUP_SIZE} ký tự: {grouped_string}")
+    _log.info(f"Chuỗi ngẫu nhiên {HEXAGRAM_STRING_LENGTH} ký tự N/S: {random_string}")
+    _log.info(f"Chuỗi được nhóm thành {NUM_LINES} nhóm {GROUP_SIZE} ký tự: {grouped_string}")
 
     if len(grouped_string) < NUM_LINES:
         raise ValueError(f"Cần ít nhất {NUM_LINES} nhóm để tạo hexagram")
@@ -88,5 +90,5 @@ def prepare_hexagram() -> List[Dict[str, bool]]:
         is_solid, is_red = analyze_line(group)
         line_info.append({"is_solid": is_solid, "is_red": is_red})
 
-    log_success("Đã hoàn thành việc tạo hexagram và phân tích vạch.")
+    _log.info("Đã hoàn thành việc tạo hexagram và phân tích vạch.")
     return line_info

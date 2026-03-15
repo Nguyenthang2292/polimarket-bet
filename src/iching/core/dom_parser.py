@@ -42,13 +42,13 @@ class IChingDomParser:
 
     def parse(self, html: str) -> IChingResult:
         soup = BeautifulSoup(html, "html.parser")
-        result_div = soup.select_one("div.ketqualapque")
+        result_div = soup.select_one("div.ketqualapque")  # pyright: ignore[reportUnknownMemberType]
         if result_div is None:
             raise ValueError("ketqualapque div not found")
 
-        tables = result_div.select("table.tbl-lap-que")
+        tables = result_div.select("table.tbl-lap-que")  # pyright: ignore[reportUnknownMemberType]
         if len(tables) < 2:
-            if result_div.select_one("img[src*='/quedich/'], a.btn-download") is not None:
+            if result_div.select_one("img[src*='/quedich/'], a.btn-download") is not None:  # pyright: ignore[reportUnknownMemberType]
                 raise ValueError("ketqualapque rendered as image-only; table.tbl-lap-que not found")
             raise ValueError(f"Expected 2 table.tbl-lap-que tables, found {len(tables)}")
 
@@ -202,7 +202,7 @@ class IChingDomParser:
         return rows
 
     def _is_dong_row(self, row: Tag) -> bool:
-        row_classes = {c.lower() for c in row.get("class", [])}
+        row_classes = self._class_tokens(row)
         if row_classes & _DONG_CLASS_CANDIDATES:
             return True
 
@@ -210,12 +210,21 @@ class IChingDomParser:
             return True
 
         for node in row.find_all(["td", "span", "div", "font"]):
-            classes = {c.lower() for c in node.get("class", [])}
+            classes = self._class_tokens(node)
             if classes & _DONG_CLASS_CANDIDATES:
                 return True
             if _DONG_COLOR_PATTERN.search(str(node.get("style", ""))):
                 return True
         return False
+
+    @staticmethod
+    def _class_tokens(tag: Tag) -> set[str]:
+        raw = tag.get("class")
+        if raw is None:
+            return set()
+        if isinstance(raw, str):
+            return {raw.lower()}
+        return {str(value).lower() for value in raw}
 
     @staticmethod
     def _cell_text(cells: list[Tag], index: int) -> str:

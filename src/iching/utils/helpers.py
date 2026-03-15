@@ -1,4 +1,5 @@
 import io
+import logging
 import os
 import platform
 import sys
@@ -11,6 +12,8 @@ from src.iching._config import FONT_PATHS, FONT_SIZE, IMAGES_DIR
 """
 Utility functions for I Ching module.
 """
+
+_log = logging.getLogger(__name__)
 
 
 def ensure_utf8_stdout() -> None:
@@ -37,8 +40,6 @@ def get_font(font_size: int = FONT_SIZE) -> Union[ImageFont.FreeTypeFont, ImageF
         If falling back to default font, this font may not support special Unicode
         characters (such as Chinese) needed for I Ching. A warning will be logged.
     """
-    from src.iching._logging import log_warn
-
     # Try default font first
     try:
         return ImageFont.truetype("arial.ttf", font_size)
@@ -57,7 +58,7 @@ def get_font(font_size: int = FONT_SIZE) -> Union[ImageFont.FreeTypeFont, ImageF
                 continue
 
     # Fallback to default font - warning because it may not support special Unicode
-    log_warn(
+    _log.warning(
         "No suitable TrueType font found, using default font. "
         "Default font may not support special Unicode characters (such as Chinese) "
         "needed for I Ching, which may lead to incorrect display or empty boxes."
@@ -75,8 +76,6 @@ def clean_images_folder() -> int:
     Returns:
         Number of image files deleted
     """
-    from src.iching._logging import log_warn
-
     # Use project-configured path
     images_dir = IMAGES_DIR
 
@@ -101,7 +100,7 @@ def clean_images_folder() -> int:
                         deleted_count += 1
                     except OSError as e:
                         # Log warning but continue deleting other files
-                        log_warn(f"Unable to delete file {file_path.name}: {e}")
+                        _log.warning(f"Unable to delete file {file_path.name}: {e}")
     except Exception as e:
         # If there's a serious error, raise exception
         raise RuntimeError(f"Error while cleaning images folder: {e}") from e

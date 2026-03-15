@@ -2,6 +2,7 @@
 I Ching hexagram image generation.
 """
 
+import logging
 import os
 import re
 from typing import List
@@ -21,8 +22,9 @@ from src.iching._config import (
     RECTANGLE_START_X,
     START_Y,
 )
-from src.iching._logging import log_info, log_success, log_warn
 from src.iching.utils.helpers import get_font
+
+_log = logging.getLogger(__name__)
 
 
 def _validate_and_sanitize_filename(filename: str) -> str:
@@ -90,7 +92,7 @@ def create_hexagram_image(grouped_string: List[str], filename: str = "hexagram.p
 
     # Validate từng nhóm: độ dài chính xác 3 ký tự và chỉ chứa N/S (case-insensitive)
     allowed_chars = {"N", "S", "n", "s"}
-    normalized_groups = []
+    normalized_groups: list[str] = []
     for idx, group in enumerate(grouped_string):
         # Strip whitespace trước khi validate
         group_stripped = group.strip()
@@ -115,7 +117,7 @@ def create_hexagram_image(grouped_string: List[str], filename: str = "hexagram.p
     # Cập nhật grouped_string với các nhóm đã được normalize
     grouped_string = normalized_groups
 
-    log_info(f"Chuỗi nhóm: {grouped_string}")
+    _log.info(f"Chuỗi nhóm: {grouped_string}")
     img = Image.new("RGB", (IMAGE_WIDTH, IMAGE_HEIGHT), color="beige")
     draw = ImageDraw.Draw(img)
     font = get_font()
@@ -180,7 +182,7 @@ def create_hexagram_image(grouped_string: List[str], filename: str = "hexagram.p
                 [RECTANGLE_START_X, y_pos, RECTANGLE_END_X, y_pos + RECTANGLE_HEIGHT],
                 fill="gray",
             )
-            log_warn(f"Nhóm không hợp lệ: {group}")
+            _log.warning(f"Nhóm không hợp lệ: {group}")
 
     # Sử dụng project-configured output directory
     output_dir = IMAGES_DIR
@@ -190,5 +192,5 @@ def create_hexagram_image(grouped_string: List[str], filename: str = "hexagram.p
     full_path = output_dir / sanitized_filename
     img.save(full_path)
     file_size = full_path.stat().st_size
-    log_success(f"Đã tạo file ảnh thành công: {full_path}, kích thước: {file_size} bytes")
+    _log.info(f"Đã tạo file ảnh thành công: {full_path}, kích thước: {file_size} bytes")
     return str(full_path)

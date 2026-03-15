@@ -8,14 +8,16 @@ with added multimodal (image + text) support required for reading screenshots.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, Optional, cast
 
-from src.iching._logging import log_error, log_info, log_success, log_warn
 from src.iching.core.data_models import IChingResult
+
+_log = logging.getLogger(__name__)
 
 # Fallback models tried in order when auto-discovery fails or the resolved model errors.
 # Mirrors the intent of GeminiTextClient with explicit vision-capable candidates.
@@ -68,10 +70,10 @@ class _GeminiVisionClient:
 
         try:
             self._resolved_model = self._discover_latest_model()
-            log_info(f"Auto-discovered Gemini model: {self._resolved_model}")
+            _log.info(f"Auto-discovered Gemini model: {self._resolved_model}")
         except Exception as exc:
             self._resolved_model = _FALLBACK_MODELS[0]
-            log_warn(f"Model auto-discovery failed ({exc}), dùng fallback: {self._resolved_model}")
+            _log.warning(f"Model auto-discovery failed ({exc}), dùng fallback: {self._resolved_model}")
 
         return self._resolved_model
 
@@ -126,12 +128,12 @@ class _GeminiVisionClient:
         last_exc: Exception | None = None
         for attempt_model in models_to_try:
             try:
-                log_info(f"Gọi Gemini model: {attempt_model}")
+                _log.info(f"Gọi Gemini model: {attempt_model}")
                 result = self._call_api(attempt_model, image_path, prompt)
                 self._resolved_model = attempt_model  # cache model đang hoạt động
                 return result
             except Exception as exc:
-                log_warn(f"Model {attempt_model} thất bại: {exc}")
+                _log.warning(f"Model {attempt_model} thất bại: {exc}")
                 last_exc = exc
 
         raise RuntimeError(f"Tất cả Gemini models đều thất bại. Lỗi cuối: {last_exc}")
@@ -198,7 +200,7 @@ class IChingResultExtractor:
             )
         model = os.environ.get("GEMINI_TEXT_MODEL", "auto")
         self._vision_client = _GeminiVisionClient(api_key=resolved_key, model=model)
-        log_info("Đã khởi tạo IChingResultExtractor (google-genai SDK)")
+        _log.info("Đã khởi tạo IChingResultExtractor (google-genai SDK)")
 
     def extract_from_image(self, image_path: str) -> Optional[IChingResult]:
         """
@@ -210,46 +212,46 @@ class IChingResultExtractor:
         Returns:
             IChingResult object nếu thành công, None nếu thất bại
         """
-        log_info(f"Bắt đầu trích xuất thông tin từ ảnh: {image_path}")
+        _log.info(f"Bắt đầu trích xuất thông tin từ ảnh: {image_path}")
 
         try:
             # Tạo prompt chuyên biệt cho I Ching
             prompt = self._create_extraction_prompt()
 
             # Gọi Gemini API để phân tích ảnh
-            log_info("Đang gửi ảnh lên Google Gemini để trích xuất thông tin...")
+            _log.info("Đang gửi ảnh lên Google Gemini để trích xuất thông tin...")
             response_text = self._vision_client.generate_with_image(image_path, prompt)
 
             # Parse response
             result = self._parse_response(response_text)
 
             if result:
-                log_success("Đã trích xuất thông tin thành công!")
-                log_info(f"Nhật thần: {result.nhat_than}")
-                log_info(f"Nguyệt lệnh: {result.nguyet_lenh}")
-                log_info(f"Thế: Hào {result.the_vi_tri}, Ứng: Hào {result.ung_vi_tri}")
+                _log.info("Đã trích xuất thông tin thành công!")
+                _log.info(f"Nhật thần: {result.nhat_than}")
+                _log.info(f"Nguyệt lệnh: {result.nguyet_lenh}")
+                _log.info(f"Thế: Hào {result.the_vi_tri}, Ứng: Hào {result.ung_vi_tri}")
                 if result.tk_vi_tri:
-                    log_info(f"TK: Hào {', '.join(map(str, result.tk_vi_tri))}")
+                    _log.info(f"TK: Hào {', '.join(map(str, result.tk_vi_tri))}")
 
                 # Log hào động
                 hao_dong_trai = [h.hao for h in result.que_trai if h.is_dong]
                 hao_dong_phai = [h.hao for h in result.que_phai if h.is_dong]
                 if hao_dong_trai:
-                    log_info(f"Hào động quẻ trái: {', '.join(map(str, hao_dong_trai))}")
+                    _log.info(f"Hào động quẻ trái: {', '.join(map(str, hao_dong_trai))}")
                 if hao_dong_phai:
-                    log_info(f"Hào động quẻ phải: {', '.join(map(str, hao_dong_phai))}")
+                    _log.info(f"Hào động quẻ phải: {', '.join(map(str, hao_dong_phai))}")
                 if not hao_dong_trai and not hao_dong_phai:
-                    log_info("Không có hào động")
+                    _log.info("Không có hào động")
 
                 # Log P.Thần cho các hào có giá trị
                 phuc_than_info = [(h.hao, h.phuc_than) for h in result.que_trai if h.phuc_than]
                 if phuc_than_info:
-                    log_info("P.Thần (quẻ trái): " + ", ".join([f"Hào {h}: {pt}" for h, pt in phuc_than_info]))
+                    _log.info("P.Thần (quẻ trái): " + ", ".join([f"Hào {h}: {pt}" for h, pt in phuc_than_info]))
 
             return result
 
         except Exception as e:
-            log_error(f"Lỗi khi trích xuất thông tin: {e}")
+            _log.error(f"Lỗi khi trích xuất thông tin: {e}")
             return None
 
     def _create_extraction_prompt(self) -> str:
@@ -357,7 +359,7 @@ Lưu ý:
             json_text = self._extract_json_from_response(response_text)
 
             if not json_text:
-                log_warn("Không tìm thấy JSON trong response")
+                _log.warning("Không tìm thấy JSON trong response")
                 return None
 
             # Parse JSON
@@ -368,16 +370,16 @@ Lưu ý:
 
             # Validate số lượng hào
             if len(result.que_trai) != 6:
-                log_warn(f"Quẻ trái có {len(result.que_trai)} hào, mong đợi 6 hào")
+                _log.warning(f"Quẻ trái có {len(result.que_trai)} hào, mong đợi 6 hào")
 
             if len(result.que_phai) != 6:
-                log_warn(f"Quẻ phải có {len(result.que_phai)} hào, mong đợi 6 hào")
+                _log.warning(f"Quẻ phải có {len(result.que_phai)} hào, mong đợi 6 hào")
 
             # Kiểm tra tính nhất quán hào động TRƯỚC KHI đồng bộ (để phát hiện lỗi từ Gemini API)
             hao_dong_trai_original = [h.hao for h in result.que_trai if h.is_dong]
             hao_dong_phai_original = [h.hao for h in result.que_phai if h.is_dong]
             if set(hao_dong_trai_original) != set(hao_dong_phai_original):
-                log_warn(
+                _log.warning(
                     f"Phát hiện hào động không nhất quán từ Gemini API - "
                     f"Quẻ trái: {hao_dong_trai_original}, Quẻ phải: {hao_dong_phai_original}. "
                     f"Sẽ tự động đồng bộ để quẻ phải tương ứng với quẻ trái."
@@ -392,11 +394,11 @@ Lưu ý:
             return result
 
         except json.JSONDecodeError as e:
-            log_error(f"Lỗi parse JSON: {e}")
-            log_info(f"Response text: {response_text[:500]}...")
+            _log.error(f"Lỗi parse JSON: {e}")
+            _log.info(f"Response text: {response_text[:500]}...")
             return None
         except Exception as e:
-            log_error(f"Lỗi khi parse response: {e}")
+            _log.error(f"Lỗi khi parse response: {e}")
             return None
 
     def _sync_hao_dong(self, result: IChingResult) -> None:
@@ -431,7 +433,7 @@ Lưu ý:
         # Use object.__setattr__ to modify frozen dataclass field
         object.__setattr__(result, "que_phai", new_que_phai)
 
-        log_info(
+        _log.info(
             f"Đã đồng bộ hào động: Quẻ trái có Hào {', '.join(map(str, hao_dong_trai))} động "
             f"→ Quẻ phải cũng có các hào này động"
         )
@@ -446,31 +448,31 @@ Lưu ý:
         # Kiểm tra hào số hợp lệ (1-6)
         for hao in result.que_trai:
             if hao.hao < 1 or hao.hao > 6:
-                log_warn(f"Quẻ trái: Hào số không hợp lệ: {hao.hao} (phải từ 1-6)")
+                _log.warning(f"Quẻ trái: Hào số không hợp lệ: {hao.hao} (phải từ 1-6)")
 
         for hao in result.que_phai:
             if hao.hao < 1 or hao.hao > 6:
-                log_warn(f"Quẻ phải: Hào số không hợp lệ: {hao.hao} (phải từ 1-6)")
+                _log.warning(f"Quẻ phải: Hào số không hợp lệ: {hao.hao} (phải từ 1-6)")
 
         # Kiểm tra Thế và Ứng hợp lệ
         if result.the_vi_tri is not None:
             if result.the_vi_tri < 1 or result.the_vi_tri > 6:
-                log_warn(f"Vị trí Thế không hợp lệ: {result.the_vi_tri} (phải từ 1-6)")
+                _log.warning(f"Vị trí Thế không hợp lệ: {result.the_vi_tri} (phải từ 1-6)")
 
         if result.ung_vi_tri is not None:
             if result.ung_vi_tri < 1 or result.ung_vi_tri > 6:
-                log_warn(f"Vị trí Ứng không hợp lệ: {result.ung_vi_tri} (phải từ 1-6)")
+                _log.warning(f"Vị trí Ứng không hợp lệ: {result.ung_vi_tri} (phải từ 1-6)")
 
         # Kiểm tra Thế và Ứng không trùng nhau (chỉ khi cả hai đều không None)
         if result.the_vi_tri is not None and result.ung_vi_tri is not None:
             if result.the_vi_tri == result.ung_vi_tri:
-                log_warn(f"Thế và Ứng trùng nhau ở Hào {result.the_vi_tri} (thường không xảy ra)")
+                _log.warning(f"Thế và Ứng trùng nhau ở Hào {result.the_vi_tri} (thường không xảy ra)")
 
         # Kiểm tra TK hợp lệ
         if result.tk_vi_tri:
             for tk in result.tk_vi_tri:
                 if tk < 1 or tk > 6:
-                    log_warn(f"Vị trí TK không hợp lệ: {tk} (phải từ 1-6)")
+                    _log.warning(f"Vị trí TK không hợp lệ: {tk} (phải từ 1-6)")
 
         # Kiểm tra hào động: đếm số lượng và cảnh báo nếu có vấn đề
         hao_dong_trai = [h.hao for h in result.que_trai if h.is_dong]
@@ -478,24 +480,24 @@ Lưu ý:
 
         # Cảnh báo nếu không có hào động nào (có thể đúng, nhưng cần kiểm tra)
         if not hao_dong_trai and not hao_dong_phai:
-            log_info("Lưu ý: Không có hào động nào được phát hiện. Hãy kiểm tra ảnh gốc để xác nhận.")
+            _log.info("Lưu ý: Không có hào động nào được phát hiện. Hãy kiểm tra ảnh gốc để xác nhận.")
 
         # Kiểm tra số lượng hào động hợp lý (thường từ 0-6)
         # Dùng set union để đếm số hào động duy nhất (tránh double-count vì _sync_hao_dong đã đồng bộ)
         unique_hao_dong = set(hao_dong_trai) | set(hao_dong_phai)
         total_dong = len(unique_hao_dong)
         if total_dong > 6:
-            log_warn(f"Số hào động duy nhất ({total_dong}) vượt quá 6. Có thể có lỗi trong trích xuất.")
+            _log.warning(f"Số hào động duy nhất ({total_dong}) vượt quá 6. Có thể có lỗi trong trích xuất.")
 
         # Kiểm tra hào số trùng lặp
         hao_numbers_trai = [h.hao for h in result.que_trai]
         hao_numbers_phai = [h.hao for h in result.que_phai]
 
         if len(hao_numbers_trai) != len(set(hao_numbers_trai)):
-            log_warn("Quẻ trái: Có hào số trùng lặp!")
+            _log.warning("Quẻ trái: Có hào số trùng lặp!")
 
         if len(hao_numbers_phai) != len(set(hao_numbers_phai)):
-            log_warn("Quẻ phải: Có hào số trùng lặp!")
+            _log.warning("Quẻ phải: Có hào số trùng lặp!")
 
     def _extract_json_from_response(self, response_text: str) -> Optional[str]:
         """
@@ -530,7 +532,7 @@ Lưu ý:
                     break
 
         if brace_count != 0:
-            log_warn("Không tìm thấy JSON object đầy đủ")
+            _log.warning("Không tìm thấy JSON object đầy đủ")
             return None
 
         json_text = response_text[start_idx:end_idx]

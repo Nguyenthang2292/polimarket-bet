@@ -1,12 +1,14 @@
 from __future__ import annotations
 
+from typing import Any
+
 
 class PaperTradingSession:
     def __init__(self, starting_bankroll: float):
         self.starting_bankroll = starting_bankroll
         self.current_bankroll = starting_bankroll
-        self.open_positions: list[dict] = []
-        self.closed_positions: list[dict] = []
+        self.open_positions: list[dict[str, Any]] = []
+        self.closed_positions: list[dict[str, Any]] = []
 
     def record_enter(self, market_id: str, stake: float, entry_price: float, side: str) -> None:
         self.open_positions.append(
@@ -40,7 +42,7 @@ class PaperTradingSession:
             }
         )
 
-    def summary(self) -> dict:
+    def summary(self) -> dict[str, Any]:
         total = len(self.closed_positions)
         wins = sum(1 for p in self.closed_positions if p["pnl"] > 0)
         total_pnl = sum(p["pnl"] for p in self.closed_positions)
