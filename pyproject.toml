@@ -22,6 +22,7 @@ dependencies = [
     "webdriver-manager>=4.0.2",
     "eacal>=0.0.3",
     "dearpygui>=2.2",
+    "cairosvg>=2.9.0",
 ]
 
 [project.optional-dependencies]

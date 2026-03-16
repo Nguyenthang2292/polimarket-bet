@@ -29,6 +29,7 @@ class IChingResult:
     the_vi_tri: Optional[int]
     ung_vi_tri: Optional[int]
     tk_vi_tri: Optional[List[int]] = None
+    tk_vi_tri_trai: Optional[List[int]] = None
 
     # Analysis labels
     que_phai_cung_label: Optional[str] = None
@@ -79,6 +80,11 @@ class IChingResult:
                 if vi_tri < 1 or vi_tri > 6:
                     raise ValueError(f"tk_vi_tri[{idx}] must be an integer in range 1-6, got {vi_tri}")
 
+        if self.tk_vi_tri_trai is not None:
+            for idx, vi_tri in enumerate(self.tk_vi_tri_trai):
+                if vi_tri < 1 or vi_tri > 6:
+                    raise ValueError(f"tk_vi_tri_trai[{idx}] must be an integer in range 1-6, got {vi_tri}")
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "nhat_than": self.nhat_than,
@@ -107,6 +113,7 @@ class IChingResult:
             "the_vi_tri": self.the_vi_tri,
             "ung_vi_tri": self.ung_vi_tri,
             "tk_vi_tri": self.tk_vi_tri,
+            "tk_vi_tri_trai": self.tk_vi_tri_trai,
             "que_phai_cung_label": self.que_phai_cung_label,
             "que_trai_cung_label": self.que_trai_cung_label,
             "que_phai_xung_label": self.que_phai_xung_label,
@@ -169,6 +176,10 @@ class IChingResult:
         if tk_vi_tri is not None:
             tk_vi_tri = [int(v) for v in tk_vi_tri]
 
+        tk_vi_tri_trai = data.get("tk_vi_tri_trai")
+        if tk_vi_tri_trai is not None:
+            tk_vi_tri_trai = [int(v) for v in tk_vi_tri_trai]
+
         return cls(
             nhat_than=nhat_than,
             nguyet_lenh=nguyet_lenh,
@@ -177,6 +188,7 @@ class IChingResult:
             the_vi_tri=the_vi_tri,
             ung_vi_tri=ung_vi_tri,
             tk_vi_tri=tk_vi_tri,
+            tk_vi_tri_trai=tk_vi_tri_trai,
             que_phai_cung_label=data.get("que_phai_cung_label"),
             que_trai_cung_label=data.get("que_trai_cung_label"),
             que_phai_xung_label=data.get("que_phai_xung_label"),

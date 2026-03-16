@@ -10,7 +10,6 @@ from src.iching.core import analysis
 from src.iching.core.data_models import HaoInfo, IChingResult
 from src.iching.core.tables import (
     BITS_TO_TRIGRAM,
-    CAN_DISPLAY,
     CHI_DISPLAY,
     CHI_NGU_HANH,
     KHAC,
@@ -104,7 +103,7 @@ def _calc_luc_than(cung_nh: str, hao_nh: str) -> str:
 
 def _can_chi_str(can: str, chi: str) -> str:
     ngu_hanh = CHI_NGU_HANH[chi]
-    return f"{CAN_DISPLAY[can]}-{CHI_DISPLAY[chi]}-{NGU_HANH_DISPLAY[ngu_hanh]}"
+    return f"{CHI_DISPLAY[chi]}-{NGU_HANH_DISPLAY[ngu_hanh]}"
 
 
 def build(inp: HexagramInput) -> IChingResult:
@@ -130,6 +129,17 @@ def build(inp: HexagramInput) -> IChingResult:
     offset = LUC_THAN_OFFSET[inp.nhat_can]
     luc_thu_list = [LUC_THAN_CYCLE[(i + offset) % 6] for i in range(6)]
 
+    # ── Phục Thần: tính từ Quẻ Thuần (Thủ Quái) của cung ────────────
+    di_chi_pure = NAP_CHI[palace_tg]
+    thien_can_pure = [THIEN_CAN[palace_tg][0]] * 3 + [THIEN_CAN[palace_tg][1]] * 3
+    luc_than_pure = [_calc_luc_than(cung_ngu_hanh, CHI_NGU_HANH[c]) for c in di_chi_pure]
+    present_lt = set(luc_than_list)
+    phuc_than_map: dict[int, str] = {}
+    for pos, lt in enumerate(luc_than_pure):
+        if lt not in present_lt and pos not in phuc_than_map:
+            lt_abbr = lt.split()[0]  # "Tử Tôn" → "Tử", "Thê Tài" → "Thê", v.v.
+            phuc_than_map[pos] = f"{lt_abbr}-{CHI_DISPLAY[di_chi_pure[pos]]}"
+
     que_phai = [
         HaoInfo(
             hao=i + 1,
@@ -137,7 +147,7 @@ def build(inp: HexagramInput) -> IChingResult:
             can_chi=_can_chi_str(thien_can[i], di_chi[i]),
             luc_thu=luc_thu_list[i],
             is_dong=inp.moving[i],
-            phuc_than=None,
+            phuc_than=phuc_than_map.get(i),
         )
         for i in range(6)
     ]
@@ -159,6 +169,7 @@ def build(inp: HexagramInput) -> IChingResult:
 
     tk_set = analysis.calc_tuan_khong(inp.nhat_can, inp.nhat_chi)
     tk_list = [i + 1 for i, chi in enumerate(di_chi) if chi in tk_set] or None
+    bien_tk_list = [i + 1 for i, chi in enumerate(bien_di_chi) if chi in tk_set] or None
 
     que_phai_cung = analysis.cung_label(palace_pos)
     que_trai_cung = analysis.cung_label(bien_palace_pos)
@@ -166,7 +177,10 @@ def build(inp: HexagramInput) -> IChingResult:
     que_trai_xung = "Lục Xung" if analysis.is_luc_xung(bien_di_chi) else None
     que_phai_hop = "Lục Hợp" if analysis.is_luc_hop(di_chi) else None
     que_trai_hop = "Lục Hợp" if analysis.is_luc_hop(bien_di_chi) else None
-    ngan = analysis.calc_ngan_label(inp.moving, di_chi, bien_di_chi)
+    ngan = analysis.calc_ngan_label(
+        inp.moving, di_chi, bien_di_chi,
+        lower_tg, upper_tg, bien_lower_tg, bien_upper_tg,
+    )
 
     que_trai = [
         HaoInfo(
@@ -193,6 +207,7 @@ def build(inp: HexagramInput) -> IChingResult:
         the_vi_tri=the_hao,
         ung_vi_tri=ung_hao,
         tk_vi_tri=tk_list,
+        tk_vi_tri_trai=bien_tk_list,
         que_phai_cung_label=que_phai_cung,
         que_trai_cung_label=que_trai_cung,
         que_phai_xung_label=que_phai_xung,

@@ -5,7 +5,7 @@ Only imports constants from tables.py.
 
 from __future__ import annotations
 
-from src.iching.core.tables import CAN_ORDER, CHI_ORDER, LUC_HOP, LUC_XUNG
+from src.iching.core.tables import CAN_ORDER, CHI_ORDER, LUC_HOP, LUC_XUNG, PHAN_NGAM_TRIGRAMS, PHUC_NGAM_TRIGRAMS
 
 
 def calc_tuan_khong(nhat_can: str, nhat_chi: str) -> frozenset[str]:
@@ -40,11 +40,38 @@ def cung_label(palace_pos: int) -> str | None:
     return None
 
 
-def calc_ngan_label(moving: list[bool], di_chi_phai: list[str], di_chi_trai: list[str]) -> str | None:
+def calc_ngan_label(
+    moving: list[bool],
+    di_chi_phai: list[str],
+    di_chi_trai: list[str],
+    lower_tg: str | None = None,
+    upper_tg: str | None = None,
+    bien_lower_tg: str | None = None,
+    bien_upper_tg: str | None = None,
+) -> str | None:
     """
-    Phan Ngam: every moving line has transformed chi xung with original.
-    Phuc Ngam: every moving line has transformed chi equal to original.
+    Phan Ngam:
+      - Quẻ biến: lower or upper trigram changed to its Phản Ngâm pair
+        (Hậu Thiên opposites: 乾↔巽, 坤↔艮, 坎↔離, 兌↔震)
+      - Hào biến: every moving line's transformed Di Chi xungs with original
+    Phuc Ngam:
+      - Quẻ biến: lower or upper trigram changed to its Phục Ngâm pair
+        (same NAP_CHI: 乾↔震)
+      - Hào biến: every moving line's transformed Di Chi equals original
     """
+    # Quẻ Biến Phản Ngâm: trigram-level check
+    if lower_tg and bien_lower_tg and PHAN_NGAM_TRIGRAMS.get(lower_tg) == bien_lower_tg:
+        return "Phản Ngâm"
+    if upper_tg and bien_upper_tg and PHAN_NGAM_TRIGRAMS.get(upper_tg) == bien_upper_tg:
+        return "Phản Ngâm"
+
+    # Quẻ Biến Phục Ngâm: trigram changed but NAP_CHI identical (kien↔chan)
+    if lower_tg and bien_lower_tg and PHUC_NGAM_TRIGRAMS.get(lower_tg) == bien_lower_tg:
+        return "Phục Ngâm"
+    if upper_tg and bien_upper_tg and PHUC_NGAM_TRIGRAMS.get(upper_tg) == bien_upper_tg:
+        return "Phục Ngâm"
+
+    # Hào Biến Phản/Phục Ngâm: line-level check
     moving_indices = [i for i, is_moving in enumerate(moving) if is_moving]
     if not moving_indices:
         return None

@@ -1,4 +1,4 @@
-"""
+﻿"""
 Tool test thủ công cho An Quẻ (Lục Hào Nạp Giáp).
 
 Nhập 6 Hào (Âm/Dương + Động/Tĩnh) → gọi an_que() → hiển thị IChingResult.
@@ -40,6 +40,8 @@ WIN_W  = 1100
 WIN_H  = 780
 _IMG_W = 200
 _IMG_H = 200
+_ICON_W = 18
+_ICON_H = 18
 
 # ── Bảng màu ────────────────────────────────────────────────────
 _C_DONG  = (255, 220,  50)
@@ -55,6 +57,13 @@ _C_WHITE = (255, 255, 255)
 _C_LABEL = (100, 180, 255)
 _C_NGAN = (255, 160, 50)
 _C_TK_RED = (255, 80, 80)
+
+_ICON_SPECS: dict[str, tuple[str, str]] = {
+    "ico_title": ("sparkles", "#c8c8ff"),
+    "ico_submit": ("rocket", "#64c8ff"),
+    "ico_phai": ("file_text", "#8cc8ff"),
+    "ico_trai": ("repeat", "#8cc8ff"),
+}
 
 # ── Mapping hào → grouped_string ────────────────────────────────
 # N = Sấp (2), S = Ngửa (3); xem image_generator.py
@@ -107,6 +116,39 @@ def _init_textures() -> None:
     with getattr(dpg, "texture_registry")():
         getattr(dpg, "add_dynamic_texture")(_IMG_W, _IMG_H, blank, tag="tex_phai")
         getattr(dpg, "add_dynamic_texture")(_IMG_W, _IMG_H, blank, tag="tex_trai")
+        _register_icon_textures()
+
+
+def _register_icon_textures() -> None:
+    """Load static icon textures from src.utils.svg_icons (cairosvg-backed)."""
+    try:
+        from src.utils.svg_icons import get_dpg_texture_data
+    except Exception:
+        return
+
+    for tex_tag, (icon_key, color) in _ICON_SPECS.items():
+        try:
+            texture = get_dpg_texture_data(
+                key=icon_key,
+                size=(_ICON_W, _ICON_H),
+                color=color,
+            )
+        except Exception:
+            texture = None
+
+        if texture is None:
+            continue
+
+        width, height, rgba = texture
+        try:
+            dpg.add_static_texture(width, height, rgba, tag=tex_tag)
+        except Exception:
+            continue
+
+
+def _add_icon_if_exists(tag: str) -> None:
+    if dpg.does_item_exist(tag):
+        dpg.add_image(tag)
 
 
 def _update_texture(path: str, tex_tag: str, img_tag: str) -> None:
@@ -171,9 +213,10 @@ def _render_result(result: IChingResult) -> None:
     dpg.set_value("lbl_trai_cung", result.que_trai_cung_label or "")
     dpg.set_value("lbl_phai_xunghop", result.que_phai_xung_label or result.que_phai_hop_label or "")
     dpg.set_value("lbl_trai_xunghop", result.que_trai_xung_label or result.que_trai_hop_label or "")
-    dpg.set_value("lbl_ngan", result.ngan_label or "")
+    dpg.set_value("lbl_ngan", (result.ngan_label or "").upper())
 
     tk_set = set(result.tk_vi_tri or [])
+    tk_set_trai = set(result.tk_vi_tri_trai or [])
 
     # ── Quẻ phải ────────────────────────────────────────────────
     for hao in result.que_phai:
@@ -191,7 +234,7 @@ def _render_result(result: IChingResult) -> None:
             "the_ung": the_ung,
             "luc_than": hao.luc_than,
             "can_chi": hao.can_chi,
-            "phuc_than": "—",
+            "phuc_than": hao.phuc_than or "",
             "tk": "",
         }
         for col, val in cells.items():
@@ -222,7 +265,7 @@ def _render_result(result: IChingResult) -> None:
             dpg.set_value(f"t_{i}_{col}", val)
             dpg.configure_item(f"t_{i}_{col}", color=color)
 
-        if hao.hao in tk_set:
+        if hao.hao in tk_set_trai:
             dpg.set_value(f"t_{i}_tk", "K")
             dpg.configure_item(f"t_{i}_tk", color=_C_TK_RED)
         else:
@@ -296,36 +339,43 @@ def _build_input_panel() -> None:
             dpg.add_spacer(width=20)
             dpg.add_checkbox(label="Động", tag=f"moving_{i}", default_value=False)
     dpg.add_spacer(height=10)
-    dpg.add_button(
-        label="  ▶  An Quẻ  ",
-        callback=_on_submit,
-        width=180,
-        height=34,
-        indent=6,
-    )
+    with dpg.group(horizontal=True):
+        dpg.add_spacer(width=6)
+        _add_icon_if_exists("ico_submit")
+        dpg.add_button(
+            label="An Quẻ",
+            callback=_on_submit,
+            width=140,
+            height=34,
+        )
 
 
 def _build_image_panel() -> None:
     with dpg.group(horizontal=True):
-        with getattr(dpg, "child_window")(width=310, height=260, border=False, no_scrollbar=True):
-            dpg.add_text("Quẻ Phải", tag="lbl_que_phai_name", color=_C_HDR, indent=52)
+        # ── Quẻ Phải ──────────────────────────────────────────────
+        with getattr(dpg, "child_window")(width=310, height=240, border=False, no_scrollbar=True):
+            with dpg.group(horizontal=True):
+                dpg.add_spacer(width=52)
+                _add_icon_if_exists("ico_phai")
+                dpg.add_text("Quẻ Phải", tag="lbl_que_phai_name", color=_C_HDR)
+                dpg.add_spacer(width=6)
+                dpg.add_text("", tag="lbl_phai_cung", color=_C_LABEL)
             dpg.add_spacer(height=4)
             getattr(dpg, "add_image")("tex_phai", tag="img_phai", show=False, indent=52)
             dpg.add_spacer(height=4)
-            dpg.add_text("", tag="lbl_phai_cung", color=_C_LABEL, indent=52)
             dpg.add_text("", tag="lbl_phai_xunghop", color=_C_LABEL, indent=52)
-        with getattr(dpg, "child_window")(width=310, height=260, border=False, no_scrollbar=True):
-            dpg.add_text("Quẻ Trái", tag="lbl_que_trai_name", color=_C_HDR, indent=52)
+        # ── Quẻ Trái ──────────────────────────────────────────────
+        with getattr(dpg, "child_window")(width=-1, height=240, border=False, no_scrollbar=True):
+            with dpg.group(horizontal=True):
+                dpg.add_spacer(width=52)
+                _add_icon_if_exists("ico_trai")
+                dpg.add_text("Quẻ Trái", tag="lbl_que_trai_name", color=_C_HDR)
+                dpg.add_spacer(width=6)
+                dpg.add_text("", tag="lbl_trai_cung", color=_C_LABEL)
             dpg.add_spacer(height=4)
             getattr(dpg, "add_image")("tex_trai", tag="img_trai", show=False, indent=52)
             dpg.add_spacer(height=4)
-            dpg.add_text("", tag="lbl_trai_cung", color=_C_LABEL, indent=52)
             dpg.add_text("", tag="lbl_trai_xunghop", color=_C_LABEL, indent=52)
-    dpg.add_spacer(height=4)
-    dpg.add_text("", tag="lbl_ngan", color=_C_NGAN, indent=6)
-    dpg.add_spacer(height=4)
-    dpg.add_text("Nhật thần:   —",   tag="lbl_nhat_than",   color=_C_NHAT, indent=6)
-    dpg.add_text("Nguyệt lệnh: —",   tag="lbl_nguyet_lenh", color=_C_NGUY, indent=6)
 
 
 def _build_table_phai() -> None:
@@ -351,7 +401,7 @@ def _build_table_trai() -> None:
     with dpg.table(tag="tbl_trai", width=-1, **_TBL_FLAGS):
         dpg.add_table_column(label="Lục Thân",  width_fixed=True, init_width_or_weight=95)
         dpg.add_table_column(label="Can Chi",   width_fixed=True, init_width_or_weight=145)
-        dpg.add_table_column(label="Lục Thứ",   width_fixed=True, init_width_or_weight=95)
+        dpg.add_table_column(label="Lục Thú",   width_fixed=True, init_width_or_weight=95)
         dpg.add_table_column(label="T.K",       width_fixed=True, init_width_or_weight=38)
         dpg.add_table_column(label="Hào",       width_fixed=True, init_width_or_weight=42)
         for display_hao in range(6, 0, -1):
@@ -372,18 +422,30 @@ def _build_ui() -> None:
         height=WIN_H,
         no_close=True,
     ):
-        dpg.add_text("🔮  Test An Quẻ — Lục Hào Nạp Giáp", color=_C_HDR)
+        with dpg.group(horizontal=True):
+            _add_icon_if_exists("ico_title")
+            dpg.add_text("Test An Quẻ — Lục Hào Nạp Giáp", color=_C_HDR)
         dpg.add_separator()
         dpg.add_spacer(height=6)
 
-        # ── TOP: Input (trái) | Ảnh + Header (phải) ─────────────
+        # ── TOP: Input (trái) | Ảnh quẻ (phải) ─────────────────
         with dpg.group(horizontal=True):
-            with getattr(dpg, "child_window")(width=400, height=270, border=False, no_scrollbar=True):
+            with getattr(dpg, "child_window")(width=400, height=250, border=False, no_scrollbar=True):
                 _build_input_panel()
-            with getattr(dpg, "child_window")(width=-1, height=270, border=False, no_scrollbar=True):
+            with getattr(dpg, "child_window")(width=-1, height=250, border=False, no_scrollbar=True):
                 _build_image_panel()
 
         dpg.add_separator()
+        dpg.add_spacer(height=4)
+
+        # ── Nhật thần | Nguyệt lệnh | Phản/Phục Ngâm ───────────
+        with dpg.group(horizontal=True):
+            dpg.add_spacer(width=6)
+            dpg.add_text("Nhật thần:   —", tag="lbl_nhat_than",   color=_C_NHAT)
+            dpg.add_spacer(width=30)
+            dpg.add_text("Nguyệt lệnh: —", tag="lbl_nguyet_lenh", color=_C_NGUY)
+            dpg.add_spacer(width=30)
+            dpg.add_text("", tag="lbl_ngan", color=_C_NGAN)
         dpg.add_spacer(height=4)
 
         # ── BOTTOM: Quẻ Phải (trái) | Quẻ Trái (phải) ──────────

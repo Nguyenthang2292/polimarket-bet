@@ -209,6 +209,21 @@ LUC_XUNG: dict[str, str] = {
     "hoi": "ti",
 }
 
+# Phản Ngâm trigram pairs (Hậu Thiên Bát Quái directional opposites)
+# 乾↔巽, 坤↔艮, 坎↔離, 兌↔震
+PHAN_NGAM_TRIGRAMS: dict[str, str] = {
+    "kien": "ton",  "ton": "kien",
+    "khon": "can",  "can": "khon",
+    "kham": "ly",   "ly":  "kham",
+    "doai": "chan", "chan": "doai",
+}
+
+# Phục Ngâm trigram pair: kien↔chan share identical NAP_CHI
+PHUC_NGAM_TRIGRAMS: dict[str, str] = {
+    "kien": "chan",
+    "chan": "kien",
+}
+
 LUC_HOP: dict[str, str] = {
     "ty": "suu",
     "suu": "ty",
