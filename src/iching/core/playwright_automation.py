@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+import json
 import logging
 import os
 import tempfile
@@ -116,18 +117,40 @@ class PlaywrightIChingClient:
         *,
         timeout_ms: int = _DEFAULT_TIMEOUT_MS,
         enable_legacy_image_fallback: bool = True,
+        local_first: bool = True,
+        validate_local: bool = False,
     ) -> None:
         self.url = url
         self.timeout_ms = timeout_ms
         self.enable_legacy_image_fallback = enable_legacy_image_fallback
+        self.local_first = local_first
+        self.validate_local = validate_local
         self._parser = IChingDomParser()
 
-    async def fetch_result(self, line_info: list[dict[str, bool]], *, _page: _PageLike | None = None) -> IChingResult:
+    async def fetch_result(
+        self,
+        line_info: list[dict[str, bool]],
+        *,
+        dt: datetime | None = None,
+        _page: _PageLike | None = None,
+    ) -> IChingResult:
         if len(line_info) != 6:
             raise ValueError(f"line_info must contain exactly 6 entries, got {len(line_info)}")
 
         if _page is not None:
             return await self._fill_and_parse(_page, line_info)
+
+        if self.local_first:
+            lines, moving = _line_info_to_lines_moving(line_info)
+            return await get_iching_result(
+                lines,
+                moving,
+                dt=dt,
+                validate=self.validate_local,
+                url=self.url,
+                timeout_ms=self.timeout_ms,
+                no_fallback=not self.enable_legacy_image_fallback,
+            )
 
         async_playwright = _load_async_playwright()
 
@@ -216,3 +239,100 @@ class PlaywrightIChingClient:
                     Path(tmp_path).unlink()
                 except OSError:
                     pass
+
+
+def _line_info_to_lines_moving(line_info: list[dict[str, bool]]) -> tuple[list[int], list[bool]]:
+    if len(line_info) != 6:
+        raise ValueError(f"line_info must contain exactly 6 entries, got {len(line_info)}")
+
+    lines = [1 if bool(item.get("is_solid")) else 0 for item in line_info]
+    moving = [bool(item.get("is_red")) for item in line_info]
+    return lines, moving
+
+
+def _lines_moving_to_line_info(lines: list[int], moving: list[bool]) -> list[dict[str, bool]]:
+    if len(lines) != 6:
+        raise ValueError(f"lines must contain exactly 6 entries, got {len(lines)}")
+    if len(moving) != 6:
+        raise ValueError(f"moving must contain exactly 6 entries, got {len(moving)}")
+    if any(v not in (0, 1) for v in lines):
+        raise ValueError("lines must only contain 0 or 1")
+
+    return [{"is_solid": bool(lines[i]), "is_red": bool(moving[i])} for i in range(6)]
+
+
+def _log_diff(local_result: IChingResult, web_result: IChingResult) -> None:
+    local_dict = local_result.to_dict()
+    web_dict = web_result.to_dict()
+    if local_dict == web_dict:
+        _log.info("Validation(local vs website): no diff")
+        return
+
+    diff_payload: dict[str, dict[str, object]] = {}
+    all_keys = sorted(set(local_dict.keys()) | set(web_dict.keys()))
+    for key in all_keys:
+        if local_dict.get(key) != web_dict.get(key):
+            diff_payload[key] = {"local": local_dict.get(key), "website": web_dict.get(key)}
+
+    _log.warning("Validation(local vs website) diff: %s", json.dumps(diff_payload, ensure_ascii=False))
+
+
+async def _playwright_build(
+    line_info: list[dict[str, bool]],
+    *,
+    url: str,
+    timeout_ms: int,
+    no_fallback: bool,
+) -> IChingResult:
+    client = PlaywrightIChingClient(
+        url=url,
+        timeout_ms=timeout_ms,
+        enable_legacy_image_fallback=not no_fallback,
+        local_first=False,
+        validate_local=False,
+    )
+    return await client.fetch_result(line_info)
+
+
+async def get_iching_result(
+    lines: list[int],
+    moving: list[bool],
+    dt: datetime | None = None,
+    *,
+    validate: bool = False,
+    url: str = ICHING_URL,
+    timeout_ms: int = _DEFAULT_TIMEOUT_MS,
+    no_fallback: bool = False,
+) -> IChingResult:
+    """
+    Local-first builder with Playwright fallback.
+
+    If validate=True, run website builder too and log field-level differences.
+    """
+
+    line_info = _lines_moving_to_line_info(lines, moving)
+
+    try:
+        from src.iching.core.local_builder import an_que
+
+        local_result = an_que(lines, moving, dt)
+        if validate:
+            try:
+                web_result = await _playwright_build(
+                    line_info,
+                    url=url,
+                    timeout_ms=timeout_ms,
+                    no_fallback=no_fallback,
+                )
+                _log_diff(local_result, web_result)
+            except Exception as exc:  # pragma: no cover - best-effort validator
+                _log.warning("Validation skipped due to website error: %s", exc)
+        return local_result
+    except Exception as exc:
+        _log.warning("LocalBuilder failed (%s), falling back to Playwright", exc)
+        return await _playwright_build(
+            line_info,
+            url=url,
+            timeout_ms=timeout_ms,
+            no_fallback=no_fallback,
+        )

@@ -165,7 +165,7 @@ scripts/
 
 ---
 
-## Task 1: Thêm `eacal` vào dependencies
+## ✅ Task 1: Thêm `eacal` vào dependencies
 
 **Files:**
 - Modify: `pyproject.toml`
@@ -192,7 +192,7 @@ print(terms[0])  # phải in ra Tiểu Hàn hoặc Đại Hàn tháng 1
 
 ---
 
-## Task 2: Tạo `src/iching/core/tables.py`
+## ✅ Task 2: Tạo `src/iching/core/tables.py`
 
 **Mục đích:** Toàn bộ lookup tables — constants only, không logic.
 
@@ -327,7 +327,7 @@ KHAC: dict[str, str] = {
 
 ---
 
-## Task 3: Tạo `src/iching/core/calendar_resolver.py`
+## ✅ Task 3: Tạo `src/iching/core/calendar_resolver.py`
 
 **Mục đích:** Lấy Nhật thần (Can Chi ngày) và Nguyệt lệnh (tháng theo Tiết Khí) từ `eacal`.
 
@@ -403,7 +403,7 @@ current_term = c.get_current_solar_term(dt)  # → tên Tiết đang trong kho�
 
 ---
 
-## Task 4: Tạo `src/iching/core/hexagram_builder.py`
+## ✅ Task 4: Tạo `src/iching/core/hexagram_builder.py`
 
 **Mục đích:** Thuật toán An Quẻ chính. Input là 6 lines + Nhật can/chi. Output là `IChingResult`.
 
@@ -598,7 +598,7 @@ def _find_palace_position(lines: list[int]) -> tuple[str, int]:
 
 ---
 
-## Task 5: Tạo `src/iching/core/local_builder.py`
+## ✅ Task 5: Tạo `src/iching/core/local_builder.py`
 
 **Mục đích:** Public interface — nhận input từ CLI, gọi calendar_resolver + hexagram_builder.
 
@@ -647,7 +647,7 @@ def an_que(
 
 ---
 
-## Task 6: Sửa pipeline — Local-first + Playwright fallback
+## ✅ Task 6: Sửa pipeline — Local-first + Playwright fallback
 
 **File:** `src/iching/core/playwright_automation.py` (hoặc file orchestrator hiện có)
 
@@ -685,7 +685,7 @@ async def get_iching_result(
 
 ---
 
-## Task 7: Tests
+## ✅ Task 7: Tests
 
 ### 7a — `tests/iching/core/test_tables.py`
 
@@ -787,7 +787,7 @@ def test_nguyet_lenh_thang_mao_march():
 
 ---
 
-## Task 8: Script validation
+## ✅ Task 8: Script validation
 
 **File:** `scripts/validate_vs_website.py`
 
