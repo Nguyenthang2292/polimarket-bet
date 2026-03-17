@@ -1,18 +1,17 @@
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import Any
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, call, patch
 
 from pypdf import PdfReader
 
 from src.utils.pdf_tools import (
-    _postprocess_ocr_text,
-    _select_best_ocr_text,
     convert_pdf_to_markdown,
     extract_pdf_page_range,
-    page_needs_ocr,
     resolve_markdown_output_path,
 )
 
@@ -68,191 +67,146 @@ def build_text_pdf(pages: list[str]) -> bytes:
     return bytes(pdf)
 
 
-class _FakeOutput:
-    DICT = "dict"
+def _make_marker_mocks(text_output: str = "# Title\n\nHello marker") -> dict[str, Any]:
+    """Build a sys.modules patch dict that fakes the marker library."""
+    mock_rendered = MagicMock()
+
+    mock_output_mod = MagicMock()
+    mock_output_mod.text_from_rendered.return_value = (text_output, {}, {})
+
+    mock_converter_instance = MagicMock(return_value=mock_rendered)
+    mock_converters_pdf_mod = MagicMock()
+    mock_converters_pdf_mod.PdfConverter = MagicMock(return_value=mock_converter_instance)
+
+    mock_models_mod = MagicMock()
+    mock_models_mod.create_model_dict.return_value = {"model": "stub"}
+
+    return {
+        "marker": MagicMock(),
+        "marker.converters": MagicMock(),
+        "marker.converters.pdf": mock_converters_pdf_mod,
+        "marker.output": mock_output_mod,
+        "marker.models": mock_models_mod,
+    }
 
 
-class _FakePytesseract:
-    Output = _FakeOutput
-
-    def image_to_string(self, image: str, *, lang: str, config: str) -> str:
-        if image == "binary" and "--psm 11" in config:
-            return "best OCR text with meaningful words and stable structure"
-        if "--psm 4" in config:
-            return "mid tier ocr text"
-        return "noisy @@@ text"
-
-    def image_to_data(self, image: str, *, lang: str, config: str, output_type: str) -> dict[str, list[str]]:
-        if image == "binary" and "--psm 11" in config:
-            return {"conf": ["92", "90", "93"], "text": ["best", "OCR", "text"]}
-        if "--psm 4" in config:
-            return {"conf": ["68", "70"], "text": ["mid", "tier"]}
-        return {"conf": ["35", "20"], "text": ["@@@", "###"]}
+import src.utils.pdf_tools as _pdf_tools_module
 
 
-class _FallbackPytesseract:
-    Output = _FakeOutput
-
-    def image_to_string(self, image: str, *, lang: str, config: str) -> str:
-        return "fallback content from image_to_string"
-
-    def image_to_data(self, image: str, *, lang: str, config: str, output_type: str) -> dict[str, list[str]]:
-        raise RuntimeError("image_to_data failed")
+def _reset_singleton() -> None:
+    """Clear the module-level models cache between tests."""
+    _pdf_tools_module._marker_models = None
 
 
-class PdfToolsTests(unittest.TestCase):
-    def test_resolve_markdown_output_path_avoids_overwrite(self) -> None:
-        with TemporaryDirectory() as temp_dir:
-            output_dir = Path(temp_dir)
-            input_pdf = output_dir / "sample.pdf"
-            input_pdf.write_bytes(build_text_pdf(["Hello world"]))
-            (output_dir / "sample.md").write_text("existing", encoding="utf-8")
+class ConvertPdfToMarkdownTests(unittest.TestCase):
+    def setUp(self) -> None:
+        _reset_singleton()
 
-            resolved_path = resolve_markdown_output_path(str(output_dir), str(input_pdf))
-
-            self.assertEqual(resolved_path, output_dir / "sample_1.md")
-
-    def test_convert_pdf_to_markdown_from_text_layer(self) -> None:
+    def test_convert_uses_marker_and_writes_output(self) -> None:
+        mocks = _make_marker_mocks("# Hello\n\nContent from marker")
         with TemporaryDirectory() as temp_dir:
             workspace = Path(temp_dir)
             input_pdf = workspace / "sample.pdf"
-            input_pdf.write_bytes(build_text_pdf(["Hello Page 1", "Hello Page 2"]))
+            input_pdf.write_bytes(build_text_pdf(["page one"]))
 
-            output_path = Path(convert_pdf_to_markdown(str(input_pdf), str(workspace), enable_ocr=False))
-            content = output_path.read_text(encoding="utf-8")
-
-            self.assertEqual(output_path.name, "sample.md")
-            self.assertIn("# sample", content)
-            self.assertIn("## Trang 1", content)
-            self.assertIn("Hello Page 1", content)
-            self.assertIn("## Trang 2", content)
-            self.assertIn("Hello Page 2", content)
-            self.assertNotIn("![", content)
-
-    def test_short_page_text_uses_ocr_fallback(self) -> None:
-        with TemporaryDirectory() as temp_dir:
-            workspace = Path(temp_dir)
-            input_pdf = workspace / "sample.pdf"
-            input_pdf.write_bytes(build_text_pdf(["tiny"]))
-
-            with patch("src.utils.pdf_tools.ocr_page_to_text", return_value="OCR recovered content") as mocked_ocr:
+            with patch.dict(sys.modules, mocks):
                 output_path = Path(convert_pdf_to_markdown(str(input_pdf), str(workspace)))
 
+            self.assertTrue(output_path.exists())
             content = output_path.read_text(encoding="utf-8")
-            self.assertEqual(mocked_ocr.call_count, 1)
-            self.assertEqual(mocked_ocr.call_args.args[1], 0)
-            self.assertIn("OCR recovered content", content)
+            self.assertIn("Content from marker", content)
+            self.assertEqual(output_path.suffix, ".md")
 
-    def test_noisy_text_layer_still_triggers_ocr(self) -> None:
-        with TemporaryDirectory() as temp_dir:
-            workspace = Path(temp_dir)
-            noisy_page = "@@@ #### $$$ %% ^^ && ** ~~ || /\\ /\\ /\\ /\\ /\\"
-            input_pdf = workspace / "noisy.pdf"
-            input_pdf.write_bytes(build_text_pdf([noisy_page]))
-
-            with patch("src.utils.pdf_tools.ocr_page_to_text", return_value="Recovered from OCR") as mocked_ocr:
-                output_path = Path(convert_pdf_to_markdown(str(input_pdf), str(workspace)))
-
-            content = output_path.read_text(encoding="utf-8")
-            self.assertEqual(mocked_ocr.call_count, 1)
-            self.assertIn("Recovered from OCR", content)
-
-    def test_convert_pdf_to_markdown_forwards_mode_and_scale(self) -> None:
+    def test_convert_reports_progress_sequence(self) -> None:
+        mocks = _make_marker_mocks()
         with TemporaryDirectory() as temp_dir:
             workspace = Path(temp_dir)
             input_pdf = workspace / "sample.pdf"
-            input_pdf.write_bytes(build_text_pdf(["tiny"]))
+            input_pdf.write_bytes(build_text_pdf(["page"]))
+            events: list[tuple[int, int]] = []
 
-            with patch("src.utils.pdf_tools.ocr_page_to_text", return_value="OCR recovered") as mocked_ocr:
+            with patch.dict(sys.modules, mocks):
                 convert_pdf_to_markdown(
                     str(input_pdf),
                     str(workspace),
-                    ocr_mode="balanced",
-                    ocr_render_scale=3.5,
+                    progress_callback=lambda p, t: events.append((p, t)),
                 )
 
-            self.assertEqual(mocked_ocr.call_count, 1)
-            self.assertEqual(mocked_ocr.call_args.kwargs["ocr_mode"], "balanced")
-            self.assertEqual(mocked_ocr.call_args.kwargs["render_scale"], 3.5)
+        self.assertEqual(events, [(0, 1), (1, 1)])
 
-    def test_convert_pdf_to_markdown_rejects_invalid_mode(self) -> None:
+    def test_convert_empty_marker_output_writes_empty_file(self) -> None:
+        mocks = _make_marker_mocks(text_output="")
         with TemporaryDirectory() as temp_dir:
             workspace = Path(temp_dir)
             input_pdf = workspace / "sample.pdf"
-            input_pdf.write_bytes(build_text_pdf(["tiny"]))
+            input_pdf.write_bytes(build_text_pdf(["page"]))
 
-            with self.assertRaisesRegex(ValueError, "Chế độ OCR không hợp lệ"):
-                convert_pdf_to_markdown(str(input_pdf), str(workspace), ocr_mode="turbo")
-
-    def test_missing_tesseract_error_is_exposed_clearly(self) -> None:
-        with TemporaryDirectory() as temp_dir:
-            workspace = Path(temp_dir)
-            input_pdf = workspace / "scan.pdf"
-            input_pdf.write_bytes(build_text_pdf(["tiny"]))
-
-            with patch(
-                "src.utils.pdf_tools.ocr_page_to_text",
-                side_effect=RuntimeError(
-                    "Không tìm thấy Tesseract. Hãy cài Tesseract và language data 'vie' + 'eng' để xử lý PDF scan."
-                ),
-            ):
-                with self.assertRaisesRegex(RuntimeError, "Không tìm thấy Tesseract"):
-                    convert_pdf_to_markdown(str(input_pdf), str(workspace))
-
-    def test_mixed_pdf_uses_text_layer_and_ocr_per_page(self) -> None:
-        with TemporaryDirectory() as temp_dir:
-            workspace = Path(temp_dir)
-            input_pdf = workspace / "mixed.pdf"
-            input_pdf.write_bytes(
-                build_text_pdf(
-                    [
-                        "This page already contains enough text to skip OCR and stay in text-layer mode.",
-                        "scan",
-                    ]
-                )
-            )
-
-            with patch("src.utils.pdf_tools.ocr_page_to_text", return_value="Recovered from OCR") as mocked_ocr:
+            with patch.dict(sys.modules, mocks):
                 output_path = Path(convert_pdf_to_markdown(str(input_pdf), str(workspace)))
 
-            content = output_path.read_text(encoding="utf-8")
-            self.assertEqual(mocked_ocr.call_count, 1)
-            self.assertEqual(mocked_ocr.call_args.args[1], 1)
-            self.assertIn("This page already contains enough text", content)
-            self.assertIn("Recovered from OCR", content)
+        self.assertTrue(output_path.exists())
+        self.assertEqual(output_path.read_text(encoding="utf-8"), "")
 
-    def test_page_needs_ocr_threshold_and_quality(self) -> None:
-        self.assertTrue(page_needs_ocr("too short"))
-        self.assertFalse(page_needs_ocr("x" * 40))
-        self.assertTrue(page_needs_ocr("@@@ ### $$$ %%% ^^^ &&& ***"))
-        self.assertFalse(page_needs_ocr("This is a valid sentence with enough words and healthy alphanumeric balance."))
+    def test_convert_still_emits_done_progress_on_empty_output(self) -> None:
+        mocks = _make_marker_mocks(text_output="")
+        with TemporaryDirectory() as temp_dir:
+            workspace = Path(temp_dir)
+            input_pdf = workspace / "sample.pdf"
+            input_pdf.write_bytes(build_text_pdf(["page"]))
+            events: list[tuple[int, int]] = []
 
-    def test_select_best_ocr_pass_uses_highest_scored_candidate(self) -> None:
-        best_text = _select_best_ocr_text(
-            images={"grayscale": "grayscale", "binary": "binary"},
-            pytesseract=_FakePytesseract(),
-            lang="vie+eng",
-            ocr_mode="accurate",
-            tesseract_not_found_error=RuntimeError,
-        )
+            with patch.dict(sys.modules, mocks):
+                convert_pdf_to_markdown(
+                    str(input_pdf),
+                    str(workspace),
+                    progress_callback=lambda p, t: events.append((p, t)),
+                )
 
-        self.assertIn("best OCR text", best_text)
+        self.assertEqual(events, [(0, 1), (1, 1)])
 
-    def test_select_best_ocr_pass_fallback_when_scoring_fails(self) -> None:
-        selected_text = _select_best_ocr_text(
-            images={"grayscale": "grayscale", "binary": "binary"},
-            pytesseract=_FallbackPytesseract(),
-            lang="vie+eng",
-            ocr_mode="balanced",
-            tesseract_not_found_error=RuntimeError,
-        )
+    def test_convert_missing_input_raises_value_error(self) -> None:
+        with TemporaryDirectory() as temp_dir:
+            with self.assertRaisesRegex(ValueError, "không tồn tại"):
+                convert_pdf_to_markdown("/nonexistent/path.pdf", temp_dir)
 
-        self.assertIn("fallback content", selected_text)
+    def test_convert_missing_output_dir_raises_value_error(self) -> None:
+        with TemporaryDirectory() as temp_dir:
+            input_pdf = Path(temp_dir) / "sample.pdf"
+            input_pdf.write_bytes(build_text_pdf(["page"]))
 
-    def test_postprocess_ocr_text_joins_hyphenated_breaks(self) -> None:
-        processed = _postprocess_ocr_text("infor-\nmation  line\n\n\nnext")
-        self.assertEqual(processed, "information line\n\nnext")
+            with self.assertRaisesRegex(ValueError, "không tồn tại"):
+                convert_pdf_to_markdown(str(input_pdf), "/nonexistent/dir")
 
+    def test_convert_marker_not_installed_raises_runtime_error(self) -> None:
+        with TemporaryDirectory() as temp_dir:
+            workspace = Path(temp_dir)
+            input_pdf = workspace / "sample.pdf"
+            input_pdf.write_bytes(build_text_pdf(["page"]))
+
+            broken_modules = {
+                "marker.converters.pdf": None,
+                "marker.output": None,
+                "marker.models": None,
+            }
+            with patch.dict(sys.modules, broken_modules):
+                with self.assertRaises(RuntimeError):
+                    convert_pdf_to_markdown(str(input_pdf), str(workspace))
+
+    def test_convert_avoids_overwriting_existing_output(self) -> None:
+        mocks = _make_marker_mocks("new content")
+        with TemporaryDirectory() as temp_dir:
+            workspace = Path(temp_dir)
+            input_pdf = workspace / "sample.pdf"
+            input_pdf.write_bytes(build_text_pdf(["page"]))
+            (workspace / "sample.md").write_text("existing", encoding="utf-8")
+
+            with patch.dict(sys.modules, mocks):
+                output_path = Path(convert_pdf_to_markdown(str(input_pdf), str(workspace)))
+
+        self.assertEqual(output_path.name, "sample_1.md")
+
+
+class ExtractPdfPageRangeTests(unittest.TestCase):
     def test_extract_pdf_page_range_writes_selected_pages(self) -> None:
         with TemporaryDirectory() as temp_dir:
             workspace = Path(temp_dir)
@@ -274,6 +228,19 @@ class PdfToolsTests(unittest.TestCase):
 
             with self.assertRaisesRegex(ValueError, "chỉ có 2 trang"):
                 extract_pdf_page_range(str(input_pdf), 1, 3, str(workspace))
+
+
+class ResolvePdfOutputPathTests(unittest.TestCase):
+    def test_resolve_markdown_output_path_avoids_overwrite(self) -> None:
+        with TemporaryDirectory() as temp_dir:
+            output_dir = Path(temp_dir)
+            input_pdf = output_dir / "sample.pdf"
+            input_pdf.write_bytes(build_text_pdf(["Hello world"]))
+            (output_dir / "sample.md").write_text("existing", encoding="utf-8")
+
+            resolved_path = resolve_markdown_output_path(str(output_dir), str(input_pdf))
+
+            self.assertEqual(resolved_path, output_dir / "sample_1.md")
 
 
 if __name__ == "__main__":
