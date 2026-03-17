@@ -3,7 +3,11 @@
 ## Metadata
 
 ```yaml
+# TYPE: metadata | source_map
+# SECTION: document_metadata
 id: dia_chi_reference_v1
+version: "1.0.0"
+content_hash: "" # sha256sum 02-dia-chi.md | cut -c1-16
 language: vi
 domain: iching
 topic: dia_chi
@@ -29,7 +33,10 @@ parsing_hint:
 
 ## Schema
 
+<!-- merged in YAML below -->
 ```yaml
+# TYPE: schema | field_definitions
+# SECTION: element_schema
 element_fields:
   - code         # mã định danh ASCII không dấu
   - name_vi      # tên tiếng Việt có dấu
@@ -65,9 +72,12 @@ relationship_fields:
 | tuat  | Tuất    | duong    | tho      | tay_bac   | thu   | 10          | 19h–21h   | Chó      |
 | hoi   | Hợi     | am       | thuy     | tay_bac   | dong  | 11          | 21h–23h   | Lợn      |
 
+<!-- merged in YAML below -->
 ## Elements (YAML for extraction)
 
 ```yaml
+# TYPE: data | core_elements
+# SECTION: dia_chi_data
 dia_chi:
   - { code: ty,   name_vi: Tý,   am_duong: duong, ngu_hanh: thuy, phuong_vi: bac,      mua: dong,  thang_duong: 12, gio_canh: "23h–1h",  dong_vat: Chuột }
   - { code: suu,  name_vi: Sửu,  am_duong: am,    ngu_hanh: tho,  phuong_vi: dong_bac,  mua: dong,  thang_duong: 1,  gio_canh: "1h–3h",   dong_vat: Trâu }
@@ -99,6 +109,8 @@ dia_chi:
 | ngo   | mui   |
 
 ```yaml
+# TYPE: data | relationships
+# SECTION: luc_hop
 luc_hop:
   relation_type: luc_hop
   meaning: hòa hợp, liên kết, che chở
@@ -125,6 +137,8 @@ luc_hop:
 | ti    | hoi   |
 
 ```yaml
+# TYPE: data | relationships
+# SECTION: luc_xung
 luc_xung:
   relation_type: luc_xung
   meaning: đối kháng, tan rã, biến động
@@ -149,6 +163,8 @@ luc_xung:
 | hoi   | mao   | mui   | moc_cuc   |
 
 ```yaml
+# TYPE: data | relationships
+# SECTION: tam_hop
 tam_hop:
   relation_type: tam_hop
   meaning: hội tụ ngũ hành, làm thay đổi ngũ hành của hào tham gia
@@ -179,6 +195,8 @@ tam_hop:
 | tu_hinh        | thin, ngo, dau, hoi     | tự hình chính mình khi gặp lại      |
 
 ```yaml
+# TYPE: data | relationships
+# SECTION: tam_hinh
 tam_hinh:
   relation_type: tam_hinh
   meaning: tổn thương, rắc rối, hình phạt pháp luật
@@ -207,6 +225,28 @@ tam_hinh:
 - Tam hợp cục làm thay đổi ngũ hành của hào — quan trọng khi xác định sinh khắc với Dụng thần.
 - Tam hình thường mang nghĩa xấu: tai họa, kiện tụng, thương tích, trắc trở.
 
+<!-- merged in YAML below -->
+```yaml
+# TYPE: data | rule_set
+# SECTION: principles
+principles:
+  - id: p1
+    rule: "Địa chi là nền tảng Lục hào: mỗi hào mang một địa chi xác định ngũ hành và trạng thái."
+  - id: p2
+    rule: "Nguyệt lệnh (địa chi của tháng) là yếu tố vượng suy quan trọng nhất."
+    see: ngu-hanh.md
+  - id: p3
+    rule: "Nhật thần (địa chi của ngày) tác động trực tiếp: xung hoặc hợp với hào sẽ kích động hoặc hóa giải."
+  - id: p4
+    rule: "Lục xung kích động hào: hào bị xung có thể chuyển từ tĩnh sang động (tùy ngữ cảnh vượng suy)."
+  - id: p5
+    rule: "Lục hợp có thể hóa giải xung hoặc tạo liên kết tốt giữa hai hào trong quẻ."
+  - id: p6
+    rule: "Tam hợp cục làm thay đổi ngũ hành của hào — quan trọng khi xác định sinh khắc với Dụng thần."
+  - id: p7
+    rule: "Tam hình thường mang nghĩa xấu: tai họa, kiện tụng, thương tích, trắc trở."
+```
+
 ## Glossary
 
 - nguyet_lenh: Địa chi của tháng bói — yếu tố sinh vượng quan trọng nhất.
@@ -216,3 +256,24 @@ tam_hinh:
 - tam_hop: 3 địa chi hội tụ thành một cục ngũ hành mới.
 - tam_hinh: quan hệ hình hại giữa các địa chi.
 - tu_hinh: địa chi tự hình chính mình khi gặp lại (Thìn, Ngọ, Dậu, Hợi).
+
+<!-- merged in YAML below -->
+```yaml
+# TYPE: data | glossary
+# SECTION: glossary
+glossary:
+  - term: nguyet_lenh
+    def: "Địa chi của tháng bói — yếu tố sinh vượng quan trọng nhất."
+  - term: nhat_than
+    def: "Địa chi của ngày bói — tác động trực tiếp lên các hào."
+  - term: luc_hop
+    def: "6 cặp địa chi hòa hợp nhau."
+  - term: luc_xung
+    def: "6 cặp địa chi xung khắc nhau — cách nhau 6 vị trí trong vòng 12 chi."
+  - term: tam_hop
+    def: "3 địa chi hội tụ thành một cục ngũ hành mới."
+  - term: tam_hinh
+    def: "Quan hệ hình hại giữa các địa chi."
+  - term: tu_hinh
+    def: "Địa chi tự hình chính mình khi gặp lại (Thìn, Ngọ, Dậu, Hợi)."
+```

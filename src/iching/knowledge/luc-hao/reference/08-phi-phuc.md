@@ -1,0 +1,214 @@
+# Phi Thần - Phục Thần: dữ liệu chuẩn hóa cho agent
+
+## Metadata
+
+```yaml
+# TYPE: metadata | source_map
+# SECTION: document_metadata
+id: phi_phuc_reference_v1
+version: "1.0.0"
+content_hash: "" # sha256sum 08-phi-phuc.md | cut -c1-16
+language: vi
+domain: iching
+topic: phi_than_phuc_than
+status: active
+last_updated: 2026-03-17
+source_type: summary
+parsing_hint:
+  primary_sections:
+    - schema
+    - terms
+    - interaction_rules
+    - favorable_conditions
+    - unfavorable_conditions
+    - principles
+  preferred_relation_keys:
+    - relation
+    - outcome
+    - cat_hung
+```
+
+## Schema
+
+```yaml
+# TYPE: schema | field_definitions
+# SECTION: element_schema
+term_fields:
+  - term
+  - meaning
+  - identify_method
+
+interaction_fields:
+  - relation
+  - alias
+  - outcome
+  - cat_hung
+
+condition_fields:
+  - condition
+  - effect
+  - result
+```
+
+## Terms
+
+| term | meaning | identify_method |
+| --- | --- | --- |
+| phuc_than | Dụng thần bị ẩn dưới hào hiện tại. | Lấy từ hào tương ứng trong quẻ bản cung. |
+| phi_than | Hào lộ diện đang che lấp phục thần. | Chính là hào tại vị trí đó của quẻ chủ. |
+
+```yaml
+# TYPE: data | terms
+# SECTION: phi_phuc_terms
+terms:
+  - term: phuc_than
+    meaning: "Dụng thần bị ẩn dưới hào hiện tại."
+    identify_method: "Lấy từ hào tương ứng trong quẻ bản cung."
+  - term: phi_than
+    meaning: "Hào lộ diện đang che lấp phục thần."
+    identify_method: "Chính là hào tại vị trí đó của quẻ chủ."
+```
+
+## Interaction Rules (Phi vs Phục)
+
+| relation | alias | outcome | cat_hung |
+| --- | --- | --- | --- |
+| phi_sinh_phuc | truong_sinh | Phục thần được nâng đỡ, dễ lộ dụng. | cat_manh |
+| phuc_khac_phi | xuat_bao | Phục thần phá thế che lấp, có lực đi ra. | cat |
+| phuc_sinh_phi | tiet_khi | Phục thần bị tiết khí, giảm lực. | hung_nhe |
+| phi_khac_phuc | ton_hai | Phục thần bị áp chế mạnh, khó phát dụng. | hung_nang |
+
+```yaml
+# TYPE: data | interaction_rules
+# SECTION: phi_phuc_interactions
+interaction_rules:
+  - relation: phi_sinh_phuc
+    alias: truong_sinh
+    outcome: phuc_than_duoc_nang_do_de_lo_dung
+    cat_hung: cat_manh
+  - relation: phuc_khac_phi
+    alias: xuat_bao
+    outcome: phuc_than_pha_the_che_lap_co_luc_di_ra
+    cat_hung: cat
+  - relation: phuc_sinh_phi
+    alias: tiet_khi
+    outcome: phuc_than_bi_tiet_khi_giam_luc
+    cat_hung: hung_nhe
+  - relation: phi_khac_phuc
+    alias: ton_hai
+    outcome: phuc_than_bi_ap_che_manh_kho_phat_dung
+    cat_hung: hung_nang
+```
+
+## Favorable Conditions
+
+| condition | effect | result |
+| --- | --- | --- |
+| phuc_than_vuong_tuong_duoc_nhat_nguyet_sinh_phu | Tăng lực nội tại của Dụng thần ẩn. | cat |
+| phuc_than_duoc_hao_dong_sinh | Có ngoại lực trợ phát dụng. | cat |
+| phi_than_huu_tu_hoac_bi_xung_pha | Lực che lấp suy yếu. | cat |
+| phi_than_gap_mo_tuyet_tuan_khong | Phi thần khó duy trì áp chế. | cat |
+
+```yaml
+# TYPE: data | condition_set
+# SECTION: favorable_conditions
+favorable_conditions:
+  - condition: phuc_than_vuong_tuong_duoc_nhat_nguyet_sinh_phu
+    effect: tang_luc_noi_tai_cua_dung_than_an
+    result: cat
+  - condition: phuc_than_duoc_hao_dong_sinh
+    effect: co_ngoai_luc_tro_phat_dung
+    result: cat
+  - condition: phi_than_huu_tu_hoac_bi_xung_pha
+    effect: luc_che_lap_suy_yeu
+    result: cat
+  - condition: phi_than_gap_mo_tuyet_tuan_khong
+    effect: phi_than_kho_duy_tri_ap_che
+    result: cat
+```
+
+## Unfavorable Conditions
+
+| condition | effect | result |
+| --- | --- | --- |
+| phuc_than_huu_tu_vo_khi | Dụng thần ẩn tự thân yếu. | hung |
+| phuc_than_bi_nhat_nguyet_or_hao_dong_xung_khac | Bị đánh trực tiếp, khó dùng. | hung |
+| phi_than_vuong_tuong_lai_khac_phuc | Áp chế kéo dài, khó xuất hiện. | hung_nang |
+| phuc_than_lam_nguyet_pha_hoac_tuan_khong_khong_co_nguyen_than | Mất lực lại không có cứu trợ. | hung_nang |
+
+```yaml
+# TYPE: data | condition_set
+# SECTION: unfavorable_conditions
+unfavorable_conditions:
+  - condition: phuc_than_huu_tu_vo_khi
+    effect: dung_than_an_tu_than_yeu
+    result: hung
+  - condition: phuc_than_bi_nhat_nguyet_or_hao_dong_xung_khac
+    effect: bi_danh_truc_tiep_kho_dung
+    result: hung
+  - condition: phi_than_vuong_tuong_lai_khac_phuc
+    effect: ap_che_keo_dai_kho_xuat_hien
+    result: hung_nang
+  - condition: phuc_than_lam_nguyet_pha_hoac_tuan_khong_khong_co_nguyen_than
+    effect: mat_luc_khong_co_cuu_tro
+    result: hung_nang
+```
+
+## Practical Outcomes
+
+| scenario | if_phuc_than_unusable |
+| --- | --- |
+| cau_tai | tai_kho_vao_tay |
+| cau_quan | cong_viec_kho_thanh |
+| cau_benh | benh_an_sau_kho_khoi |
+
+```yaml
+# TYPE: data | practical_mapping
+# SECTION: practical_outcomes
+practical_outcomes:
+  - scenario: cau_tai
+    if_phuc_than_unusable: tai_kho_vao_tay
+  - scenario: cau_quan
+    if_phuc_than_unusable: cong_viec_kho_thanh
+  - scenario: cau_benh
+    if_phuc_than_unusable: benh_an_sau_kho_khoi
+```
+
+## Principles
+
+- Phục thần chỉ có giá trị khi đủ lực vượt qua hoặc thoát khỏi thế che lấp của Phi thần.
+- Đánh giá Phi/Phục luôn phải đi cùng trạng thái vượng suy theo Nhật/Nguyệt.
+- Không xem "ẩn" là hung tuyệt đối; hung hay cát phụ thuộc tương quan lực lượng.
+
+```yaml
+# TYPE: data | rule_set
+# SECTION: principles
+principles:
+  - id: p1
+    rule: "Phục thần chỉ có giá trị khi đủ lực vượt qua hoặc thoát khỏi thế che lấp của Phi thần."
+  - id: p2
+    rule: "Đánh giá Phi/Phục luôn phải đi cùng trạng thái vượng suy theo Nhật/Nguyệt."
+  - id: p3
+    rule: "Không xem 'ẩn' là hung tuyệt đối; hung hay cát phụ thuộc tương quan lực lượng."
+```
+
+## Glossary
+
+- phi_than: hào hiện che lấp dụng ý thật trong quẻ.
+- phuc_than: hào ẩn đại diện Dụng thần khi quẻ thiếu lục thân cần xét.
+- xuat_bao: trạng thái phục thần có lực phá lớp che để phát dụng.
+- tiet_khi: trạng thái phục thần hao khí vì sinh cho phi thần.
+
+```yaml
+# TYPE: data | glossary
+# SECTION: glossary
+glossary:
+  - term: phi_than
+    def: "Hào hiện che lấp dụng ý thật trong quẻ."
+  - term: phuc_than
+    def: "Hào ẩn đại diện Dụng thần khi quẻ thiếu lục thân cần xét."
+  - term: xuat_bao
+    def: "Trạng thái phục thần có lực phá lớp che để phát dụng."
+  - term: tiet_khi
+    def: "Trạng thái phục thần hao khí vì sinh cho phi thần."
+```

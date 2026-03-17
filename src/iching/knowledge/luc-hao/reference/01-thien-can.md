@@ -3,7 +3,11 @@
 ## Metadata
 
 ```yaml
+# TYPE: metadata | source_map
+# SECTION: document_metadata
 id: thien_can_reference_v1
+version: "1.0.0"
+content_hash: "" # sha256sum 01-thien-can.md | cut -c1-16
 language: vi
 domain: iching
 topic: thien_can
@@ -25,7 +29,10 @@ parsing_hint:
 
 ## Schema
 
+<!-- merged in YAML below -->
 ```yaml
+# TYPE: schema | field_definitions
+# SECTION: element_schema
 element_fields:
   - code       # mã định danh ASCII không dấu
   - name_vi    # tên tiếng Việt có dấu
@@ -49,9 +56,12 @@ element_fields:
 | nham  | Nhâm    | duong    | thuy     | bac        |
 | quy   | Quý     | am       | thuy     | bac        |
 
+<!-- merged in YAML below -->
 ## Elements (YAML for extraction)
 
 ```yaml
+# TYPE: data | core_elements
+# SECTION: thien_can_data
 thien_can:
   - { code: giap,  name_vi: Giáp,  am_duong: duong, ngu_hanh: moc,  phuong_vi: dong }
   - { code: at,    name_vi: Ất,    am_duong: am,    ngu_hanh: moc,  phuong_vi: dong }
@@ -81,9 +91,41 @@ Sáu thần theo thứ tự: Thanh Long → Chu Tước → Câu Trần → Đ�
 - Trong Lục hào chỉ cần quan tâm Nhật can để xác định Lục thần — các ý nghĩa khác ít dùng.
 - Các quan hệ tương hợp, tương xung, hợp hóa giữa các Thiên can ít dùng trong Lục hào.
 
+<!-- merged in YAML below -->
+```yaml
+# TYPE: data | rule_set
+# SECTION: principles
+principles:
+  - id: p1
+    rule: "Thứ tự Giáp → Quý cố định, biểu thị vòng biến hóa: sinh trưởng → phồn thịnh → già yếu → tử vong."
+  - id: p2
+    rule: "Dương can (vị trí lẻ 1,3,5,7,9): Giáp, Bính, Mậu, Canh, Nhâm — tính chủ động."
+  - id: p3
+    rule: "Âm can (vị trí chẵn 2,4,6,8,10): Ất, Đinh, Kỷ, Tân, Quý — tính thụ động."
+  - id: p4
+    rule: "Trong Lục hào chỉ cần quan tâm Nhật can để xác định Lục thần — các ý nghĩa khác ít dùng."
+  - id: p5
+    rule: "Các quan hệ tương hợp, tương xung, hợp hóa giữa các Thiên can ít dùng trong Lục hào."
+```
+
 ## Glossary
 
 - nhat_can: Thiên can của ngày bói — quyết định Lục thần được phối vào các hào.
 - duong_can: Giáp, Bính, Mậu, Canh, Nhâm.
 - am_can: Ất, Đinh, Kỷ, Tân, Quý.
 - luc_than: Thanh Long, Chu Tước, Câu Trần, Đằng Xà, Bạch Hổ, Huyền Vũ — sáu thần gắn lên 6 hào.
+
+<!-- merged in YAML below -->
+```yaml
+# TYPE: data | glossary
+# SECTION: glossary
+glossary:
+  - term: nhat_can
+    def: "Thiên can của ngày bói — quyết định Lục thần được phối vào các hào."
+  - term: duong_can
+    def: "Giáp, Bính, Mậu, Canh, Nhâm — các Thiên can dương, tính chủ động."
+  - term: am_can
+    def: "Ất, Đinh, Kỷ, Tân, Quý — các Thiên can âm, tính thụ động."
+  - term: luc_than
+    def: "Thanh Long, Chu Tước, Câu Trần, Đằng Xà, Bạch Hổ, Huyền Vũ — sáu thần gắn lên 6 hào."
+```
