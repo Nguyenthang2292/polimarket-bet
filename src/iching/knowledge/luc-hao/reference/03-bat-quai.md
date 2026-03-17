@@ -68,7 +68,7 @@ hao_state_fields:
 | **khon** | Khôn | ☷ | tho | Đất (Địa) | tay_nam | Mẹ | Bụng | Lá lách, dạ dày |
 | **chan** | Chấn | ☳ | moc | Sấm (Lôi) | dong | Trưởng nam | Chân | Gan |
 | **ton** | Tốn | ☴ | moc | Gió (Phong) | dong_nam | Trưởng nữ | Đùi (Cổ) | Gan |
-| **kham** | Khảm | ☵ | thuy | Nước (Thủy) | bac | Nam giữa | Tai | Thận, bàng quang |
+| **Khảm** | Khảm | ☵ | thuy | Nước (Thủy) | bac | Nam giữa | Tai | Thận, bàng quang |
 | **ly** | Ly | ☲ | hoa | Lửa (Hỏa) | nam | Nữ giữa | Mắt | Tim, ruột non |
 | **can_son** | Cấn | ☶ | tho | Núi (Sơn) | dong_bac | Nam út | Tay | Lá lách, dạ dày |
 | **doai** | Đoài | ☱ | kim | Đầm (Trạch) | tay | Nữ út | Miệng | Phổi, đại tràng |
@@ -84,7 +84,7 @@ bat_quai:
   - { code: khon,    name_vi: Khôn, ky_hieu: "☷", ngu_hanh: tho,  tuong: Địa,   phuong_vi: tay_nam,  gia_dinh: Mẹ,         co_the: Bụng,      noi_tang: [la_lach, da_day] }
   - { code: chan,    name_vi: Chấn, ky_hieu: "☳", ngu_hanh: moc,  tuong: Lôi,   phuong_vi: dong,     gia_dinh: Trưởng_nam, co_the: Chân,      noi_tang: [gan] }
   - { code: ton,     name_vi: Tốn,  ky_hieu: "☴", ngu_hanh: moc,  tuong: Phong, phuong_vi: dong_nam, gia_dinh: Trưởng_nữ,  co_the: Đùi,       noi_tang: [gan] }
-  - { code: kham,    name_vi: Khảm, ky_hieu: "☵", ngu_hanh: thuy, tuong: Thủy,  phuong_vi: bac,      gia_dinh: Nam_giữa,   co_the: Tai,       noi_tang: [than, bang_quang] }
+  - { code: Khảm,    name_vi: Khảm, ky_hieu: "☵", ngu_hanh: thuy, tuong: Thủy,  phuong_vi: bac,      gia_dinh: Nam_giữa,   co_the: Tai,       noi_tang: [than, bang_quang] }
   - { code: ly,      name_vi: Ly,   ky_hieu: "☲", ngu_hanh: hoa,  tuong: Hỏa,   phuong_vi: nam,      gia_dinh: Nữ_giữa,   co_the: Mắt,       noi_tang: [tim, ruot_non] }
   - { code: can_son, name_vi: Cấn,  ky_hieu: "☶", ngu_hanh: tho,  tuong: Sơn,   phuong_vi: dong_bac, gia_dinh: Nam_út,     co_the: Tay,       noi_tang: [la_lach, da_day] }
   - { code: doai,    name_vi: Đoài, ky_hieu: "☱", ngu_hanh: kim,  tuong: Trạch, phuong_vi: tay,      gia_dinh: Nữ_út,      co_the: Miệng,     noi_tang: [phoi, dai_trang] }
@@ -194,7 +194,7 @@ hao_dong_tinh:
 | **ly** | hoa | Ly, Lữ, Đỉnh, Vị Tế, Mông, Hoán, Tụng, Đồng Nhân |
 | **chan** | moc | Chấn, Dự, Giải, Hằng, Thăng, Tỉnh, Đại Quá, Tùy |
 | **ton** | moc | Tốn, Tiểu Súc, Gia Nhân, Ích, Vô Vọng, Phệ Hạp, Di, Cổ |
-| **kham** | thuy | Khảm, Tiết, Truân, Ký Tế, Cách, Phong, Minh Di, Sư |
+| **Khảm** | thuy | Khảm, Tiết, Truân, Ký Tế, Cách, Phong, Minh Di, Sư |
 | **can_son** | tho | Cấn, Bí, Đại Súc, Tổn, Khuê, Lý, Trung Phu, Tiệm |
 | **khon** | tho | Khôn, Phục, Lâm, Thái, Đại Tráng, Quái, Nhu, Tỷ |
 
@@ -219,7 +219,7 @@ cung_phan:
   - cung_code: ton
     ngu_hanh: moc
     danh_sach: [Tốn, Tiểu_Súc, Gia_Nhân, Ích, Vô_Vọng, Phệ_Hạp, Di, Cổ]
-  - cung_code: kham
+  - cung_code: Khảm
     ngu_hanh: thuy
     danh_sach: [Khảm, Tiết, Truân, Ký_Tế, Cách, Phong, Minh_Di, Sư]
   - cung_code: can_son

@@ -195,7 +195,7 @@ principles:
 ## Glossary
 
 - phi_than: hào hiện che lấp dụng ý thật trong quẻ.
-- phuc_than: hào ẩn đại diện Dụng thần khi quẻ thiếu lục thân cần xét.
+- phuc_than: hào ẩn đại diện Dụng thần khi quẻ thiếu Lục Thân cần xét.
 - xuat_bao: trạng thái phục thần có lực phá lớp che để phát dụng.
 - tiet_khi: trạng thái phục thần hao khí vì sinh cho phi thần.
 
@@ -206,7 +206,7 @@ glossary:
   - term: phi_than
     def: "Hào hiện che lấp dụng ý thật trong quẻ."
   - term: phuc_than
-    def: "Hào ẩn đại diện Dụng thần khi quẻ thiếu lục thân cần xét."
+    def: "Hào ẩn đại diện Dụng thần khi quẻ thiếu Lục Thân cần xét."
   - term: xuat_bao
     def: "Trạng thái phục thần có lực phá lớp che để phát dụng."
   - term: tiet_khi

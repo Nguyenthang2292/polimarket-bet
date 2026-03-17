@@ -165,7 +165,7 @@ vuong_suy:
       tu: kim
       tu_: tho
     - mua: ha
-      dia_chi_thang: [ti, ngo, mui]
+      dia_chi_thang: [Tị, ngo, mui]
       vuong: hoa
       tuong: tho
       huu: moc
@@ -225,7 +225,7 @@ am_duong_ngu_hanh:
 | -------- | ------------------------------ |
 | thuy     | ty, hoi                        |
 | moc      | dan, mao                       |
-| hoa      | ti, ngo                        |
+| hoa      | Tị, ngo                        |
 | kim      | than, dau                      |
 | tho      | suu, thin, mui, tuat           |
 

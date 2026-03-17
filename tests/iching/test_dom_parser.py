@@ -18,7 +18,7 @@ SAMPLE_RESULT_HTML = """
     </tr>
     <tr><td>6</td><td></td><td>Huynh De</td><td>Tuat-Tho</td><td>-</td><td></td></tr>
     <tr><td>5</td><td></td><td>Tu Ton</td><td>Than-Kim</td><td>-</td><td></td></tr>
-    <tr><td>4</td><td>The</td><td>Phu Mau</td><td>Ngo-Hoa</td><td>Giap Ty</td><td>K</td></tr>
+    <tr><td>4</td><td>The</td><td>Phụ Mẫu</td><td>Ngo-Hoa</td><td>Giap Ty</td><td>K</td></tr>
     <tr class="haodong"><td>3</td><td></td><td>The Tai</td><td>Thin-Tho</td><td>-</td><td></td></tr>
     <tr><td>2</td><td>Ung</td><td>Quan Quy</td><td>Dan-Moc</td><td>-</td><td></td></tr>
     <tr><td>1</td><td></td><td>The Tai</td><td>Ty-Thuy</td><td>-</td><td></td></tr>
@@ -30,7 +30,7 @@ SAMPLE_RESULT_HTML = """
     </tr>
     <tr><td>Huynh De</td><td>Tuat-Tho</td><td>Huyen Vu</td><td>6</td></tr>
     <tr><td>Tu Ton</td><td>Than-Kim</td><td>Bach Ho</td><td>5</td></tr>
-    <tr><td>Phu Mau</td><td>Ngo-Hoa</td><td>Dang Xa</td><td>4</td></tr>
+    <tr><td>Phụ Mẫu</td><td>Ngo-Hoa</td><td>Dang Xa</td><td>4</td></tr>
     <tr><td>The Tai</td><td>Thin-Tho</td><td>Cau Tran</td><td>3</td></tr>
     <tr><td>Quan Quy</td><td>Dan-Moc</td><td>Chu Tuoc</td><td>2</td></tr>
     <tr><td>The Tai</td><td>Ty-Thuy</td><td>Thanh Long</td><td>1</td></tr>

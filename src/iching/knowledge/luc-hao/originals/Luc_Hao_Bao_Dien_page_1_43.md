@@ -18,7 +18,7 @@
 | CHƯƠNG NĂM: KIẾN THỨC CĂN BẢN VỀ BÁT QUÁI | 19 |
 | CHƯƠNG SÁU: THỦ PHÁP VÀ PHƯƠNG PHÁP GHI BÁT QUÁI | 23 |
 | CHƯƠNG BẢY: PHƯƠNG PHÁP LẬP QUẺ | 25 |
-| CHƯƠNG TÁM: TÁC DỤNG CỦA LỤC THÂN, LỤC THẦN, THẾ ỨNG | 39 |
+| CHƯƠNG TÁM: TÁC DỤNG CỦA Lục Thân, LỤC THẦN, THẾ ỨNG | 39 |
 | CHƯƠNG CHÍN: PHƯƠNG PHÁP LẤY DỤNG THẦN | 44 |
 | CHƯƠNG MƯỜI: NGUYÊN THẦN, KỊ THẦN, CỪU THẦN | 55 |
 | CHƯƠNG MƯỜI MỘT: SUY VƯỢNG CỦA HÀO | 62 |
@@ -55,7 +55,7 @@ Lục hào được sử dụng trong phạm vi rất lớn, có thể dự đo�
 
 ## CHƯƠNG HAI: LỊCH SỬ DỰ ĐOÁN LỤC HÀO VÀ QUÁ TRÌNH BIẾN ĐỔI
 
-Lục hào có lịch sử từ hơn hai ngàn năm trước. Kinh Phòng là nhà Dịch học nổi danh nhà Hán, ông ta lấy « Chu Dịch » làm cơ sở, xảo diệu đem Âm Dương Ngũ Hành cùng Can Chi đặt vào Bát Quái, căn cứ quan hệ tương sinh tương khắc giữa mười hai địa chi cùng quẻ cung, phối hợp lục thân, sáng lập ra Lục hào dự đoán nguyên thủy.
+Lục hào có lịch sử từ hơn hai ngàn năm trước. Kinh Phòng là nhà Dịch học nổi danh nhà Hán, ông ta lấy « Chu Dịch » làm cơ sở, xảo diệu đem Âm Dương Ngũ Hành cùng Can Chi đặt vào Bát Quái, căn cứ quan hệ tương sinh tương khắc giữa mười hai địa chi cùng quẻ cung, phối hợp Lục Thân, sáng lập ra Lục hào dự đoán nguyên thủy.
 
 Đến đời Minh và đời Thanh, Lục hào bước vào thời kỳ đỉnh cao với các trước tác nổi tiếng như: « Hoàng Kim Sách », « Đoán Dịch Thiên cơ », « Tăng San Bốc Dịch », « Bốc Phệ Chính Tông »...
 
@@ -112,9 +112,9 @@ Sử dụng ba đồng xu để gieo quẻ.
 
 ---
 
-## CHƯƠNG TÁM: TÁC DỤNG CỦA LỤC THÂN, LỤC THẦN, THẾ ỨNG
+## CHƯƠNG TÁM: TÁC DỤNG CỦA Lục Thân, LỤC THẦN, THẾ ỨNG
 
-### Ý nghĩa Lục thân
+### Ý nghĩa Lục Thân
 1. **Phụ mẫu:** Đại biểu trưởng bối, nhà cửa, xe cộ, giấy tờ, tin tức.
 2. **Quan quỷ:** Đại biểu công danh, công việc, chồng, tai họa, bệnh tật.
 3. **Huynh đệ:** Đại biểu anh em, bạn bè, sự cạnh tranh, hao tốn tiền bạc.

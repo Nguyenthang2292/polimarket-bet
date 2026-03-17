@@ -199,7 +199,7 @@ principles:
 - the_hao: chủ thể người hỏi hoặc phía chủ động trong quẻ.
 - ung_hao: đối tượng bên ngoài hoặc phía đối ứng.
 - luong_hien: có từ hai hào trở lên cùng có thể đóng vai trò Dụng thần.
-- the_tai: 妻財 (thê tài) — lục thân đại diện vợ/bạn gái, tiền bạc, mua bán; khác hoàn toàn với the_hao (Thế hào).
+- the_tai: 妻財 (thê tài) — Lục Thân đại diện vợ/bạn gái, tiền bạc, mua bán; khác hoàn toàn với the_hao (Thế hào).
 
 ```yaml
 # TYPE: data | glossary
@@ -214,5 +214,5 @@ glossary:
   - term: luong_hien
     def: "Có từ hai hào trở lên cùng có thể đóng vai trò Dụng thần."
   - term: the_tai
-    def: "妻財 (thê tài) — lục thân đại diện vợ/bạn gái, tiền bạc, mua bán; KHÔNG phải the_hao (Thế hào)."
+    def: "妻財 (thê tài) — Lục Thân đại diện vợ/bạn gái, tiền bạc, mua bán; KHÔNG phải the_hao (Thế hào)."
 ```

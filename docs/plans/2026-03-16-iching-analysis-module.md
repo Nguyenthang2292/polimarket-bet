@@ -81,7 +81,7 @@ Append at the end of `src/iching/core/tables.py`:
 
 ```python
 CHI_ORDER: list[str] = [
-    "ty", "suu", "dan", "mao", "thin", "ti",
+    "ty", "suu", "dan", "mao", "thin", "Tị",
     "ngo", "mui", "than", "dau", "tuat", "hoi",
 ]
 
@@ -96,7 +96,7 @@ LUC_XUNG: dict[str, str] = {
     "dan": "than", "than": "dan",
     "mao": "dau", "dau": "mao",
     "thin": "tuat", "tuat": "thin",
-    "ti": "hoi", "hoi": "ti",
+    "Tị": "hoi", "hoi": "Tị",
 }
 
 LUC_HOP: dict[str, str] = {
@@ -104,7 +104,7 @@ LUC_HOP: dict[str, str] = {
     "dan": "hoi", "hoi": "dan",
     "mao": "tuat", "tuat": "mao",
     "thin": "dau", "dau": "thin",
-    "ti": "than", "than": "ti",
+    "Tị": "than", "than": "Tị",
     "ngo": "mui", "mui": "ngo",
 }
 ```

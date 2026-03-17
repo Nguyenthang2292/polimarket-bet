@@ -44,7 +44,7 @@ def test_nap_chi_kien_yang_forward() -> None:
 def test_nap_chi_khon_yin_reverse() -> None:
     from src.iching.core.tables import NAP_CHI
 
-    assert NAP_CHI["khon"] == ["mui", "ti", "mao", "suu", "hoi", "dau"]
+    assert NAP_CHI["khon"] == ["mui", "Tị", "mao", "suu", "hoi", "dau"]
 
 
 def test_thien_can_kien_noi_ngoai_differ() -> None:

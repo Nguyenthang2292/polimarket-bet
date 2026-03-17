@@ -282,8 +282,8 @@ Hãy phân tích ảnh và trích xuất các thông tin sau:
    - Xác định vị trí Ứng: tìm hào có "Ứng" trong cột T/Ư
    - Xác định vị trí TK: tìm các hào có "K" trong cột T.K
    - **Xác định hào động (RẤT QUAN TRỌNG - ĐỌC KỸ)**:
-     * BƯỚC 1: Trước tiên, hãy QUÉT TOÀN BỘ BẢNG và liệt kê TẤT CẢ các hào có dấu hiệu màu đỏ:
-       - Quét từng hàng từ dưới lên (hào 1 đến hào 6)
+     * BƯỚC 1: Trước tiên, hãy quẻT TOÀN BỘ BẢNG và liệt kê TẤT CẢ các hào có dấu hiệu màu đỏ:
+       - quẻt từng hàng từ dưới lên (hào 1 đến hào 6)
        - Ghi chú lại: "Hào X có text đỏ" hoặc "Hào Y có vạch đỏ trong hexagram"
        - Ví dụ: "Tìm thấy: Hào 3 có text màu đỏ (Lục Thân và Can Chi), Hào 5 có text màu đỏ (Lục Thân và Can Chi)"
      * BƯỚC 2: Sau khi liệt kê xong, đánh dấu is_dong: true cho TẤT CẢ các hào đã liệt kê

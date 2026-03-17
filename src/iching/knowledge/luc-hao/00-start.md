@@ -20,7 +20,7 @@ steps:
   - step_id: luc-than
     topic: Lục Thân
     file: 04-luc-than.md
-    description: Phân tích lục thân trên các hào
+    description: Phân tích Lục Thân trên các hào
 
   - step_id: ngu-hanh
     topic: Ngũ Hành Sinh Khắc
