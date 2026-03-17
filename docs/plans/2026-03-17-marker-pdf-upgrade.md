@@ -978,7 +978,7 @@ git commit -m "chore: replace pytesseract/pypdfium2/opencv with marker-pdf in lo
 
 ---
 
-## Task 7: Smoke test the app
+## ✅ Task 7: Smoke test the app
 
 No automated tests — manual verification.
 
