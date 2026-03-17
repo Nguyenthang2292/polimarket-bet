@@ -17,16 +17,14 @@ dependencies = [
     "py-clob-client>=0.25.0",
     "google-genai>=0.7.0",
     "google>=3.0.0",
-    "pillow>=12.1.1",
+    "pillow>=10.1.0,<11.0.0",
     "selenium==4.41.0",
     "webdriver-manager>=4.0.2",
     "eacal>=0.0.3",
     "dearpygui>=2.2",
     "cairosvg>=2.9.0",
     "pypdf>=5.0.0",
-    "pypdfium2>=5.6.0",
-    "pytesseract>=0.3.13",
-    "opencv-python-headless>=4.10.0",
+    "marker-pdf>=1.6.0,<2.0.0",
 ]
 
 [project.optional-dependencies]
@@ -49,9 +47,7 @@ iching = [
     "webdriver-manager>=4.0",
 ]
 pdf = [
-    "pypdfium2>=4.30.0",
-    "pytesseract>=0.3.13",
-    "opencv-python-headless>=4.10.0",
+    "marker-pdf>=1.6.0,<2.0.0",
 ]
 
 [tool.pytest.ini_options]
@@ -65,5 +61,12 @@ mypy_path = "$MYPY_CONFIG_FILE_DIR/typings"
 module = ["dearpygui", "dearpygui.*"]
 ignore_missing_imports = true
 
+[[tool.mypy.overrides]]
+module = ["marker", "marker.*", "surya", "surya.*"]
+ignore_missing_imports = true
+
 [tool.setuptools.packages.find]
 include = ["src*"]
+
+[tool.uv.sources]
+torch = { url = "https://download.pytorch.org/whl/cu121/torch-2.3.0%2Bcu121-cp312-cp312-win_amd64.whl" }

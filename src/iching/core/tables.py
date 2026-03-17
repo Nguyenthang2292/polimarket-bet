@@ -12,7 +12,7 @@ TRIGRAM_BITS: dict[str, int] = {
     "ly": 0b101,
     "chan": 0b001,
     "ton": 0b110,
-    "kham": 0b010,
+    "Khảm": 0b010,
     "can": 0b100,
     "khon": 0b000,
 }
@@ -24,7 +24,7 @@ TRIGRAM_NGU_HANH: dict[str, str] = {
     "ly": "hoa",
     "chan": "moc",
     "ton": "moc",
-    "kham": "thuy",
+    "Khảm": "thuy",
     "can": "tho",
     "khon": "tho",
 }
@@ -33,18 +33,18 @@ TRIGRAM_NGU_HANH: dict[str, str] = {
 NAP_CHI: dict[str, list[str]] = {
     "kien": ["ty", "dan", "thin", "ngo", "than", "tuat"],
     "chan": ["ty", "dan", "thin", "ngo", "than", "tuat"],
-    "kham": ["dan", "thin", "ngo", "than", "tuat", "ty"],
+    "Khảm": ["dan", "thin", "ngo", "than", "tuat", "ty"],
     "can": ["thin", "ngo", "than", "tuat", "ty", "dan"],
-    "ton": ["suu", "hoi", "dau", "mui", "ti", "mao"],
-    "ly": ["mao", "suu", "hoi", "dau", "mui", "ti"],
-    "khon": ["mui", "ti", "mao", "suu", "hoi", "dau"],
-    "doai": ["ti", "mao", "suu", "hoi", "dau", "mui"],
+    "ton": ["suu", "hoi", "dau", "mui", "Tị", "mao"],
+    "ly": ["mao", "suu", "hoi", "dau", "mui", "Tị"],
+    "khon": ["mui", "Tị", "mao", "suu", "hoi", "dau"],
+    "doai": ["Tị", "mao", "suu", "hoi", "dau", "mui"],
 }
 
 THIEN_CAN: dict[str, tuple[str, str]] = {
     "kien": ("giap", "nham"),
     "chan": ("canh", "canh"),
-    "kham": ("mau", "mau"),
+    "Khảm": ("mau", "mau"),
     "can": ("binh", "binh"),
     "ton": ("tan", "tan"),
     "ly": ("ky", "ky"),
@@ -92,7 +92,7 @@ CHI_NGU_HANH: dict[str, str] = {
     "dan": "moc",
     "mao": "moc",
     "thin": "tho",
-    "ti": "hoa",
+    "Tị": "hoa",
     "ngo": "hoa",
     "mui": "tho",
     "than": "kim",
@@ -120,7 +120,7 @@ CHI_DISPLAY: dict[str, str] = {
     "dan": "Dần",
     "mao": "Mão",
     "thin": "Thìn",
-    "ti": "Tị",
+    "Tị": "Tị",
     "ngo": "Ngọ",
     "mui": "Mùi",
     "than": "Thân",
@@ -172,7 +172,7 @@ CHI_ORDER: list[str] = [
     "dan",
     "mao",
     "thin",
-    "ti",
+    "Tị",
     "ngo",
     "mui",
     "than",
@@ -205,8 +205,8 @@ LUC_XUNG: dict[str, str] = {
     "dau": "mao",
     "thin": "tuat",
     "tuat": "thin",
-    "ti": "hoi",
-    "hoi": "ti",
+    "Tị": "hoi",
+    "hoi": "Tị",
 }
 
 # Phản Ngâm trigram pairs (Hậu Thiên Bát Quái directional opposites)
@@ -214,7 +214,7 @@ LUC_XUNG: dict[str, str] = {
 PHAN_NGAM_TRIGRAMS: dict[str, str] = {
     "kien": "ton",  "ton": "kien",
     "khon": "can",  "can": "khon",
-    "kham": "ly",   "ly":  "kham",
+    "Khảm": "ly",   "ly":  "Khảm",
     "doai": "chan", "chan": "doai",
 }
 
@@ -233,8 +233,8 @@ LUC_HOP: dict[str, str] = {
     "tuat": "mao",
     "thin": "dau",
     "dau": "thin",
-    "ti": "than",
-    "than": "ti",
+    "Tị": "than",
+    "than": "Tị",
     "ngo": "mui",
     "mui": "ngo",
 }

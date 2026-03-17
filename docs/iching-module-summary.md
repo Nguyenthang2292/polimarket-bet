@@ -61,7 +61,7 @@ Module `src/iching` là hệ thống **tự động hóa bói Lục Hào** (I Ch
 | Field | Kiểu | Ý nghĩa |
 |---|---|---|
 | `hao` | `int` (1-6) | Số hào, đếm từ dưới lên |
-| `luc_than` | `str` | Lục thân: Thế, Ứng, Phụ Mẫu, Tử Tôn, Thê Tài, Quan Quỷ, Huynh Đệ |
+| `luc_than` | `str` | Lục Thân: Thế, Ứng, Phụ Mẫu, Tử Tôn, Thê Tài, Quan Quỷ, Huynh Đệ |
 | `can_chi` | `str` | Can Chi (ví dụ: "Tý-Thủy") |
 | `luc_thu` | `str?` | Lục thú (chỉ quẻ phải): Thanh Long, Chu Tước, ... |
 | `is_dong` | `bool` | Hào động (vạch màu đỏ) |
@@ -87,8 +87,8 @@ Module `src/iching` là hệ thống **tự động hóa bói Lục Hào** (I Ch
 
 Parser chính dùng BeautifulSoup để đọc `div.ketqualapque > table.tbl-lap-que`:
 
-- **Bảng trái** (`tables[0]`): hào số, marker (Thế/Ứng), Lục thân, Can Chi, Phục Thần, T.K, hào động
-- **Bảng phải** (`tables[1]`): Lục thân, Can Chi, Lục thú
+- **Bảng trái** (`tables[0]`): hào số, marker (Thế/Ứng), Lục Thân, Can Chi, Phục Thần, T.K, hào động
+- **Bảng phải** (`tables[1]`): Lục Thân, Can Chi, Lục thú
 - **Đồng bộ hào động**: quẻ phải nhận `is_dong` từ quẻ trái theo số hào
 - **Phát hiện site render ảnh**: nếu không có `table.tbl-lap-que` nhưng có `img[src*='/quedich/']` → raise `ValueError("image-only")` để trigger fallback
 

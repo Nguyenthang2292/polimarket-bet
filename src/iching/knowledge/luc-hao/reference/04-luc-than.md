@@ -243,7 +243,7 @@ glossary:
   - term: dung_than
     def: "Hao Luc Than duoc chon lam muc tieu luan doan theo noi dung cau hoi."
   - term: luc_than
-    def: "He thong 5 danh hieu vai dien cua cac hao: Huynh de, Phu mau, Tu ton, Quan quy, The tai."
+    def: "He thong 5 danh hieu vai dien cua cac hao: Huynh de, Phụ Mẫu, Tu ton, Quan quy, The tai."
   - term: the_ung
     def: "Truc chu-khach cua que; dung de biet Luc Than nao dang o vi tri ta va doi phuong."
   - term: phuc_than

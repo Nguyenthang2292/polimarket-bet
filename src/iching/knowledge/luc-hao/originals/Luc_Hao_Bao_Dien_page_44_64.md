@@ -2,11 +2,11 @@
 
 ---
 
-## CHƯƠNG TÁM (Tiếp): TÁC DỤNG CỦA LỤC THÂN, LỤC THẦN, THẾ ỨNG
+## CHƯƠNG TÁM (Tiếp): TÁC DỤNG CỦA Lục Thân, LỤC THẦN, THẾ ỨNG
 
-### Quan hệ sinh khắc của lục thân
-* **Lục thân tương sinh:** Tử tôn sinh Thê tài, Thê tài sinh Quan quỷ, Quan quỷ sinh Phụ mẫu, Phụ mẫu sinh Huynh đệ, Huynh đệ sinh Tử tôn.
-* **Lục thân tương khắc:** Tử tôn khắc Quan quỷ, Quan quỷ khắc Huynh đệ, Huynh đệ khắc Thê tài, Thê tài khắc Phụ mẫu, Phụ mẫu khắc Tử tôn.
+### Quan hệ sinh khắc của Lục Thân
+* **Lục Thân tương sinh:** Tử tôn sinh Thê tài, Thê tài sinh Quan quỷ, Quan quỷ sinh Phụ mẫu, Phụ mẫu sinh Huynh đệ, Huynh đệ sinh Tử tôn.
+* **Lục Thân tương khắc:** Tử tôn khắc Quan quỷ, Quan quỷ khắc Huynh đệ, Huynh đệ khắc Thê tài, Thê tài khắc Phụ mẫu, Phụ mẫu khắc Tử tôn.
 
 ### Hàm nghĩa của Lục thần
 Lục thần dùng để phân loại, quy nạp tính chất, đặc điểm, trình độ, nguyên nhân của sự việc.

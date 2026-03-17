@@ -51,7 +51,7 @@ src/iching/
 │       ├── 01-ban-que.md        ← Kiến thức về bản quẻ (quẻ gốc)
 │       ├── 02-hao-dong.md       ← Kiến thức về hào động
 │       ├── 03-the-ung.md        ← Kiến thức về thế hào / ứng hào
-│       ├── 04-luc-than.md       ← Kiến thức về lục thân (cha mẹ, huynh đệ, quan quỷ...)
+│       ├── 04-luc-than.md       ← Kiến thức về Lục Thân (cha mẹ, huynh đệ, quan quỷ...)
 │       ├── 05-ngu-hanh.md       ← Kiến thức về ngũ hành, sinh khắc
 │       └── 06-tong-hop.md       ← Hướng dẫn tổng hợp luận đoán cuối
 │
@@ -96,7 +96,7 @@ steps:
   - step_id: luc-than
     topic: Lục Thân
     file: 04-luc-than.md
-    description: Phân tích lục thân trên các hào
+    description: Phân tích Lục Thân trên các hào
 
   - step_id: ngu-hanh
     topic: Ngũ Hành Sinh Khắc

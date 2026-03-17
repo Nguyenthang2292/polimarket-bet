@@ -205,7 +205,7 @@ the_ung_positions:
 
 ## Lục Thân Trì Thế
 
-> "Trì thế" = Lục thân nằm ngay tại vị trí hào Thế.  
+> "Trì thế" = Lục Thân nằm ngay tại vị trí hào Thế.  
 > Ý nghĩa cát/hung phải xét theo **nội dung câu hỏi**, không được đánh giá tuyệt đối.
 
 | luc_than | cat_cho_viec | hung_cho_viec |
@@ -270,7 +270,7 @@ luc_than_tri_the:
 - Thế là điểm neo đầu tiên khi luận quẻ: chưa xác định rõ Thế thì chưa nên luận sâu.
 - Muốn an đúng Thế/Ứng phải biết quẻ đang ở vị trí nào trong **bản cung**; xem thêm `bat-quai.md`.
 - Ứng không nhất thiết là "người đối đầu"; đó là bất kỳ đối tượng nào đang đứng ở phía đối ứng với Thế.
-- Không phán cát hung của "Lục thân trì thế" theo kiểu tuyệt đối; phải gắn với câu hỏi cụ thể.
+- Không phán cát hung của "Lục Thân trì thế" theo kiểu tuyệt đối; phải gắn với câu hỏi cụ thể.
 - Khi luận chuẩn, cần kết hợp thêm:
   - Nhật thần và Nguyệt lệnh
   - Hào động hay tĩnh
@@ -292,7 +292,7 @@ principles:
   - id: p3
     text: "Ứng không nhất thiết là đối đầu; đó là bất kỳ đối tượng nào đứng ở phía đối ứng với Thế."
   - id: p4
-    text: "Không phán cát hung của Lục thân trì thế theo kiểu tuyệt đối; phải gắn với câu hỏi cụ thể."
+    text: "Không phán cát hung của Lục Thân trì thế theo kiểu tuyệt đối; phải gắn với câu hỏi cụ thể."
   - id: p5
     text: "Khi luận chuẩn cần kết hợp Nhật thần, Nguyệt lệnh, Hào động/tĩnh, sinh khắc giữa hào, và Lục Thần."
     requires:
@@ -310,7 +310,7 @@ principles:
 
 - the_hao: Hào đại diện cho bản thân hoặc chủ thể được hỏi.
 - ung_hao: Hào đại diện cho đối tượng, người kia, hoặc sự việc phía đối ứng.
-- tri_the: Một Lục thân nằm tại vị trí hào Thế.
+- tri_the: Một Lục Thân nằm tại vị trí hào Thế.
 - hao_the: Hào mang vai trò chủ thể trong quẻ.
 - hao_ung: Hào đối xứng với hào Thế, đại diện khách thể/đối tượng.
 - tuan_khong: Trạng thái rỗng/không lực theo tuần giáp.
@@ -329,7 +329,7 @@ glossary:
   - term: ung_hao
     def: "Hào đại diện cho đối tượng, người kia, hoặc sự việc phía đối ứng."
   - term: tri_the
-    def: "Một Lục thân nằm tại vị trí hào Thế."
+    def: "Một Lục Thân nằm tại vị trí hào Thế."
   - term: hao_the
     def: "Hào mang vai trò chủ thể trong quẻ."
   - term: hao_ung

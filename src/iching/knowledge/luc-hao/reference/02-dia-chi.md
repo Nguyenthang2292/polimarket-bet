@@ -64,7 +64,7 @@ relationship_fields:
 | dan   | Dần     | duong    | moc      | dong_bac  | xuan  | 2           | 3h–5h     | Hổ       |
 | mao   | Mão     | am       | moc      | dong      | xuan  | 3           | 5h–7h     | Thỏ      |
 | thin  | Thìn    | duong    | tho      | dong_nam  | xuan  | 4           | 7h–9h     | Rồng     |
-| ti    | Tị      | am       | hoa      | dong_nam  | ha    | 5           | 9h–11h    | Rắn      |
+| Tị    | Tị      | am       | hoa      | dong_nam  | ha    | 5           | 9h–11h    | Rắn      |
 | ngo   | Ngọ     | duong    | hoa      | nam       | ha    | 6           | 11h–13h   | Ngựa     |
 | mui   | Mùi     | am       | tho      | tay_nam   | ha    | 7           | 13h–15h   | Dê       |
 | than  | Thân    | duong    | kim      | tay_nam   | thu   | 8           | 15h–17h   | Khỉ      |
@@ -84,7 +84,7 @@ dia_chi:
   - { code: dan,  name_vi: Dần,  am_duong: duong, ngu_hanh: moc,  phuong_vi: dong_bac,  mua: xuan,  thang_duong: 2,  gio_canh: "3h–5h",   dong_vat: Hổ }
   - { code: mao,  name_vi: Mão,  am_duong: am,    ngu_hanh: moc,  phuong_vi: dong,      mua: xuan,  thang_duong: 3,  gio_canh: "5h–7h",   dong_vat: Thỏ }
   - { code: thin, name_vi: Thìn, am_duong: duong, ngu_hanh: tho,  phuong_vi: dong_nam,  mua: xuan,  thang_duong: 4,  gio_canh: "7h–9h",   dong_vat: Rồng }
-  - { code: ti,   name_vi: Tị,   am_duong: am,    ngu_hanh: hoa,  phuong_vi: dong_nam,  mua: ha,    thang_duong: 5,  gio_canh: "9h–11h",  dong_vat: Rắn }
+  - { code: Tị,   name_vi: Tị,   am_duong: am,    ngu_hanh: hoa,  phuong_vi: dong_nam,  mua: ha,    thang_duong: 5,  gio_canh: "9h–11h",  dong_vat: Rắn }
   - { code: ngo,  name_vi: Ngọ,  am_duong: duong, ngu_hanh: hoa,  phuong_vi: nam,       mua: ha,    thang_duong: 6,  gio_canh: "11h–13h", dong_vat: Ngựa }
   - { code: mui,  name_vi: Mùi,  am_duong: am,    ngu_hanh: tho,  phuong_vi: tay_nam,   mua: ha,    thang_duong: 7,  gio_canh: "13h–15h", dong_vat: Dê }
   - { code: than, name_vi: Thân, am_duong: duong, ngu_hanh: kim,  phuong_vi: tay_nam,   mua: thu,   thang_duong: 8,  gio_canh: "15h–17h", dong_vat: Khỉ }
@@ -105,7 +105,7 @@ dia_chi:
 | dan   | hoi   |
 | mao   | tuat  |
 | thin  | dau   |
-| ti    | than  |
+| Tị    | than  |
 | ngo   | mui   |
 
 ```yaml
@@ -119,7 +119,7 @@ luc_hop:
     - [dan, hoi]
     - [mao, tuat]
     - [thin, dau]
-    - [ti, than]
+    - [Tị, than]
     - [ngo, mui]
 ```
 
@@ -134,7 +134,7 @@ luc_hop:
 | dan   | than  |
 | mao   | dau   |
 | thin  | tuat  |
-| ti    | hoi   |
+| Tị    | hoi   |
 
 ```yaml
 # TYPE: data | relationships
@@ -148,7 +148,7 @@ luc_xung:
     - [dan, than]
     - [mao, dau]
     - [thin, tuat]
-    - [ti, hoi]
+    - [Tị, hoi]
 ```
 
 ### Tam Hợp (hội tụ thành cục)
@@ -158,7 +158,7 @@ luc_xung:
 | chi_1 | chi_2 | chi_3 | ket_qua   |
 | ----- | ----- | ----- | --------- |
 | than  | ty    | thin  | thuy_cuc  |
-| ti    | dau   | suu   | kim_cuc   |
+| Tị    | dau   | suu   | kim_cuc   |
 | dan   | ngo   | tuat  | hoa_cuc   |
 | hoi   | mao   | mui   | moc_cuc   |
 
@@ -172,7 +172,7 @@ tam_hop:
     - participants: [than, ty, thin]
       result: thuy_cuc
       ngu_hanh: thuy
-    - participants: [ti, dau, suu]
+    - participants: [Tị, dau, suu]
       result: kim_cuc
       ngu_hanh: kim
     - participants: [dan, ngo, tuat]
@@ -189,7 +189,7 @@ tam_hop:
 
 | loai_hinh      | participants            | ghi_chu                              |
 | -------------- | ----------------------- | ------------------------------------ |
-| vo_on_chi_hinh | dan → ti → than → dan   | vòng hình lẫn nhau, ba chiều        |
+| vo_on_chi_hinh | dan → Tị → than → dan   | vòng hình lẫn nhau, ba chiều        |
 | tuong_hinh     | suu, tuat, mui          | ba chi hình lẫn nhau                |
 | vo_le_chi_hinh | ty ↔ mao                | hai chi hình nhau, hai chiều        |
 | tu_hinh        | thin, ngo, dau, hoi     | tự hình chính mình khi gặp lại      |
@@ -202,7 +202,7 @@ tam_hinh:
   meaning: tổn thương, rắc rối, hình phạt pháp luật
   groups:
     - loai: vo_on_chi_hinh
-      participants: [dan, ti, than]
+      participants: [dan, Tị, than]
       note: "Dần hình Tị, Tị hình Thân, Thân hình Dần — vòng hình ba chiều"
     - loai: tuong_hinh
       participants: [suu, tuat, mui]

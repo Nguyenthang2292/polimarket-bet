@@ -1,9 +1,10 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
+import threading
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
-from src.utils.pdf_tools import OCR_MODES, convert_pdf_to_markdown, extract_pdf_page_range
+from src.utils.pdf_tools import configure_marker_env, convert_pdf_to_markdown, extract_pdf_page_range
 
 
 class PdfCutterTab(ttk.Frame):
@@ -107,7 +108,10 @@ class PdfToMarkdownTab(ttk.Frame):
         super().__init__(parent, padding=16)
         self.input_pdf_var = tk.StringVar()
         self.output_dir_var = tk.StringVar()
-        self.ocr_mode_var = tk.StringVar(value="accurate")
+        self.progress_text_var = tk.StringVar(value="")
+        self.progress_value_var = tk.DoubleVar(value=0.0)
+        self.progress_bar: ttk.Progressbar | None = None
+        self.convert_button: ttk.Button | None = None
         self._build_ui()
 
     def _build_ui(self) -> None:
@@ -127,24 +131,23 @@ class PdfToMarkdownTab(ttk.Frame):
         ttk.Entry(output_row, textvariable=self.output_dir_var, width=52).grid(row=0, column=0, sticky="ew")
         ttk.Button(output_row, text="Chọn thư mục", command=self.choose_output_dir).grid(row=0, column=1, padx=(8, 0))
 
-        mode_row = ttk.Frame(self)
-        mode_row.grid(row=4, column=0, sticky="ew", pady=(0, 8))
-        mode_row.columnconfigure(1, weight=1)
-        ttk.Label(mode_row, text="Chế độ OCR").grid(row=0, column=0, sticky="w")
-        ttk.Combobox(
-            mode_row,
-            textvariable=self.ocr_mode_var,
-            values=list(OCR_MODES),
-            state="readonly",
-            width=12,
-        ).grid(row=0, column=1, sticky="w", padx=(8, 0))
-
         ttk.Label(
             self,
-            text="Trang scan sẽ tự OCR nếu máy đã cài Tesseract với ngôn ngữ vie và eng.",
-        ).grid(row=5, column=0, sticky="w", pady=(0, 16))
+            text="Lần đầu chạy sẽ tải models tự động (~vài GB, cần internet).",
+        ).grid(row=4, column=0, sticky="w", pady=(0, 16))
 
-        ttk.Button(self, text="Chuyển sang MD", command=self.convert_pdf).grid(row=6, column=0, sticky="e")
+        self.progress_bar = ttk.Progressbar(
+            self,
+            orient="horizontal",
+            mode="determinate",
+            variable=self.progress_value_var,
+            maximum=100,
+        )
+        self.progress_bar.grid(row=5, column=0, sticky="ew", pady=(0, 6))
+        ttk.Label(self, textvariable=self.progress_text_var).grid(row=6, column=0, sticky="w", pady=(0, 10))
+
+        self.convert_button = ttk.Button(self, text="Chuyển sang MD", command=self.convert_pdf)
+        self.convert_button.grid(row=7, column=0, sticky="e")
 
     def choose_input_pdf(self) -> None:
         selected_file = filedialog.askopenfilename(
@@ -159,10 +162,29 @@ class PdfToMarkdownTab(ttk.Frame):
         if selected_dir:
             self.output_dir_var.set(selected_dir)
 
+    def _set_convert_busy(self, busy: bool) -> None:
+        if self.convert_button is not None:
+            self.convert_button.configure(state="disabled" if busy else "normal")
+
+    def _on_progress(self, processed: int, total: int) -> None:
+        # Always runs on the main thread (dispatched via self.after() from worker thread,
+        # or called directly from convert_pdf for the initial (0,1) signal).
+        # Calling configure(indeterminate) + start() on an already-running bar is safe.
+        if self.progress_bar is None:
+            return
+        if processed == 0:
+            self.progress_bar.configure(mode="indeterminate")
+            self.progress_bar.start(10)
+            self.progress_text_var.set("Đang xử lý...")
+        else:
+            self.progress_bar.stop()
+            self.progress_bar.configure(mode="determinate")
+            self.progress_value_var.set(100.0)
+            self.progress_text_var.set("Hoàn tất chuyển đổi.")
+
     def convert_pdf(self) -> None:
         input_pdf = self.input_pdf_var.get().strip()
         output_dir = self.output_dir_var.get().strip()
-        ocr_mode = self.ocr_mode_var.get().strip() or "accurate"
 
         if not input_pdf:
             messagebox.showerror("Thiếu dữ liệu", "Vui lòng chọn file PDF nguồn.")
@@ -172,16 +194,38 @@ class PdfToMarkdownTab(ttk.Frame):
             messagebox.showerror("Thiếu dữ liệu", "Vui lòng chọn thư mục lưu file.")
             return
 
-        try:
-            output_path = convert_pdf_to_markdown(input_pdf, output_dir, ocr_mode=ocr_mode)
-        except ValueError as error:
-            messagebox.showerror("Lỗi dữ liệu", str(error))
-            return
-        except Exception as error:
-            messagebox.showerror("Lỗi xử lý", f"Không thể chuyển file PDF sang Markdown.\nChi tiết: {error}")
-            return
+        self.progress_value_var.set(0.0)
+        self.progress_text_var.set("")
+        self._set_convert_busy(True)
+        # Call directly on main thread for immediate UI feedback.
+        # The worker will also dispatch (0,1) via after() — idempotent.
+        self._on_progress(0, 1)
 
-        messagebox.showinfo("Thành công", f"Đã tạo file Markdown tại:\n{output_path}")
+        def _run() -> None:
+            try:
+                output_path = convert_pdf_to_markdown(
+                    input_pdf,
+                    output_dir,
+                    progress_callback=lambda p, t: self.after(0, lambda: self._on_progress(p, t)),
+                )
+                self.after(0, lambda: _on_done(output_path))
+            except Exception as error:
+                self.after(0, lambda: _on_error(error))
+
+        def _on_done(output_path: str) -> None:
+            self._set_convert_busy(False)
+            messagebox.showinfo("Thành công", f"Đã tạo file Markdown tại:\n{output_path}")
+
+        def _on_error(error: Exception) -> None:
+            self._set_convert_busy(False)
+            if self.progress_bar is not None:
+                self.progress_bar.stop()
+                self.progress_bar.configure(mode="determinate")
+            self.progress_value_var.set(0.0)
+            self.progress_text_var.set("")
+            messagebox.showerror("Lỗi xử lý", f"Không thể chuyển file PDF sang Markdown.\nChi tiết: {error}")
+
+        threading.Thread(target=_run, daemon=True).start()
 
 
 class SmallPdfApp:
@@ -208,6 +252,7 @@ class SmallPdfApp:
 
 
 def main() -> None:
+    configure_marker_env()
     root = tk.Tk()
     SmallPdfApp(root)
     root.mainloop()

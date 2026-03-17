@@ -62,12 +62,12 @@ PlaywrightBuilder ────┘
 NAP_CHI = {
   "kien":  ["ty",  "dan", "thin", "ngo",  "than", "tuat"],  # Yang, thuận
   "chan":  ["ty",  "dan", "thin", "ngo",  "than", "tuat"],  # Yang, thuận
-  "kham":  ["dan", "thin","ngo",  "than", "tuat", "ty"  ],  # Yang, thuận
+  "Khảm":  ["dan", "thin","ngo",  "than", "tuat", "ty"  ],  # Yang, thuận
   "can":   ["thin","ngo", "than", "tuat", "ty",   "dan" ],  # Yang, thuận
-  "ton":   ["suu", "hoi", "dau",  "mui",  "ti",   "mao" ],  # Yin,  nghịch
-  "ly":    ["mao", "suu", "hoi",  "dau",  "mui",  "ti"  ],  # Yin,  nghịch
-  "khon":  ["mui", "ti",  "mao",  "suu",  "hoi",  "dau" ],  # Yin,  nghịch
-  "doai":  ["ti",  "mao", "suu",  "hoi",  "dau",  "mui" ],  # Yin,  nghịch
+  "ton":   ["suu", "hoi", "dau",  "mui",  "Tị",   "mao" ],  # Yin,  nghịch
+  "ly":    ["mao", "suu", "hoi",  "dau",  "mui",  "Tị"  ],  # Yin,  nghịch
+  "khon":  ["mui", "Tị",  "mao",  "suu",  "hoi",  "dau" ],  # Yin,  nghịch
+  "doai":  ["Tị",  "mao", "suu",  "hoi",  "dau",  "mui" ],  # Yin,  nghịch
 }
 ```
 
@@ -77,7 +77,7 @@ NAP_CHI = {
 THIEN_CAN = {
   "kien":  ("giap",  "nham"),  # nội=Giáp, ngoại=Nhâm (khác nhau!)
   "chan":  ("canh",  "canh"),
-  "kham":  ("mau",   "mau"),
+  "Khảm":  ("mau",   "mau"),
   "can":   ("binh",  "binh"),
   "ton":   ("tan",   "tan"),
   "ly":    ("ky",    "ky"),
@@ -213,7 +213,7 @@ TRIGRAM_BITS: dict[str, int] = {
     "ly":   0b101,  # Ly    ☲
     "chan":  0b001,  # Chấn  ☳
     "ton":  0b110,  # Tốn   ☴
-    "kham": 0b010,  # Khảm  ☵
+    "Khảm": 0b010,  # Khảm  ☵
     "can":  0b100,  # Cấn   ☶
     "khon": 0b000,  # Khôn  ☷
 }
@@ -223,7 +223,7 @@ BITS_TO_TRIGRAM: dict[int, str] = {v: k for k, v in TRIGRAM_BITS.items()}
 TRIGRAM_NGU_HANH: dict[str, str] = {
     "kien": "kim", "doai": "kim",
     "ly":   "hoa", "chan": "moc",
-    "ton":  "moc", "kham": "thuy",
+    "ton":  "moc", "Khảm": "thuy",
     "can":  "tho", "khon": "tho",
 }
 
@@ -233,19 +233,19 @@ TRIGRAM_NGU_HANH: dict[str, str] = {
 NAP_CHI: dict[str, list[str]] = {
     "kien":  ["ty",   "dan",  "thin", "ngo",  "than", "tuat"],
     "chan":  ["ty",   "dan",  "thin", "ngo",  "than", "tuat"],
-    "kham":  ["dan",  "thin", "ngo",  "than", "tuat", "ty"  ],
+    "Khảm":  ["dan",  "thin", "ngo",  "than", "tuat", "ty"  ],
     "can":   ["thin", "ngo",  "than", "tuat", "ty",   "dan" ],
-    "ton":   ["suu",  "hoi",  "dau",  "mui",  "ti",   "mao" ],
-    "ly":    ["mao",  "suu",  "hoi",  "dau",  "mui",  "ti"  ],
-    "khon":  ["mui",  "ti",   "mao",  "suu",  "hoi",  "dau" ],
-    "doai":  ["ti",   "mao",  "suu",  "hoi",  "dau",  "mui" ],
+    "ton":   ["suu",  "hoi",  "dau",  "mui",  "Tị",   "mao" ],
+    "ly":    ["mao",  "suu",  "hoi",  "dau",  "mui",  "Tị"  ],
+    "khon":  ["mui",  "Tị",   "mao",  "suu",  "hoi",  "dau" ],
+    "doai":  ["Tị",   "mao",  "suu",  "hoi",  "dau",  "mui" ],
 }
 
 # ── Thiên Can cho từng trigram (nội_can, ngoại_can) ─────────────
 THIEN_CAN: dict[str, tuple[str, str]] = {
     "kien":  ("giap",  "nham"),   # Kiền: Giáp nội, Nhâm ngoại
     "chan":  ("canh",  "canh"),
-    "kham":  ("mau",   "mau"),
+    "Khảm":  ("mau",   "mau"),
     "can":   ("binh",  "binh"),
     "ton":   ("tan",   "tan"),
     "ly":    ("ky",    "ky"),
@@ -283,7 +283,7 @@ LUC_THAN_OFFSET: dict[str, int] = {
 # ── Ngũ Hành của từng Địa Chi ───────────────────────────────────
 CHI_NGU_HANH: dict[str, str] = {
     "ty": "thuy", "suu": "tho",  "dan": "moc",  "mao": "moc",
-    "thin":"tho", "ti":  "hoa",  "ngo": "hoa",  "mui": "tho",
+    "thin":"tho", "Tị":  "hoa",  "ngo": "hoa",  "mui": "tho",
     "than":"kim", "dau": "kim",  "tuat":"tho",  "hoi": "thuy",
 }
 
@@ -299,7 +299,7 @@ CAN_NGU_HANH: dict[str, str] = {
 # ── Tên đầy đủ của Địa Chi (hiển thị) ──────────────────────────
 CHI_DISPLAY: dict[str, str] = {
     "ty":"Tý","suu":"Sửu","dan":"Dần","mao":"Mão",
-    "thin":"Thìn","ti":"Tị","ngo":"Ngọ","mui":"Mùi",
+    "thin":"Thìn","Tị":"Tị","ngo":"Ngọ","mui":"Mùi",
     "than":"Thân","dau":"Dậu","tuat":"Tuất","hoi":"Hợi",
 }
 
@@ -362,7 +362,7 @@ TIET_TO_THANG: dict[str, str] = {
     "Lập Xuân":   "dan",   # Tháng Dần (tháng 2)
     "Kinh Trập":  "mao",   # Tháng Mão (tháng 3)
     "Thanh Minh": "thin",  # Tháng Thìn (tháng 4)
-    "Lập Hạ":     "ti",    # Tháng Tị (tháng 5)
+    "Lập Hạ":     "Tị",    # Tháng Tị (tháng 5)
     "Mang Chủng": "ngo",   # Tháng Ngọ (tháng 6)
     "Tiểu Thử":   "mui",   # Tháng Mùi (tháng 7)
     "Lập Thu":    "than",  # Tháng Thân (tháng 8)
@@ -698,7 +698,7 @@ def test_nap_chi_kien_yang_forward():
 def test_nap_chi_khon_yin_reverse():
     """Khôn yin: Mùi → Tị → Mão → Sửu → Hợi → Dậu"""
     from src.iching.core.tables import NAP_CHI
-    assert NAP_CHI["khon"] == ["mui","ti","mao","suu","hoi","dau"]
+    assert NAP_CHI["khon"] == ["mui","Tị","mao","suu","hoi","dau"]
 
 def test_thien_can_kien_noi_ngoai_differ():
     from src.iching.core.tables import THIEN_CAN

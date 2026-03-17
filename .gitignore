@@ -26,3 +26,5 @@ node_modules/
 dist/
 build/
 .superpowers/
+models/*
+!models/.gitkeep
