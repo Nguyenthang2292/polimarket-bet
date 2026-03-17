@@ -12,7 +12,7 @@
 
 ---
 
-## Task 1: Infrastructure — gitignore, models dir, env, pyproject.toml
+## ✅ Task 1: Infrastructure — gitignore, models dir, env, pyproject.toml
 
 **Files:**
 - Modify: `.gitignore`
@@ -129,7 +129,7 @@ git commit -m "chore: set up marker-pdf infrastructure (gitignore, deps, torch C
 
 ---
 
-## Task 2: Write the new tests (TDD — they must fail now)
+## ✅ Task 2: Write the new tests (TDD — they must fail now)
 
 **Files:**
 - Rewrite: `tests/utils/test_pdf_tools.py`
@@ -414,7 +414,7 @@ git commit -m "test: write marker-pdf tests (failing — TDD red phase)"
 
 ---
 
-## Task 3: Rewrite `pdf_tools.py`
+## ✅ Task 3: Rewrite `pdf_tools.py`
 
 **Files:**
 - Rewrite: `src/utils/pdf_tools.py`
@@ -662,7 +662,7 @@ git commit -m "feat: replace Tesseract pipeline with marker-pdf GPU engine"
 
 ---
 
-## Task 4: Update `pdf_markdown.py` exports
+## ✅ Task 4: Update `pdf_markdown.py` exports
 
 **Files:**
 - Rewrite: `small_pdf_helpers/pdf_markdown.py`
@@ -718,7 +718,7 @@ git commit -m "chore: update pdf_markdown exports for marker-pdf API"
 
 ---
 
-## Task 5: Update `main.py` — remove OCR UI, add threading
+## ✅ Task 5: Update `main.py` — remove OCR UI, add threading
 
 **Files:**
 - Modify: `small_pdf_helpers/main.py`
@@ -923,7 +923,7 @@ git commit -m "feat: update PDF→MD UI to use marker-pdf with threading"
 
 ---
 
-## Task 6: Update uv.lock
+## ✅ Task 6: Update uv.lock
 
 **Files:**
 - Modified by command: `uv.lock`

@@ -144,8 +144,8 @@ class ConvertPdfToMarkdownTests(unittest.TestCase):
             with patch.dict(sys.modules, mocks):
                 output_path = Path(convert_pdf_to_markdown(str(input_pdf), str(workspace)))
 
-        self.assertTrue(output_path.exists())
-        self.assertEqual(output_path.read_text(encoding="utf-8"), "")
+            self.assertTrue(output_path.exists())
+            self.assertEqual(output_path.read_text(encoding="utf-8"), "")
 
     def test_convert_still_emits_done_progress_on_empty_output(self) -> None:
         mocks = _make_marker_mocks(text_output="")
