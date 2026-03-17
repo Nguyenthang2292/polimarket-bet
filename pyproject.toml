@@ -17,7 +17,7 @@ dependencies = [
     "py-clob-client>=0.25.0",
     "google-genai>=0.7.0",
     "google>=3.0.0",
-    "pillow>=12.1.1",
+    "pillow>=10.1.0,<11.0.0",
     "selenium==4.41.0",
     "webdriver-manager>=4.0.2",
     "eacal>=0.0.3",
