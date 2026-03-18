@@ -5,8 +5,8 @@
 ## Chức năng
 
 - Cắt PDF theo khoảng trang.
-- Chuyển PDF sang Markdown thuần văn bản theo từng trang.
-- Tự động OCR trang scan nếu máy đã cài Tesseract.
+- Chuyển PDF sang Markdown bằng chế độ Local (marker trên máy).
+- Chuyển PDF sang Markdown bằng chế độ AWS SageMaker (opt-in, zero idle cost).
 
 ## Cài đặt
 
@@ -16,7 +16,25 @@ pip install -e .[pdf]
 
 Chạy lệnh trên tại thư mục gốc của project để dùng dependency tập trung từ `pyproject.toml` chính.
 
-Để xử lý PDF scan, cần cài thêm Tesseract OCR và language data `vie` + `eng`, đồng thời bảo đảm lệnh `tesseract` chạy được trong `PATH`.
+## Cấu hình AWS (tuỳ chọn)
+
+Tạo file `small_pdf_helpers/aws/aws_config.json`:
+
+```json
+{
+  "aws_region": "ap-southeast-1",
+  "s3_bucket": "pdf-converter-jobs",
+  "ecr_image_uri": "xxxx.dkr.ecr.ap-southeast-1.amazonaws.com/pdf-converter:latest",
+  "sagemaker_role_arn": "arn:aws:iam::xxxx:role/SageMakerRole",
+  "instance_type": "ml.g4dn.xlarge"
+}
+```
+
+Cấu hình credentials local bằng:
+
+```powershell
+aws configure
+```
 
 ## Chạy ứng dụng
 

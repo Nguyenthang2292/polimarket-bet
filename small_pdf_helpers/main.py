@@ -1,10 +1,17 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import threading
+from functools import partial
+from pathlib import Path
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
+from dotenv import load_dotenv
+
+load_dotenv(Path(__file__).resolve().parents[1] / ".env")
+
 from src.utils.pdf_tools import configure_marker_env, convert_pdf_to_markdown, extract_pdf_page_range
+from src.utils.pdf_tools_aws import AwsJobCancelledError, convert_pdf_to_markdown_aws
 
 
 class PdfCutterTab(ttk.Frame):
@@ -111,7 +118,10 @@ class PdfToMarkdownTab(ttk.Frame):
         self.progress_text_var = tk.StringVar(value="")
         self.progress_value_var = tk.DoubleVar(value=0.0)
         self.progress_bar: ttk.Progressbar | None = None
-        self.convert_button: ttk.Button | None = None
+        self.convert_local_button: ttk.Button | None = None
+        self.convert_aws_button: ttk.Button | None = None
+        self._aws_cancel_event: threading.Event | None = None
+        self._aws_job_running = False
         self._build_ui()
 
     def _build_ui(self) -> None:
@@ -133,7 +143,7 @@ class PdfToMarkdownTab(ttk.Frame):
 
         ttk.Label(
             self,
-            text="Lần đầu chạy sẽ tải models tự động (~vài GB, cần internet).",
+            text="Local: marker trên máy. AWS: SageMaker (cần aws_config.json).",
         ).grid(row=4, column=0, sticky="w", pady=(0, 16))
 
         self.progress_bar = ttk.Progressbar(
@@ -146,8 +156,12 @@ class PdfToMarkdownTab(ttk.Frame):
         self.progress_bar.grid(row=5, column=0, sticky="ew", pady=(0, 6))
         ttk.Label(self, textvariable=self.progress_text_var).grid(row=6, column=0, sticky="w", pady=(0, 10))
 
-        self.convert_button = ttk.Button(self, text="Chuyển sang MD", command=self.convert_pdf)
-        self.convert_button.grid(row=7, column=0, sticky="e")
+        button_row = ttk.Frame(self)
+        button_row.grid(row=7, column=0, sticky="e")
+        self.convert_local_button = ttk.Button(button_row, text="Chuyển sang MD (Local)", command=self.convert_pdf_local)
+        self.convert_local_button.grid(row=0, column=0)
+        self.convert_aws_button = ttk.Button(button_row, text="Chuyển sang MD (AWS)", command=self.convert_pdf_aws)
+        self.convert_aws_button.grid(row=0, column=1, padx=(8, 0))
 
     def choose_input_pdf(self) -> None:
         selected_file = filedialog.askopenfilename(
@@ -163,54 +177,77 @@ class PdfToMarkdownTab(ttk.Frame):
             self.output_dir_var.set(selected_dir)
 
     def _set_convert_busy(self, busy: bool) -> None:
-        if self.convert_button is not None:
-            self.convert_button.configure(state="disabled" if busy else "normal")
+        state = "disabled" if busy else "normal"
+        if self.convert_local_button is not None:
+            self.convert_local_button.configure(state=state)
+        if self.convert_aws_button is not None:
+            self.convert_aws_button.configure(state=state)
 
-    def _on_progress(self, processed: int, total: int) -> None:
-        # Always runs on the main thread (dispatched via self.after() from worker thread,
-        # or called directly from convert_pdf for the initial (0,1) signal).
-        # Calling configure(indeterminate) + start() on an already-running bar is safe.
-        if self.progress_bar is None:
-            return
-        if processed == 0:
+    def _start_indeterminate(self, message: str) -> None:
+        if self.progress_bar is not None:
             self.progress_bar.configure(mode="indeterminate")
             self.progress_bar.start(10)
-            self.progress_text_var.set("Đang xử lý...")
-        else:
+        self.progress_value_var.set(0.0)
+        self.progress_text_var.set(message)
+
+    def _stop_progress(self) -> None:
+        if self.progress_bar is not None:
             self.progress_bar.stop()
             self.progress_bar.configure(mode="determinate")
-            self.progress_value_var.set(100.0)
-            self.progress_text_var.set("Hoàn tất chuyển đổi.")
 
-    def convert_pdf(self) -> None:
+    def _on_local_progress(self, processed: int, total: int) -> None:
+        if processed == 0:
+            self._start_indeterminate("Đang xử lý...")
+            return
+
+        self._stop_progress()
+        self.progress_value_var.set(100.0)
+        self.progress_text_var.set("Hoàn tất chuyển đổi.")
+
+    def _on_aws_status(self, message: str) -> None:
+        self._start_indeterminate(message)
+
+    def _validate_inputs(self) -> tuple[str, str] | None:
         input_pdf = self.input_pdf_var.get().strip()
         output_dir = self.output_dir_var.get().strip()
 
         if not input_pdf:
             messagebox.showerror("Thiếu dữ liệu", "Vui lòng chọn file PDF nguồn.")
-            return
+            return None
 
         if not output_dir:
             messagebox.showerror("Thiếu dữ liệu", "Vui lòng chọn thư mục lưu file.")
+            return None
+
+        return input_pdf, output_dir
+
+    def _dispatch_local_progress(self, processed: int, total: int) -> None:
+        self.after(0, lambda: self._on_local_progress(processed, total))
+
+    def _dispatch_aws_status(self, message: str) -> None:
+        self.after(0, lambda: self._on_aws_status(message))
+
+    def convert_pdf_local(self) -> None:
+        validated = self._validate_inputs()
+        if validated is None:
             return
 
+        input_pdf, output_dir = validated
         self.progress_value_var.set(0.0)
         self.progress_text_var.set("")
         self._set_convert_busy(True)
-        # Call directly on main thread for immediate UI feedback.
-        # The worker will also dispatch (0,1) via after() — idempotent.
-        self._on_progress(0, 1)
+        self._on_local_progress(0, 1)
 
         def _run() -> None:
             try:
                 output_path = convert_pdf_to_markdown(
                     input_pdf,
                     output_dir,
-                    progress_callback=lambda p, t: self.after(0, lambda: self._on_progress(p, t)),
+                    progress_callback=self._dispatch_local_progress,
                 )
-                self.after(0, lambda: _on_done(output_path))
+                self.after(0, partial(_on_done, output_path))
             except Exception as error:
-                self.after(0, lambda: _on_error(error))
+                self.after(0, partial(_on_error, error))
 
         def _on_done(output_path: str) -> None:
             self._set_convert_busy(False)
@@ -218,14 +255,76 @@ class PdfToMarkdownTab(ttk.Frame):
 
         def _on_error(error: Exception) -> None:
             self._set_convert_busy(False)
-            if self.progress_bar is not None:
-                self.progress_bar.stop()
-                self.progress_bar.configure(mode="determinate")
+            self._stop_progress()
             self.progress_value_var.set(0.0)
             self.progress_text_var.set("")
             messagebox.showerror("Lỗi xử lý", f"Không thể chuyển file PDF sang Markdown.\nChi tiết: {error}")
 
         threading.Thread(target=_run, daemon=True).start()
+
+    def convert_pdf_aws(self) -> None:
+        validated = self._validate_inputs()
+        if validated is None:
+            return
+
+        input_pdf, output_dir = validated
+        self.progress_value_var.set(0.0)
+        self.progress_text_var.set("")
+        self._set_convert_busy(True)
+
+        self._aws_cancel_event = threading.Event()
+        self._aws_job_running = True
+        self._on_aws_status("Đang tải file lên S3...")
+
+        def _run() -> None:
+            try:
+                output_path = convert_pdf_to_markdown_aws(
+                    input_pdf,
+                    output_dir,
+                    progress_callback=self._dispatch_aws_status,
+                    cancel_event=self._aws_cancel_event,
+                )
+                self.after(0, partial(_on_done, output_path))
+            except Exception as error:
+                self.after(0, partial(_on_error, error))
+
+        def _clear_aws_state() -> None:
+            self._aws_job_running = False
+            self._aws_cancel_event = None
+
+        def _on_done(output_path: str) -> None:
+            _clear_aws_state()
+            self._set_convert_busy(False)
+            self._stop_progress()
+            self.progress_value_var.set(100.0)
+            self.progress_text_var.set("Hoàn tất chuyển đổi (AWS).")
+            messagebox.showinfo("Thành công", f"Đã tạo file Markdown tại:\n{output_path}")
+
+        def _on_error(error: Exception) -> None:
+            _clear_aws_state()
+            self._set_convert_busy(False)
+            self._stop_progress()
+            self.progress_value_var.set(0.0)
+            self.progress_text_var.set("")
+
+            if isinstance(error, AwsJobCancelledError):
+                messagebox.showinfo("Đã hủy", "Đã hủy job AWS.")
+                return
+
+            if isinstance(error, TimeoutError):
+                messagebox.showerror("Timeout", str(error))
+                return
+
+            messagebox.showerror("Lỗi xử lý", f"Không thể chuyển file PDF sang Markdown (AWS).\nChi tiết: {error}")
+
+        threading.Thread(target=_run, daemon=True).start()
+
+    def is_aws_job_running(self) -> bool:
+        return self._aws_job_running
+
+    def request_cancel_aws_job(self) -> None:
+        if self._aws_cancel_event is not None:
+            self._aws_cancel_event.set()
 
 
 class SmallPdfApp:
@@ -233,7 +332,9 @@ class SmallPdfApp:
         self.root = root
         self.root.title("Small PDF")
         self.root.resizable(False, False)
+        self.pdf_to_markdown_tab: PdfToMarkdownTab | None = None
         self._build_ui()
+        self.root.protocol("WM_DELETE_WINDOW", self._on_close)
 
     def _build_ui(self) -> None:
         container = ttk.Frame(self.root, padding=12)
@@ -248,7 +349,30 @@ class SmallPdfApp:
         notebook.grid(row=0, column=0, sticky="nsew")
 
         notebook.add(PdfCutterTab(notebook), text="Cắt PDF")
-        notebook.add(PdfToMarkdownTab(notebook), text="PDF -> MD")
+
+        self.pdf_to_markdown_tab = PdfToMarkdownTab(notebook)
+        notebook.add(self.pdf_to_markdown_tab, text="PDF -> MD")
+
+    def _on_close(self) -> None:
+        if self.pdf_to_markdown_tab is None or not self.pdf_to_markdown_tab.is_aws_job_running():
+            self.root.destroy()
+            return
+
+        should_cancel = messagebox.askyesno(
+            "Job AWS đang chạy",
+            "Đang có job AWS đang chạy. Bạn có muốn hủy job trước khi thoát không?",
+        )
+        if not should_cancel:
+            return
+
+        self.pdf_to_markdown_tab.request_cancel_aws_job()
+        self._wait_for_aws_cancel_then_close()
+
+    def _wait_for_aws_cancel_then_close(self) -> None:
+        if self.pdf_to_markdown_tab is not None and self.pdf_to_markdown_tab.is_aws_job_running():
+            self.root.after(300, self._wait_for_aws_cancel_then_close)
+            return
+        self.root.destroy()
 
 
 def main() -> None:

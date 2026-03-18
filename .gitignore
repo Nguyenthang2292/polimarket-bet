@@ -28,3 +28,6 @@ build/
 .superpowers/
 models/*
 !models/.gitkeep
+
+# Small PDF AWS local config
+small_pdf_helpers/aws/aws_config.json
