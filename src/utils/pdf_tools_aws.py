@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import time
 import uuid
 from dataclasses import dataclass
@@ -17,6 +18,7 @@ AwsProgressCallback = Callable[[str], None]
 
 _POLL_INTERVAL_SECONDS = 15
 _DEFAULT_TIMEOUT_SECONDS = 30 * 60
+_CW_LOG_GROUP = "/aws/sagemaker/ProcessingJobs"
 
 
 class AwsJobCancelledError(RuntimeError):
@@ -66,9 +68,85 @@ def _format_elapsed(seconds: int) -> str:
     return f"{minutes}m {remainder}s"
 
 
-def _find_output_key(job_id: str, pdf_stem: str) -> str:
-    # SageMaker giữ nguyên tên file gốc, upload vào prefix riêng của job
-    return f"output/{job_id}/{pdf_stem}.md"
+class _CwLogTailer:
+    """Pull new CloudWatch log events for a SageMaker Processing Job each poll cycle."""
+
+    def __init__(self, logs_client: object, job_name: str) -> None:
+        self._client = logs_client
+        self._job_name = job_name
+        self._stream_name: str | None = None
+        self._next_token: str | None = None
+
+    def _find_stream(self) -> str | None:
+        try:
+            resp = self._client.describe_log_streams(  # type: ignore[union-attr]
+                logGroupName=_CW_LOG_GROUP,
+                logStreamNamePrefix=self._job_name,
+                limit=1,
+            )
+            streams = resp.get("logStreams", [])
+            if streams:
+                return streams[0]["logStreamName"]
+        except Exception:
+            pass
+        return None
+
+    def drain(self) -> list[str]:
+        """Return new log lines since last call (empty list when nothing new)."""
+        if self._stream_name is None:
+            self._stream_name = self._find_stream()
+        if self._stream_name is None:
+            return []
+
+        messages: list[str] = []
+        try:
+            kwargs: dict[str, object] = {
+                "logGroupName": _CW_LOG_GROUP,
+                "logStreamName": self._stream_name,
+                "startFromHead": True,
+            }
+            if self._next_token is not None:
+                kwargs["nextToken"] = self._next_token
+
+            resp = self._client.get_log_events(**kwargs)  # type: ignore[union-attr]
+            for event in resp.get("events", []):
+                msg = event.get("message", "").rstrip()
+                if msg:
+                    messages.append(f"[container] {msg}")
+            self._next_token = resp.get("nextForwardToken")
+        except Exception:
+            pass
+        return messages
+
+
+def _repair_with_gemini(
+    input_pdf: str,
+    md_path: Path,
+    progress_callback: AwsProgressCallback | None,
+) -> None:
+    api_key = os.environ.get("GEMINI_API_KEY", "")
+    if not api_key:
+        _emit_status(progress_callback, "Bỏ qua Gemini fix: thiếu GEMINI_API_KEY.")
+        return
+
+    try:
+        from src.utils.gemini_vision_client import GeminiVisionClient
+        from src.utils.pdf_hexagram_repair import repair_hexagram_tables
+
+        client = GeminiVisionClient(api_key=api_key)
+        repair_hexagram_tables(
+            md_path=md_path,
+            pdf_path=Path(input_pdf),
+            client=client,
+            progress_cb=lambda msg: _emit_status(progress_callback, msg),
+        )
+    except Exception as error:
+        _emit_status(progress_callback, f"Gemini fix thất bại (bỏ qua): {error}")
+
+
+def _find_output_key(job_id: str) -> str:
+    # PDF được upload lên S3 với tên {job_id}.pdf nên container tạo output {job_id}.md
+    return f"output/{job_id}/{job_id}.md"
 
 
 def load_aws_pdf_config(config_path: str | None = None) -> AwsPdfConfig:
@@ -125,6 +203,7 @@ def convert_pdf_to_markdown_aws(
 
     s3_client = boto3.client("s3", region_name=config.aws_region)
     sm_client = boto3.client("sagemaker", region_name=config.aws_region)
+    logs_client = boto3.client("logs", region_name=config.aws_region)
 
     job_id = uuid.uuid4().hex
     job_name = f"pdf-md-{job_id}"[:63]
@@ -174,6 +253,7 @@ def convert_pdf_to_markdown_aws(
             StoppingCondition={"MaxRuntimeInSeconds": timeout_seconds},
         )
 
+        log_tailer = _CwLogTailer(logs_client, job_name)
         start_time = time.monotonic()
         while True:
             if cancel_event is not None and cancel_event.is_set():
@@ -185,19 +265,31 @@ def convert_pdf_to_markdown_aws(
                 _safe_stop_processing_job(sm_client, job_name)
                 raise TimeoutError("Job AWS vượt quá thời gian chờ 30 phút.")
 
+            # Stream CloudWatch logs to terminal before checking job status
+            for log_line in log_tailer.drain():
+                _emit_status(progress_callback, log_line)
+
             status_response = sm_client.describe_processing_job(ProcessingJobName=job_name)
             status = status_response.get("ProcessingJobStatus", "")
 
             if status == "Completed":
+                # Drain any remaining logs before downloading result
+                for log_line in log_tailer.drain():
+                    _emit_status(progress_callback, log_line)
+
                 _emit_status(progress_callback, "Đang tải kết quả về...")
-                output_key = _find_output_key(job_id, input_path.stem)
+                output_key = _find_output_key(job_id)
                 s3_client.download_file(config.s3_bucket, output_key, str(output_path))
 
                 if not output_path.read_text(encoding="utf-8").strip():
                     raise RuntimeError("Không trích xuất được text từ PDF.")
+                _emit_status(progress_callback, "Đang fix bảng quẻ bằng Gemini...")
+                _repair_with_gemini(str(input_path), output_path, progress_callback)
                 return str(output_path)
 
             if status in {"Failed", "Stopped"}:
+                for log_line in log_tailer.drain():
+                    _emit_status(progress_callback, log_line)
                 failure_reason = status_response.get("FailureReason") or "Không rõ nguyên nhân."
                 raise RuntimeError(f"SageMaker job thất bại: {failure_reason}")
 

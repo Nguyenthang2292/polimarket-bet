@@ -13,26 +13,26 @@
 Học thuyết Âm Dương
 Học thuyết Ngũ Hành
 
-### CHƯƠNG BỐN: CAN CHI TRONG Lục Hào
+### CHƯƠNG BỐN: Can Chi TRONG Lục Hào
 
-Mười thiên can
-Âm Dương của Mười thiên can
-Ngũ Hành của Mười thiên can
-Phương vị của Mười thiên can
-Mười hai Địa chi
-Âm Dương của Mười hai Địa chi
-Ngũ Hành của Mười hai Địa chi
-Phương vị của Mười hai Địa chi
-Mười hai Địa chi và bốn mùa
-Mười hai Địa chi và tháng
-Mười hai Địa chi và mười hai canh giờ
-Mười hai Địa chi lục hợp
+Mười Thiên Can
+Âm Dương của Mười Thiên Can
+Ngũ Hành của Mười Thiên Can
+Phương vị của Mười Thiên Can
+Mười hai Địa Chi
+Âm Dương của Mười hai Địa Chi
+Ngũ Hành của Mười hai Địa Chi
+Phương vị của Mười hai Địa Chi
+Mười hai Địa Chi và bốn mùa
+Mười hai Địa Chi và tháng
+Mười hai Địa Chi và mười hai canh giờ
+Mười hai Địa Chi lục hợp
 
-### Mười hai Địa chi lục xung
+### Mười hai Địa Chi lục xung
 
-Quan hệ đối ứng của Mười hai Địa chi và động vật
-Địa chi Tam hợp
-Địa chi Tam hình
+Quan hệ đối ứng của Mười hai Địa Chi và động vật
+Địa Chi Tam hợp
+Địa Chi Tam hình
 
 ### CHƯƠNG NĂM: KIẾN THỨC CĂN BẢN VỀ BÁT QUÁI
 
@@ -49,14 +49,14 @@ Bát Quái phân cung
 
 ### CHƯƠNG BẢY: PHƯƠNG PHÁP LẬP QUẺ
 
-Can chi
+Can Chi
 Nạp giáp ca
-Phương pháp an Thế ứng
+Phương pháp an Thế Ứng
 Lục Thân
 Lục Thần
-Sáu mươi bốn quẻ thế ứng Lục Thân
+Sáu mươi bốn quẻ Thế Ứng Lục Thân
 
-### CHƯƠNG TÁM: TÁC DỤNG CỦA Lục Thân, THẾ ỨNG
+### CHƯƠNG TÁM: TÁC DỤNG CỦA LỤC THÂN, THẾ ỨNG
 
 Hàm nghĩa Lục Thân
 Phụ mẫu hàm nghĩa
@@ -74,7 +74,7 @@ Câu Trần hàm nghĩa
 Đằng Xà hàm nghĩa
 Bạch Hổ hàm nghĩa
 Huyền Vũ hàm nghĩa
-Tác dụng của Thế ứng
+Tác dụng của Thế Ứng
 Tử tôn trì thế
 Huynh đệ trì thế
 Phụ mẫu trì thế
@@ -120,7 +120,7 @@ Lục xung
 ### CHƯƠNG MƯỜI BẢY: PHẢN NGÂM, PHỤC NGÂM
 
 Phản ngâm
-Phục ngầm
+Phục ngâm
 
 ### CHƯƠNG MƯỜI TÁM: QUẺ Du Hồn, Quy Hồn
 
@@ -159,7 +159,7 @@ Quy Hồn
 
 ## LỜI TÁC GIẢ
 
-Nhắc đến xem bói, có người tin tưởng, có người không tin. Nếu như mười mấy năm trước hỏi Tôi, Tôi khẳng định cũng là cười mà không tin. Nhưng Tôi trời sinh có tính hiếu kỳ, lúc nào cũng muốn tìm tòi thế giới. Công việc chính của Tôi là khảo cổ, khi đọc qua các nghiên cứu văn hiến thường gặp các nội dung liên quan đến việc xem bói cổ đại. Vì để giải thích các băn khoăn về việc xem bói, Tôi đọc rất nhiều tư liệu, bất tri bất giác nắm giữ được phương pháp cơ bản, và cũng dần thích xem bói. Lúc rảnh rỗi, Tôi dùng phương pháp xem bói học được từ cổ tịch nửa đùa nửa thật mà xem cho bạn bè, vậy mà đúng rất nhiều lần. Nếu như là một hai lần xem đúng có lẽ là trùng hợp, nhưng mấy lần dự đoán chuẩn xác gợi lên cho Tôi ham muốn thăm dò, Tôi quyết định nghiên cứu sâu hơn nữa. Cẩn thận nghiên cứu mới phát hiện, cổ tịch chưa hẳn tất cả đều đã đúng, thế là lại muốn uốn nắn suy nghĩ sai lầm của cổ nhân và bắt đầu xem bói để nghiệm chứng đồng thời thỉnh giáo các cao nhân trong dân gian, rốt cục nắm giữ được chân lý của Lục Hào.
+Nhắc đến xem bói, có người tin tưởng, có người không tin. Nếu như mười mấy năm trước hỏi tôi, tôi khẳng định cũng là cười mà không tin. Nhưng tôi trời sinh có tính hiếu kỳ, lúc nào cũng muốn tìm tòi thế giới. Công việc chính của tôi là khảo cổ, khi đọc qua các nghiên cứu văn hiến thường gặp các nội dung liên quan đến việc xem bói cổ đại. Vì để giải thích các băn khoăn về việc xem bói, tôi đọc rất nhiều tư liệu, bất tri bất giác nắm giữ được phương pháp cơ bản, và cũng dần thích xem bói. Lúc rảnh rỗi, tôi dùng phương pháp xem bói học được từ cổ tịch nửa đùa nửa thật mà xem cho bạn bè, vậy mà đúng rất nhiều lần. Nếu như là một hai lần xem đúng có lẽ là trùng hợp, nhưng mấy lần dự đoán chuẩn xác gợi lên cho tôi ham muốn thăm dò, tôi quyết định nghiên cứu sâu hơn nữa. Cẩn thận nghiên cứu mới phát hiện, cổ tịch chưa hẳn tất cả đều đã đúng, thế là lại muốn uốn nắn suy nghĩ sai lầm của cổ nhân và bắt đầu xem bói để nghiệm chứng đồng thời thỉnh giáo các cao nhân trong dân gian, rốt cục nắm giữ được chân lý của Lục Hào.
 
 Phương pháp dự đoán Lục Hào là phát minh của cổ nhân, là kết tinh trí tuệ của cổ nhân, cho tới bây giờ vẫn có giá trị sử dụng vô cùng lớn, có thể định hướng cuộc sống của chúng ta, khiến cho cuộc sống của chúng ta tốt đẹp hơn. Tôi mặc dù qua nghiên cứu có những đột phá trọng đại nhưng không dám một mình chiếm làm của riêng, nên xin dùng ngôn ngữ thông tục dễ hiểu viết ra, để tất cả mọi người học được, tạo phúc cho xã hội, làm cuộc sống thêm phong phú.
 
@@ -181,11 +181,11 @@ Trân trọng./.
 Hà Nội, ngày Quý Tị, tháng Mậu Thìn, năm Kỷ Hợi
 An Hạ
 
-## CHƯƠNG MỘT: DỰ ĐOÁN Lục Hào TRONG CUỘC SỐNG (II)
+## CHƯƠNG MỘT: DỰ ĐOÁN LỤC HÀO TRONG CUỘC SỐNG (II)
 
 Chúng ta đến thế giới này để trải nghiệm nhân sinh, bất hạnh là ai cũng muốn thể nghiệm hạnh phúc nhưng phần lớn lại không thể sống theo ý mình. Đối với tương lai, ai cũng đều tưởng rằng tài vận sẽ hanh thông, cuộc đời vui sướng, nhưng lại là làm ăn thất bại, thống khổ. Ai cũng muốn hôn nhân mỹ mãn hạnh phúc nhưng lại tràn ngập phiền não. Bệnh tật và tai nạn lúc nào cũng có thể rơi xuống đầu ai đó. Mục đích của dự đoán là sớm biết được cát hung trong tương lai, phòng ngừa rắc rối có thể xuất hiện.
 
-Chúng ta không phải thánh nhân, nhưng là chúng ta có thể mượn nhờ một loại siêu thời không lực lượng nào đó mà sớm biết được sự việc phát sinh, cải biến cái xấu khiến sự việc phát triển theo chiều hướng tốt đẹp hơn hay không? Nếu như Tôi không học Lục Hào trước đó, tôi cũng nghĩ rằng điều này là không thể. Nhưng bây giờ Tôi có thể khẳng định là có thể. Hơn sáu nghìn năm trước, thánh nhân Phục Hy đã sáng tạo ra Dịch học Bát Quái có khả năng này. Chỉ cần nắm giữ một lĩnh vực trong Dịch, liền có thể dự đoán tương lai, nắm chắc tương lai và cải thiện vận mệnh của mình.
+Chúng ta không phải thánh nhân, nhưng là chúng ta có thể mượn nhờ một loại siêu thời không lực lượng nào đó mà sớm biết được sự việc phát sinh, cải biến cái xấu khiến sự việc phát triển theo chiều hướng tốt đẹp hơn hay không? Nếu như tôi không học Lục Hào trước đó, tôi cũng nghĩ rằng điều này là không thể. Nhưng bây giờ tôi có thể khẳng định là có thể. Hơn sáu nghìn năm trước, thánh nhân Phục Hy đã sáng tạo ra Dịch học Bát Quái có khả năng này. Chỉ cần nắm giữ một lĩnh vực trong Dịch, liền có thể dự đoán tương lai, nắm chắc tương lai và cải thiện vận mệnh của mình.
 
 Những năm gần đây tôi thông qua dự đoán, chẳng những vì chính mình mà còn vì người khác tiêu trừ rất nhiều phiền não và thống khổ, qua đó cảm động sâu sắc với thuật dự đoán thần kỳ mà cổ nhân đã phát minh. Hiện tại dự đoán là một bộ phận không thể thiếu trong cuộc sống của tôi.
 
@@ -200,31 +200,31 @@ Cô ta nghe lời tôi, 7 giờ sáng hôm sau đến chỗ xe đạp bị mất
 Lại lấy một ví dụ khác:
 Ngày 1 tháng 5 năm 1999, khi tôi đang dạy tiết Dự đoán Bệnh tật tại trường Trung y thì có một người phụ nữ khoảng bốn mươi tuổi đến xin được xem một chút về bệnh của con trai. Bởi vì đang trong lớp, tôi vốn định cự tuyệt, nhưng thấy người phụ nữ đó mặt mũi tràn đầy bi thương, mà yêu cầu lại giống với nội dung bài giảng nên để cô ta gieo được quẻ Phong Thiên Tiểu Súc biến Phong Lôi Ích.
 
-Tôi viết trên bảng đen, tiến hành phán đoán phân tích. Bệnh của đứa bé này không phải là bệnh bình thường, nếu bình thường sẽ bị sai mà xem như bệnh tâm thần. Bệnh phát sinh vào năm 1997. Ban đêm là nặng nhất, ngủ không yên, thường thấy ác mộng, cảm giác có người uống máu mình, thật ra có hai nữ quỷ quân thân.
+Tôi viết trên bảng đen, tiến hành phán đoán phân tích. Bệnh của đứa bé này không phải là bệnh bình thường, nếu bình thường sẽ bị sai mà xem như bệnh tâm thần. Bệnh phát sinh vào năm 1997. Ban đêm là nặng nhất, ngủ không yên, thường thấy ác mộng, cảm giác có người uống máu mình, thật ra có hai nữ quỷ quấn thân.
 
-Nữ quỷ vào nhà từ cửa số, phía đông hoặc đông nam nhà từng có một rừng cây, về sau do xây nhà mà chặt đi. Người phụ nữ giật mình vì kết quả dự đoán rất khớp với thực trạng của đứa con. Năm 1997 cô ta chuyển nhà, lúc ấy phía đông nơi ở chính xác là có một rừng liễu nhưng về sau công ty bất động sản chặt mất. Sau khi rừng cây bị chặt con cô ta liền bị bệnh. Không bác sĩ nào chẩn đoán được nguyên nhân gây bệnh mà chỉ trị liệu bệnh tâm thần. Đã khám qua nhiều bác sĩ nhưng đều không có hiệu quả. Đứa trẻ ngày càng mê muội, rất chán ghét ánh sáng, thường cảm thấy có người uống máu mình. Thế nhưng nó lại không thể phản kháng, đêm nào cũng sống trong thống khổ. Đến tối người phụ nữ này còn có thể nghe được dường như có hai nữ nhân nói chuyện trong phòng con mình nhưng không rõ nói gì. Nàng lén đi vào phòng thì ngoài đứa con không có ai khác. Con cô ta còn có bệnh lúc ngủ không cho đóng cửa sổ, cô ta sợ con cảm lạnh nên đóng cửa lại thi đứa bé nửa mê nửa tỉnh khóc lóc thống khổ đòi mở cửa sổ ra. Phán đoán cùng sự thật tương xứng, tôi khuyên treo một cái kiếm gỗ đào có bôi tùng hương ở phía đông phòng ngủ, trong vòng mây ngày bệnh đứa bé thuyên giảm như kỳ tích.
+Nữ quỷ vào nhà từ cửa sổ, phía đông hoặc đông nam nhà từng có một rừng cây, về sau do xây nhà mà chặt đi. Người phụ nữ giật mình vì kết quả dự đoán rất khớp với thực trạng của đứa con. Năm 1997 cô ta chuyển nhà, lúc ấy phía đông nơi ở chính xác là có một rừng liễu nhưng về sau công ty bất động sản chặt mất. Sau khi rừng cây bị chặt con cô ta liền bị bệnh. Không bác sĩ nào chẩn đoán được nguyên nhân gây bệnh mà chỉ trị liệu bệnh tâm thần. Đã khám qua nhiều bác sĩ nhưng đều không có hiệu quả. Đứa trẻ ngày càng mê muội, rất chán ghét ánh sáng, thường cảm thấy có người uống máu mình. Thế nhưng nó lại không thể phản kháng, đêm nào cũng sống trong thống khổ. Đến tối người phụ nữ này còn có thể nghe được dường như có hai nữ nhân nói chuyện trong phòng con mình nhưng không rõ nói gì. Nàng lén đi vào phòng thì ngoài đứa con không có ai khác. Con cô ta còn có bệnh lúc ngủ không cho đóng cửa sổ, cô ta sợ con cảm lạnh nên đóng cửa lại thì đứa bé nửa mê nửa tỉnh khóc lóc thống khổ đòi mở cửa sổ ra. Phán đoán cùng sự thật tương xứng, tôi khuyên treo một cái kiếm gỗ đào có bôi tùng hương ở phía đông phòng ngủ, trong vòng mấy ngày bệnh đứa bé thuyên giảm như kỳ tích.
 
 Năm 1998 có một ông lão sáu mươi sáu tuổi từ quê lên tìm tôi nhờ dự đoán. Ông ta có một nữ nhân tình nhỏ hơn con mình cả mười tuổi, lo lắng vì chuyện này mà dẫn tới phiền phức, gieo được quẻ Hỏa Sơn Lữ biến Hỏa Lôi Phệ Hạp. Tôi suy luận như sau:
 
-Nhân tình của ông ta đã có chồng nhưng chồng cô ta không có bản sự gì, việc này cho dù chông cô ta có biết cũng không tạo thành phiên phức gì hét. Nhưng vẫn có ba điểm cần chú ý. Đầu tiên là sức khỏe, sức khỏe không tốt, có bệnh tim, đặc biệt là mùa này rất dễ phát bệnh. Tháng 12 năm 1999 sẽ có tai nạn giao thông. Cuối cùng năm 2005 việc ngoại tình sẽ bị vợ con phát hiện mà phát sinh mâu thuẫn, sẽ lang thang nửa năm ở nơi khác. Ông ta nói bến ngày trước bệnh tim đã có phát tác và yêu cầu hóa giải tai nạn giao thông, tôi liền tiến hành xử lý hóa giải. Tháng 5 năm 2005, người này lần nữa đến nhờ xem, cũng có kế tháng 12 năm 1999 vì đường phủ tuyết trơn nên ông ta có đụng xe vào lan can cầu, nhờ đã sớm hóa giải nếu không rơi từ trên cầu xuống chắc sẽ nguy hiểm đến tính mạng. Việc ngoại tình cũng bị vợ con phát hiện, vợ ông ta bắt cóc cô nhân tình buộc ông ta giao lại tài sản, ông ta thuê người cứu cô nhân tình ra rồi trốn khỏi quê, giờ đến xem lúc nào mới có thể bình an trở lại quê hương.
+Nhân tình của ông ta đã có chồng nhưng chồng cô ta không có bản sự gì, việc này cho dù chồng cô ta có biết cũng không tạo thành phiền phức gì hết. Nhưng vẫn có ba điểm cần chú ý. Đầu tiên là sức khỏe, sức khỏe không tốt, có bệnh tim, đặc biệt là mùa này rất dễ phát bệnh. Tháng 12 năm 1999 sẽ có tai nạn giao thông. Cuối cùng năm 2005 việc ngoại tình sẽ bị vợ con phát hiện mà phát sinh mâu thuẫn, sẽ lang thang nửa năm ở nơi khác. Ông ta nói bốn ngày trước bệnh tim đã có phát tác và yêu cầu hóa giải tai nạn giao thông, tôi liền tiến hành xử lý hóa giải. Tháng 5 năm 2005, người này lần nữa đến nhờ xem, cũng kể rằng tháng 12 năm 1999 vì đường phủ tuyết trơn nên ông ta có đụng xe vào lan can cầu, nhờ đã sớm hóa giải nếu không rơi từ trên cầu xuống chắc sẽ nguy hiểm đến tính mạng. Việc ngoại tình cũng bị vợ con phát hiện, vợ ông ta bắt cóc cô nhân tình buộc ông ta giao lại tài sản, ông ta thuê người cứu cô nhân tình ra rồi trốn khỏi quê, giờ đến xem lúc nào mới có thể bình an trở lại quê hương.
 
-Xem các ví dụ ở trên, tất cả suy luận, phản đoán và hóa giải đều từ trong quẻ mà có được. Có câu nói "Lâm thời ôm chân phật", lúc có sự tìm người dự đoán, đem vận mệnh bản thân giao cho người khác, chăng bằng tự mình học dự đoán, nam giữ vận mệnh trong tay mình càng tốt hơn không. Điều này có thể làm nhân sinh của bản thân càng thêm phong phú, đồng thời cũng có thể thể nghiệm một chút niềm vui khi xem bói.
+Xem các ví dụ ở trên, tất cả suy luận, phán đoán và hóa giải đều từ trong quẻ mà có được. Có câu nói "Lâm thời ôm chân phật", lúc có sự tìm người dự đoán, đem vận mệnh bản thân giao cho người khác, chẳng bằng tự mình học dự đoán, nắm giữ vận mệnh trong tay mình càng tốt hơn không. Điều này có thể làm nhân sinh của bản thân càng thêm phong phú, đồng thời cũng có thể thể nghiệm một chút niềm vui khi xem bói.
 
 ## CHƯƠNG HAI: LỊCH SỬ DỰ ĐOÁN Lục Hào VÀ QUÁ TRÌNH BIẾN ĐỔI (II)
 
 Lục Hào là một phương pháp dự đoán trong rất nhiều phương pháp bắt nguồn từ Chu Dịch. Lục Hào tự mình có một hệ thống độc lập, là một loại thuật dự đoán phi thường hoàn mỹ. Bí pháp dự đoán này có ứng nghiệm rất cao và qua đó lưu truyền rộng khắp tại dân gian, được nhiều dự đoán sư yêu thích. Truyền đời đều có nhiều người cảm mến Lục Hào nên kế thừa cùng phát triển môn học vấn này khiến cho Lục Hào có thể lưu truyền đến hiện tại.
 
-Dò xét từ ngọn nguồn, Lục Hào có lịch sử từ hơn hai ngàn năm trước. Kinh Phòng là nhà Dịch học nổi danh nhà Hán, ông ta lấy « Chu Dịch » làm cơ sở, xảo điệu đem Âm Dương Ngũ Hành cùng Can Chi đặt vào Bát Quái, căn cứ quan hệ tương sinh tương khắc giữa mười hai địa chi cùng quẻ cung, phối hợp Lục Thân, sáng lập ra Lục Hào dự đoán nguyên thủy, sau đó lại trải qua nhiều đời cùng nghiên cứu, phát triển mà thành tựu Lục Hào dự đoán học ngày nay.
+Dò xét từ ngọn nguồn, Lục Hào có lịch sử từ hơn hai ngàn năm trước. Kinh Phòng là nhà Dịch học nổi danh nhà Hán, ông ta lấy « Chu Dịch » làm cơ sở, xảo điệu đem Âm Dương Ngũ Hành cùng Can Chi đặt vào Bát Quái, căn cứ quan hệ tương sinh tương khắc giữa mười hai Địa Chi cùng quẻ cung, phối hợp Lục Thân, sáng lập ra Lục Hào dự đoán nguyên thủy, sau đó lại trải qua nhiều đời cùng nghiên cứu, phát triển mà thành tựu Lục Hào dự đoán học ngày nay.
 
-Bí pháp dự đoán này đem can chi nạp vào Bát Quái để dự đoán, cho nên ban sơ được gọi là "Nạp giáp phệ pháp”, nhưng nó được diễn xuất từ hào từ của « Chu Dịch » cho nên khi phán đoán cát hung còn cần tham khảo hảo từ. Về sau bị ảnh hưởng của Đạo giáo và nhiều thuật dự đoán khác nên khi phán đoán các dự đoán sư thêm vào rất nhiều loại thần sát, ngược lại khiến thuật dự đoán này xuất hiện cục diện hỗn loạn. Bất quá phương pháp dự đoán lúc đầu chỉ nắm giữ trong tay một ít người, dân chúng bình thường không sử dụng, mãi cho đến thời Tống, một bản kí tên là "Ma Y đạo nhân" căn cứ « Hỏa Châu Lâm » được ra mắt và truyền bá rộng rãi trong dân gian. Bởi vậy thời cổ còn gọi thuật dự đoán này là "Hỏa Châu Lâm Pháp". Nhưng « Hỏa Châu Lâm » có nhiều khác biệt lớn với Lục Hào hiện đại, không có Nguyệt phá, Ám động, cách dùng Ngũ Hành sinh diệt mười hai trạng thái (tức mười hai cung trường sinh) cũng không rõ ràng. Sau đó đến đời Minh và đời Thanh, Lục Hào bước vào thời kỳ đỉnh cao, cũng là thời kỳ có rất nhiều sách Lục Hào ra đời. Các trước tác trong giai đoạn này có « Hoàng Kim Sách », « Đoán Dịch Thiên cơ », « Đoán Dịch - Toàn Thư », « Đoán Dịch Thần Thư», « Hải Đề Nhãn », « Dịch Mạo », « Dịch Lâm Bồ Di », « Dịch Ấn », « Bốc Phệ Toàn Thư », « Tăng San Bốc Dịch », « Bốc Phệ Chính Tông », « Bốc Phệ Viên Cơ », « Thiên Huyền Đoạn Dịch », « Phệ Học Chỉ Yếu » v.v... Bất quá sách dù sao vẫn là sách, có một bộ phận tinh hoa thì lại dùng hình thức truyền miệng lưu truyền trong dân gian, đây cũng là đặc điểm truyền bá của các môn dự đoán học nói chung. Ở đây ngoài nội dung nghiên cứu trong cổ thư tôi còn đồng thời thêm vào các bí pháp truyền miệng nên tính thực dụng rất mạnh. Thêm một bộ phận nữa là tôi từ thực nghiệm tổng kết ra và từ các dự đoán sư khác học được. Học vấn là vô tận, nhất định phải theo đuổi bước chân của lịch sử. Mà dự đoán học cổ đại cũng phải dung nhập vào thời hiện đại, chỉ có phát triển, hoạt học hoạt dụng, mới có thể khiến mình trở thành một dự đoán sư có trình độ cao.
+Bí pháp dự đoán này đem Can Chi nạp vào Bát Quái để dự đoán, cho nên ban sơ được gọi là "Nạp giáp phệ pháp”, nhưng nó được diễn xuất từ hào từ của « Chu Dịch » cho nên khi phán đoán cát hung còn cần tham khảo hào từ. Về sau bị ảnh hưởng của Đạo giáo và nhiều thuật dự đoán khác nên khi phán đoán các dự đoán sư thêm vào rất nhiều loại thần sát, ngược lại khiến thuật dự đoán này xuất hiện cục diện hỗn loạn. Bất quá phương pháp dự đoán lúc đầu chỉ nắm giữ trong tay một ít người, dân chúng bình thường không sử dụng, mãi cho đến thời Tống, một bản kí tên là "Ma Y đạo nhân" căn cứ « Hỏa Châu Lâm » được ra mắt và truyền bá rộng rãi trong dân gian. Bởi vậy thời cổ còn gọi thuật dự đoán này là "Hỏa Châu Lâm Pháp". Nhưng « Hỏa Châu Lâm » có nhiều khác biệt lớn với Lục Hào hiện đại, không có Nguyệt phá, Ám động, cách dùng Ngũ Hành sinh diệt mười hai trạng thái (tức mười hai cung trường sinh) cũng không rõ ràng. Sau đó đến đời Minh và đời Thanh, Lục Hào bước vào thời kỳ đỉnh cao, cũng là thời kỳ có rất nhiều sách Lục Hào ra đời. Các trước tác trong giai đoạn này có « Hoàng Kim Sách », « Đoán Dịch Thiên cơ », « Đoán Dịch - Toàn Thư », « Đoán Dịch Thần Thư», « Hải Đề Nhãn », « Dịch Mạo », « Dịch Lâm Bồ Di », « Dịch Ấn », « Bốc Phệ Toàn Thư », « Tăng San Bốc Dịch », « Bốc Phệ Chính Tông », « Bốc Phệ Viên Cơ », « Thiên Huyền Đoạn Dịch », « Phệ Học Chỉ Yếu » v.v... Bất quá sách dù sao vẫn là sách, có một bộ phận tinh hoa thì lại dùng hình thức truyền miệng lưu truyền trong dân gian, đây cũng là đặc điểm truyền bá của các môn dự đoán học nói chung. Ở đây ngoài nội dung nghiên cứu trong cổ thư tôi còn đồng thời thêm vào các bí pháp truyền miệng nên tính thực dụng rất mạnh. Thêm một bộ phận nữa là tôi từ thực nghiệm tổng kết ra và từ các dự đoán sư khác học được. Học vấn là vô tận, nhất định phải theo đuổi bước chân của lịch sử. Mà dự đoán học cổ đại cũng phải dung nhập vào thời hiện đại, chỉ có phát triển, hoạt học hoạt dụng, mới có thể khiến mình trở thành một dự đoán sư có trình độ cao.
 
 ## CHƯƠNG BA: VŨ TRỤ QUAN CỦA DỊCH (II)
 
 ### Học thuyết Âm Dương
 
-Trên thế giới có nam liền có nữ, có cát liền có hung, trong vũ trụ tất cả mọi vật đều có chính phản hai mặt. Bản thân Vũ trụ tạo thành từ Chính vũ trụ và Phản vũ trụ, vũ trụ là một tổ hợp Âm Dương khổng lồ. Cô Dương không dai, cô âm không sinh, Âm Dương dựa vào nhau mà tồn tại chứ không thể tồn tại độc lập. Chữ "Dịch" từ khởi nguyên ký tự và tổ hợp mà nói chính là hợp thể của hai chữ Nhật Nguyệt. Mặt trời là dương, mặt trăng là âm, "Dịch" chính là biến hóa Âm Dương. Nói cách khác bản chất "Dịch" là miêu tả quy luật biến hóa và phát triển của vũ trụ. Sự phát triển và biến hóa của vũ trụ chính là do tác dụng của Âm Dương. Quy luật này được cổ nhân gọi là "Đạo". "Đạo" là bản chất của vũ trụ, lợi dụng Âm Dương tạo dựng lên dự đoán thuật, cũng là phương pháp nhận biết cùng chứng thực "Đạo". tạo dựng lên dự đoán thuật sở di có thể dự đoán chuẩn xác nhiều chuyện bởi vì con người cùng vũ trụ có quan hệ mật thiết.
+Trên thế giới có nam liền có nữ, có cát liền có hung, trong vũ trụ tất cả mọi vật đều có chính phản hai mặt. Bản thân Vũ trụ tạo thành từ Chính vũ trụ và Phản vũ trụ, vũ trụ là một tổ hợp Âm Dương khổng lồ. Cô Dương không dai, cô âm không sinh, Âm Dương dựa vào nhau mà tồn tại chứ không thể tồn tại độc lập. Chữ "Dịch" từ khởi nguyên ký tự và tổ hợp mà nói chính là hợp thể của hai chữ Nhật Nguyệt. Mặt trời là dương, mặt trăng là âm, "Dịch" chính là biến hóa Âm Dương. Nói cách khác bản chất "Dịch" là miêu tả quy luật biến hóa và phát triển của vũ trụ. Sự phát triển và biến hóa của vũ trụ chính là do tác dụng của Âm Dương. Quy luật này được cổ nhân gọi là "Đạo". "Đạo" là bản chất của vũ trụ, lợi dụng Âm Dương tạo dựng lên dự đoán thuật, cũng là phương pháp nhận biết cùng chứng thực "Đạo". tạo dựng lên dự đoán thuật sở dĩ có thể dự đoán chuẩn xác nhiều chuyện bởi vì con người cùng vũ trụ có quan hệ mật thiết.
 
-Con người là sản phẩm mà vũ trụ phát triển đến một giai đoạn nhất định mà sinh ra, con người là tỉnh hoa vũ trụ, là ảnh thu nhỏ của vũ trụ, mỗi cơ thể người chính là một tiểu vũ trụ. Chỉ có thấu hiểu vũ trụ mới có thể chân chính nhận biết về cơ thể, chỉ có thấu hiểu cơ thể mới có thể giải khai vũ trụ chi mê.
+Con người là sản phẩm mà vũ trụ phát triển đến một giai đoạn nhất định mà sinh ra, con người là tinh hoa vũ trụ, là ảnh thu nhỏ của vũ trụ, mỗi cơ thể người chính là một tiểu vũ trụ. Chỉ có thấu hiểu vũ trụ mới có thể chân chính nhận biết về cơ thể, chỉ có thấu hiểu cơ thể mới có thể giải khai vũ trụ chi mê.
 
 Lợi dụng nguyên lý Âm Dương vũ trụ phát triển cũng chính là con người phát triển. Phương diện Âm Dương trong cơ thể con người được thể hiện rất đầy đủ. Như giới tính mà nói, nữ là âm, nam là dương. Trên cơ thể một người mà nói, thượng là dương, hạ là âm, lưng là dương, ngực là âm, trái là dương, phải là âm, bên ngoài là dương, bên trong là âm, phủ (*) là dương, tạng (**) là âm. Con người khi còn sống chính là một quá trình biến hóa Âm Dương. Trước khi thụ thai, gọi là gen cũng tốt, mật mã cũng tốt, thực ra là một thứ gì đó vô hình mang hình thức âm tính tồn tại, một khi âm dương kết hợp, người phụ nữ thụ thai sẽ hiện ra dương tính, hình thành thai nhi, đây chính là chuyên biến từ âm đến dương. Mà so sánh thai nhi trong bụng cùng cơ thể người bên ngoài tương đối mà nói thì thai nhi là âm, sinh ra thành người là dương. Nhân sinh về sau không ngừng trưởng thành, khi còn bé là âm, lớn lên là dương, dương phát triển đến giai đoạn nhất định lại hướng âm phát triển, trẻ là dương, già là âm, người sống là dương, chết là âm. Chỉ có nắm chắc nguyên lý Âm Dương, mới có thể dùng Lục Hào nắm chắc xu thế phát triển của con người và sự vật.
 
@@ -266,7 +266,7 @@ Ngũ Hành tương sinh là: Thủy sinh Mộc, Mộc sinh Hỏa, Hỏa sinh Th�
 
 Ngũ Hành tương khắc là: Thủy khắc Hỏa, Hỏa khắc Kim, Kim khắc Mộc, Mộc khắc Thổ, Thổ khắc Thủy. Nguyên lý tương khắc cũng quan sát từ thiên nhiên mà quy nạp tổng kết ra:
 
-- thủy khắc hỏa: thiên địa chi tinh, nhiều thắng ít, thủy có thể dập lửa.
+- thủy khắc hỏa: thiên Địa Chi tinh, nhiều thắng ít, thủy có thể dập lửa.
 
 - hỏa khắc kim: nhu thắng kiên, hỏa năng làm kim loại nóng chảy.
 
@@ -276,11 +276,11 @@ Ngũ Hành tương khắc là: Thủy khắc Hỏa, Hỏa khắc Kim, Kim khắc
 
 - thổ khắc thủy: thực thắng hư, thổ có thể ngăn thủy.
 
-## CHƯƠNG BỐN: CAN CHI TRONG Lục Hào (II)
+## CHƯƠNG BỐN: Can Chi TRONG Lục Hào (II)
 
-Qua giáp cốt khai quật được thi từ thời nhà Thương tại Trung Quốc đã sử dụng Lục thập hoa giáp để ghi chép ngày tháng năm. Lục thập hoa giáp có lực lượng không thể tưởng tượng nổi, chứa đựng khái niệm thời không, diễn toán vũ trụ cùng với vạn sự vạn vật ký hiệu và vật dân biên hóa trong vũ trụ. Nó không những có tác dụng trọng đại đối với phương diện phát triên và diễn biên Dịch Học mà còn ảnh hưởng đên nhiêu học thuật khác của hậu thê. Tỉ như nói các sách Trung y đang lưu hành như "Tu Ngọ lưu trụ", "Thân quy Bát Pháp" chính là dựa vào Thiên can địa chi lúc bệnh nhân đến để lấy huyệt vị. Có thê nói không sinh ra can chi, trong lịch sử cũng sẽ không xuât hiện Lục Hào dự đoán thuật.
+Qua giáp cốt khai quật được thì từ thời nhà Thương tại Trung Quốc đã sử dụng Lục thập hoa giáp để ghi chép ngày tháng năm. Lục thập hoa giáp có lực lượng không thể tưởng tượng nổi, chứa đựng khái niệm thời không, diễn toán vũ trụ cùng với vạn sự vạn vật ký hiệu và vật dân biên hóa trong vũ trụ. Nó không những có tác dụng trọng đại đối với phương diện phát triển và diễn biến Dịch Học mà còn ảnh hưởng đến nhiều học thuật khác của hậu thế. Tỉ như nói các sách Trung y đang lưu hành như "Tý Ngọ lưu chú", "Linh Quy Bát Pháp" chính là dựa vào Thiên Can Địa Chi lúc bệnh nhân đến để lấy huyệt vị. Có thể nói không sinh ra Can Chi, trong lịch sử cũng sẽ không xuất hiện Lục Hào dự đoán thuật.
 
-### Mười Thiên can
+### Mười Thiên Can
 
 Thứ tự cố định: Giáp, Ất, Bính, Đinh, Mậu, Kỷ, Canh, Tân, Nhâm, Quý.
 Vạch ra quá trình biến hóa của vạn vật từ sinh trưởng, phồn thịnh, già yếu, tử vong.
@@ -306,20 +306,20 @@ Vạch ra quá trình biến hóa của vạn vật từ sinh trưởng, phồn 
 - Tây: Canh, Tân
 - Bắc: Nhâm, Quý
 
-> Lục Hào chỉ dùng Thiên can Ngày để phối Lục Thân. Các hàm nghĩa khác ít khi dùng.
+> Lục Hào chỉ dùng Thiên Can Ngày để phối Lục Thân. Các hàm nghĩa khác ít khi dùng.
 
 ---
 
-### Mười hai Địa chi
+### Mười hai Địa Chi
 
 Thứ tự: Tý, Sửu, Dần, Mão, Thìn, Tị, Ngọ, Mùi, Thân, Dậu, Tuất, Hợi.
 
-**Âm Dương của mười hai Địa chi**:
+**Âm Dương của mười hai Địa Chi**:
 
 - Dương chi: Tý, Dần, Thìn, Ngọ, Thân, Tuất
 - Âm chi: Sửu, Mão, Tị, Mùi, Dậu, Hợi
 
-**Ngũ Hành của mười hai Địa chi**:
+**Ngũ Hành của mười hai Địa Chi**:
 
 - Dần, Mão thuộc Mộc: Dần là dương mộc, Mão là âm mộc
 - Tị, Ngọ thuộc Hỏa: Ngọ là dương hỏa, Tị là âm hỏa
@@ -327,7 +327,7 @@ Thứ tự: Tý, Sửu, Dần, Mão, Thìn, Tị, Ngọ, Mùi, Thân, Dậu, Tu�
 - Hợi, Tý thuộc Thủy: Tý là dương thủy, Hợi là âm thủy
 - Thìn, Tuất, Sửu, Mùi thuộc Thổ: Thìn, Tuất là dương thổ; Sửu, Mùi là âm thổ
 
-**Phương vị của mười hai Địa chi**:
+**Phương vị của mười hai Địa Chi**:
 
 - Tý là phương Bắc
 - Sửu, Dần là Đông Bắc
@@ -338,7 +338,7 @@ Thứ tự: Tý, Sửu, Dần, Mão, Thìn, Tị, Ngọ, Mùi, Thân, Dậu, Tu�
 - Dậu là phương Tây
 - Tuất, Hợi là Tây Bắc
 
-**Mười hai Địa chi và bốn mùa**:
+**Mười hai Địa Chi và bốn mùa**:
 
 - Dần, Mão, Thìn là mùa xuân
 - Tị, Ngọ, Mùi là mùa hạ
@@ -387,7 +387,7 @@ Dần → tháng 2 | Mão → tháng 3 | Thìn → tháng 4 | Tị → tháng 5 
 - Tị hình Mão, Mão hình Tý (vô lễ hình)
 - Thìn, Ngọ, Dậu, Hợi tự hình
 
-Bên trên là các khái niệm thường xuyên liên quan đên mười hai Địa chi, phải nhớ kỹ. Phương pháp sử dụng cụ thể sẽ hướng dẫn kỹ càng ở các chương sau.
+Bên trên là các khái niệm thường xuyên liên quan đến mười hai Địa Chi, phải nhớ kỹ. Phương pháp sử dụng cụ thể sẽ hướng dẫn kỹ càng ở các chương sau.
 
 ## CHƯƠNG NĂM: KIẾN THỨC CĂN BẢN VỀ BÁT QUÁI (II)
 
@@ -401,7 +401,7 @@ Ký hiệu cấu thành Bát Quái cơ bản nhất gọi là hào, hào phân �
 
 Cụ thể, Bát Quái sử dụng ký hiệu để biểu thị, như sau:
 
-Càn ☰, Khôn ☷, Chấn ☳, Tốn ☴, Khảm ☵, Ly ☲, Cấn ☶, Đoài ☱. Để cho tiện, cổ nhân đem ký hiệu Bát Quái làm thành ca từ như sau: "Càn tam liên, Khôn sáu đoạn, Chấn nắm ngửa, Cấn bát úp, Đoài trên thiếu, Tốn dưới thiếu, Ly trong rỗng, Khảm trong đầy."
+Càn ☰, Khôn ☷, Chấn ☳, Tốn ☴, Khảm ☵, Ly ☲, Cấn ☶, Đoài ☱. Để cho tiện, cổ nhân đem ký hiệu Bát Quái làm thành ca từ như sau: "Càn tam liên, Khôn sáu đoạn, Chấn ngửa bát, Cấn úp bát, Đoài trên thiếu, Tốn dưới thiếu, Ly trong rỗng, Khảm trong đầy."
 
 Bát Quái mặc dù chỉ có tám loại hình thái, nhưng nó có thể đối ứng vạn sự vạn vật trong vũ trụ, có thể nói nó là bảo khố tin tức của vũ trụ. Bát Quái cùng các loại đối ứng quan hệ trong tự nhiên có thể từ từ quen thuộc, hiểu rõ, ở đây chỉ cần đem các hàm nghĩa thường dùng nhớ kỹ là được rồi.
 
@@ -494,11 +494,11 @@ Thủ quẻ, mỗi cung đều gọi là Quẻ Bát thuần, quẻ thứ bảy m
 
 ## CHƯƠNG SÁU: THỦ PHÁP VÀ PHƯƠNG PHÁP GHI BÁT QUÁI (II)
 
-Lục Hào dự đoán trước hết chính là thủ pháp lên quẻ, gọi là lên quẻ. Hay dùng nhất là dùng ba đồng xu gieo quẻ, gọi là "Lấy xu thay mặt thi pháp", "Ném xu pháp”. Ước chừng khởi nguyên từ Chiến quốc đến giữa thời Hán bắt đầu sử dụng phương pháp gieo xu để thay thế phương pháp dùng cây trúc hoặc cỏ thị, tăng nhanh tốc độ lấy quẻ. Lục Hào dùng xu để lấy quẻ, phương pháp đặc biệt, đơn giản mà hàm nghĩa sâu sắc, một đồng tiền xu phân mặt trước và sau tượng trưng cho Âm Dương nhị khí. Mặt có chữ viết là âm, mặt không có chữ là dương, ba đồng xu lại tượng trưng cho Thiên Địa Nhân tam tài. Nhìn đồng xu mà nói, ngoại hình là tròn, tượng thiên, nội có 13 vuông tượng địa, bắt nguồn từ Bát Thuần Càn, là tròn, Bát Thuần Khôn, là vuông, trời tròn đất vuông. Bộ phận rìa ngoài lỗ ở giữa gọi là thịt, tượng trưng cho nhục thân con người. Bởi vậy, chỉ ba đồng xu nho nhỏ đã bao hàm thiên địa Âm Dương lý lẽ, cũng phản anh vũ trụ quan đạo sinh nhất, nhất sinh nhị, nhị sinh tam.
+Lục Hào dự đoán trước hết chính là thủ pháp lên quẻ, gọi là lên quẻ. Hay dùng nhất là dùng ba đồng xu gieo quẻ, gọi là "Lấy xu thay mặt thi pháp", "Ném xu pháp”. Ước chừng khởi nguyên từ Chiến quốc đến giữa thời Hán bắt đầu sử dụng phương pháp gieo xu để thay thế phương pháp dùng cây trúc hoặc cỏ thi, tăng nhanh tốc độ lấy quẻ. Lục Hào dùng xu để lấy quẻ, phương pháp đặc biệt, đơn giản mà hàm nghĩa sâu sắc, một đồng tiền xu phân mặt trước và sau tượng trưng cho Âm Dương nhị khí. Mặt có chữ viết là âm, mặt không có chữ là dương, ba đồng xu lại tượng trưng cho Thiên Địa Nhân tam tài. Nhìn đồng xu mà nói, ngoại hình là tròn, tượng thiên, nội có lỗ vuông tượng địa, bắt nguồn từ Bát Thuần Càn, là tròn, Bát Thuần Khôn, là vuông, trời tròn đất vuông. Bộ phận rìa ngoài lỗ ở giữa gọi là thịt, tượng trưng cho nhục thân con người. Bởi vậy, chỉ ba đồng xu nho nhỏ đã bao hàm thiên địa Âm Dương lý lẽ, cũng phản ánh vũ trụ quan đạo sinh nhất, nhất sinh nhị, nhị sinh tam.
 
-Cổ nhân trước đây xin quẻ có nhiều nghỉ thức rườm rà, thường thường tắm rửa, đốt hương, lấy đó là tôn kính thần linh, thỉnh cầu thần linh cho gợi ý, nhưng trên thực tế Lục Hào dự đoán không có quan hệ cùng thần linh, chỉ là một loại hoạt động tiềm thức, chỉ cần động tâm muốn xem, cầm xu gieo là đủ. Nhưng nếu như người cần xem xem như trò đùa, căn bản không có suy nghĩ gì, quẻ tượng liền có khả năng không đưa ra được thông tin gì chính xác. Lấy quẻ thì vô luận người tới xem hay chính dự đoán sư gieo quẻ đều có thể, gieo quẻ chỉ là một loại hình thức rút ra quẻ tượng.
+Cổ nhân trước đây xin quẻ có nhiều nghi thức rườm rà, thường thường tắm rửa, đốt hương, lấy đó là tôn kính thần linh, thỉnh cầu thần linh cho gợi ý, nhưng trên thực tế Lục Hào dự đoán không có quan hệ cùng thần linh, chỉ là một loại hoạt động tiềm thức, chỉ cần động tâm muốn xem, cầm xu gieo là đủ. Nhưng nếu như người cần xem xem như trò đùa, căn bản không có suy nghĩ gì, quẻ tượng liền có khả năng không đưa ra được thông tin gì chính xác. Lấy quẻ thì vô luận người tới xem hay chính dự đoán sư gieo quẻ đều có thể, gieo quẻ chỉ là một loại hình thức rút ra quẻ tượng.
 
-Phương pháp lấy quẻ là người muốn xem cầm ba đồng xu trong tay, chụp nghiêm hai tay, đừng để đồng xu từ trong khe tay rơi ra, sau đó trên dưới lay động, làm đồng xu trong tay nảy lên ma sát, sinh ra từ trường cầu kết với tâm linh (đương nhiên dự đoán sư cũng có thể thay người tới xem gieo quẻ) xóc mấy lần, tùy ý thả rơi trên mặt bàn (không thả vào vật mềm) hoặc đáy bằng của đĩa, mâm, xem chính phản của ba đồng xu. Ghi lại chính phản của các đồng xu, tiếp tục lại gieo. Cứ như thế gieo sáu lần là có thể được một Trọng Quẻ.
+Phương pháp lấy quẻ là người muốn xem cầm ba đồng xu trong tay, chụp nghiêm hai tay, đừng để đồng xu từ trong khe tay rơi ra, sau đó trên dưới lay động, làm đồng xu trong tay nảy lên ma sát, sinh ra từ trường cấu kết với tâm linh (đương nhiên dự đoán sư cũng có thể thay người tới xem gieo quẻ) xóc mấy lần, tùy ý thả rơi trên mặt bàn (không thả vào vật mềm) hoặc đáy bằng của đĩa, mâm, xem chính phản của ba đồng xu. Ghi lại chính phản của các đồng xu, tiếp tục lại gieo. Cứ như thế gieo sáu lần là có thể được một Trọng Quẻ.
 
 Ghi chép quẻ tượng, một không chữ hai chữ là thiếu dương, là đơn, gạch 1 gạch liền "---". Một chữ hai không chữ là thiếu âm, là hủy đi, gạch 2 gạch "- -". Ba mặt không chữ là lão dương, là trùng, viết 1 vòng "O". Ba mặt chữ là lão Âm, là giao, ghi "X". Loại phương pháp ghi chép quẻ tượng này gọi là họa quẻ hoặc điểm quẻ. Điểm quẻ thì điểm từ dưới lên, lần thứ nhất gieo kết quả là sơ hào, lần thứ hai gieo kết quả là hào hai, theo thứ tự sắp xếp, lần cuối cùng (lần thứ sáu) là thượng hào (tức hào thứ sáu). Mỗi quẻ đều do sáu hào tạo thành, cho nên gọi là quẻ Lục Hào. Lão dương và lão Âm trong quẻ Lục Hào gọi là hào động, là biểu thị hào vị muốn phát sinh biến hóa, dương động biến âm, âm động biến dương, đầy đủ phản ứng vật cực tất phản, dương cực biến âm, âm cực biến dương đúng triết lý vũ trụ. Hào được biến ra gọi là hào biến. Quẻ gieo được gọi là chủ quẻ, quẻ biến hóa ra được gọi là quẻ biến hoặc chi quẻ. Cũng có quẻ không hề có hào động, chỉ có chủ quẻ. Xem ví dụ sau sẽ rõ:
 
@@ -513,11 +513,11 @@ Trong quẻ "---" "O" tương đương với ký hiệu hào Dương; "- -" và 
 
 ## CHƯƠNG BẢY: PHƯƠNG PHÁP LẬP QUẺ (II)
 
-Gieo được quẻ rồi tiếp theo chính là phối can chi, Thế ứng, Lục Thân cùng Lục Thần. Trong Lục Hào gọi là lập quẻ. Đâu tiên cân có nhận biết cơ bản đối với Bát Quái. Bát Quái căn cứ nguyên lý Âm Dương có thê chia làm hai chủng loại dương quẻ và âm quẻ. Càn, Chấn, Khảm, Cấn là dương quẻ, Khôn, Tôn, Ly, Đoài là âm quẻ. Một Trọng Quẻ chia thành quẻ thượng, quẻ hạ, từ sáu mươi bốn quẻ tạo thành tám cung đều có cùng thuộc tính Ngũ Hành, mỗi quẻ đâu tiên của cung được gọi là bản cung hoặc thủ quẻ, thuần quẻ, thống lĩnh bảy quẻ khác gọi là phi cung. Phi cung đêu có thuộc tính Ngũ Hành giống bản cung, mỗi quẻ thứ bảy của từng cung gọi là quẻ Du Hồn, quẻ thứ tám gọi là quẻ Quy Hồn.
+Gieo được quẻ rồi tiếp theo chính là phối Can Chi, Thế Ứng, Lục Thân cùng Lục Thần. Trong Lục Hào gọi là lập quẻ. Đầu tiên cần có nhận biết cơ bản đối với Bát Quái. Bát Quái căn cứ nguyên lý Âm Dương có thể chia làm hai chủng loại dương quẻ và âm quẻ. Càn, Chấn, Khảm, Cấn là dương quẻ, Khôn, Tốn, Ly, Đoài là âm quẻ. Một Trọng Quẻ chia thành quẻ thượng, quẻ hạ, từ sáu mươi bốn quẻ tạo thành tám cung đều có cùng thuộc tính Ngũ Hành, mỗi quẻ đầu tiên của cung được gọi là bản cung hoặc thủ quẻ, thuần quẻ, thống lĩnh bảy quẻ khác gọi là phi cung. Phi cung đều có thuộc tính Ngũ Hành giống bản cung, mỗi quẻ thứ bảy của từng cung gọi là quẻ Du Hồn, quẻ thứ tám gọi là quẻ Quy Hồn.
 
-### Can chi giả pháp
+### Can Chi giả pháp
 
-Phối hợp Thiên can địa chi với hảo vị gọi là nạp giáp. Khi dự đoán, Thiên can không tham dự vào phán đoán cát hung, bình thường chỉ dùng để phán đoán số lượng, bởi vậy, gieo quẻ thường xuyên tỉnh lược đi Thiên can chỉ nạp địa chi.
+Phối hợp Thiên Can Địa Chi với hào vị gọi là nạp giáp. Khi dự đoán, Thiên Can không tham dự vào phán đoán cát hung, bình thường chỉ dùng để phán đoán số lượng, bởi vậy, gieo quẻ thường xuyên tỉnh lược đi Thiên Can chỉ nạp Địa Chi.
 
 ### Nạp giáp ca
 
@@ -526,11 +526,11 @@ Chấn Mộc Canh Tý ngoại Canh Ngọ, Cấn Thổ Bính Thìn ngoại Bính 
 Khôn Thổ Ất Mùi ngoại Quý Sửu, Tốn Mộc Tân Sửu ngoại Tân Mùi.
 Ly Hỏa Kỷ Mão ngoại Kỷ Dậu, Đoài Kim Đinh Tị ngoại Đinh Hợi.
 
-Nap giáp ca chính là căn cứ và phương pháp phân can chỉ cho mỗi hào vị. Mỗi quẻ đều từ sơ hào nạp can chi, căn cứ Bát Quái Âm Dương thuận nghịch nguyên lý, dương quẻ thuận kim đồng hồ (thập nhị chi trình tự là Tý, Dần, Thìn, Ngọ, Thân, Tuất) nạp dương can chi, âm quẻ nghịch kim đồng hồ (nghịch thập nhị chi trình tự là Hợi, Dậu, Mùi, Tị, Mão, Sửu) nạp âm can chi.
+Nạp giáp ca chính là căn cứ và phương pháp phân can chi cho mỗi hào vị. Mỗi quẻ đều từ sơ hào nạp Can Chi, căn cứ Bát Quái Âm Dương thuận nghịch nguyên lý, dương quẻ thuận kim đồng hồ (thập nhị chi trình tự là Tý, Dần, Thìn, Ngọ, Thân, Tuất) nạp dương Can Chi, âm quẻ nghịch kim đồng hồ (nghịch thập nhị chi trình tự là Hợi, Dậu, Mùi, Tị, Mão, Sửu) nạp âm Can Chi.
 
-Ví dụ, nếu gieo được quẻ Thủy Phong Tỉnh. Quẻ hạ là Tốn, Tốn tại quẻ nội nạp Tân Sửu, tốn là âm quẻ, nghịch hành nạp âm can chi là Tân Sửu, Tân Hợi, Tân Dậu, dương chi không cần. Quẻ thượng là Khảm, Khảm tại ngoại quẻ nạp Mậu Thân, Khảm là dương quẻ thuận di, tức là Mậu Thân, Mậu Tuất, Mậu Tý, chỉ nạp dương can chi, không cần âm chi.
+Ví dụ, nếu gieo được quẻ Thủy Phong Tỉnh. Quẻ hạ là Tốn, Tốn tại quẻ nội nạp Tân Sửu, tốn là âm quẻ, nghịch hành nạp âm Can Chi là Tân Sửu, Tân Hợi, Tân Dậu, dương chi không cần. Quẻ thượng là Khảm, Khảm tại ngoại quẻ nạp Mậu Thân, Khảm là dương quẻ thuận đi, tức là Mậu Thân, Mậu Tuất, Mậu Tý, chỉ nạp dương Can Chi, không cần âm chi.
 
-| Hào | Can chi | Ký hiệu |
+| Hào | Can Chi | Ký hiệu |
 | ----- | --------- | --------- |
 | Hào sáu | Mậu Tý | - - |
 | Hào năm | Mậu Tuất | --- |
@@ -539,28 +539,28 @@ Ví dụ, nếu gieo được quẻ Thủy Phong Tỉnh. Quẻ hạ là Tốn, T
 | Hào hai | Tân Hợi | --- |
 | Sơ hào | Tân Sửu | --- |
 
-### Phương pháp an Thế ứng
+### Phương pháp an Thế Ứng
 
-Thế là thứ không thể thiếu trong Lục Hào, cũng là một trong những căn cứ để dự đoán cát hung. Thế là linh hồn quẻ, một quẻ nếu như không có thế ứng, liền giống như một chi quân đội không có tham mưu trưởng cùng quan chỉ huy, đã mất đi hạch tâm quẻ. Mỗi quẻ vị trí Thế ứng lạc định, không thể an sai. An sai thế ứng, sẽ rất khó nắm bắt được sự việc. Thời cổ an Thế ứng chỉ là học vẹt làm rất nhiều thời gian ở giai đoạn này, người mới học mất không ít công sức. Tôi hiện tại dạy cho mọi người một cách không cần nhớ tên sáu mươi bốn quẻ cũng có thể an Thế ứng, đồng thời còn có thể tìm cung quyết. Tôi gọi là **Hào biến pháp an Thế ứng tìm cung quyết**.
+Thế là thứ không thể thiếu trong Lục Hào, cũng là một trong những căn cứ để dự đoán cát hung. Thế là linh hồn quẻ, một quẻ nếu như không có Thế Ứng, liền giống như một chi quân đội không có tham mưu trưởng cùng quan chỉ huy, đã mất đi hạch tâm quẻ. Mỗi quẻ vị trí Thế Ứng lạc định, không thể an sai. An sai Thế Ứng, sẽ rất khó nắm bắt được sự việc. Thời cổ an Thế Ứng chỉ là học vẹt làm rất nhiều thời gian ở giai đoạn này, người mới học mất không ít công sức. Tôi hiện tại dạy cho mọi người một cách không cần nhớ tên sáu mươi bốn quẻ cũng có thể an Thế Ứng, đồng thời còn có thể tìm cung quyết. Tôi gọi là **Hào biến pháp an Thế Ứng tìm cung quyết**.
 
-**Hào biến pháp an Thế ứng tìm cung quyết**.
+**Hào biến pháp an Thế Ứng tìm cung quyết**.
 Tìm Thế từ sơ đi vòng lên, Âm hào biến Dương Dương biến Âm.
 Biến đến nội ngoại quẻ như nhau, hào nào dừng lại là lâm Thế.
-Như đến hào năm quẻ van di, chuyên tu hào bốn hướng xudng dưới.
+Như đến hào năm quẻ vẫn đi, chuyển từ hào bốn hướng xuống dưới.
 Như đến sơ hào mới dừng lại, Quy Hồn Thế tại hào ba lâm.
 Nội ngoại giống nhau chớ cần biến, Lục Hào an Thế là bát thuần.
 Đã được nội ngoại quẻ giống nhau, nguyên quẻ dừng lại coi là cung.
 Như hỏi ứng hào an ở đâu, Thế cách hai hào tức là ứng.
 
-Đây là một phương pháp an Thế ứng tìm cung quyết, không cần nhớ tên sáu mươi bốn quẻ, chỉ cần nhớ là từ sơ hào biến đi lên, gặp dương hào biến thành âm hào, gặp được âm hào biến thành dương hào, thẳng biến đến khi quẻ nội cùng quẻ ngoại giống nhau, như vậy hào cuối cùng làm nội ngoại quái giống nhau chính là thế hào.
+Đây là một phương pháp an Thế Ứng tìm cung quyết, không cần nhớ tên sáu mươi bốn quẻ, chỉ cần nhớ là từ sơ hào biến đi lên, gặp dương hào biến thành âm hào, gặp được âm hào biến thành dương hào, thẳng biến đến khi quẻ nội cùng quẻ ngoại giống nhau, như vậy hào cuối cùng làm nội ngoại quái giống nhau chính là thế hào.
 
-Ví dụ quẻ Thủy Trạch Tiết, nội ngoại quái không giống nhau, ngoại là Khảm, nội là Đoài, vậy chúng ta liền từ sơ hào đi lên biến, sơ hào là dương hào, đem nó biến thành âm hào, sơ hào thay đổi liền khiến quẻ nội giống quẻ ngoại là Khảm, như vậy quẻ này thế hào nhất định tại sơ hào, đồng thời có thể khang định Thủy Trạch Tiết thuộc Khảm cung.
+Ví dụ quẻ Thủy Trạch Tiết, nội ngoại quái không giống nhau, ngoại là Khảm, nội là Đoài, vậy chúng ta liền từ sơ hào đi lên biến, sơ hào là dương hào, đem nó biến thành âm hào, sơ hào thay đổi liền khiến quẻ nội giống quẻ ngoại là Khảm, như vậy quẻ này thế hào nhất định tại sơ hào, đồng thời có thể khẳng định Thủy Trạch Tiết thuộc Khảm cung.
 
-Lại ví dụ quẻ Sơn Thủy Mông, nội ngoại quái không giống nhau, quẻ ngoại là Cấn, quẻ nội là Khảm, chúng ta từ sơ hào biến đi lên, sơ hào là âm hào biến thành dương hào, hào hai là dương hào, biến thành âm hào. Hào ba là âm hào, biến thành dương hào, hào bền là âm hào, biến thành đương hào, biến đến hào bốn thì quẻ nội và quẻ ngoại đều biến thành Ly quẻ, như vậy quẻ này Thế hào là ở hào bốn, và lại có thể khẳng định Sơn Thủy Mông là Ly cung quẻ.
+Lại ví dụ quẻ Sơn Thủy Mông, nội ngoại quái không giống nhau, quẻ ngoại là Cấn, quẻ nội là Khảm, chúng ta từ sơ hào biến đi lên, sơ hào là âm hào biến thành dương hào, hào hai là dương hào, biến thành âm hào. Hào ba là âm hào, biến thành dương hào, hào bốn là âm hào, biến thành dương hào, biến đến hào bốn thì quẻ nội và quẻ ngoại đều biến thành Ly quẻ, như vậy quẻ này Thế hào là ở hào bốn, và lại có thể khẳng định Sơn Thủy Mông là Ly cung quẻ.
 
-Nếu như biến đến hào thứ năm, nội ngoại hai quẻ vẫn không giống, liền chuyển từ hào bốn biến trở về. Hào thứ sáu là tông miêu, vĩnh viễn không thể đổi, biến hào bến về, nội ngoại quẻ giống nhau, như vậy, thế hào ngay tại hào bốn, cũng có thể khẳng định đây là quẻ Du Hồn.
+Nếu như biến đến hào thứ năm, nội ngoại hai quẻ vẫn không giống, liền chuyển từ hào bốn biến trở về. Hào thứ sáu là tông miếu, vĩnh viễn không thể đổi, biến hào bốn về, nội ngoại quẻ giống nhau, như vậy, thế hào ngay tại hào bốn, cũng có thể khẳng định đây là quẻ Du Hồn.
 
-Để tìm thế ứng của quẻ Phong Trạch Trung Phu:
+Để tìm Thế Ứng của quẻ Phong Trạch Trung Phu:
 
 - quẻ thượng là Tốn, quẻ hạ là Đoài
 - từ sơ hào biến đi lên vì trên dưới hai quẻ không giống
@@ -593,9 +593,9 @@ Ví dụ Sơn Phong Cổ:
 quẻ Quy Hồn còn có một phương pháp phán đoán càng thêm giản tiện:
 
 - ngay sau khi gieo, xem có phải quẻ Quy Hồn hay không
-- nếu không phải, dùng phương pháp an thế ứng kế trên
+- nếu không phải, dùng phương pháp an Thế Ứng kế trên
 - phương pháp giản tiện: cải biến hào năm Âm Dương trước
-- nếu đem hào năm biến đổi mà nội ngoài quái liền thành giống nhau, đó là quẻ Quy Hồn
+- nếu đem hào năm biến đổi mà nội ngoại quái liền thành giống nhau, đó là quẻ Quy Hồn
 
 Nếu như trên dưới hai quẻ, vốn là giống nhau, liền không cần phải biến nó, nó chính là bản cung quẻ, thế hào tại hào sáu, như Bát Thuần Càn. Sau khi tìm được Thế hào, ứng hào liền rất dễ an, nó cùng thế hào cách nhau hai hào.
 
@@ -603,15 +603,15 @@ Nếu như trên dưới hai quẻ, vốn là giống nhau, liền không cần 
 
 Lục Thân là chỉ Huynh đệ, Phụ mẫu, Quan quỷ, Thê tài, Tử tôn. Đây là đem sự quan hệ Lục Thân đặt vào bên trong quẻ, dùng phương pháp loại suy sự vật sinh khắc chế hóa. Bởi vậy, Lục Thân có thể bao hàm rất nhiều ý tứ, không thể chỉ từ mặt chữ mà lý giải, chúng ta có thể đem nó coi như là một loại Lục Hào dự đoán danh hiệu.
 
-Mỗi hào vị nạp Lục Thân cùng Lục Thần trong quẻ biến đều là căn cứ chỗ nạp địa chi Ngũ Hành cùng chủ quẻ quẻ cung thuộc tính Ngũ Hành quan hệ sinh khắc mà quyết định. Trong Lục Hào Lục Thân được phối hợp căn cứ trên nguyên lý sinh khắc của Ngũ Hành. Để phân biệt, trước tiên cần xác định cung nào mà quẻ thuộc về, sau đó lấy Ngũ Hành của cung đó để so sánh với Ngũ Hành của địa chi nạp ở mỗi hào. Quy tắc như sau:
+Mỗi hào vị nạp Lục Thân cùng Lục Thần trong quẻ biến đều là căn cứ chỗ nạp Địa Chi Ngũ Hành cùng chủ quẻ quẻ cung thuộc tính Ngũ Hành quan hệ sinh khắc mà quyết định. Trong Lục Hào Lục Thân được phối hợp căn cứ trên nguyên lý sinh khắc của Ngũ Hành. Để phân biệt, trước tiên cần xác định cung nào mà quẻ thuộc về, sau đó lấy Ngũ Hành của cung đó để so sánh với Ngũ Hành của Địa Chi nạp ở mỗi hào. Quy tắc như sau:
 
-- Hào có địa chi giống thuộc tính Ngũ Hành của cung thì xưng là "Ta", dùng Huynh đệ (viết tắt: Huynh) biểu thị
+- Hào có Địa Chi giống thuộc tính Ngũ Hành của cung thì xưng là "Ta", dùng Huynh đệ (viết tắt: Huynh) biểu thị
 - Sinh ra ta dùng Phụ mẫu (viết tắt: Phụ) biểu thị
 - Khắc ta dùng Quan quỷ (viết tắt: Quan hoặc Quỷ) biểu thị
 - Ta sinh dùng Tử tôn (viết tắt: Tử) biểu thị
 - Ta khắc dùng Thê tài (viết tắt: Tài) biểu thị
 
-Muốn sắp xếp Lục Thần một quẻ, đầu tiên phải biết quẻ thuộc cung nào. Chúng ta đã học được "Hào biến pháp An Thế ứng tìm cung quyết", liền có thể dễ dàng tìm ra quẻ thuộc về cung nào, tìm ra chủ quẻ thuộc về cung nào thì có thể căn cứ vào thuộc tính Ngũ Hành cùng nạp chi Ngũ Hành sinh khắc quan hệ phối hợp Lục Thân.
+Muốn sắp xếp Lục Thần một quẻ, đầu tiên phải biết quẻ thuộc cung nào. Chúng ta đã học được "Hào biến pháp An Thế Ứng tìm cung quyết", liền có thể dễ dàng tìm ra quẻ thuộc về cung nào, tìm ra chủ quẻ thuộc về cung nào thì có thể căn cứ vào thuộc tính Ngũ Hành cùng nạp chi Ngũ Hành sinh khắc quan hệ phối hợp Lục Thân.
 
 #### ví dụ thủy phong tỉnh: thuộc chấn cung, thuộc tính Ngũ Hành là mộc
 
@@ -642,7 +642,7 @@ Muốn sắp xếp Lục Thần một quẻ, đầu tiên phải biết quẻ th
 
 #### quẻ này phối hợp Lục Thân liệt thức như sau
 
-| hào | địa chi | Lục Thân | thế/ứng |
+| hào | Địa Chi | Lục Thân | thế/ứng |
 | ----- | --------- | ---------- | --------- |
 | hào sáu | tý thủy | phụ mẫu | |
 | hào năm | tuất thổ | thê tài | thế |
@@ -651,7 +651,7 @@ Muốn sắp xếp Lục Thần một quẻ, đầu tiên phải biết quẻ th
 | hào hai | hợi thủy | phụ mẫu | ứng |
 | sơ hào | sửu thổ | thê tài | |
 
-| Lục Thân | Địa chi | Thế/Ứng |
+| Lục Thân | Địa Chi | Thế/Ứng |
 | ---------- | --------- | --------- |
 | Phụ mẫu | Tý Thủy | |
 | Thê tài | Tuất Thổ | Thế |
@@ -672,7 +672,7 @@ Chủ quẻ Thủy Trạch Tiết thuộc Khảm cung, thuộc tính Ngũ Hành 
 
 #### Chủ quẻ: Thủy Trạch Tiết
 
-| Lục Thân | Địa chi | Thế/Ứng |
+| Lục Thân | Địa Chi | Thế/Ứng |
 | ---------- | --------- | --------- |
 | Huynh đệ | Tý thủy | |
 | Quan quỷ | Tuất thổ | |
@@ -683,7 +683,7 @@ Chủ quẻ Thủy Trạch Tiết thuộc Khảm cung, thuộc tính Ngũ Hành 
 
 #### Quẻ biến: Thủy Địa Tỉ
 
-| Lục Thân | Địa chi | Thế/Ứng |
+| Lục Thân | Địa Chi | Thế/Ứng |
 | ---------- | --------- | --------- |
 | Huynh đệ | Tý thủy | ứng |
 | Quan quỷ | Tuất thổ | |
@@ -692,7 +692,7 @@ Chủ quẻ Thủy Trạch Tiết thuộc Khảm cung, thuộc tính Ngũ Hành 
 | Thê tài | Tị hỏa | thế |
 | Quan quỷ | Mùi thổ | |
 
-Trong Lục Hào, thông thường chỉ coi trọng tác dụng sinh khắc của biến hào đối với bản vị hào (tức hào động), bởi vậy, thế ứng của quẻ biến ở hào khác nhưng giảm bớt không viết, chỉ coi trọng biến hào là đủ.
+Trong Lục Hào, thông thường chỉ coi trọng tác dụng sinh khắc của biến hào đối với bản vị hào (tức hào động), bởi vậy, Thế Ứng của quẻ biến ở hào khác nhưng giảm bớt không viết, chỉ coi trọng biến hào là đủ.
 
 ### Lục Thần
 
@@ -715,7 +715,7 @@ Trong Lục Hào, thông thường chỉ coi trọng tác dụng sinh khắc c�
 
 > ⚠️ Sinh khắc giữa các Lục Thần với nhau **không cần xem**.
 
-**Quy tắc phối hào:** Căn cứ Thiên can ngày → xác định Lục Thần khởi từ Sơ hào, phối lên trên theo thứ tự cố định:
+**Quy tắc phối hào:** Căn cứ Thiên Can ngày → xác định Lục Thần khởi từ Sơ hào, phối lên trên theo thứ tự cố định:
 
 `Sơ hào → Hào 2 → Hào 3 → Hào 4 → Hào 5 → Hào 6`
 
@@ -780,7 +780,7 @@ Trong Lục Hào, thông thường chỉ coi trọng tác dụng sinh khắc c�
 4. SƠN TRẠCH TỔN (Sơn Trạch Tổn) — 山澤損 (Shān Zé Sǔn)
 5. HOẢ TRẠCH KHUÊ (Hoả Trạch Khuê) — 火澤睽 (Huǒ Zé Kuí)
 6. THIÊN TRẠCH LÝ (Thiên Trạch Lý) — 天澤履 (Tiān Zé Lǚ)
-7. Phong Trạch Trung Phu (Phong Trạch Trung Phu) — 風澤中孚 (Fēng Zé Zhōng Fú) — Quẻ Du Hồn
+7. PHONG TRẠCH TRUNG PHU (Phong Trạch Trung Phu) — 風澤中孚 (Fēng Zé Zhōng Fú) — Quẻ Du Hồn
 8. PHONG SƠN TIỆM (Phong Sơn Tiệm) — 風山漸 (Fēng Shān Jiàn) — Quẻ Quy Hồn
 
 ### TÁM QUẺ CHẤN CUNG
@@ -792,7 +792,7 @@ Trong Lục Hào, thông thường chỉ coi trọng tác dụng sinh khắc c�
 5. ĐỊA PHONG THĂNG (Địa Phong Thăng) — 地風升 (Dì Fēng Shēng)
 6. THUỶ PHONG TỈNH (Thủy Phong Tỉnh) — 水風井 (Shuǐ Fēng Jǐng)
 7. TRẠCH PHONG ĐẠI QUÁ (Trạch Phong Đại Quá) — 澤風大過 (Zé Fēng Dà Guò) — Quẻ Du Hồn
-8. TRẠCH LÔI TUỲ (Trạch Lôi Tuỳ) — 澤雷隨 (Zé Léi Suí) — Quẻ Quy Hồn
+8. TRẠCH LÔI TÙY (Trạch Lôi Tùy) — 澤雷隨 (Zé Léi Suí) — Quẻ Quy Hồn
 
 ### TÁM QUẺ TỐN CUNG
 
@@ -838,24 +838,24 @@ Trong Lục Hào, thông thường chỉ coi trọng tác dụng sinh khắc c�
 7. LÔI SƠN TIỂU QUÁ (Lôi Sơn Tiểu Quá) — 雷山小過 (Léi Shān Xiǎo Guò) — Quẻ Du Hồn
 8. LÔI TRẠCH QUY MUỘI (Lôi Trạch Quy Muội) — 雷澤歸妹 (Léi Zé Guī Mèi) — Quẻ Quy Hồn
 
-## CHƯƠNG TÁM: TÁC DỤNG CỦA LỤC THÂN, THẾ ỨNG (II)
+## CHƯƠNG TÁM: TÁC DỤNG CỦA LỤC THÂN, Thế Ứng (II)
 
 ### Lục Thân hàm nghĩa
 
-Trong một quẻ có mấy Lục Thân, khi phán đoán cát hung phải căn cứ nội dung dự đoán mà chọn một Lục Thân giống nội dung cần xem để triển khai suy đoán. Lục Thân được tuyển chọn được gọi là Dụng Thần. Lục Thân là căn cứ rút ra Dụng Thần trong Lục Hào, đồng thời cũng triển khai quẻ tượng, phân tích tin tức, dấu hiệu sự việc cần xem. Không có Lục Thân, liền không cách nào lay Dụng Thần, không cách nào phán đoán cụ thể sự việc phát sinh. Lục Thân riêng phần mình đại biểu rất nhiều hàm nghĩa, chỉ có lý giải chính xác hàm nghĩa Lục Thân, mới có thể nắm chắc Dụng Thần và đưa ra phán đoán chính xác.
+Trong một quẻ có mấy Lục Thân, khi phán đoán cát hung phải căn cứ nội dung dự đoán mà chọn một Lục Thân giống nội dung cần xem để triển khai suy đoán. Lục Thân được tuyển chọn được gọi là Dụng Thần. Lục Thân là căn cứ rút ra Dụng Thần trong Lục Hào, đồng thời cũng triển khai quẻ tượng, phân tích tin tức, dấu hiệu sự việc cần xem. Không có Lục Thân, liền không cách nào lấy Dụng Thần, không cách nào phán đoán cụ thể sự việc phát sinh. Lục Thân riêng phần mình đại biểu rất nhiều hàm nghĩa, chỉ có lý giải chính xác hàm nghĩa Lục Thân, mới có thể nắm chắc Dụng Thần và đưa ra phán đoán chính xác.
 
-Phụ mẫu hàm nghĩa: Đại biểu bố mẹ, ông nội, bà nội, bà ngoại, ông ngoại, bác, cô, đì, dượng, mợ, cậu, thầy giáo, bố nuôi, mẹ nuôi, bố vợ, mẹ vợ, trưởng bối, người già, thiên địa, thổ dia, phan mộ, thành trì, tường vây, phòng xá, kiến trúc, công trình, xe đạp, ô tô, xe lửa, thuyền, máy bay, phương tiện giao thông, mưa, tuyết, áo mưa, dù che mưa, quần áo, giày mũ, vải vóc, khăn trùm đầu, khẩu trang, báo cáo, văn chương, văn kiện, thư tịch, báo chí, thư tín, hợp đồng, tin tức, tín hiệu, trường học, bệnh viện, đầu, bộ mặt, ngực, lưng, bụng, mông, phòng bệnh, đệm chăn, ga giường, đơn vị làm việc, nha môn.
+Phụ mẫu hàm nghĩa: Đại biểu bố mẹ, ông nội, bà nội, bà ngoại, ông ngoại, bác, cô, dì, dượng, mợ, cậu, thầy giáo, bố nuôi, mẹ nuôi, bố vợ, mẹ vợ, trưởng bối, người già, thiên địa, thổ địa, phần mộ, thành trì, tường vây, phòng xá, kiến trúc, công trình, xe đạp, ô tô, xe lửa, thuyền, máy bay, phương tiện giao thông, mưa, tuyết, áo mưa, dù che mưa, quần áo, giày mũ, vải vóc, khăn trùm đầu, khẩu trang, báo cáo, văn chương, văn kiện, thư tịch, báo chí, thư tín, hợp đồng, tin tức, tín hiệu, trường học, bệnh viện, đầu, bộ mặt, ngực, lưng, bụng, mông, phòng bệnh, đệm chăn, ga giường, đơn vị làm việc, nha môn.
 
-Quan quỷ hàm nghĩa: Đại biểu chồng, nam nhân, công danh, thứ hạng, danh tự, quan phủ, công an, kiện cáo, công gia, tư pháp, lãnh đạo cấp trên, lôi điện, Sương mù, khói, quý than, đạo tặc, người xâu, tù tron trại, loạn đảng, tai hoạ, ưu sâu, quan chức, công việc, học tập, chức nghiệp, chủ nhân, tật bệnh, thi thể, người chết, 6 bệnh, virus, tap nệm, phiền não.
+Quan quỷ hàm nghĩa: Đại biểu chồng, nam nhân, công danh, thứ hạng, danh tự, quan phủ, công an, kiện cáo, công gia, tư pháp, lãnh đạo cấp trên, lôi điện, sương mù, khói, quỷ thần, đạo tặc, người xấu, tù trốn trại, loạn đảng, tai hoạ, ưu sầu, quan chức, công việc, học tập, chức nghiệp, chủ nhân, tật bệnh, thi thể, người chết, ổ bệnh, virus, tạp niệm, phiền não.
 
-Huynh đệ hào hàm nghĩa: Đại biểu anh em, chị em, bạn bè, đồng nghiệp, cách trở, cạnh tranh, rủi ro, phá hào tôn, phong vân, môn hộ, nhà vệ sinh, vách tường, tham tài, đánh bạc, cướp bóc, tranh đoạt, cánh tay, chân, rắng, đạ dày, vai, bằng quang, ăn không tiêu, tiêu hóa không tốt.
+Huynh đệ hào hàm nghĩa: Đại biểu anh em, chị em, bạn bè, đồng nghiệp, cách trở, cạnh tranh, rủi ro, phá hao tổn, phong vân, môn hộ, nhà vệ sinh, vách tường, tham tài, đánh bạc, cướp bóc, tranh đoạt, cánh tay, chân, răng, dạ dày, vai, bàng quang, ăn không tiêu, tiêu hóa không tốt.
 
-Thê tài hàm nghĩa: Đại biểu vợ, người yêu, nữ tính, đối tượng yêu đương, bạn gái, nô bộc, bảo mau, người hầu, tùy tùng, nhân viên tạm thời, tài sản, tài chính, kinh tế, gia cả, tiền, đồ vật, nhà kho,. lương thực, lò, phòng bếp, thực vật, hàng hóa, đồ cưới, bồng lộc, tiền lương, thu nhập, thù lao, phí tôn, đạo lý, tang vật, trang bị vật phẩm, chau bau, đồ trang sức, vật dụng hàng ngày, trời nắng, lông tóc, âm thực, huyết dịch, hô hấp, nước mắt, cứt đái, md hôi, sữa tươi, nước mũi, nước bọt, eo, hậu môn.
+Thê tài hàm nghĩa: Đại biểu vợ, người yêu, nữ tính, đối tượng yêu đương, bạn gái, nô bộc, bảo mẫu, người hầu, tùy tùng, nhân viên tạm thời, tài sản, tài chính, kinh tế, giá cả, tiền, đồ vật, nhà kho, lương thực, lò, phòng bếp, thực vật, hàng hóa, đồ cưới, bổng lộc, tiền lương, thu nhập, thù lao, phí tổn, đạo lý, tang vật, trang bị vật phẩm, châu báu, đồ trang sức, vật dụng hàng ngày, trời nắng, lông tóc, ẩm thực, huyết dịch, hô hấp, nước mắt, cứt đái, mồ hôi, sữa tươi, nước mũi, nước bọt, eo, hậu môn.
 
-Tử tôn hàm nghĩa: Đại biểu c con cái, trẻ con, vấn bối, hậu đại, cháu trai, chau gái, lương tướng, tăng đạo,.người xuất gia, giáo đồ, binh sĩ, công an, phúc than, tài nguyên, con đường, hành lang, động vật, nhật, nguyệt, tinh, thân, trời nắng, uống rượu, khoái hoạt, giải trí, vô tư vô lý, bác sĩ, đỉnh dưỡng, được phẩm, nhũ phòng, ngũ quan, tiểu tiện, chu phù, khí công sư, vu bà, thầy cúng, thực quản, đường hô hấp, khí quản, mắt, tai, miệng, mũi, mạch máu, lỗ chân lông, ruột, bộ phận sinh dục, cốt tủy.
+Tử tôn hàm nghĩa: Đại biểu con cái, trẻ con, vãn bối, hậu đại, cháu trai, cháu gái, lương tướng, tăng đạo, người xuất gia, giáo đồ, binh sĩ, công an, phúc thần, tài nguyên, con đường, hành lang, động vật, nhật, nguyệt, tinh, thần, trời nắng, uống rượu, khoái hoạt, giải trí, vô tư vô lự, bác sĩ, dinh dưỡng, dược phẩm, nhũ phòng, ngũ quan, tiểu tiện, chú phù, khí công sư, vu bà, thầy cúng, thực quản, đường hô hấp, khí quản, mắt, tai, miệng, mũi, mạch máu, lỗ chân lông, ruột, bộ phận sinh dục, cốt tủy.
 
 ### Quan hệ sinh khắc của Lục Thân
 
-Bởi vì Lục Thân là từ quan hệ sinh khắc Ngũ Hành diễn hóa, bởi vậy, giữa chúng giống như Ngũ Hành cũng tổn tại quan hệ sinh khắc.
+Bởi vì Lục Thân là từ quan hệ sinh khắc Ngũ Hành diễn hóa, bởi vậy, giữa chúng giống như Ngũ Hành cũng tồn tại quan hệ sinh khắc.
 
 ### Lục Thân tương sinh

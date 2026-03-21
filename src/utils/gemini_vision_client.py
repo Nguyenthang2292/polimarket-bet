@@ -1,0 +1,176 @@
+from __future__ import annotations
+
+import io
+import re
+from typing import Any, cast
+
+from PIL import Image
+from google.genai import types
+
+
+_AUTO_MODEL_VALUES = {"", "auto", "latest"}
+_FALLBACK_MODEL = "gemini-3.1-flash-image-preview"
+
+_HEXAGRAM_PROMPT = """Ảnh này là một trang sách tiếng Việt về Lục Hào (kinh dịch).
+Nếu trang có bảng quẻ, hãy trích xuất và trả về Markdown theo format sau:
+
+1. Tên quẻ chính và biến quẻ dạng heading
+2. Hexagram symbols: mỗi vạch dương = ━━━━━━, vạch âm = ━━  ━━ (6 vạch, từ trên xuống)
+3. Bảng dữ liệu đầy đủ với các cột:
+   Hào | T/Ư | Lục Thân | Chi | Phục | TK | Lục Thân | Chi | TK | Lục Thủ | Hào
+4. Dòng TUẦN KHÔNG nếu có
+
+Nếu trang KHÔNG có bảng quẻ, trả về chuỗi: NO_HEXAGRAM_TABLE
+Chỉ trả về Markdown, không giải thích thêm."""
+
+
+class GeminiVisionClient:
+    """Gemini vision client for extracting Markdown from PDF page images."""
+
+    def __init__(
+        self,
+        api_key: str,
+        model: str = "gemini-3.1-pro-preview",
+        client: Any | None = None,
+    ):
+        self.api_key = api_key
+        self._requested_model = model.strip()
+        self.model = self._requested_model or "gemini-3.1-pro-preview"
+        self._client = client or self._build_client(api_key)
+        self._resolved_model: str | None = None
+
+    @staticmethod
+    def _build_client(api_key: str) -> Any:
+        try:
+            from google import genai  # type: ignore[import-not-found]
+        except ImportError as exc:
+            raise ImportError(
+                "google-genai package is required for GeminiVisionClient",
+            ) from exc
+
+        return genai.Client(api_key=api_key)
+
+    def extract_hexagram_table(self, image: Image.Image) -> str:
+        model = self._resolve_model_name()
+        response = self._client.models.generate_content(
+            model=model,
+            contents=[_HEXAGRAM_PROMPT, self._image_part(image)],
+        )
+        return self._parse_response(response)
+
+    def _resolve_model_name(self) -> str:
+        requested_model = self._requested_model.lower()
+        if requested_model not in _AUTO_MODEL_VALUES:
+            self._resolved_model = self._requested_model
+            self.model = self._resolved_model
+            return self._resolved_model
+
+        if self._resolved_model is None:
+            self._resolved_model = self._discover_latest_model()
+            self.model = self._resolved_model
+        return self._resolved_model
+
+    def _discover_latest_model(self) -> str:
+        candidates: list[str] = []
+        for item in self._client.models.list():
+            name = getattr(item, "name", None)
+            if not isinstance(name, str):
+                continue
+
+            model_name = name.rsplit("/", maxsplit=1)[-1]
+            if not re.match(r"^gemini-\d", model_name):
+                continue
+            if not self._supports_generate_content(item):
+                continue
+
+            candidates.append(model_name)
+
+        if not candidates:
+            return _FALLBACK_MODEL
+
+        return max(candidates, key=self._model_rank)
+
+    @staticmethod
+    def _supports_generate_content(model: Any) -> bool:
+        methods = getattr(model, "supported_generation_methods", None)
+        if methods is None:
+            methods = getattr(model, "supportedGenerationMethods", None)
+
+        if not isinstance(methods, list):
+            return True
+
+        normalized = {str(method).strip().lower() for method in cast(list[Any], methods)}
+        return "generatecontent" in normalized
+
+    @staticmethod
+    def _model_rank(model_name: str) -> tuple[int, ...]:
+        numbers = tuple(int(token) for token in re.findall(r"\d+", model_name))
+        if not numbers:
+            return (0,)
+
+        model_lower = model_name.lower()
+        image_bonus = 2 if "image" in model_lower else 0
+        preview_bonus = 1 if any(token in model_lower for token in ("preview", "exp", "experimental")) else 0
+        return numbers + (image_bonus, preview_bonus)
+
+    @staticmethod
+    def _image_part(image: Image.Image) -> types.Part:
+        buffer = io.BytesIO()
+        image.save(buffer, format="PNG")
+        return types.Part.from_bytes(data=buffer.getvalue(), mime_type="image/png")
+
+    def _parse_response(self, response: Any) -> str:
+        text = getattr(response, "text", None)
+        if isinstance(text, str) and text.strip():
+            return text.strip()
+
+        parts = self._collect_text_parts(getattr(response, "candidates", None))
+        if parts:
+            return "\n".join(parts)
+
+        raise ValueError("Gemini response does not contain text content")
+
+    def _collect_text_parts(self, value: Any) -> list[str]:
+        parts: list[str] = []
+
+        if isinstance(value, str):
+            stripped = value.strip()
+            if stripped:
+                parts.append(stripped)
+            return parts
+
+        if isinstance(value, list):
+            for item in cast(list[Any], value):
+                parts.extend(self._collect_text_parts(item))
+            return parts
+
+        if value is None:
+            return parts
+
+        text = self._explicit_attr(value, "text")
+        if isinstance(text, str) and text.strip():
+            parts.append(text.strip())
+
+        nested_parts = self._explicit_attr(value, "parts")
+        if nested_parts is not None:
+            parts.extend(self._collect_text_parts(nested_parts))
+
+        content = self._explicit_attr(value, "content")
+        if content is not None:
+            parts.extend(self._collect_text_parts(content))
+
+        return parts
+
+    @staticmethod
+    def _explicit_attr(value: Any, name: str) -> Any:
+        if isinstance(value, dict):
+            return value.get(name)
+
+        data = getattr(value, "__dict__", None)
+        if isinstance(data, dict) and name in data:
+            return data[name]
+
+        return None
+
+
+__all__ = ["GeminiVisionClient"]

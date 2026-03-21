@@ -7,7 +7,13 @@ from threading import Event
 import unittest
 from unittest.mock import patch
 
-from src.utils.pdf_tools_aws import AwsJobCancelledError, convert_pdf_to_markdown_aws, load_aws_pdf_config
+from src.utils.pdf_tools_aws import (
+    AwsJobCancelledError,
+    AwsPdfConfig,
+    _repair_with_gemini,
+    convert_pdf_to_markdown_aws,
+    load_aws_pdf_config,
+)
 
 
 class _FakeS3Client:
@@ -142,6 +148,61 @@ class ConvertAwsTests(unittest.TestCase):
                     )
 
             self.assertEqual(len(sm.stopped_jobs), 1)
+
+    def test_convert_pdf_to_markdown_aws_calls_repair_step_after_download(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            input_pdf = root / "sample.pdf"
+            output_dir = root / "out"
+            config_path = root / "aws_config.json"
+
+            input_pdf.write_bytes(b"%PDF-1.4\n")
+            output_dir.mkdir(parents=True, exist_ok=True)
+            self._write_config(config_path)
+
+            s3 = _FakeS3Client(markdown_text="# Title\n\nAWS OK")
+            sm = _FakeSageMakerClient(statuses=["Completed"])
+
+            with patch("src.utils.pdf_tools_aws.boto3.client", side_effect=[s3, sm]), patch(
+                "src.utils.pdf_tools_aws.time.sleep", return_value=None
+            ), patch("src.utils.pdf_tools_aws._repair_with_gemini") as repair_mock:
+                output_path = convert_pdf_to_markdown_aws(
+                    input_pdf=str(input_pdf),
+                    output_dir=str(output_dir),
+                    config_path=str(config_path),
+                )
+
+            repair_mock.assert_called_once()
+            called_input_pdf, called_md_path, _called_config, _called_progress = repair_mock.call_args.args
+            self.assertEqual(Path(called_input_pdf), input_pdf.resolve())
+            self.assertEqual(Path(called_md_path), Path(output_path))
+
+    def test_repair_with_gemini_skips_when_api_key_missing(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pdf_path = root / "sample.pdf"
+            md_path = root / "sample.md"
+            pdf_path.write_bytes(b"%PDF-1.4\n")
+            md_path.write_text("# markdown", encoding="utf-8")
+            messages: list[str] = []
+
+            config = AwsPdfConfig(
+                aws_region="ap-southeast-1",
+                s3_bucket="pdf-converter-jobs",
+                ecr_image_uri="example/image:latest",
+                sagemaker_role_arn="arn:aws:iam::000000000000:role/SageMakerRole",
+                instance_type="ml.g4dn.xlarge",
+            )
+
+            with patch.dict("src.utils.pdf_tools_aws.os.environ", {}, clear=True):
+                _repair_with_gemini(
+                    input_pdf=str(pdf_path),
+                    md_path=md_path,
+                    config=config,
+                    progress_callback=messages.append,
+                )
+
+            self.assertTrue(any("GEMINI_API_KEY" in message for message in messages))
 
 
 if __name__ == "__main__":

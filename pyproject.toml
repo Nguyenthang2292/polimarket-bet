@@ -24,6 +24,7 @@ dependencies = [
     "dearpygui>=2.2",
     "cairosvg>=2.9.0",
     "pypdf>=5.0.0",
+    "pdf2image>=1.17",
     "marker-pdf>=1.6.0,<2.0.0",
 ]
 
