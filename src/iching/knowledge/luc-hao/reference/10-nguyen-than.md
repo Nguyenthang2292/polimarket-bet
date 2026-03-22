@@ -14,6 +14,10 @@ topic: nguyen_than
 status: active
 last_updated: 2026-03-17
 source_type: summary
+source_coverage:
+  primary_source: "Nguyên Thần — Lục Hào truyền thống"
+  direct_from_source: true
+  normalized_or_inferred_structure: false
 parsing_hint:
   primary_sections:
     - schema
@@ -25,6 +29,45 @@ parsing_hint:
     - condition
     - state
     - effect
+```
+
+## Retrieval Notes
+
+```yaml
+# TYPE: metadata | retrieval_config
+verified_from: "Nguyên Thần — Lục Hào truyền thống"
+recommended_chunk_units:
+  - definition
+  - active_conditions
+  - inactive_conditions
+retrieval_aliases:
+  - nguyen than
+  - nguyên thần
+  - resource god supporting god
+should_link_with:
+  - 07-dung-than.md
+  - 11-ky-than.md
+  - 12-cuu-than.md
+  - 13-suy-vuong-cua-hao.md
+caution: >
+  Nguyên thần chỉ phát huy hiệu quả khi Dụng thần còn rễ.
+  Phải đọc cùng 11-ky-than.md và 12-cuu-than.md để đánh giá tam giác lực lượng.
+```
+
+## Source Boundary
+
+File này sở hữu định nghĩa và toàn bộ điều kiện hoạt động/vô hiệu của Nguyên Thần.
+
+```yaml
+# TYPE: metadata | source_boundary
+owns:
+  - nguyen_than_definition
+  - active_conditions_for_nguyen_than
+  - inactive_conditions_for_nguyen_than
+delegates_to:
+  07-dung-than.md: dung_than_selection
+  11-ky-than.md: ky_than_definition
+  12-cuu-than.md: cuu_than_definition
 ```
 
 ## Schema

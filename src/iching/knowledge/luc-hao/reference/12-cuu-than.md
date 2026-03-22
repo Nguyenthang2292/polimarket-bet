@@ -14,6 +14,10 @@ topic: cuu_than
 status: active
 last_updated: 2026-03-17
 source_type: summary
+source_coverage:
+  primary_source: "Cừu Thần — Lục Hào truyền thống"
+  direct_from_source: true
+  normalized_or_inferred_structure: false
 parsing_hint:
   primary_sections:
     - schema
@@ -25,6 +29,44 @@ parsing_hint:
     - relation
     - impact
     - state
+```
+
+## Retrieval Notes
+
+```yaml
+# TYPE: metadata | retrieval_config
+verified_from: "Cừu Thần — Lục Hào truyền thống"
+recommended_chunk_units:
+  - definition
+  - dual_impact
+  - risk_patterns
+retrieval_aliases:
+  - cuu than
+  - cừu thần
+  - enemy god amplifying adversary
+should_link_with:
+  - 07-dung-than.md
+  - 10-nguyen-than.md
+  - 11-ky-than.md
+caution: >
+  Cừu thần tác động kép — vừa tăng lực Kị thần vừa triệt Nguyên thần.
+  Phải đọc cùng tam giác Dụng thần - Nguyên thần - Kị thần.
+```
+
+## Source Boundary
+
+File này sở hữu định nghĩa, cơ chế tác động kép và các mẫu rủi ro của Cừu Thần.
+
+```yaml
+# TYPE: metadata | source_boundary
+owns:
+  - cuu_than_definition
+  - dual_impact_mechanism
+  - risk_patterns_cuu_than
+delegates_to:
+  07-dung-than.md: dung_than_selection
+  10-nguyen-than.md: nguyen_than_definition
+  11-ky-than.md: ky_than_definition
 ```
 
 ## Schema

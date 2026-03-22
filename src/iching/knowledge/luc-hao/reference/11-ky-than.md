@@ -14,6 +14,10 @@ topic: ky_than
 status: active
 last_updated: 2026-03-17
 source_type: summary
+source_coverage:
+  primary_source: "Kị Thần — Lục Hào truyền thống"
+  direct_from_source: true
+  normalized_or_inferred_structure: false
 parsing_hint:
   primary_sections:
     - schema
@@ -25,6 +29,45 @@ parsing_hint:
     - condition
     - state
     - effect
+```
+
+## Retrieval Notes
+
+```yaml
+# TYPE: metadata | retrieval_config
+verified_from: "Kị Thần — Lục Hào truyền thống"
+recommended_chunk_units:
+  - definition
+  - harmful_conditions
+  - neutralized_conditions
+retrieval_aliases:
+  - ky than
+  - kị thần
+  - adversary god obstacle god
+should_link_with:
+  - 07-dung-than.md
+  - 10-nguyen-than.md
+  - 12-cuu-than.md
+  - 13-suy-vuong-cua-hao.md
+caution: >
+  Kị thần chỉ nguy hiểm khi đủ lực và phát động. Đọc cùng Nguyên thần
+  và Cừu thần để đánh giá cân bằng lực lượng tổng thể.
+```
+
+## Source Boundary
+
+File này sở hữu định nghĩa và toàn bộ điều kiện nguy hiểm/vô hiệu của Kị Thần.
+
+```yaml
+# TYPE: metadata | source_boundary
+owns:
+  - ky_than_definition
+  - harmful_conditions_for_ky_than
+  - neutralized_conditions_for_ky_than
+delegates_to:
+  07-dung-than.md: dung_than_selection
+  10-nguyen-than.md: nguyen_than_definition
+  12-cuu-than.md: cuu_than_definition
 ```
 
 ## Schema
