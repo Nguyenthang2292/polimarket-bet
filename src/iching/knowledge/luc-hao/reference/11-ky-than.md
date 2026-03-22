@@ -49,7 +49,7 @@ condition_fields:
 
 | term | meaning | best_state_for_user | dangerous_state_for_user |
 | --- | --- | --- | --- |
-| ky_than | Hào khắc Dụng thần, là nguồn gây cản trở hoặc phá hoại mục tiêu. | huu_tu_khong_pha_dong_hoa_khong_pha_tuyet_thoai | vuong_tuong_duoc_nhat_nguyet_hao_dong_sinh_phu_va_phat_dong |
+| ky_than | Hào khắc Dụng thần, là nguồn gây cản trở hoặc phá hoại mục tiêu. | huu_tu_khong_pha_dong_hoa_khong_hoa_pha_tuyet_thoai | vuong_tuong_duoc_nhat_nguyet_hao_dong_sinh_phu_va_phat_dong |
 
 ```yaml
 # TYPE: data | definition
@@ -60,7 +60,10 @@ definition:
   best_state_for_user:
     - huu_tu
     - khong_pha
-    - dong_hoa_khong_pha_tuyet_thoai
+    - dong_hoa_khong
+    - dong_hoa_pha
+    - dong_hoa_tuyet
+    - dong_hoa_thoai
   dangerous_state_for_user:
     - vuong_tuong
     - duoc_nhat_nguyet_sinh_phu
@@ -116,10 +119,11 @@ harmful_conditions:
 | 1 | huu_tu_va_tinh | bat_dong | kho_tac_hai |
 | 2 | bi_nhat_nguyet_khac_che | bi_ep_luc | giam_sat_luc |
 | 3 | huu_tu_kem_nguyet_pha_or_khong_vong | suy_kiem | vo_hieu_hoa_mot_phan_lon |
-| 4 | huu_tu_dong_hoa_thoai | thoai_luc | sat_luc_tan_lui |
-| 5 | huu_tu_gap_tuyet_or_hoa_tuyet | tuyet_dia | kho_gay_hai |
-| 6 | huu_tu_nhap_mo | bi_nhot | mat_kha_nang_khac |
-| 7 | ky_than_va_nguyen_than_cung_dong_tao_vong_sinh | duoc_giai_hoa | giam_hai_cho_dung_than |
+| 4 | huu_tu_dong_hoa_khong_or_pha | tan_luc | sat_luc_suy_giam |
+| 5 | huu_tu_dong_hoa_thoai | thoai_luc | sat_luc_tan_lui |
+| 6 | huu_tu_gap_tuyet_or_hoa_tuyet | tuyet_dia | kho_gay_hai |
+| 7 | huu_tu_nhap_mo | bi_nhot | mat_kha_nang_khac |
+| 8 | ky_than_va_nguyen_than_cung_dong_tao_vong_sinh | duoc_giai_hoa | giam_hai_cho_dung_than |
 
 ```yaml
 # TYPE: data | condition_set
@@ -138,18 +142,22 @@ neutralized_conditions:
     state: suy_kiem
     effect: vo_hieu_hoa_mot_phan_lon
   - id: 4
+    condition: huu_tu_dong_hoa_khong_or_pha
+    state: tan_luc
+    effect: sat_luc_suy_giam
+  - id: 5
     condition: huu_tu_dong_hoa_thoai
     state: thoai_luc
     effect: sat_luc_tan_lui
-  - id: 5
+  - id: 6
     condition: huu_tu_gap_tuyet_or_hoa_tuyet
     state: tuyet_dia
     effect: kho_gay_hai
-  - id: 6
+  - id: 7
     condition: huu_tu_nhap_mo
     state: bi_nhot
     effect: mat_kha_nang_khac
-  - id: 7
+  - id: 8
     condition: ky_than_va_nguyen_than_cung_dong_tao_vong_sinh
     state: duoc_giai_hoa
     effect: giam_hai_cho_dung_than
@@ -160,6 +168,8 @@ neutralized_conditions:
 - Kị thần là nguồn hung chính khi đủ lực và phát động.
 - Kị thần có thể bị giải hóa nếu dòng sinh chuyển hướng sang Nguyên thần.
 - Hiệu quả giải hóa phụ thuộc nền tảng của Dụng thần; Dụng thần quá suy vẫn khó cứu.
+- Kị thần chỉ thật sự an toàn khi hưu tù, không phá, động hóa không, hóa phá, hóa tuyệt hoặc hóa thoái.
+- Có thể cứu hung khi nguyên thần đồng thời phát động, nhưng nếu Dụng thần đã quá hưu tù đến cực điểm thì cứu trợ vẫn vô hiệu.
 
 ```yaml
 # TYPE: data | rule_set
@@ -171,6 +181,10 @@ principles:
     rule: "Ky than co the bi giai hoa neu dong sinh chuyen huong sang Nguyen than."
   - id: p3
     rule: "Hieu qua giai hoa phu thuoc nen tang cua Dung than; Dung than qua suy van kho cuu."
+  - id: p4
+    rule: "Ky than chi that su an toan khi huu tu, khong pha, dong hoa khong, hoa pha, hoa tuyet hoac hoa thoai."
+  - id: p5
+    rule: "Co the cuu hung khi nguyen than dong thoi phat dong, nhung neu Dung than da qua huu tu den cuc diem thi cuu tro van vo hieu."
 ```
 
 ## Glossary

@@ -384,7 +384,7 @@ Dần → tháng 2 | Mão → tháng 3 | Thìn → tháng 4 | Tị → tháng 5 
 
 - Dần hình Tị, Tị hình Thân (thế hình)
 - Sửu, Tuất, Mùi tương hình (vô ân hình)
-- Tị hình Mão, Mão hình Tý (vô lễ hình)
+- Tý hình Mão, Mão hình Tý (vô lễ hình)
 - Thìn, Ngọ, Dậu, Hợi tự hình
 
 Bên trên là các khái niệm thường xuyên liên quan đến mười hai Địa Chi, phải nhớ kỹ. Phương pháp sử dụng cụ thể sẽ hướng dẫn kỹ càng ở các chương sau.

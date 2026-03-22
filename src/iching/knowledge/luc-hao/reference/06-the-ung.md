@@ -15,21 +15,18 @@ status: active
 last_updated: 2026-03-16
 source_type: summary
 source_coverage:
-  primary_source: src/iching/knowledge/luc-hao/originals/Luc_Hao_Bao_Dien_page_1_43.md
+  primary_source: src/iching/knowledge/luc-hao/originals/Lục hào bảo điển - Vương Hổ Ứng_pages_44_64.md
   direct_from_source:
-    - chuong_tam_tac_dung_cua_luc_than_luc_than_the_ung
+    - tac_dung_cua_the_ung
     - y_nghia_co_ban_the_ung_o_muc_khai_niem_tong_quat
     - y_nghia_luc_than_tri_the_o_muc_tong_hop
   normalized_or_inferred_structure:
     - schema_metadata_cho_agent
     - bang_hoa_va_yaml_hoa_de_parse
     - phan_the_ung_positions_theo_vi_tri_trong_cung
-  limitation: >
-    File goc page_1_43 chi bao phu den het trang 43 va trong ban trich hien tai
-    phan chuong "Tac dung cua Luc than, Luc than, The ung" chua hien day du noi dung
-    chi tiet cua muc The Ung. Vi vay mot phan cau truc trong file nay la du lieu
-    chuan hoa/tong hop de phuc vu agent, khong phai toan bo deu trich nguyen van
-    tu nguon nay.
+  normalization_note: >
+    Ngoai phan tong hop truc tiep tu nguon, file nay co bo sung cau truc schema,
+    bang tra cuu va vi tri The/Ung theo cung que de agent de parse hon.
 parsing_hint:
   primary_sections:
     - schema
@@ -81,7 +78,7 @@ Trong Lục hào, **Thế** và **Ứng** là hai trục đối xứng quan tr�
 
 | code | name_vi | vai_tro | dai_dien | trang_thai_tot | can_tranh |
 | --- | --- | --- | --- | --- | --- |
-| the | Thế hào | Trung tâm, chủ thể, gốc lập trường của quẻ | Bản thân người xem; vận khí; sức khỏe; tâm tính; lập trường | Được sinh/phù; không bị khắc; không Tuần không; không Nguyệt phá | Bị khắc; suy yếu; lâm không; nguyệt phá |
+| the | Thế hào | Trung tâm, chủ thể, linh hồn của quẻ, gốc lập trường của quẻ | Bản thân người xem; vận khí; sức khỏe; tâm tính; lập trường; tiêu điểm của sự việc | Được sinh/phù; không bị khắc; không Tuần không; không Nguyệt phá | Bị khắc; suy yếu; lâm không; nguyệt phá |
 | ung | Ứng hào | Đối tượng đối ứng với Thế | Đối phương; người yêu; đối thủ; nơi chốn đến; sự kiện; mục tiêu chuyến đi | Ổn định, rõ ràng, có quan hệ phù hợp với nội dung câu hỏi | Quá xung khắc với Thế hoặc biểu hiện đứt gãy quan hệ |
 
 <!-- merged in YAML below -->
@@ -94,13 +91,14 @@ Trong Lục hào, **Thế** và **Ứng** là hai trục đối xứng quan tr�
 the_ung_roles:
   - code: the
     name_vi: Thế hào
-    vai_tro: "Trung tâm, chủ thể, gốc lập trường của quẻ"
+    vai_tro: "Trung tâm, chủ thể, linh hồn của quẻ, gốc lập trường của quẻ"
     dai_dien:
       - ban_than_nguoi_xem
       - van_khi
       - suc_khoe
       - tam_tinh
       - lap_truong
+      - tieu_diem_su_viec
     trang_thai_tot:
       - duoc_sinh
       - duoc_phu
@@ -141,6 +139,7 @@ the_ung_roles:
 - Nếu Ứng mạnh mà Thế yếu: đối phương/sự việc chi phối ta.
 - Nếu Thế và Ứng sinh hợp: dễ có hòa hợp, kết nối, thành sự.
 - Nếu Thế và Ứng xung khắc: dễ có mâu thuẫn, cản trở, đứt đoạn.
+- Dụng thần khi nằm ngay tại Thế thường không nên bị khắc, cũng không nên lâm Tuần không hay Nguyệt phá.
 
 ## Thế Hào / Ứng Hào Trong Cung Quẻ
 
@@ -271,12 +270,14 @@ luc_than_tri_the:
 - Muốn an đúng Thế/Ứng phải biết quẻ đang ở vị trí nào trong **bản cung**; xem thêm `bat-quai.md`.
 - Ứng không nhất thiết là "người đối đầu"; đó là bất kỳ đối tượng nào đang đứng ở phía đối ứng với Thế.
 - Không phán cát hung của "Lục Thân trì thế" theo kiểu tuyệt đối; phải gắn với câu hỏi cụ thể.
+- Khi Dụng thần trùng với Thế, cần ưu tiên kiểm tra trạng thái bị khắc, Tuần không, Nguyệt phá.
 - Khi luận chuẩn, cần kết hợp thêm:
   - Nhật thần và Nguyệt lệnh
   - Hào động hay tĩnh
   - Quan hệ sinh khắc giữa các hào
   - Lục Thần để biết tính chất phụ trợ
 - Ghi nhớ nguyên tắc thực hành: **Thế là bản thân, Ứng là đối tượng đối ứng**.
+- Dụng thần có thể biến thiên theo Lục Thân, nhưng trục Thế/Ứng vẫn là điểm neo đầu tiên khi đọc quẻ.
 
 ## Principles (YAML for extraction)
 
@@ -294,6 +295,8 @@ principles:
   - id: p4
     text: "Không phán cát hung của Lục Thân trì thế theo kiểu tuyệt đối; phải gắn với câu hỏi cụ thể."
   - id: p5
+    text: "Khi Dụng thần trùng với Thế, cần ưu tiên kiểm tra trạng thái bị khắc, Tuần không, Nguyệt phá."
+  - id: p6
     text: "Khi luận chuẩn cần kết hợp Nhật thần, Nguyệt lệnh, Hào động/tĩnh, sinh khắc giữa hào, và Lục Thần."
     requires:
       - nhat_than
@@ -301,9 +304,11 @@ principles:
       - hao_dong_tinh
       - quan_he_sinh_khac
       - luc_than
-  - id: p6
+  - id: p7
     text: "Thế là bản thân, Ứng là đối tượng đối ứng."
     tag: core_rule
+  - id: p8
+    text: "Dung than co the bien thien theo Luc Than, nhung truc The/Ung van la diem neo dau tien khi doc que."
 ```
 
 ## Glossary
@@ -317,6 +322,7 @@ principles:
 - nguyet_pha: Trạng thái bị chi tháng xung phá, làm suy yếu đáng kể.
 - nhat_than: Địa chi của ngày bói, tác động trực tiếp lên hào.
 - nguyet_lenh: Địa chi của tháng bói, nguồn sinh vượng quan trọng nhất.
+- linh_hon_cua_que: Cách gọi nhấn mạnh vai trò trung tâm của Thế hào trong toàn quẻ.
 
 ## Glossary (YAML for extraction)
 
@@ -342,4 +348,6 @@ glossary:
     def: "Địa chi của ngày bói, tác động trực tiếp lên hào."
   - term: nguyet_lenh
     def: "Địa chi của tháng bói, nguồn sinh vượng quan trọng nhất."
+  - term: linh_hon_cua_que
+    def: "Cach goi nhan manh vai tro trung tam cua The hao trong toan que."
 ```

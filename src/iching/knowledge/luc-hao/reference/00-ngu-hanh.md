@@ -1,4 +1,4 @@
-# Ngũ Hành: dữ liệu chuẩn hóa cho agent
+# Ngu Hanh: du lieu chuan hoa cho agent
 
 ## Metadata
 
@@ -17,6 +17,7 @@ source_type: summary
 parsing_hint:
   primary_sections:
     - schema
+    - foundation
     - elements
     - relationships
     - principles
@@ -46,39 +47,62 @@ relationship_fields:
   - from
   - to
   - explanation
+  - source_basis
+```
+
+## Foundation
+
+- Ngu hanh la nam nguyen to vat chat co ban nhat cau thanh the gioi theo goc nhin Dich hoc.
+- Van su van vat deu bao ham ngu hanh; su phat sinh va phat trien cua su vat la ket qua cua tuong tac ngu hanh.
+- Hoc thuyet ngu hanh khong chi dung de phan loai tinh chat su vat ma con mo ta quy luat van dong noi tai cua su vat.
+
+```yaml
+# TYPE: data | foundation
+# SECTION: core_definition
+foundation:
+  - id: f1
+    rule: "Ngu hanh la nam nguyen to vat chat co ban nhat cau thanh the gioi theo goc nhin Dich hoc."
+  - id: f2
+    rule: "Van su van vat deu bao ham ngu hanh; su phat sinh va phat trien cua su vat la ket qua cua tuong tac ngu hanh."
+  - id: f3
+    rule: "Hoc thuyet ngu hanh vua phan loai tinh chat su vat, vua mo ta quy luat van dong noi tai cua su vat."
 ```
 
 ## Elements
 
 | code | name_vi | am_duong | core_properties | examples | color | direction |
 | --- | --- | --- | --- | --- | --- | --- |
-| thuy | Thủy | am   | rét lạnh; hướng xuống; ẩm ướt; tưới nhuần | nước; mưa; tuyết; đêm; băng | đen | bắc |
-| hoa  | Hỏa  | duong | ấm áp; sáng ngời; hướng lên; bốc lên | ngọn lửa; ánh sáng; mùa hè | đỏ | nam |
-| moc  | Mộc  | duong | sinh sôi; nhu hòa; giãn ra | thực vật; cây cối; mùa xuân; sáng sớm | xanh | đông |
-| kim  | Kim  | am   | thanh lương; sạch sẽ; thu liễm | kim loại; mùa thu | trắng | tây |
-| tho  | Thổ  | trung | sinh dưỡng; sinh hóa; thu nạp; biến hóa | đất; núi; trung ương | vàng | trung tâm |
+| thuy | Thuy | am   | ret lanh; huong xuong; am uot; tuoi nhuan | nuoc; mua; tuyet; dem; bang | den | bac |
+| hoa  | Hoa  | duong | am ap; sang ngoi; huong len; boc len | ngon lua; quang mang; mua he | do | nam |
+| moc  | Moc  | duong | sinh soi; nhu hoa; dung thang; gian ra | thuc vat; hoa co; mua xuan; sang som | xanh | dong |
+| kim  | Kim  | am   | thanh luong; sach se; tuc hang; thu liem | kim loai; mua thu | trang | tay |
+| tho  | Tho  | trung | sinh duong; sinh hoa; thu nap; bien hoa | dat; nui; trung uong | vang | trung tam |
 
 ## Relationships
 
-### Tương sinh
+### Tuong sinh
+
+*Nguon goc quy nap: `quan_sat_tu_nhien`.*
 
 | relation | from | to | explanation |
 | --- | --- | --- | --- |
-| tuong_sinh | thuy | moc | Nước tưới cây cối tươi tốt. |
-| tuong_sinh | moc | hoa | Gỗ cháy tạo ra lửa. |
-| tuong_sinh | hoa | tho | Lửa thiêu vật chất thành tro đất. |
-| tuong_sinh | tho | kim | Kim loại được khai thác từ trong đất. |
-| tuong_sinh | kim | thuy | Kim loại nóng chảy thành lỏng hoặc đọng hơi nước trên bề mặt. |
+| tuong_sinh | thuy | moc | Nuoc tuoi cay coi tuoi tot. |
+| tuong_sinh | moc | hoa | Go chay tao ra lua. |
+| tuong_sinh | hoa | tho | Lua thieu vat chat thanh tro dat. |
+| tuong_sinh | tho | kim | Kim loai duoc khai thac tu trong dat. |
+| tuong_sinh | kim | thuy | Kim loai duoc quy nap la sinh thuy. |
 
-### Tương khắc
+### Tuong khac
+
+*Nguon goc quy nap: `quan_sat_tu_nhien`.*
 
 | relation | from | to | explanation |
 | --- | --- | --- | --- |
-| tuong_khac | thuy | hoa | Nước dập tắt lửa. |
-| tuong_khac | hoa | kim | Lửa làm nóng chảy kim loại. |
-| tuong_khac | kim | moc | Dao kéo kim loại chặt được cây. |
-| tuong_khac | moc | tho | Cây đâm rễ xuyên đất cát. |
-| tuong_khac | tho | thuy | Đất đắp đê có thể ngăn dòng nước. |
+| tuong_khac | thuy | hoa | Nuoc dap tat lua. |
+| tuong_khac | hoa | kim | Lua lam nong chay kim loai. |
+| tuong_khac | kim | moc | Dao keo kim loai chat duoc cay. |
+| tuong_khac | moc | tho | Cay dam re xuyen dat cat. |
+| tuong_khac | tho | thuy | Dat dap de co the ngan dong nuoc. |
 
 <!-- merged in YAML below -->
 ## Relationships (YAML for extraction)
@@ -87,53 +111,55 @@ relationship_fields:
 # TYPE: data | relationships
 # SECTION: ngu_hanh_relationships
 relationships:
-  - relation: tuong_sinh
-    from: thuy
-    to: moc
-    explanation: Nước tưới cây cối tươi tốt.
-  - relation: tuong_sinh
-    from: moc
-    to: hoa
-    explanation: Gỗ cháy tạo ra lửa.
-  - relation: tuong_sinh
-    from: hoa
-    to: tho
-    explanation: Lửa thiêu vật chất thành tro đất.
-  - relation: tuong_sinh
-    from: tho
-    to: kim
-    explanation: Kim loại được khai thác từ trong đất.
-  - relation: tuong_sinh
-    from: kim
-    to: thuy
-    explanation: Kim loại nóng chảy thành lỏng hoặc đọng hơi nước trên bề mặt.
+  source_basis: quan_sat_tu_nhien
+  items:
+    - relation: tuong_sinh
+      from: thuy
+      to: moc
+      explanation: Nuoc tuoi cay coi tuoi tot.
+    - relation: tuong_sinh
+      from: moc
+      to: hoa
+      explanation: Go chay tao ra lua.
+    - relation: tuong_sinh
+      from: hoa
+      to: tho
+      explanation: Lua thieu vat chat thanh tro dat.
+    - relation: tuong_sinh
+      from: tho
+      to: kim
+      explanation: Kim loai duoc khai thac tu trong dat.
+    - relation: tuong_sinh
+      from: kim
+      to: thuy
+      explanation: Kim loai duoc quy nap la sinh thuy.
 
-  - relation: tuong_khac
-    from: thuy
-    to: hoa
-    explanation: Nước dập tắt lửa.
-  - relation: tuong_khac
-    from: hoa
-    to: kim
-    explanation: Lửa làm nóng chảy kim loại.
-  - relation: tuong_khac
-    from: kim
-    to: moc
-    explanation: Dao kéo kim loại chặt được cây.
-  - relation: tuong_khac
-    from: moc
-    to: tho
-    explanation: Cây đâm rễ xuyên đất cát.
-  - relation: tuong_khac
-    from: tho
-    to: thuy
-    explanation: Đất đắp đê có thể ngăn dòng nước.
+    - relation: tuong_khac
+      from: thuy
+      to: hoa
+      explanation: Nuoc dap tat lua.
+    - relation: tuong_khac
+      from: hoa
+      to: kim
+      explanation: Lua lam nong chay kim loai.
+    - relation: tuong_khac
+      from: kim
+      to: moc
+      explanation: Dao keo kim loai chat duoc cay.
+    - relation: tuong_khac
+      from: moc
+      to: tho
+      explanation: Cay dam re xuyen dat cat.
+    - relation: tuong_khac
+      from: tho
+      to: thuy
+      explanation: Dat dap de co the ngan dong nuoc.
 ```
 
-## Vượng Suy Theo Mùa (旺相休囚死)
+## Vuong Suy Theo Mua (vuong_tuong_huu_tu_tu_)
 
-Mỗi ngũ hành có sức lực khác nhau tùy theo mùa hiện tại (xác định qua Nguyệt lệnh).
-Năm mức độ từ mạnh đến yếu: **Vượng → Tướng → Hưu → Tù → Tử**.
+Moi ngu hanh co suc luc khac nhau tuy theo mua hien tai (xac dinh qua Nguyet lenh).
+Nam muc do tu manh den yeu: **Vuong -> Tuong -> Huu -> Tu -> Tu**.
 
 | mua   | vuong | tuong | huu  | tu   | tu_  |
 | ----- | ----- | ----- | ---- | ---- | ---- |
@@ -143,18 +169,18 @@ Năm mức độ từ mạnh đến yếu: **Vượng → Tướng → Hưu → 
 | dong  | thuy  | moc   | kim  | tho  | hoa  |
 | tu_quy| tho   | kim   | hoa  | moc  | thuy |
 
-> **Tứ Quý** (tu_quy): 18 ngày cuối mỗi mùa, ứng với tháng Thìn/Mùi/Tuất/Sửu — Thổ trở nên vượng.
+> **Tu Quy** (tu_quy): 18 ngay cuoi moi mua, ung voi thang Thin/Mui/Tuat/Suu - Tho tro nen vuong.
 
 ```yaml
 # TYPE: data | vuong_suy_rules
 # SECTION: vuong_suy_by_season
 vuong_suy:
   levels:
-    - { rank: 1, code: vuong,  meaning: "Ngũ hành của mùa — mạnh nhất, được sinh vượng" }
-    - { rank: 2, code: tuong,  meaning: "Ngũ hành được mùa sinh ra — mạnh thứ hai" }
-    - { rank: 3, code: huu,    meaning: "Ngũ hành đã sinh ra mùa — đang nghỉ, trung bình" }
-    - { rank: 4, code: tu,     meaning: "Ngũ hành bị mùa khắc — bị kiềm chế, yếu" }
-    - { rank: 5, code: tu_,    meaning: "Ngũ hành khắc mùa nhưng không thắng — yếu nhất" }
+    - { rank: 1, code: vuong,  meaning: "Ngu hanh cua mua - manh nhat, duoc sinh vuong" }
+    - { rank: 2, code: tuong,  meaning: "Ngu hanh duoc mua sinh ra - manh thu hai" }
+    - { rank: 3, code: huu,    meaning: "Ngu hanh da sinh ra mua - dang nghi, trung binh" }
+    - { rank: 4, code: tu,     meaning: "Ngu hanh bi mua khac - bi kiem che, yeu" }
+    - { rank: 5, code: tu_,    meaning: "Ngu hanh khac mua nhung khong thang - yeu nhat" }
 
   by_season:
     - mua: xuan
@@ -165,7 +191,7 @@ vuong_suy:
       tu: kim
       tu_: tho
     - mua: ha
-      dia_chi_thang: [Tị, ngo, mui]
+      dia_chi_thang: [ti, ngo, mui]
       vuong: hoa
       tuong: tho
       huu: moc
@@ -187,7 +213,7 @@ vuong_suy:
       tu_: hoa
     - mua: tu_quy
       dia_chi_thang: [thin, mui, tuat, suu]
-      note: "18 ngày cuối mỗi mùa — Thổ trở nên vượng"
+      note: "18 ngay cuoi moi mua - Tho tro nen vuong"
       vuong: tho
       tuong: kim
       huu: hoa
@@ -195,18 +221,18 @@ vuong_suy:
       tu_: thuy
 ```
 
-## Âm Dương
+## Am Duong
 
-Vũ trụ là tổ hợp Âm Dương khổng lồ — Âm Dương dựa vào nhau mà tồn tại, không thể độc lập.
-Mỗi ngũ hành mang bản chất Âm hoặc Dương:
+Vu tru la to hop Am Duong khong lo - Am Duong dua vao nhau ma ton tai, khong the doc lap.
+Moi ngu hanh mang ban chat Am hoac Duong:
 
-| am_duong | ngu_hanh          | ghi chú |
+| am_duong | ngu_hanh          | ghi chu |
 | -------- | ----------------- | ------- |
-| duong    | moc, hoa          | hướng lên, sinh trưởng, mở rộng |
-| am       | kim, thuy         | hướng xuống, thu liễm, tĩnh lặng |
-| trung    | tho               | trung hòa, biến hóa, không thiên về bên nào |
+| duong    | moc, hoa          | huong len, sinh truong, mo rong |
+| am       | kim, thuy         | huong xuong, thu liem, tinh lang |
+| trung    | tho               | trung hoa, bien hoa, khong thien ve ben nao |
 
-> Khi kết hợp với Thiên Can: Giáp = Dương Mộc, Ất = Âm Mộc; Nhâm = Dương Thủy, Quý = Âm Thủy… (xem `thien-can.md`)
+> Khi ket hop voi Thien Can: Giap = Duong Moc, At = Am Moc; Nham = Duong Thuy, Quy = Am Thuy... (xem `01-thien-can.md`)
 
 ```yaml
 # TYPE: data | am_duong_map
@@ -219,24 +245,25 @@ am_duong_ngu_hanh:
   - { ngu_hanh: thuy, am_duong: am }
 ```
 
-## Tra Cứu Ngược: Ngũ Hành → Địa Chi
+## Tra Cuu Nguoc: Ngu Hanh -> Dia Chi
 
 | ngu_hanh | dia_chi                        |
 | -------- | ------------------------------ |
 | thuy     | ty, hoi                        |
 | moc      | dan, mao                       |
-| hoa      | Tị, ngo                        |
+| hoa      | ti, ngo                        |
 | kim      | than, dau                      |
 | tho      | suu, thin, mui, tuat           |
 
-> Tra cứu đầy đủ thuộc tính từng địa chi: xem `dia-chi.md`
+> Tra cuu day du thuoc tinh tung dia chi: xem `02-dia-chi.md`
 
 ## Principles
 
-- Tương sinh và tương khắc cùng tồn tại để duy trì cân bằng động.
-- Nếu chỉ có tương sinh: hệ có thể phát triển quá mức và mất ổn định.
-- Nếu chỉ có tương khắc: hệ có thể bị ức chế, thiếu khả năng sinh hóa.
-- Cân bằng giữa hai quy luật là điều kiện cho biến hóa và phát triển bền vững.
+- Tuong sinh va tuong khac cung ton tai de duy tri can bang dong.
+- Ngu hanh vua la he phan loai tinh chat su vat, vua la mo hinh quy luat van dong noi tai cua su vat.
+- Neu chi co tuong sinh: he co the phat trien qua muc va mat on dinh.
+- Neu chi co tuong khac: he co the bi uc che, thieu kha nang sinh hoa.
+- Can bang giua hai quy luat la dieu kien cho bien hoa va phat trien ben vung.
 
 <!-- merged in YAML below -->
 ```yaml
@@ -244,26 +271,30 @@ am_duong_ngu_hanh:
 # SECTION: principles
 principles:
   - id: p1
-    rule: "Tương sinh và tương khắc cùng tồn tại để duy trì cân bằng động."
+    rule: "Tuong sinh va tuong khac cung ton tai de duy tri can bang dong."
   - id: p2
-    rule: "Nếu chỉ có tương sinh: hệ có thể phát triển quá mức và mất ổn định."
+    rule: "Ngu hanh vua la he phan loai tinh chat su vat, vua la mo hinh quy luat van dong noi tai cua su vat."
   - id: p3
-    rule: "Nếu chỉ có tương khắc: hệ có thể bị ức chế, thiếu khả năng sinh hóa."
+    rule: "Neu chi co tuong sinh: he co the phat trien qua muc va mat on dinh."
   - id: p4
-    rule: "Cân bằng giữa hai quy luật là điều kiện cho biến hóa và phát triển bền vững."
+    rule: "Neu chi co tuong khac: he co the bi uc che, thieu kha nang sinh hoa."
+  - id: p5
+    rule: "Can bang giua hai quy luat la dieu kien cho bien hoa va phat trien ben vung."
 ```
 
 ## Glossary
 
-- tuong_sinh: quan hệ thúc đẩy, nuôi dưỡng, làm phát triển.
-- tuong_khac: quan hệ kiềm chế, điều tiết, hạn chế phát triển quá mức.
-- balance: trạng thái cân bằng động giữa sinh và khắc.
-- vuong: ngũ hành của mùa — sức lực cực mạnh.
-- tuong: ngũ hành được mùa sinh — sức lực mạnh.
-- huu: ngũ hành đã sinh mùa — đang nghỉ, sức lực trung bình.
-- tu: ngũ hành bị mùa khắc — sức lực yếu.
-- tu_: ngũ hành khắc mùa nhưng không thắng được — sức lực yếu nhất.
-- nguyet_lenh: Địa chi của tháng bói — xác định mùa, từ đó suy ra vượng suy của mọi ngũ hành.
+- tuong_sinh: quan he thuc day, nuoi duong, lam phat trien.
+- tuong_khac: quan he kiem che, dieu tiet, han che phat trien qua muc.
+- ngu_hanh: he 5 nguyen to co ban - thuy, hoa, moc, kim, tho.
+- quan_sat_tu_nhien: nguon goc quy nap tu quan sat tu nhien cua cac vong sinh/khac.
+- balance: trang thai can bang dong giua sinh va khac.
+- vuong: ngu hanh cua mua - suc luc cuc manh.
+- tuong: ngu hanh duoc mua sinh - suc luc manh.
+- huu: ngu hanh da sinh mua - dang nghi, suc luc trung binh.
+- tu: ngu hanh bi mua khac - suc luc yeu.
+- tu_: ngu hanh khac mua nhung khong thang duoc - suc luc yeu nhat.
+- nguyet_lenh: Dia chi cua thang boi - xac dinh mua, tu do suy ra vuong suy cua moi ngu hanh.
 
 <!-- merged in YAML below -->
 ```yaml
@@ -271,21 +302,25 @@ principles:
 # SECTION: glossary
 glossary:
   - term: tuong_sinh
-    def: "Quan hệ thúc đẩy, nuôi dưỡng, làm phát triển."
+    def: "Quan he thuc day, nuoi duong, lam phat trien."
   - term: tuong_khac
-    def: "Quan hệ kiềm chế, điều tiết, hạn chế phát triển quá mức."
+    def: "Quan he kiem che, dieu tiet, han che phat trien qua muc."
+  - term: ngu_hanh
+    def: "He 5 nguyen to co ban: thuy, hoa, moc, kim, tho."
+  - term: quan_sat_tu_nhien
+    def: "Nguon goc quy nap tu quan sat tu nhien cua cac vong sinh/khac."
   - term: balance
-    def: "Trạng thái cân bằng động giữa sinh và khắc."
+    def: "Trang thai can bang dong giua sinh va khac."
   - term: vuong
-    def: "Ngũ hành của mùa — sức lực cực mạnh."
+    def: "Ngu hanh cua mua - suc luc cuc manh."
   - term: tuong
-    def: "Ngũ hành được mùa sinh — sức lực mạnh."
+    def: "Ngu hanh duoc mua sinh - suc luc manh."
   - term: huu
-    def: "Ngũ hành đã sinh mùa — đang nghỉ, sức lực trung bình."
+    def: "Ngu hanh da sinh mua - dang nghi, suc luc trung binh."
   - term: tu
-    def: "Ngũ hành bị mùa khắc — sức lực yếu."
+    def: "Ngu hanh bi mua khac - suc luc yeu."
   - term: tu_
-    def: "Ngũ hành khắc mùa nhưng không thắng được — sức lực yếu nhất."
+    def: "Ngu hanh khac mua nhung khong thang duoc - suc luc yeu nhat."
   - term: nguyet_lenh
-    def: "Địa chi của tháng bói — xác định mùa, từ đó suy ra vượng suy của mọi ngũ hành."
+    def: "Dia chi cua thang boi - xac dinh mua, tu do suy ra vuong suy cua moi ngu hanh."
 ```

@@ -42,13 +42,17 @@ condition_fields:
   - condition
   - state
   - effect
+
+glossary_fields:
+  - term
+  - def
 ```
 
 ## Definition
 
 | term | meaning | dependency |
 | --- | --- | --- |
-| nguyen_than | Hào sinh cho Dụng thần, là nguồn tiếp năng lượng cho mục tiêu luận đoán. | Muốn phát huy phải hữu lực và Dụng thần không được suy kiệt cực độ. |
+| nguyen_than | Hào sinh cho Dụng thần, là nguồn tiếp năng lượng cho mục tiêu luận đoán. | Muốn phát huy phải hữu lực, Dụng thần phải còn rễ, và không được suy kiệt cực độ. |
 
 ```yaml
 # TYPE: data | definition
@@ -58,6 +62,7 @@ definition:
   meaning: "Hao sinh cho Dung than, la nguon tiep nang luong cho muc tieu luan doan."
   dependency:
     - nguyen_than_phai_huu_luc
+    - dung_than_phai_co_re
     - dung_than_can_con_nen_tang_khong_suy_kiet_cuc_do
 ```
 
@@ -112,7 +117,8 @@ active_conditions:
 | 4 | dong_hoa_tuyet_hoac_gap_tuyet | tuyet_dia | kho_phat_dung |
 | 5 | nhap_mo | bi_nhot | mat_kha_nang_ho_tro |
 | 6 | tinh_hao_bi_pha | nguyet_pha_hoac_nhat_pha | vo_hieu_hoa |
-| 7 | bi_hop_mat | bi_troi_buoc | khong_the_sinh_dung_than |
+| 7 | huu_tu_dong_hoa_khong | tam_thoi_mat_luc | khong_the_sinh_dung_than |
+| 8 | bi_hop_mat | bi_troi_buoc | khong_the_sinh_dung_than |
 
 ```yaml
 # TYPE: data | condition_set
@@ -143,6 +149,10 @@ inactive_conditions:
     state: nguyet_pha_hoac_nhat_pha
     effect: vo_hieu_hoa
   - id: 7
+    condition: huu_tu_dong_hoa_khong
+    state: tam_thoi_mat_luc
+    effect: khong_the_sinh_dung_than
+  - id: 8
     condition: bi_hop_mat
     state: bi_troi_buoc
     effect: khong_the_sinh_dung_than
@@ -153,6 +163,7 @@ inactive_conditions:
 - Nguyên thần mạnh thường biểu thị có nguồn lực và quý nhân hỗ trợ.
 - Nguyên thần vô lực khiến Dụng thần dễ đơn độc, khó duy trì kết quả dài hạn.
 - Dù Nguyên thần mạnh, nếu Dụng thần đã suy kiệt cực độ thì hiệu quả cứu trợ vẫn thấp.
+- Dụng thần có rễ là điều kiện nền để Nguyên thần phát huy tác dụng cứu trợ.
 
 ```yaml
 # TYPE: data | rule_set
@@ -164,6 +175,8 @@ principles:
     rule: "Nguyen than vo luc khien Dung than de don doc, kho duy tri ket qua dai han."
   - id: p3
     rule: "Du Nguyen than manh, neu Dung than da suy kiet cuc do thi hieu qua cuu tro van thap."
+  - id: p4
+    rule: "Dung than co re la dieu kien nen de Nguyen than phat huy tac dung cuu tro."
 ```
 
 ## Glossary
@@ -171,6 +184,7 @@ principles:
 - nguyen_than: hào sinh Dụng thần.
 - dung_than: trung tâm mục tiêu cần luận đoán.
 - thong_quan: cơ chế trung gian giúp chuyển xung khắc thành dòng sinh trợ.
+- co_re: trạng thái Dụng thần còn nền khí, chưa suy kiệt đến mức vô cứu.
 
 ```yaml
 # TYPE: data | glossary
@@ -182,4 +196,6 @@ glossary:
     def: "Trung tam muc tieu can luan doan."
   - term: thong_quan
     def: "Co che trung gian giup chuyen xung khac thanh dong sinh tro."
+  - term: co_re
+    def: "Trang thai Dung than con nen khi, chua suy kiet den muc vo cuu."
 ```

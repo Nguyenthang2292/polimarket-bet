@@ -414,6 +414,3 @@ Gặp lại người phụ nữ này sau chín năm công việc vẫn không th
 | ━━━━━━ | O | Phụ Mẫu | Tị-Hỏa | | | Quan Quỷ | Dần-Mộc | | Đằng Xà | ━━  ━━ |
 
 Điện thoại di động là vật dụng thường ngày, lấy Thê tài làm Dụng thần. Dụng thần được Nguyệt sinh phù là vượng, nhưng nguyên thần phục tàng, bị nhật khắc thương, Quan quỷ Dần mộc động mà tuyệt, Phụ mẫu Tị hỏa động mà khắc, cừu thần vượng mà phát động, lại là kị thần trì thế, vật bị mất khó tìm được. Quan quỷ là kẻ trộm điện thoại, bị Nguyệt khắc thương, lại động hồi đầu khắc, có thể bắt được. Sau khi báo án đã bắt được kẻ trộm điện thoại là nhân viên phục vụ nhà tắm hơi, nhưng điện thoại đã bị bán mất, không tìm được.
-
-
-

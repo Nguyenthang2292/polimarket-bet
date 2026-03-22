@@ -1,4 +1,4 @@
-# Địa Chi: dữ liệu chuẩn hóa cho agent
+# Dia Chi: du lieu chuan hoa cho agent
 
 ## Metadata
 
@@ -38,39 +38,41 @@ parsing_hint:
 # TYPE: schema | field_definitions
 # SECTION: element_schema
 element_fields:
-  - code         # mã định danh ASCII không dấu
-  - name_vi      # tên tiếng Việt có dấu
+  - code         # ma dinh danh ASCII khong dau
+  - name_vi      # ten chuan hoa ASCII khong dau
   - am_duong     # am | duong
   - ngu_hanh     # moc | hoa | tho | kim | thuy
   - phuong_vi    # dong | nam | tay | bac | dong_bac | tay_nam | dong_nam | tay_bac
   - mua          # xuan | ha | thu | dong
-  - thang_duong  # tháng dương lịch tương ứng (số nguyên)
-  - gio_canh     # khung giờ Canh (chuỗi)
-  - dong_vat     # con vật đại diện
+  - thang_duong  # thang duong lich tuong ung (so nguyen)
+  - gio_canh     # khung gio Canh (chuoi)
+  - dong_vat     # con vat dai dien
 
 relationship_fields:
   - relation_type  # luc_hop | luc_xung | tam_hop | tam_hinh
-  - participants   # danh sách địa chi tham gia (code)
-  - result         # kết quả / ngũ hành hội tụ (tam_hop)
-  - meaning        # ý nghĩa luận đoán
+  - relation_subtype
+  - participants   # danh sach dia chi tham gia (code)
+  - directed_pairs # danh sach cap co huong khi quan he khong doi xung
+  - result         # ket qua / ngu hanh hoi tu (tam_hop)
+  - meaning        # y nghia luan doan
 ```
 
 ## Elements
 
 | code  | name_vi | am_duong | ngu_hanh | phuong_vi | mua   | thang_duong | gio_canh  | dong_vat |
 | ----- | ------- | -------- | -------- | --------- | ----- | ----------- | --------- | -------- |
-| ty    | Tý      | duong    | thuy     | bac       | dong  | 12          | 23h–1h    | Chuột    |
-| suu   | Sửu     | am       | tho      | dong_bac  | dong  | 1           | 1h–3h     | Trâu     |
-| dan   | Dần     | duong    | moc      | dong_bac  | xuan  | 2           | 3h–5h     | Hổ       |
-| mao   | Mão     | am       | moc      | dong      | xuan  | 3           | 5h–7h     | Thỏ      |
-| thin  | Thìn    | duong    | tho      | dong_nam  | xuan  | 4           | 7h–9h     | Rồng     |
-| Tị    | Tị      | am       | hoa      | dong_nam  | ha    | 5           | 9h–11h    | Rắn      |
-| ngo   | Ngọ     | duong    | hoa      | nam       | ha    | 6           | 11h–13h   | Ngựa     |
-| mui   | Mùi     | am       | tho      | tay_nam   | ha    | 7           | 13h–15h   | Dê       |
-| than  | Thân    | duong    | kim      | tay_nam   | thu   | 8           | 15h–17h   | Khỉ      |
-| dau   | Dậu     | am       | kim      | tay       | thu   | 9           | 17h–19h   | Gà       |
-| tuat  | Tuất    | duong    | tho      | tay_bac   | thu   | 10          | 19h–21h   | Chó      |
-| hoi   | Hợi     | am       | thuy     | tay_bac   | dong  | 11          | 21h–23h   | Lợn      |
+| ty    | Ty      | duong    | thuy     | bac       | dong  | 12          | 23h-1h    | Chuot    |
+| suu   | Suu     | am       | tho      | dong_bac  | dong  | 1           | 1h-3h     | Trau     |
+| dan   | Dan     | duong    | moc      | dong_bac  | xuan  | 2           | 3h-5h     | Ho       |
+| mao   | Mao     | am       | moc      | dong      | xuan  | 3           | 5h-7h     | Tho      |
+| thin  | Thin    | duong    | tho      | dong_nam  | xuan  | 4           | 7h-9h     | Rong     |
+| ti    | Ti      | am       | hoa      | dong_nam  | ha    | 5           | 9h-11h    | Ran      |
+| ngo   | Ngo     | duong    | hoa      | nam       | ha    | 6           | 11h-13h   | Ngua     |
+| mui   | Mui     | am       | tho      | tay_nam   | ha    | 7           | 13h-15h   | De       |
+| than  | Than    | duong    | kim      | tay_nam   | thu   | 8           | 15h-17h   | Khi      |
+| dau   | Dau     | am       | kim      | tay       | thu   | 9           | 17h-19h   | Ga       |
+| tuat  | Tuat    | duong    | tho      | tay_bac   | thu   | 10          | 19h-21h   | Cho      |
+| hoi   | Hoi     | am       | thuy     | tay_bac   | dong  | 11          | 21h-23h   | Lon      |
 
 <!-- merged in YAML below -->
 ## Elements (YAML for extraction)
@@ -79,25 +81,25 @@ relationship_fields:
 # TYPE: data | core_elements
 # SECTION: dia_chi_data
 dia_chi:
-  - { code: ty,   name_vi: Tý,   am_duong: duong, ngu_hanh: thuy, phuong_vi: bac,      mua: dong,  thang_duong: 12, gio_canh: "23h–1h",  dong_vat: Chuột }
-  - { code: suu,  name_vi: Sửu,  am_duong: am,    ngu_hanh: tho,  phuong_vi: dong_bac,  mua: dong,  thang_duong: 1,  gio_canh: "1h–3h",   dong_vat: Trâu }
-  - { code: dan,  name_vi: Dần,  am_duong: duong, ngu_hanh: moc,  phuong_vi: dong_bac,  mua: xuan,  thang_duong: 2,  gio_canh: "3h–5h",   dong_vat: Hổ }
-  - { code: mao,  name_vi: Mão,  am_duong: am,    ngu_hanh: moc,  phuong_vi: dong,      mua: xuan,  thang_duong: 3,  gio_canh: "5h–7h",   dong_vat: Thỏ }
-  - { code: thin, name_vi: Thìn, am_duong: duong, ngu_hanh: tho,  phuong_vi: dong_nam,  mua: xuan,  thang_duong: 4,  gio_canh: "7h–9h",   dong_vat: Rồng }
-  - { code: Tị,   name_vi: Tị,   am_duong: am,    ngu_hanh: hoa,  phuong_vi: dong_nam,  mua: ha,    thang_duong: 5,  gio_canh: "9h–11h",  dong_vat: Rắn }
-  - { code: ngo,  name_vi: Ngọ,  am_duong: duong, ngu_hanh: hoa,  phuong_vi: nam,       mua: ha,    thang_duong: 6,  gio_canh: "11h–13h", dong_vat: Ngựa }
-  - { code: mui,  name_vi: Mùi,  am_duong: am,    ngu_hanh: tho,  phuong_vi: tay_nam,   mua: ha,    thang_duong: 7,  gio_canh: "13h–15h", dong_vat: Dê }
-  - { code: than, name_vi: Thân, am_duong: duong, ngu_hanh: kim,  phuong_vi: tay_nam,   mua: thu,   thang_duong: 8,  gio_canh: "15h–17h", dong_vat: Khỉ }
-  - { code: dau,  name_vi: Dậu,  am_duong: am,    ngu_hanh: kim,  phuong_vi: tay,       mua: thu,   thang_duong: 9,  gio_canh: "17h–19h", dong_vat: Gà }
-  - { code: tuat, name_vi: Tuất, am_duong: duong, ngu_hanh: tho,  phuong_vi: tay_bac,   mua: thu,   thang_duong: 10, gio_canh: "19h–21h", dong_vat: Chó }
-  - { code: hoi,  name_vi: Hợi,  am_duong: am,    ngu_hanh: thuy, phuong_vi: tay_bac,   mua: dong,  thang_duong: 11, gio_canh: "21h–23h", dong_vat: Lợn }
+  - { code: ty,   name_vi: Ty,   am_duong: duong, ngu_hanh: thuy, phuong_vi: bac,      mua: dong,  thang_duong: 12, gio_canh: "23h-1h",  dong_vat: Chuot }
+  - { code: suu,  name_vi: Suu,  am_duong: am,    ngu_hanh: tho,  phuong_vi: dong_bac, mua: dong,  thang_duong: 1,  gio_canh: "1h-3h",   dong_vat: Trau }
+  - { code: dan,  name_vi: Dan,  am_duong: duong, ngu_hanh: moc,  phuong_vi: dong_bac, mua: xuan,  thang_duong: 2,  gio_canh: "3h-5h",   dong_vat: Ho }
+  - { code: mao,  name_vi: Mao,  am_duong: am,    ngu_hanh: moc,  phuong_vi: dong,     mua: xuan,  thang_duong: 3,  gio_canh: "5h-7h",   dong_vat: Tho }
+  - { code: thin, name_vi: Thin, am_duong: duong, ngu_hanh: tho,  phuong_vi: dong_nam, mua: xuan,  thang_duong: 4,  gio_canh: "7h-9h",   dong_vat: Rong }
+  - { code: ti,   name_vi: Ti,   am_duong: am,    ngu_hanh: hoa,  phuong_vi: dong_nam, mua: ha,    thang_duong: 5,  gio_canh: "9h-11h",  dong_vat: Ran }
+  - { code: ngo,  name_vi: Ngo,  am_duong: duong, ngu_hanh: hoa,  phuong_vi: nam,      mua: ha,    thang_duong: 6,  gio_canh: "11h-13h", dong_vat: Ngua }
+  - { code: mui,  name_vi: Mui,  am_duong: am,    ngu_hanh: tho,  phuong_vi: tay_nam,  mua: ha,    thang_duong: 7,  gio_canh: "13h-15h", dong_vat: De }
+  - { code: than, name_vi: Than, am_duong: duong, ngu_hanh: kim,  phuong_vi: tay_nam,  mua: thu,   thang_duong: 8,  gio_canh: "15h-17h", dong_vat: Khi }
+  - { code: dau,  name_vi: Dau,  am_duong: am,    ngu_hanh: kim,  phuong_vi: tay,      mua: thu,   thang_duong: 9,  gio_canh: "17h-19h", dong_vat: Ga }
+  - { code: tuat, name_vi: Tuat, am_duong: duong, ngu_hanh: tho,  phuong_vi: tay_bac,  mua: thu,   thang_duong: 10, gio_canh: "19h-21h", dong_vat: Cho }
+  - { code: hoi,  name_vi: Hoi,  am_duong: am,    ngu_hanh: thuy, phuong_vi: tay_bac,  mua: dong,  thang_duong: 11, gio_canh: "21h-23h", dong_vat: Lon }
 ```
 
 ## Relationships
 
-### Lục Hợp (6 cặp tương hợp)
+### Luc Hop (6 cap tuong hop)
 
-*Ý nghĩa: hòa hợp, liên kết, che chở, tụ hội.*
+*Y nghia: hoa hop, lien ket, che cho, tu hoi.*
 
 | chi_1 | chi_2 |
 | ----- | ----- |
@@ -105,7 +107,7 @@ dia_chi:
 | dan   | hoi   |
 | mao   | tuat  |
 | thin  | dau   |
-| Tị    | than  |
+| ti    | than  |
 | ngo   | mui   |
 
 ```yaml
@@ -113,19 +115,19 @@ dia_chi:
 # SECTION: luc_hop
 luc_hop:
   relation_type: luc_hop
-  meaning: hòa hợp, liên kết, che chở
+  meaning: hoa hop, lien ket, che cho
   pairs:
     - [ty, suu]
     - [dan, hoi]
     - [mao, tuat]
     - [thin, dau]
-    - [Tị, than]
+    - [ti, than]
     - [ngo, mui]
 ```
 
-### Lục Xung (6 cặp xung khắc)
+### Luc Xung (6 cap xung khac)
 
-*Ý nghĩa: đối kháng, tan rã, biến động, kích động hào động.*
+*Y nghia: doi khang, tan ra, bien dong, kich dong hao dong.*
 
 | chi_1 | chi_2 |
 | ----- | ----- |
@@ -134,31 +136,31 @@ luc_hop:
 | dan   | than  |
 | mao   | dau   |
 | thin  | tuat  |
-| Tị    | hoi   |
+| ti    | hoi   |
 
 ```yaml
 # TYPE: data | relationships
 # SECTION: luc_xung
 luc_xung:
   relation_type: luc_xung
-  meaning: đối kháng, tan rã, biến động
+  meaning: doi khang, tan ra, bien dong
   pairs:
     - [ty, ngo]
     - [suu, mui]
     - [dan, than]
     - [mao, dau]
     - [thin, tuat]
-    - [Tị, hoi]
+    - [ti, hoi]
 ```
 
-### Tam Hợp (hội tụ thành cục)
+### Tam Hop (hoi tu thanh cuc)
 
-*Ý nghĩa: sức mạnh tập thể, hội tụ ngũ hành — làm thay đổi ngũ hành của hào.*
+*Y nghia: suc manh tap the, hoi tu ngu hanh - lam thay doi ngu hanh cua hao.*
 
 | chi_1 | chi_2 | chi_3 | ket_qua   |
 | ----- | ----- | ----- | --------- |
 | than  | ty    | thin  | thuy_cuc  |
-| Tị    | dau   | suu   | kim_cuc   |
+| ti    | dau   | suu   | kim_cuc   |
 | dan   | ngo   | tuat  | hoa_cuc   |
 | hoi   | mao   | mui   | moc_cuc   |
 
@@ -167,12 +169,12 @@ luc_xung:
 # SECTION: tam_hop
 tam_hop:
   relation_type: tam_hop
-  meaning: hội tụ ngũ hành, làm thay đổi ngũ hành của hào tham gia
+  meaning: hoi tu ngu hanh, lam thay doi ngu hanh cua hao tham gia
   groups:
     - participants: [than, ty, thin]
       result: thuy_cuc
       ngu_hanh: thuy
-    - participants: [Tị, dau, suu]
+    - participants: [ti, dau, suu]
       result: kim_cuc
       ngu_hanh: kim
     - participants: [dan, ngo, tuat]
@@ -183,47 +185,52 @@ tam_hop:
       ngu_hanh: moc
 ```
 
-### Tam Hình (quan hệ hình hại)
+### Tam Hinh (quan he hinh hai)
 
-*Ý nghĩa: tổn thương, rắc rối, hình phạt pháp luật, tai ương.*
+*Y nghia: ton thuong, rac roi, hinh phat phap luat, tai uong.*
 
-| loai_hinh      | participants            | ghi_chu                              |
-| -------------- | ----------------------- | ------------------------------------ |
-| vo_on_chi_hinh | dan → Tị → than → dan   | vòng hình lẫn nhau, ba chiều        |
-| tuong_hinh     | suu, tuat, mui          | ba chi hình lẫn nhau                |
-| vo_le_chi_hinh | ty ↔ mao                | hai chi hình nhau, hai chiều        |
-| tu_hinh        | thin, ngo, dau, hoi     | tự hình chính mình khi gặp lại      |
+| relation_subtype | directed_pairs                         | participants    | ghi_chu |
+| --------------- | -------------------------------------- | --------------- | ------- |
+| the_hinh        | dan->ti; ti->than                      | dan, ti, than   | Dan hinh Ti, Ti hinh Than |
+| vo_an_hinh      | suu->tuat; tuat->mui; mui->suu        | suu, tuat, mui  | Suu, Tuat, Mui tuong hinh |
+| vo_le_hinh      | ty->mao; mao->ty                       | ty, mao         | Ty hinh Mao, Mao hinh Ty |
+| tu_hinh         | thin->thin; ngo->ngo; dau->dau; hoi->hoi | thin, ngo, dau, hoi | Thin, Ngo, Dau, Hoi tu hinh |
 
 ```yaml
 # TYPE: data | relationships
 # SECTION: tam_hinh
 tam_hinh:
   relation_type: tam_hinh
-  meaning: tổn thương, rắc rối, hình phạt pháp luật
+  meaning: ton thuong, rac roi, hinh phat phap luat
   groups:
-    - loai: vo_on_chi_hinh
-      participants: [dan, Tị, than]
-      note: "Dần hình Tị, Tị hình Thân, Thân hình Dần — vòng hình ba chiều"
-    - loai: tuong_hinh
+    - relation_subtype: the_hinh
+      participants: [dan, ti, than]
+      directed_pairs: [dan->ti, ti->than]
+      note: "Dan hinh Ti, Ti hinh Than."
+    - relation_subtype: vo_an_hinh
       participants: [suu, tuat, mui]
-      note: "Ba chi hình lẫn nhau"
-    - loai: vo_le_chi_hinh
+      directed_pairs: [suu->tuat, tuat->mui, mui->suu]
+      note: "Suu, Tuat, Mui tuong hinh."
+    - relation_subtype: vo_le_hinh
       participants: [ty, mao]
-      note: "Tý hình Mão, Mão hình Tý — hình hai chiều"
-    - loai: tu_hinh
+      directed_pairs: [ty->mao, mao->ty]
+      note: "Ty hinh Mao, Mao hinh Ty."
+    - relation_subtype: tu_hinh
       participants: [thin, ngo, dau, hoi]
-      note: "Tự hình chính mình khi gặp lại địa chi giống mình"
+      directed_pairs: [thin->thin, ngo->ngo, dau->dau, hoi->hoi]
+      note: "Tu hinh khi gap lai chinh dia chi do."
 ```
 
 ## Principles
 
-- Địa chi là nền tảng Lục hào: mỗi hào mang một địa chi xác định ngũ hành và trạng thái.
-- Nguyệt lệnh (địa chi của tháng) là yếu tố vượng suy quan trọng nhất — xem thêm `ngu-hanh.md`.
-- Nhật thần (địa chi của ngày) tác động trực tiếp: xung hoặc hợp với hào sẽ kích động hoặc hóa giải.
-- Lục xung kích động hào: hào bị xung có thể chuyển từ tĩnh sang động (tùy ngữ cảnh vượng suy).
-- Lục hợp có thể hóa giải xung hoặc tạo liên kết tốt giữa hai hào trong quẻ.
-- Tam hợp cục làm thay đổi ngũ hành của hào — quan trọng khi xác định sinh khắc với Dụng thần.
-- Tam hình thường mang nghĩa xấu: tai họa, kiện tụng, thương tích, trắc trở.
+- Dia chi la nen tang Luc hao: moi hao mang mot dia chi xac dinh ngu hanh va trang thai.
+- Nguyet lenh (dia chi cua thang) la yeu to vuong suy quan trong nhat - xem them `00-ngu-hanh.md`.
+- Nhat than (dia chi cua ngay) tac dong truc tiep: xung hoac hop voi hao se kich dong hoac hoa giai.
+- Luc xung kich dong hao: hao bi xung co the chuyen tu tinh sang dong (tuy ngu canh vuong suy).
+- Luc hop co the hoa giai xung hoac tao lien ket tot giua hai hao trong que.
+- Tam hop cuc lam thay doi ngu hanh cua hao - quan trong khi xac dinh sinh khac voi Dung than.
+- Tam hinh thuong mang nghia xau: tai hoa, kien tung, thuong tich, trac tro.
+- Cac nhom quan he trong file nay la lop khai niem nen; cach dung chi tiet duoc trien khai o cac chuong sau cua sach goc.
 
 <!-- merged in YAML below -->
 ```yaml
@@ -231,31 +238,34 @@ tam_hinh:
 # SECTION: principles
 principles:
   - id: p1
-    rule: "Địa chi là nền tảng Lục hào: mỗi hào mang một địa chi xác định ngũ hành và trạng thái."
+    rule: "Dia chi la nen tang Luc hao: moi hao mang mot dia chi xac dinh ngu hanh va trang thai."
   - id: p2
-    rule: "Nguyệt lệnh (địa chi của tháng) là yếu tố vượng suy quan trọng nhất."
-    see: ngu-hanh.md
+    rule: "Nguyet lenh (dia chi cua thang) la yeu to vuong suy quan trong nhat."
+    see: 00-ngu-hanh.md
   - id: p3
-    rule: "Nhật thần (địa chi của ngày) tác động trực tiếp: xung hoặc hợp với hào sẽ kích động hoặc hóa giải."
+    rule: "Nhat than (dia chi cua ngay) tac dong truc tiep: xung hoac hop voi hao se kich dong hoac hoa giai."
   - id: p4
-    rule: "Lục xung kích động hào: hào bị xung có thể chuyển từ tĩnh sang động (tùy ngữ cảnh vượng suy)."
+    rule: "Luc xung kich dong hao: hao bi xung co the chuyen tu tinh sang dong (tuy ngu canh vuong suy)."
   - id: p5
-    rule: "Lục hợp có thể hóa giải xung hoặc tạo liên kết tốt giữa hai hào trong quẻ."
+    rule: "Luc hop co the hoa giai xung hoac tao lien ket tot giua hai hao trong que."
   - id: p6
-    rule: "Tam hợp cục làm thay đổi ngũ hành của hào — quan trọng khi xác định sinh khắc với Dụng thần."
+    rule: "Tam hop cuc lam thay doi ngu hanh cua hao - quan trong khi xac dinh sinh khac voi Dung than."
   - id: p7
-    rule: "Tam hình thường mang nghĩa xấu: tai họa, kiện tụng, thương tích, trắc trở."
+    rule: "Tam hinh thuong mang nghia xau: tai hoa, kien tung, thuong tich, trac tro."
+  - id: p8
+    rule: "Cac nhom quan he trong file nay la lop khai niem nen; cach dung chi tiet duoc trien khai o cac chuong sau cua sach goc."
 ```
 
 ## Glossary
 
-- nguyet_lenh: Địa chi của tháng bói — yếu tố sinh vượng quan trọng nhất.
-- nhat_than: Địa chi của ngày bói — tác động trực tiếp lên các hào.
-- luc_hop: 6 cặp địa chi hòa hợp nhau.
-- luc_xung: 6 cặp địa chi xung khắc nhau — cách nhau 6 vị trí trong vòng 12 chi.
-- tam_hop: 3 địa chi hội tụ thành một cục ngũ hành mới.
-- tam_hinh: quan hệ hình hại giữa các địa chi.
-- tu_hinh: địa chi tự hình chính mình khi gặp lại (Thìn, Ngọ, Dậu, Hợi).
+- nguyet_lenh: Dia chi cua thang boi - yeu to sinh vuong quan trong nhat.
+- nhat_than: Dia chi cua ngay boi - tac dong truc tiep len cac hao.
+- luc_hop: 6 cap dia chi hoa hop nhau.
+- luc_xung: 6 cap dia chi xung khac nhau - cach nhau 6 vi tri trong vong 12 chi.
+- tam_hop: 3 dia chi hoi tu thanh mot cuc ngu hanh moi.
+- tam_hinh: quan he hinh hai giua cac dia chi.
+- relation_subtype: nhan con cua quan he tam_hinh - the_hinh, vo_an_hinh, vo_le_hinh, tu_hinh.
+- tu_hinh: dia chi tu hinh chinh minh khi gap lai (Thin, Ngo, Dau, Hoi).
 
 <!-- merged in YAML below -->
 ```yaml
@@ -263,17 +273,19 @@ principles:
 # SECTION: glossary
 glossary:
   - term: nguyet_lenh
-    def: "Địa chi của tháng bói — yếu tố sinh vượng quan trọng nhất."
+    def: "Dia chi cua thang boi - yeu to sinh vuong quan trong nhat."
   - term: nhat_than
-    def: "Địa chi của ngày bói — tác động trực tiếp lên các hào."
+    def: "Dia chi cua ngay boi - tac dong truc tiep len cac hao."
   - term: luc_hop
-    def: "6 cặp địa chi hòa hợp nhau."
+    def: "6 cap dia chi hoa hop nhau."
   - term: luc_xung
-    def: "6 cặp địa chi xung khắc nhau — cách nhau 6 vị trí trong vòng 12 chi."
+    def: "6 cap dia chi xung khac nhau - cach nhau 6 vi tri trong vong 12 chi."
   - term: tam_hop
-    def: "3 địa chi hội tụ thành một cục ngũ hành mới."
+    def: "3 dia chi hoi tu thanh mot cuc ngu hanh moi."
   - term: tam_hinh
-    def: "Quan hệ hình hại giữa các địa chi."
+    def: "Quan he hinh hai giua cac dia chi."
+  - term: relation_subtype
+    def: "Nhan con cua tam_hinh: the_hinh, vo_an_hinh, vo_le_hinh, tu_hinh."
   - term: tu_hinh
-    def: "Địa chi tự hình chính mình khi gặp lại (Thìn, Ngọ, Dậu, Hợi)."
+    def: "Dia chi tu hinh chinh minh khi gap lai (Thin, Ngo, Dau, Hoi)."
 ```

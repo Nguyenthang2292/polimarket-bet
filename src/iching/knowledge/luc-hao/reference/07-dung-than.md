@@ -55,7 +55,9 @@ dual_appearance_priority_fields:
 | scenario | dung_than | note |
 | --- | --- | --- |
 | ban_than_suc_khoe_xuat_hanh_thang_bai | the_hao | Thế được sinh nhiều khắc ít là cát; bị khắc nhiều là hung. |
-| doi_tuong_ngoai_khong_than | ung_hao | Dùng cho người ngoài, đối tác xa, đối thủ, hàng xóm. |
+| tranh_tai_danh_tran_phe_ta | the_hao | Tranh tài, đánh trận phe ta thắng bại cũng lấy Thế làm trọng tâm. |
+| doi_tuong_ngoai_khong_than | ung_hao | Dùng cho người ngoài, đối tác xa, đối thủ, hàng xóm, cừu nhân, địch nhân. |
+| ton_thuong_ngoai_thuong | hao_khac_the | Khi xem tổn thương, thường lấy hào khắc Thế làm Dụng thần. |
 
 ```yaml
 # TYPE: data | core_selection
@@ -64,9 +66,15 @@ core_selection:
   - scenario: ban_than_suc_khoe_xuat_hanh_thang_bai
     dung_than: the_hao
     note: "Thế được sinh nhiều khắc ít là cát; bị khắc nhiều là hung."
+  - scenario: tranh_tai_danh_tran_phe_ta
+    dung_than: the_hao
+    note: "Tranh tài, đánh trận phe ta thắng bại cũng lấy Thế làm trọng tâm."
   - scenario: doi_tuong_ngoai_khong_than
     dung_than: ung_hao
-    note: "Dùng cho người ngoài, đối tác xa, đối thủ, hàng xóm."
+    note: "Dùng cho người ngoài, đối tác xa, đối thủ, hàng xóm, cừu nhân, địch nhân."
+  - scenario: ton_thuong_ngoai_thuong
+    dung_than: hao_khac_the
+    note: "Khi xem tổn thương, thường lấy hào khắc Thế làm Dụng thần."
 ```
 
 ## Selection By Lục Thân
@@ -76,7 +84,7 @@ core_selection:
 | phu_mau | bo_me_ong_ba_truong_boi_thay_day | van_thu_giay_to_khe_uoc_xe_thuyen |
 | the_tai | vo_ban_gai_bao_mau_nhan_vien_tam_thoi | tai_van_tien_bac_mua_ban |
 | quan_quy | chong_lanh_dao_cap_tren | cong_viec_thang_tien_hoc_tap_ap_luc |
-| tu_ton | con_chau | benh_con_cai_thu_cung |
+| tu_ton | con_chau | sinh_con_benh_con_cai_dong_vat_thu_cung |
 | huynh_de | anh_em_ban_be_dong_nghiep | quan_he_ngang_hang_canh_tranh |
 
 ```yaml
@@ -119,7 +127,9 @@ luc_than_selection:
       - con
       - chau
     event_scope:
+      - sinh_con
       - benh_con_cai
+      - dong_vat
       - thu_cung
   - luc_than: huynh_de
     human_scope:
@@ -172,12 +182,40 @@ dual_appearance_priority:
     rationale: "Dùng thêm ngữ nghĩa hào vị/lục thần để chốt."
 ```
 
+## Lưỡng Hiện: Ngoại Lệ Và Tie-breakers
+
+| case | handling | note |
+| --- | --- | --- |
+| mot_dong_mot_khong | song_hao_tham_chieu | Không nên bỏ hẳn hào còn lại nếu nó giữ thông tin ứng kỳ. |
+| mot_khong_mot_pha | song_hao_tham_chieu | Hai hào có thể cùng tham gia phán đoán diễn biến. |
+| benh_tat_hai_hao_deu_tinh | uu_tien_hao_lam_bach_ho | Bạch Hổ có thể là dấu hiệu phân định trọng tâm bệnh lý. |
+| can_xac_dinh_bo_vi_chung_trang | ket_hop_hao_vi_va_luc_than | Hào vị và Lục Thần giúp chốt bộ vị/chứng trạng khi lưỡng hiện. |
+
+```yaml
+# TYPE: data | exception_rules
+# SECTION: dual_appearance_exceptions
+dual_appearance_exceptions:
+  - case: mot_dong_mot_khong
+    handling: song_hao_tham_chieu
+    note: "Khong nen bo han hao con lai neu no giu thong tin ung ky."
+  - case: mot_khong_mot_pha
+    handling: song_hao_tham_chieu
+    note: "Hai hao co the cung tham gia phan doan dien bien."
+  - case: benh_tat_hai_hao_deu_tinh
+    handling: uu_tien_hao_lam_bach_ho
+    note: "Bach Ho co the la dau hieu phan dinh trong tam benh ly."
+  - case: can_xac_dinh_bo_vi_chung_trang
+    handling: ket_hop_hao_vi_va_luc_than
+    note: "Hao vi va Luc Than giup chot bo vi/chung trang khi luong hien."
+```
+
 ## Principles
 
 - Chọn đúng Dụng thần là bước quan trọng nhất trong toàn bộ quá trình luận quẻ.
 - Luôn xác định rõ chủ thể cần xem trước khi chọn Dụng thần.
 - Khi lưỡng hiện, ưu tiên hào động nhưng không tuyệt đối hóa; cần xét toàn cục.
 - Trong trường hợp xung đột tín hiệu (ví dụ một hào động, một hào bị phá), có thể phân tích song song hai hào.
+- Chú thích dịch giả: trong kinh nghiệm thực chiến, hào Dụng thần lưỡng hiện gặp Nguyệt phá thường dễ ứng với quá khứ.
 
 ```yaml
 # TYPE: data | rule_set
@@ -191,6 +229,9 @@ principles:
     rule: "Khi lưỡng hiện, ưu tiên hào động nhưng không tuyệt đối hóa; cần xét toàn cục."
   - id: p4
     rule: "Trong trường hợp xung đột tín hiệu, có thể phân tích song song hai hào."
+  - id: p5
+    rule: "Trong kinh nghiem thuc chien, hao Dung than luong hien gap Nguyet pha thuong de ung voi qua khu."
+    tag: dich_gia_note
 ```
 
 ## Glossary

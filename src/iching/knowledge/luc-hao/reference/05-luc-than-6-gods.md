@@ -113,12 +113,12 @@ assignment_rules:
 
 | code | name_vi | ten_tat | ngu_hanh | phuong_vi | dac_diem | con_nguoi | su_vat | benh_tat |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| **thanh_long** | Thanh Long | Long | moc | trai | Cao quý & Cát tường | Xuất thân danh môn, giàu có, hiền lành, thanh cao, thông minh, háo sắc | Tiền tài, may mắn, vui sướng, tiệc tùng, ẩm thực, mỹ lệ, trang trí | Đau nhức, ngứa |
-| **chu_tuoc** | Chu Tước | Tước | hoa | truoc | Khéo léo & Thị phi | Nói nhiều, xảo biện, hay cãi lộn, nóng nảy, nghề liên quan ngôn từ | Tin tức, văn thư, ấn tín, ca hát, kiện tụng, hỏa hoạn | Chứng viêm |
-| **cau_tran** | Câu Trần | Trần | tho | giua | Trì trệ & Chính trực | Công chức, trung thực nhưng trì độn, cứng nhắc, lo lắng liên tục | Nhà cửa, đất đai (bất động sản), ruộng vườn, văn phòng, nhà tù, kiện tụng | Sưng vù, ung thư |
-| **dang_xa** | Đằng Xà | Xà | tho | mat_trai | Quái dị & Dối trá | Tham lam, dối trá, tiểu nhân, tâm trí loạn lạc, hoảng sợ | Chuyện kỳ dị, ngoài ý muốn, dây thừng, sự việc phức tạp, bị bắt giữ | Lo sợ, ác mộng |
-| **bach_ho** | Bạch Hổ | Hổ | kim | phai | Hung hãn & Uy quyền | Quả quyết, độc ác nhưng hào sảng, uy vũ, có quyền lực | Tai nạn, máu me, tang sự, đao kiếm, phẫu thuật, đường xá | Gãy xương, bệnh tai |
-| **huyen_vu** | Huyền Vũ | Vũ | thuy | sau | Ám muội & Gian trá | Âm thầm, gian trá, trộm cắp, lừa đảo, kẻ cờ bạc, nội tâm khó đoán | Việc ngầm, thất thoát tài sản, nhà vệ sinh, tà khí, ẩm ướt, dâm loạn | Bệnh ẩn, độc tố |
+| **thanh_long** | Thanh Long | Long | moc | trai | Cao quý & Cát tường | Xuất thân danh môn, cao quý, giàu có, hiền lành, thanh cao, đoan trang, thông minh, có lễ phép, háo sắc | Tiền tài, cát tường, may mắn, vui sướng, tiệc rượu, yến hội, ẩm thực, đi thăm bạn, nhân nghĩa, hoa lệ, xinh đẹp, cách ăn mặc, hòa thuận, mềm lòng, mỹ lệ, trang trí, sinh dục, sắc tình | Đau nhức, ngứa |
+| **chu_tuoc** | Chu Tước | Tước | hoa | truoc | Khéo léo & Thị phi | Nói nhiều, líu lo không ngừng, mỉm cười, xảo biện, hay cãi lộn, tức giận, phẫn nộ, nghề liên quan ngôn từ | Ấn tín, văn thư, văn chương, công hàm, giấy khen, văn kiện, ngôn từ, điện tín, văn tự, thư tịch, tin tức, ca hát, kiện tụng, nguyền rủa, thị phi, hỏa hoạn, nến, ồn ào, rên rỉ, học tập, giáo dục | Chứng viêm |
+| **cau_tran** | Câu Trần | Trần | tho | giua | Trì trệ & Chính trực | Công chức, trung thực nhưng ngu dốt, trì độn, cứng nhắc, liên lụy, lo lắng liên tục, chưa quen thuộc | Quan tụng, công an, nha môn, lao ngục, cơ quan chính phủ, văn phòng, ruộng đồng, bất động sản, đất đai, kiến trúc, cây nông nghiệp, trong phòng, nhà tù, kiện tụng | Sưng vù, ngã nhào, ung thư |
+| **dang_xa** | Đằng Xà | Xà | tho | mat_trai | Quái dị & Dối trá | Tham lam, nghi kỵ, keo kiệt, dài dòng, khó chịu, dối trá, tiểu nhân ám toán, khó đối phó, tâm trí loạn lạc, hoảng sợ | Chuyện kỳ dị, giật mình, ngoài ý muốn, âm tà, kiện cáo, phiền phức, triền miên nan giải, bắt lấy không thả, phụ thuộc, cồng kềnh, dây thừng, dài nhỏ quăn xoắn, sự việc phức tạp, bị bắt giữ | Lo sợ, ác mộng |
+| **bach_ho** | Bạch Hổ | Hổ | kim | phai | Hung hãn & Uy quyền | Quả quyết, hung mãnh, lòng dạ ác động, oán cừu, hào sảng, uy vũ, có quyền lực | Tai nạn, bị thương, thương vong, máu me, huyết quang, tang sự, sắp sinh, sinh dục, đao kiếm, hình phòng, phẫu thuật, đánh nhau, đường xá, tai nạn xe cộ, y dược | Gãy xương, bệnh tai |
+| **huyen_vu** | Huyền Vũ | Vũ | thuy | sau | Ám muội & Gian trá | Âm thầm, ám muội, gian trá, trộm cắp, âm mưu, giảo hoạt, ăn ý, lừa đảo, kẻ cờ bạc, khó mở miệng, xấu hổ | Việc ngầm, lừa gạt, thất thoát tài sản, bất tri bất giác, nhà vệ sinh, dơ bẩn, kế thừa, màu đen, tà khí, phong thấp, ẩm ướt, phiền muộn, dâm tà, dâm loạn, nội tâm | Bệnh ẩn, phong thấp, độc tố |
 
 <!-- merged in YAML below -->
 ## Elements (YAML for extraction)
@@ -133,8 +133,8 @@ luc_than_6gods:
     ngu_hanh: moc
     phuong_vi: trai
     dac_diem: "Cao quý & Cát tường"
-    con_nguoi: [danh_mon, giau_co, hien_lanh, thanh_cao, thong_minh, hao_sac]
-    su_vat: [tien_tai, may_man, vui_suong, tiec_tung, am_thuc, my_le, trang_tri]
+    con_nguoi: [danh_mon, cao_quy, giau_co, hien_lanh, thanh_cao, doan_trang, thong_minh, le_phep, hao_sac]
+    su_vat: [tien_tai, cat_tuong, may_man, vui_suong, tiec_ruou, yen_hoi, am_thuc, tham_ban, nhan_nghia, hoa_le, xinh_dep, cach_an_mac, hoa_thuan, mem_long, my_le, trang_tri, sinh_duc, sac_tinh]
     benh_tat: [dau_nhuc, ngua]
 
   - code: chu_tuoc
@@ -143,8 +143,8 @@ luc_than_6gods:
     ngu_hanh: hoa
     phuong_vi: truoc
     dac_diem: "Khéo léo & Thị phi"
-    con_nguoi: [noi_nhieu, xao_bien, hay_cai_lon, nong_nay, nghe_ngon_tu]
-    su_vat: [tin_tuc, van_thu, an_tin, ca_hat, kien_tung, hoa_hoan]
+    con_nguoi: [noi_nhieu, liu_lo_khong_ngung, mim_cuoi, xao_bien, hay_cai_lon, tuc_gian, phan_no, nghe_ngon_tu]
+    su_vat: [an_tin, van_thu, van_chuong, cong_ham, giay_khen, van_kien, ngon_tu, dien_tin, van_tu, thu_tich, tin_tuc, ca_hat, kien_tung, nguyen_rua, thi_phi, hoa_hoan, nen, on_ao, tap_am, ren_ri, hoc_tap, giao_duc]
     benh_tat: [chung_viem]
 
   - code: cau_tran
@@ -153,9 +153,9 @@ luc_than_6gods:
     ngu_hanh: tho
     phuong_vi: giua
     dac_diem: "Trì trệ & Chính trực"
-    con_nguoi: [cong_chuc, trung_thuc, tri_don, cung_nhac, lo_lang]
-    su_vat: [nha_cua, dat_dai, ruong_vuon, van_phong, nha_tu, kien_tung]
-    benh_tat: [sung_vu, ung_thu]
+    con_nguoi: [cong_chuc, trung_thuc, ngu_dot, tri_don, cung_nhac, lien_luy, lo_lang, chua_quen_thuoc]
+    su_vat: [quan_tung, cong_an, nha_mon, lao_nguc, co_quan_chinh_phu, van_phong, ruong_dong, bat_dong_san, dat_dai, kien_truc, cay_nong_nghiep, trong_phong, nha_tu, kien_tung]
+    benh_tat: [sung_vu, nga_nhao, ung_thu]
 
   - code: dang_xa
     name_vi: Đằng Xà
@@ -163,8 +163,8 @@ luc_than_6gods:
     ngu_hanh: tho
     phuong_vi: mat_trai
     dac_diem: "Quái dị & Dối trá"
-    con_nguoi: [tham_lam, doi_tra, tieu_nhan, tam_tri_loan_lac, hoang_so]
-    su_vat: [chuyen_ky_di, ngoai_y_muon, day_thua, viec_phuc_tap, bi_bat_giu]
+    con_nguoi: [tham_lam, nghi_ky, keo_kiet, dai_dong, kho_chiu, doi_tra, tieu_nhan, kho_doi_pho, tam_tri_loan_lac, hoang_so]
+    su_vat: [chuyen_ky_di, giat_minh, ngoai_y_muon, am_ta, kien_cao, phien_phuc, triem_mien_nan_giai, bat_lay_khong_tha, phu_thuoc, cong_kenh, day_thua, dai_nho_quan_xoan, viec_phuc_tap, bi_bat_giu]
     benh_tat: [lo_so, ac_mong]
 
   - code: bach_ho
@@ -173,8 +173,8 @@ luc_than_6gods:
     ngu_hanh: kim
     phuong_vi: phai
     dac_diem: "Hung hãn & Uy quyền"
-    con_nguoi: [qua_quyet, doc_ac, hao_sang, uy_vu, co_quyen_luc]
-    su_vat: [tai_nan, mau_me, tang_su, dao_kiem, phau_thuat, danh_nhau, duong_xa]
+    con_nguoi: [qua_quyet, hung_manh, long_da_ac_dong, oan_cuu, doc_ac, hao_sang, uy_vu, co_quyen_luc]
+    su_vat: [tai_nan, bi_thuong, thuong_vong, mau_me, huyet_quang, tang_su, sap_sinh, sinh_duc, dao_kiem, hinh_phong, phau_thuat, danh_nhau, duong_xa, tai_nan_xe_co, y_duoc]
     benh_tat: [gay_xuong, benh_tai]
 
   - code: huyen_vu
@@ -183,9 +183,9 @@ luc_than_6gods:
     ngu_hanh: thuy
     phuong_vi: sau
     dac_diem: "Ám muội & Gian trá"
-    con_nguoi: [am_tham, gian_tra, trom_cap, lua_dao, co_bac, noi_tam_kho_doan]
-    su_vat: [viec_ngam, that_thoat_tai_san, nha_ve_sinh, ta_khi, am_uot, dam_loan]
-    benh_tat: [benh_an, doc_to]
+    con_nguoi: [am_tham, am_muoi, gian_tra, trom_cap, am_muu, giao_hoat, an_y, lua_dao, co_bac, kho_mo_mieng, xau_ho]
+    su_vat: [viec_ngam, lua_gat, that_thoat_tai_san, bat_tri_bat_giac, nha_ve_sinh, do_ban, ke_thua, mau_den, ta_khi, phong_thap, am_uot, phien_muon, dam_ta, dam_loan, noi_tam]
+    benh_tat: [benh_an, phong_thap, doc_to]
 ```
 
 ## Principles

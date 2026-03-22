@@ -1,4 +1,4 @@
-# Thiên Can: dữ liệu chuẩn hóa cho agent
+# Thien Can: du lieu chuan hoa cho agent
 
 ## Metadata
 
@@ -34,8 +34,8 @@ parsing_hint:
 # TYPE: schema | field_definitions
 # SECTION: element_schema
 element_fields:
-  - code       # mã định danh ASCII không dấu
-  - name_vi    # tên tiếng Việt có dấu
+  - code       # ma dinh danh ASCII khong dau
+  - name_vi    # ten chuan hoa ASCII khong dau
   - am_duong   # am | duong
   - ngu_hanh   # moc | hoa | tho | kim | thuy
   - phuong_vi  # dong | nam | tay | bac | trung_uong
@@ -45,16 +45,16 @@ element_fields:
 
 | code  | name_vi | am_duong | ngu_hanh | phuong_vi  |
 | ----- | ------- | -------- | -------- | ---------- |
-| giap  | Giáp    | duong    | moc      | dong       |
-| at    | Ất      | am       | moc      | dong       |
-| binh  | Bính    | duong    | hoa      | nam        |
-| dinh  | Đinh    | am       | hoa      | nam        |
-| mau   | Mậu     | duong    | tho      | trung_uong |
-| ky    | Kỷ      | am       | tho      | trung_uong |
+| giap  | Giap    | duong    | moc      | dong       |
+| at    | At      | am       | moc      | dong       |
+| binh  | Binh    | duong    | hoa      | nam        |
+| dinh  | Dinh    | am       | hoa      | nam        |
+| mau   | Mau     | duong    | tho      | trung_uong |
+| ky    | Ky      | am       | tho      | trung_uong |
 | canh  | Canh    | duong    | kim      | tay        |
-| tan   | Tân     | am       | kim      | tay        |
-| nham  | Nhâm    | duong    | thuy     | bac        |
-| quy   | Quý     | am       | thuy     | bac        |
+| tan   | Tan     | am       | kim      | tay        |
+| nham  | Nham    | duong    | thuy     | bac        |
+| quy   | Quy     | am       | thuy     | bac        |
 
 <!-- merged in YAML below -->
 ## Elements (YAML for extraction)
@@ -63,33 +63,33 @@ element_fields:
 # TYPE: data | core_elements
 # SECTION: thien_can_data
 thien_can:
-  - { code: giap,  name_vi: Giáp,  am_duong: duong, ngu_hanh: moc,  phuong_vi: dong }
-  - { code: at,    name_vi: Ất,    am_duong: am,    ngu_hanh: moc,  phuong_vi: dong }
-  - { code: binh,  name_vi: Bính,  am_duong: duong, ngu_hanh: hoa,  phuong_vi: nam }
-  - { code: dinh,  name_vi: Đinh,  am_duong: am,    ngu_hanh: hoa,  phuong_vi: nam }
-  - { code: mau,   name_vi: Mậu,   am_duong: duong, ngu_hanh: tho,  phuong_vi: trung_uong }
-  - { code: ky,    name_vi: Kỷ,    am_duong: am,    ngu_hanh: tho,  phuong_vi: trung_uong }
+  - { code: giap,  name_vi: Giap,  am_duong: duong, ngu_hanh: moc,  phuong_vi: dong }
+  - { code: at,    name_vi: At,    am_duong: am,    ngu_hanh: moc,  phuong_vi: dong }
+  - { code: binh,  name_vi: Binh,  am_duong: duong, ngu_hanh: hoa,  phuong_vi: nam }
+  - { code: dinh,  name_vi: Dinh,  am_duong: am,    ngu_hanh: hoa,  phuong_vi: nam }
+  - { code: mau,   name_vi: Mau,   am_duong: duong, ngu_hanh: tho,  phuong_vi: trung_uong }
+  - { code: ky,    name_vi: Ky,    am_duong: am,    ngu_hanh: tho,  phuong_vi: trung_uong }
   - { code: canh,  name_vi: Canh,  am_duong: duong, ngu_hanh: kim,  phuong_vi: tay }
-  - { code: tan,   name_vi: Tân,   am_duong: am,    ngu_hanh: kim,  phuong_vi: tay }
-  - { code: nham,  name_vi: Nhâm,  am_duong: duong, ngu_hanh: thuy, phuong_vi: bac }
-  - { code: quy,   name_vi: Quý,   am_duong: am,    ngu_hanh: thuy, phuong_vi: bac }
+  - { code: tan,   name_vi: Tan,   am_duong: am,    ngu_hanh: kim,  phuong_vi: tay }
+  - { code: nham,  name_vi: Nham,  am_duong: duong, ngu_hanh: thuy, phuong_vi: bac }
+  - { code: quy,   name_vi: Quy,   am_duong: am,    ngu_hanh: thuy, phuong_vi: bac }
 ```
 
-## Vai Trò Trong Lục Hào
+## Vai Tro Trong Luc Hao
 
-Trong Lục hào, **Thiên can của Ngày (Nhật can)** được dùng để phối Lục thần lên 6 hào của quẻ.
+Trong Luc hao, **Thien can cua Ngay (Nhat can)** duoc dung de phoi Luc Than 6 gods len 6 hao cua que.
 
-Sáu thần theo thứ tự: Thanh Long → Chu Tước → Câu Trần → Đằng Xà → Bạch Hổ → Huyền Vũ.
+Luc Than 6 gods theo thu tu: Thanh Long -> Chu Tuoc -> Cau Tran -> Dang Xa -> Bach Ho -> Huyen Vu.
 
-> Chi tiết bảng phối Lục thần theo từng Nhật can xem tại `luc-than.md`.
+> Chi tiet bang phoi Luc Than 6 gods theo tung Nhat can xem tai `05-luc-than-6-gods.md`.
 
 ## Principles
 
-- Thứ tự Giáp → Quý cố định, biểu thị vòng biến hóa: sinh trưởng → phồn thịnh → già yếu → tử vong.
-- Dương can (vị trí lẻ 1,3,5,7,9): Giáp, Bính, Mậu, Canh, Nhâm — tính chủ động.
-- Âm can (vị trí chẵn 2,4,6,8,10): Ất, Đinh, Kỷ, Tân, Quý — tính thụ động.
-- Trong Lục hào chỉ cần quan tâm Nhật can để xác định Lục thần — các ý nghĩa khác ít dùng.
-- Các quan hệ tương hợp, tương xung, hợp hóa giữa các Thiên can ít dùng trong Lục hào.
+- Thu tu Giap -> Quy co dinh, vach ra qua trinh bien hoa cua van vat: sinh truong -> phon thinh -> gia yeu -> tu vong.
+- Duong can (vi tri le 1,3,5,7,9): Giap, Binh, Mau, Canh, Nham - tinh chu dong.
+- Am can (vi tri chan 2,4,6,8,10): At, Dinh, Ky, Tan, Quy - tinh thu dong.
+- Trong Luc hao chi can quan tam Nhat can de xac dinh Luc Than 6 gods - cac y nghia khac it dung.
+- Cac quan he tuong hop, tuong xung, hop hoa giua cac Thien can it dung trong Luc hao.
 
 <!-- merged in YAML below -->
 ```yaml
@@ -97,23 +97,23 @@ Sáu thần theo thứ tự: Thanh Long → Chu Tước → Câu Trần → Đ�
 # SECTION: principles
 principles:
   - id: p1
-    rule: "Thứ tự Giáp → Quý cố định, biểu thị vòng biến hóa: sinh trưởng → phồn thịnh → già yếu → tử vong."
+    rule: "Thu tu Giap -> Quy co dinh, vach ra qua trinh bien hoa cua van vat: sinh truong -> phon thinh -> gia yeu -> tu vong."
   - id: p2
-    rule: "Dương can (vị trí lẻ 1,3,5,7,9): Giáp, Bính, Mậu, Canh, Nhâm — tính chủ động."
+    rule: "Duong can (vi tri le 1,3,5,7,9): Giap, Binh, Mau, Canh, Nham - tinh chu dong."
   - id: p3
-    rule: "Âm can (vị trí chẵn 2,4,6,8,10): Ất, Đinh, Kỷ, Tân, Quý — tính thụ động."
+    rule: "Am can (vi tri chan 2,4,6,8,10): At, Dinh, Ky, Tan, Quy - tinh thu dong."
   - id: p4
-    rule: "Trong Lục hào chỉ cần quan tâm Nhật can để xác định Lục thần — các ý nghĩa khác ít dùng."
+    rule: "Trong Luc hao chi can quan tam Nhat can de xac dinh Luc Than 6 gods - cac y nghia khac it dung."
   - id: p5
-    rule: "Các quan hệ tương hợp, tương xung, hợp hóa giữa các Thiên can ít dùng trong Lục hào."
+    rule: "Cac quan he tuong hop, tuong xung, hop hoa giua cac Thien can it dung trong Luc hao."
 ```
 
 ## Glossary
 
-- nhat_can: Thiên can của ngày bói — quyết định Lục thần được phối vào các hào.
-- duong_can: Giáp, Bính, Mậu, Canh, Nhâm.
-- am_can: Ất, Đinh, Kỷ, Tân, Quý.
-- luc_than: Thanh Long, Chu Tước, Câu Trần, Đằng Xà, Bạch Hổ, Huyền Vũ — sáu thần gắn lên 6 hào.
+- nhat_can: Thien can cua ngay boi - quyet dinh Luc Than 6 gods duoc phoi vao cac hao.
+- duong_can: Giap, Binh, Mau, Canh, Nham.
+- am_can: At, Dinh, Ky, Tan, Quy.
+- luc_than_6_gods: Thanh Long, Chu Tuoc, Cau Tran, Dang Xa, Bach Ho, Huyen Vu - sau than gan len 6 hao.
 
 <!-- merged in YAML below -->
 ```yaml
@@ -121,11 +121,11 @@ principles:
 # SECTION: glossary
 glossary:
   - term: nhat_can
-    def: "Thiên can của ngày bói — quyết định Lục thần được phối vào các hào."
+    def: "Thien can cua ngay boi - quyet dinh Luc Than 6 gods duoc phoi vao cac hao."
   - term: duong_can
-    def: "Giáp, Bính, Mậu, Canh, Nhâm — các Thiên can dương, tính chủ động."
+    def: "Giap, Binh, Mau, Canh, Nham - cac Thien can duong, tinh chu dong."
   - term: am_can
-    def: "Ất, Đinh, Kỷ, Tân, Quý — các Thiên can âm, tính thụ động."
-  - term: luc_than
-    def: "Thanh Long, Chu Tước, Câu Trần, Đằng Xà, Bạch Hổ, Huyền Vũ — sáu thần gắn lên 6 hào."
+    def: "At, Dinh, Ky, Tan, Quy - cac Thien can am, tinh thu dong."
+  - term: luc_than_6_gods
+    def: "Thanh Long, Chu Tuoc, Cau Tran, Dang Xa, Bach Ho, Huyen Vu - sau than gan len 6 hao."
 ```

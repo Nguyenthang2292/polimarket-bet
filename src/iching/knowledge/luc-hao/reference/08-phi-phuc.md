@@ -48,6 +48,38 @@ condition_fields:
   - condition
   - effect
   - result
+
+procedure_fields:
+  - step
+  - action
+  - output
+```
+
+## Khi Dụng Thần Không Xuất Hiện
+
+| step | action | output |
+| --- | --- | --- |
+| 1 | Kiểm tra quẻ chủ không có Lục Thân cần lấy làm Dụng thần. | xac_nhan_dung_than_khong_xuat_hien |
+| 2 | Truy hồi hào tương ứng từ quẻ bản cung. | tim_duoc_phuc_than |
+| 3 | Ghi Phục thần dưới hào tương ứng của quẻ chủ. | xac_dinh_vi_tri_phuc_than |
+| 4 | Xem hào lộ diện đè lên vị trí đó là Phi thần/Phi hào. | xac_dinh_quan_he_phi_phuc |
+
+```yaml
+# TYPE: data | procedure
+# SECTION: missing_dung_than_flow
+missing_dung_than_flow:
+  - step: 1
+    action: "Kiem tra que chu khong co Luc Than can lay lam Dung than."
+    output: xac_nhan_dung_than_khong_xuat_hien
+  - step: 2
+    action: "Truy hoi hao tuong ung tu que ban cung."
+    output: tim_duoc_phuc_than
+  - step: 3
+    action: "Ghi Phuc than duoi hao tuong ung cua que chu."
+    output: xac_dinh_vi_tri_phuc_than
+  - step: 4
+    action: "Xem hao lo dien de len vi tri do la Phi than/Phi hao."
+    output: xac_dinh_quan_he_phi_phuc
 ```
 
 ## Terms
@@ -161,6 +193,7 @@ unfavorable_conditions:
 | cau_tai | tai_kho_vao_tay |
 | cau_quan | cong_viec_kho_thanh |
 | cau_benh | benh_an_sau_kho_khoi |
+| dung_than_phuc_tang | su_viec_an_di_chua_lo_ket_qua |
 
 ```yaml
 # TYPE: data | practical_mapping
@@ -172,6 +205,8 @@ practical_outcomes:
     if_phuc_than_unusable: cong_viec_kho_thanh
   - scenario: cau_benh
     if_phuc_than_unusable: benh_an_sau_kho_khoi
+  - scenario: dung_than_phuc_tang
+    if_phuc_than_unusable: su_viec_an_di_chua_lo_ket_qua
 ```
 
 ## Principles
@@ -179,6 +214,8 @@ practical_outcomes:
 - Phục thần chỉ có giá trị khi đủ lực vượt qua hoặc thoát khỏi thế che lấp của Phi thần.
 - Đánh giá Phi/Phục luôn phải đi cùng trạng thái vượng suy theo Nhật/Nguyệt.
 - Không xem "ẩn" là hung tuyệt đối; hung hay cát phụ thuộc tương quan lực lượng.
+- Phi thần còn là căn cứ tham khảo **nguyên nhân** sự việc cần xem — không chỉ dùng để đánh giá phục thần.
+- Lưu ý: phi thần sinh phục thần là điều kiện **không** thuận lợi khi xét tuyến tính (tiết khí phục).
 
 ```yaml
 # TYPE: data | rule_set
@@ -190,6 +227,11 @@ principles:
     rule: "Đánh giá Phi/Phục luôn phải đi cùng trạng thái vượng suy theo Nhật/Nguyệt."
   - id: p3
     rule: "Không xem 'ẩn' là hung tuyệt đối; hung hay cát phụ thuộc tương quan lực lượng."
+  - id: p4
+    rule: "Phi thần còn là căn cứ tham khảo nguyên nhân sự việc cần xem — không chỉ dùng để đánh giá phục thần."
+  - id: p5
+    rule: "Phi thần sinh phục thần (phuc_sinh_phi) là điều kiện không thuận lợi — phục bị tiết khí, khó xuất."
+    note: "Điều kiện cat trong favorable_conditions 'phi_than_huu_tu_hoac_bi_xung_pha' không áp dụng khi phi đang sinh phục."
 ```
 
 ## Glossary

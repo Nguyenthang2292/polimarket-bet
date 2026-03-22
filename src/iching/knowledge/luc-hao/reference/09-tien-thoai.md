@@ -185,6 +185,7 @@ timing_rules:
 - Tiến/Thoái là xu hướng vận động, không chỉ là nhãn cát/hung tức thời.
 - Luôn kết hợp với vượng suy, Nhật/Nguyệt, Tuần không, Nguyệt phá để định thời ứng nghiệm.
 - Dụng thần quá yếu thì dù hóa Tiến cũng khó phát lực thực tế.
+- **Kị thần dù hóa Thoái, nếu Dụng thần hưu tù cực độ thì vẫn không tốt** — đương lệnh thì không có thoái thực.
 - Quy tắc có ngoại lệ theo ngữ cảnh câu hỏi, không áp dụng máy móc.
 
 ```yaml
@@ -198,6 +199,9 @@ principles:
   - id: p3
     rule: "Dung than qua yeu thi du hoa Tien cung kho phat luc thuc te."
   - id: p4
+    rule: "Ky than du hoa Thoai, neu Dung than huu tu cuc do thi van khong tot — duong lenh khong co thoai thuc."
+    source: "Nguyen van: 'Dung than qua huu tu, ky than du cho hoa thoai, cung la khong tot, do goi la duoc nhat nguyet sinh phu, duong lenh khong co thoai.'"
+  - id: p5
     rule: "Quy tac co ngoai le theo ngu canh cau hoi, khong ap dung may moc."
 ```
 
