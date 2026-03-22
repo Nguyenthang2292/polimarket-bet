@@ -14,6 +14,17 @@ topic: bat_quai
 status: active
 last_updated: 2026-03-16
 source_type: summary
+source_coverage:
+  primary_source: general_iching_foundation
+  direct_from_source:
+    - bat_quai_element_definitions
+    - cau_truc_que_structure
+    - cung_system
+    - hao_dong_tinh_rules
+  normalized_or_inferred_structure:
+    - schema_metadata_cho_agent
+    - workflow_bridge_section
+    - yaml_hoa_de_parse
 parsing_hint:
   primary_sections:
     - schema
@@ -34,6 +45,57 @@ parsing_hint:
     Trong Luc hao, biet mot que thuoc CUNG nao la bat buoc de xac dinh
     ngu hanh cua que va an Luc Than. Tat ca que trong cung mot cung
     mang ngu hanh cua cung do.
+```
+
+## Retrieval Notes
+
+```yaml
+# TYPE: retrieval | provenance
+# SECTION: retrieval_notes
+retrieval_notes:
+  verified_from:
+    - general_iching_foundation
+  recommended_chunk_units:
+    - cau_truc_que
+    - elements
+    - quai_polarity
+    - cung_phan
+  retrieval_aliases:
+    - bát quái
+    - tám quái
+    - càn khảm cấn chấn tốn ly khôn đoài
+    - cung quẻ
+    - quẻ nội quẻ ngoại
+    - hào động hào tĩnh
+  should_link_with:
+    - src/iching/knowledge/luc-hao/reference/00-ngu-hanh.md
+    - src/iching/knowledge/luc-hao/reference/04-luc-than.md
+    - src/iching/knowledge/luc-hao/reference/17-sinh-khac-hao-dong-tinh.md
+  caution:
+    - bang_fixtures_trong_file_nay_la_lookup_khong_phai_quy_tac_luan_que
+    - ung_dung_luc_than_assignment_xem_04_luc_than
+```
+
+## Source Boundary
+
+- file này giữ ownership cho định nghĩa bát quái, cấu trúc quẻ, hệ thống cung, và quy tắc hào động tĩnh.
+- lục thân assignment vào hexagram: xem `04-luc-than.md`.
+- tương tác động tĩnh và sinh khắc giữa các hào: xem `17-sinh-khac-hao-dong-tinh.md`.
+
+```yaml
+# TYPE: provenance | boundary
+# SECTION: source_boundary
+source_boundary:
+  owns:
+    - bat_quai_element_property_map
+    - hexagram_structure_rules
+    - cung_assignment_system
+    - hao_dong_tinh_definitions
+    - quai_polarity_map
+  delegates_to:
+    - src/iching/knowledge/luc-hao/reference/00-ngu-hanh.md: element_relationship_cycles
+    - src/iching/knowledge/luc-hao/reference/04-luc-than.md: luc_than_assignment_to_hexagram
+    - src/iching/knowledge/luc-hao/reference/17-sinh-khac-hao-dong-tinh.md: dong_tinh_interaction_logic
 ```
 
 ## Schema
