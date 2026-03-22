@@ -63,9 +63,9 @@ retrieval_notes:
     - hợp trụ
     - thực phá
   should_link_with:
-    - src/iching/knowledge/luc-hao/reference/13-suy-vuong-cua-hao.md
-    - src/iching/knowledge/luc-hao/reference/15-khong-vong.md
-    - src/iching/knowledge/luc-hao/reference/17-sinh-khac-hao-dong-tinh.md
+    - 13-suy-vuong-cua-hao.md
+    - 15-khong-vong.md
+    - 17-sinh-khac-hao-dong-tinh.md
   caution:
     - muc_5_dieu_kien_am_dong_la_tong_hop_thuan_tien_cho_agent_khong_phai_cach_trinh_bay_nguyen_van_cua_ban_goc
     - khi_truy_hoi_vi_du_mat_tien_can_giu_ca_phan_tuong_duong_tui_ao_duong_di
@@ -89,11 +89,11 @@ source_boundary:
     - am_dong_vs_nhat_pha
     - special_action_notes
   delegates_to:
-    - src/iching/knowledge/luc-hao/reference/17-sinh-khac-hao-dong-tinh.md: am_dong_case_patterns_tu_pages_82_95
-    - src/iching/knowledge/luc-hao/reference/18-luc-hop.md: luc_hop
-    - src/iching/knowledge/luc-hao/reference/19-tam-hop-cuc.md: tam_hop_cuc
-    - src/iching/knowledge/luc-hao/reference/20-luc-xung.md: luc_xung
-    - src/iching/knowledge/luc-hao/reference/21-tam-hinh.md: tam_hinh
+    - 17-sinh-khac-hao-dong-tinh.md: am_dong_case_patterns_tu_pages_82_95
+    - 18-luc-hop.md: luc_hop
+    - 19-tam-hop-cuc.md: tam_hop_cuc
+    - 20-luc-xung.md: luc_xung
+    - 21-tam-hinh.md: tam_hinh
 ```
 
 ## Schema

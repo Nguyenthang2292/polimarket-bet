@@ -62,10 +62,10 @@ retrieval_notes:
     - phụ mẫu huynh đệ thê tài tử tôn quan quỷ
     - six relations
   should_link_with:
-    - src/iching/knowledge/luc-hao/reference/03-bat-quai.md
-    - src/iching/knowledge/luc-hao/reference/05-luc-than-6-gods.md
-    - src/iching/knowledge/luc-hao/reference/06-the-ung.md
-    - src/iching/knowledge/luc-hao/reference/07-dung-than.md
+    - 03-bat-quai.md
+    - 05-luc-than-6-gods.md
+    - 06-the-ung.md
+    - 07-dung-than.md
   caution:
     - luc_than_xac_dinh_doi_tuong_khac_luc_than_6_gods_xac_dinh_tinh_chat_khong_nham_lan
     - ket_hop_the_ung_o_06_de_biet_hao_nao_la_ta_hao_nao_la_doi_tuong
@@ -88,9 +88,9 @@ source_boundary:
     - luc_than_scope_per_relation
     - fixtures_lookup_all_quai
   delegates_to:
-    - src/iching/knowledge/luc-hao/reference/05-luc-than-6-gods.md: tinh_chat_quality_layer
-    - src/iching/knowledge/luc-hao/reference/07-dung-than.md: dung_than_selection_by_luc_than
-    - src/iching/knowledge/luc-hao/reference/06-the-ung.md: the_ung_position_layer
+    - 05-luc-than-6-gods.md: tinh_chat_quality_layer
+    - 07-dung-than.md: dung_than_selection_by_luc_than
+    - 06-the-ung.md: the_ung_position_layer
 ```
 
 ## Schema

@@ -58,14 +58,14 @@ retrieval_notes:
     - thế hào dụng thần
     - ứng hào dụng thần
   should_link_with:
-    - src/iching/knowledge/luc-hao/reference/04-luc-than.md
-    - src/iching/knowledge/luc-hao/reference/05-luc-than-6-gods.md
-    - src/iching/knowledge/luc-hao/reference/06-the-ung.md
-    - src/iching/knowledge/luc-hao/reference/10-nguyen-than.md
-    - src/iching/knowledge/luc-hao/reference/11-ky-than.md
-    - src/iching/knowledge/luc-hao/reference/12-cuu-than.md
-    - src/iching/knowledge/luc-hao/reference/13-suy-vuong-cua-hao.md
-    - src/iching/knowledge/luc-hao/reference/17-sinh-khac-hao-dong-tinh.md
+    - 04-luc-than.md
+    - 05-luc-than-6-gods.md
+    - 06-the-ung.md
+    - 10-nguyen-than.md
+    - 11-ky-than.md
+    - 12-cuu-than.md
+    - 13-suy-vuong-cua-hao.md
+    - 17-sinh-khac-hao-dong-tinh.md
   caution:
     - the_tai_trong_bang_luc_than_selection_la_the_tai_luc_than_khong_phai_the_hao
     - luong_hien_uu_tien_hao_dong_nhung_khong_tuyet_doi_hoa_can_xet_toan_cuc
@@ -86,9 +86,9 @@ source_boundary:
     - dual_appearance_priority_algorithm
     - dual_appearance_exceptions
   delegates_to:
-    - src/iching/knowledge/luc-hao/reference/04-luc-than.md: luc_than_identity_and_scope
-    - src/iching/knowledge/luc-hao/reference/13-suy-vuong-cua-hao.md: vuong_suy_assessment_of_dung_than
-    - src/iching/knowledge/luc-hao/reference/17-sinh-khac-hao-dong-tinh.md: sinh_khac_impact_on_dung_than
+    - 04-luc-than.md: luc_than_identity_and_scope
+    - 13-suy-vuong-cua-hao.md: vuong_suy_assessment_of_dung_than
+    - 17-sinh-khac-hao-dong-tinh.md: sinh_khac_impact_on_dung_than
 ```
 
 ## Schema

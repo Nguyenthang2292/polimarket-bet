@@ -60,8 +60,8 @@ retrieval_notes:
     - six gods
     - six spirits
   should_link_with:
-    - src/iching/knowledge/luc-hao/reference/04-luc-than.md
-    - src/iching/knowledge/luc-hao/reference/07-dung-than.md
+    - 04-luc-than.md
+    - 07-dung-than.md
   caution:
     - luc_than_6gods_khong_quyet_dinh_cat_hung_chi_xac_dinh_tinh_chat_nguyen_nhan
     - ket_hop_04_luc_than_de_biet_chuyen_gi_xay_ra_ket_hop_5_de_biet_tinh_chat_the_nao
@@ -82,8 +82,8 @@ source_boundary:
     - assignment_by_day_stem
     - quality_characteristics_per_god
   delegates_to:
-    - src/iching/knowledge/luc-hao/reference/04-luc-than.md: relation_identity_layer
-    - src/iching/knowledge/luc-hao/reference/07-dung-than.md: dung_than_selection_context
+    - 04-luc-than.md: relation_identity_layer
+    - 07-dung-than.md: dung_than_selection_context
 ```
 
 ## Schema

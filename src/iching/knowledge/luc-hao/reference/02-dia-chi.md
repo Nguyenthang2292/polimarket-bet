@@ -62,12 +62,12 @@ retrieval_notes:
     - tam hợp cục
     - tam hình
   should_link_with:
-    - src/iching/knowledge/luc-hao/reference/00-ngu-hanh.md
-    - src/iching/knowledge/luc-hao/reference/01-thien-can.md
-    - src/iching/knowledge/luc-hao/reference/18-luc-hop.md
-    - src/iching/knowledge/luc-hao/reference/19-tam-hop-cuc.md
-    - src/iching/knowledge/luc-hao/reference/20-luc-xung.md
-    - src/iching/knowledge/luc-hao/reference/21-tam-hinh.md
+    - 00-ngu-hanh.md
+    - 01-thien-can.md
+    - 18-luc-hop.md
+    - 19-tam-hop-cuc.md
+    - 20-luc-xung.md
+    - 21-tam-hinh.md
   caution:
     - file_nay_chi_liet_ke_du_lieu_tra_cuu_co_ban_ung_dung_luc_hop_luc_xung_trong_luan_que_xem_18_den_21
 ```
@@ -87,11 +87,11 @@ source_boundary:
     - ngu_hanh_am_duong_per_chi
     - basic_relationship_lookup_tables
   delegates_to:
-    - src/iching/knowledge/luc-hao/reference/00-ngu-hanh.md: element_relationship_cycles
-    - src/iching/knowledge/luc-hao/reference/18-luc-hop.md: luc_hop_application_rules
-    - src/iching/knowledge/luc-hao/reference/19-tam-hop-cuc.md: tam_hop_cuc_application_rules
-    - src/iching/knowledge/luc-hao/reference/20-luc-xung.md: luc_xung_application_rules
-    - src/iching/knowledge/luc-hao/reference/21-tam-hinh.md: tam_hinh_application_rules
+    - 00-ngu-hanh.md: element_relationship_cycles
+    - 18-luc-hop.md: luc_hop_application_rules
+    - 19-tam-hop-cuc.md: tam_hop_cuc_application_rules
+    - 20-luc-xung.md: luc_xung_application_rules
+    - 21-tam-hinh.md: tam_hinh_application_rules
 ```
 
 ## Schema

@@ -68,9 +68,9 @@ retrieval_notes:
     - quẻ nội quẻ ngoại
     - hào động hào tĩnh
   should_link_with:
-    - src/iching/knowledge/luc-hao/reference/00-ngu-hanh.md
-    - src/iching/knowledge/luc-hao/reference/04-luc-than.md
-    - src/iching/knowledge/luc-hao/reference/17-sinh-khac-hao-dong-tinh.md
+    - 00-ngu-hanh.md
+    - 04-luc-than.md
+    - 17-sinh-khac-hao-dong-tinh.md
   caution:
     - bang_fixtures_trong_file_nay_la_lookup_khong_phai_quy_tac_luan_que
     - ung_dung_luc_than_assignment_xem_04_luc_than
@@ -93,9 +93,9 @@ source_boundary:
     - hao_dong_tinh_definitions
     - quai_polarity_map
   delegates_to:
-    - src/iching/knowledge/luc-hao/reference/00-ngu-hanh.md: element_relationship_cycles
-    - src/iching/knowledge/luc-hao/reference/04-luc-than.md: luc_than_assignment_to_hexagram
-    - src/iching/knowledge/luc-hao/reference/17-sinh-khac-hao-dong-tinh.md: dong_tinh_interaction_logic
+    - 00-ngu-hanh.md: element_relationship_cycles
+    - 04-luc-than.md: luc_than_assignment_to_hexagram
+    - 17-sinh-khac-hao-dong-tinh.md: dong_tinh_interaction_logic
 ```
 
 ## Schema

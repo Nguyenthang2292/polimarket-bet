@@ -59,9 +59,9 @@ retrieval_notes:
     - vượng tướng hưu tù tử
     - mộc hỏa thổ kim thủy
   should_link_with:
-    - src/iching/knowledge/luc-hao/reference/01-thien-can.md
-    - src/iching/knowledge/luc-hao/reference/02-dia-chi.md
-    - src/iching/knowledge/luc-hao/reference/13-suy-vuong-cua-hao.md
+    - 01-thien-can.md
+    - 02-dia-chi.md
+    - 13-suy-vuong-cua-hao.md
   caution:
     - vuong_suy_theo_mua_o_day_la_cho_ngu_hanh_tong_quat_vuong_suy_cua_hao_trong_que_xem_tai_13
     - tra_cuu_thuoc_tinh_dia_chi_day_du_xem_tai_02_dia_chi
@@ -84,9 +84,9 @@ source_boundary:
     - vuong_suy_by_season_general
     - am_duong_ngu_hanh_map
   delegates_to:
-    - src/iching/knowledge/luc-hao/reference/01-thien-can.md: thien_can_ngu_hanh_mapping
-    - src/iching/knowledge/luc-hao/reference/02-dia-chi.md: dia_chi_ngu_hanh_mapping
-    - src/iching/knowledge/luc-hao/reference/13-suy-vuong-cua-hao.md: vuong_suy_application_in_hexagram
+    - 01-thien-can.md: thien_can_ngu_hanh_mapping
+    - 02-dia-chi.md: dia_chi_ngu_hanh_mapping
+    - 13-suy-vuong-cua-hao.md: vuong_suy_application_in_hexagram
 ```
 ```
 

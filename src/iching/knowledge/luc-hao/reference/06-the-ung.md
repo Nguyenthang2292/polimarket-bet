@@ -60,9 +60,9 @@ retrieval_notes:
     - trì thế
     - lục thân trì thế
   should_link_with:
-    - src/iching/knowledge/luc-hao/reference/04-luc-than.md
-    - src/iching/knowledge/luc-hao/reference/07-dung-than.md
-    - src/iching/knowledge/luc-hao/reference/03-bat-quai.md
+    - 04-luc-than.md
+    - 07-dung-than.md
+    - 03-bat-quai.md
   caution:
     - the_ung_positions_theo_cung_la_phan_normalized_khong_truc_tiep_tu_nguon_nguyen_van
     - khi_luan_the_ung_phai_ket_hop_luc_than_tri_the_moi_ra_duoc_y_nghia_day_du
@@ -82,9 +82,9 @@ source_boundary:
     - the_ung_positions_per_cung
     - luc_than_tri_the_rules
   delegates_to:
-    - src/iching/knowledge/luc-hao/reference/07-dung-than.md: dung_than_selection_rules
-    - src/iching/knowledge/luc-hao/reference/04-luc-than.md: luc_than_identity_layer
-    - src/iching/knowledge/luc-hao/reference/03-bat-quai.md: cung_system
+    - 07-dung-than.md: dung_than_selection_rules
+    - 04-luc-than.md: luc_than_identity_layer
+    - 03-bat-quai.md: cung_system
 ```
 
 ## Schema

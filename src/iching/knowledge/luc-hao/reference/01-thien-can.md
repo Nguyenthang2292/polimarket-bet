@@ -51,8 +51,8 @@ retrieval_notes:
     - thập thiên can
     - giáp ất bính đinh mậu kỷ canh tân nhâm quý
   should_link_with:
-    - src/iching/knowledge/luc-hao/reference/00-ngu-hanh.md
-    - src/iching/knowledge/luc-hao/reference/02-dia-chi.md
+    - 00-ngu-hanh.md
+    - 02-dia-chi.md
   caution:
     - thien_can_khong_xac_dinh_quan_he_sinh_khac_truc_tiep_xem_00_ngu_hanh
 ```
@@ -72,8 +72,8 @@ source_boundary:
     - am_duong_can_map
     - phuong_vi_can_map
   delegates_to:
-    - src/iching/knowledge/luc-hao/reference/00-ngu-hanh.md: element_relationship_cycles
-    - src/iching/knowledge/luc-hao/reference/02-dia-chi.md: can_chi_combination_rules
+    - 00-ngu-hanh.md: element_relationship_cycles
+    - 02-dia-chi.md: can_chi_combination_rules
 ```
 
 ## Schema
