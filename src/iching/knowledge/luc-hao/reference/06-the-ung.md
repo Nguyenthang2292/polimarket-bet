@@ -41,6 +41,52 @@ parsing_hint:
     - luc_than
 ```
 
+## Retrieval Notes
+
+```yaml
+# TYPE: retrieval | provenance
+# SECTION: retrieval_notes
+retrieval_notes:
+  verified_from:
+    - src/iching/knowledge/luc-hao/originals/Lục hào bảo điển - Vương Hổ Ứng_pages_44_64.md
+  recommended_chunk_units:
+    - core_roles
+    - the_ung_positions
+    - luc_than_tri_the
+  retrieval_aliases:
+    - thế ứng
+    - thế hào
+    - ứng hào
+    - trì thế
+    - lục thân trì thế
+  should_link_with:
+    - src/iching/knowledge/luc-hao/reference/04-luc-than.md
+    - src/iching/knowledge/luc-hao/reference/07-dung-than.md
+    - src/iching/knowledge/luc-hao/reference/03-bat-quai.md
+  caution:
+    - the_ung_positions_theo_cung_la_phan_normalized_khong_truc_tiep_tu_nguon_nguyen_van
+    - khi_luan_the_ung_phai_ket_hop_luc_than_tri_the_moi_ra_duoc_y_nghia_day_du
+```
+
+## Source Boundary
+
+- file này giữ ownership cho vai trò cốt lõi của thế/ứng, vị trí thế/ứng theo từng cung, và quy tắc lục thân trì thế.
+- chọn dụng thần: xem `07-dung-than.md`; lục thân identity: xem `04-luc-than.md`; hệ thống cung: xem `03-bat-quai.md`.
+
+```yaml
+# TYPE: provenance | boundary
+# SECTION: source_boundary
+source_boundary:
+  owns:
+    - the_ung_core_role_definitions
+    - the_ung_positions_per_cung
+    - luc_than_tri_the_rules
+  delegates_to:
+    - src/iching/knowledge/luc-hao/reference/07-dung-than.md: dung_than_selection_rules
+    - src/iching/knowledge/luc-hao/reference/04-luc-than.md: luc_than_identity_layer
+    - src/iching/knowledge/luc-hao/reference/03-bat-quai.md: cung_system
+```
+
 ## Schema
 
 ```yaml
