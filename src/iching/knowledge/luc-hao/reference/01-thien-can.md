@@ -25,6 +25,55 @@ parsing_hint:
     - am_duong
     - ngu_hanh
     - phuong_vi
+source_coverage:
+  primary_source: general_iching_foundation
+  direct_from_source:
+    - thien_can_element_definitions
+    - am_duong_per_can
+    - phuong_vi_per_can
+  normalized_or_inferred_structure:
+    - schema_metadata_cho_agent
+    - yaml_hoa_de_parse
+```
+
+## Retrieval Notes
+
+```yaml
+# TYPE: retrieval | provenance
+# SECTION: retrieval_notes
+retrieval_notes:
+  verified_from:
+    - general_iching_foundation
+  recommended_chunk_units:
+    - elements
+  retrieval_aliases:
+    - thiên can
+    - thập thiên can
+    - giáp ất bính đinh mậu kỷ canh tân nhâm quý
+  should_link_with:
+    - src/iching/knowledge/luc-hao/reference/00-ngu-hanh.md
+    - src/iching/knowledge/luc-hao/reference/02-dia-chi.md
+  caution:
+    - thien_can_khong_xac_dinh_quan_he_sinh_khac_truc_tiep_xem_00_ngu_hanh
+```
+
+## Source Boundary
+
+- file này giữ ownership cho định nghĩa thiên can, âm dương và phương vị của từng can.
+- quan hệ sinh khắc giữa các can (qua ngũ hành): xem `00-ngu-hanh.md`.
+- tổ hợp can chi: xem `02-dia-chi.md`.
+
+```yaml
+# TYPE: provenance | boundary
+# SECTION: source_boundary
+source_boundary:
+  owns:
+    - thien_can_definitions
+    - am_duong_can_map
+    - phuong_vi_can_map
+  delegates_to:
+    - src/iching/knowledge/luc-hao/reference/00-ngu-hanh.md: element_relationship_cycles
+    - src/iching/knowledge/luc-hao/reference/02-dia-chi.md: can_chi_combination_rules
 ```
 
 ## Schema
