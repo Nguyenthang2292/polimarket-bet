@@ -14,6 +14,15 @@ topic: luc_than_6gods
 status: active
 last_updated: 2026-03-16
 source_type: summary
+source_coverage:
+  primary_source: general_iching_foundation
+  direct_from_source:
+    - luc_than_6gods_definitions
+    - assignment_rules_by_day_stem
+    - quality_characteristics_per_god
+  normalized_or_inferred_structure:
+    - schema_metadata_cho_agent
+    - yaml_hoa_de_parse
 note: >
   Lục Thần (六神) hay Lục Thú = Sáu vị thần — PHÂN BIỆT với Lục Thân (六親)
   ở file luc-than.md. Hậu tố "-6-gods" trong tên file để tránh nhầm lẫn khi
@@ -31,6 +40,50 @@ parsing_hint:
     - name_vi
     - ngu_hanh
     - thien_can_ngay
+```
+
+## Retrieval Notes
+
+```yaml
+# TYPE: retrieval | provenance
+# SECTION: retrieval_notes
+retrieval_notes:
+  verified_from:
+    - general_iching_foundation
+  recommended_chunk_units:
+    - assignment_rules
+    - elements
+  retrieval_aliases:
+    - lục thần
+    - sáu thần
+    - thanh long bạch hổ chu tước câu trần đằng xà huyền vũ
+    - six gods
+    - six spirits
+  should_link_with:
+    - src/iching/knowledge/luc-hao/reference/04-luc-than.md
+    - src/iching/knowledge/luc-hao/reference/07-dung-than.md
+  caution:
+    - luc_than_6gods_khong_quyet_dinh_cat_hung_chi_xac_dinh_tinh_chat_nguyen_nhan
+    - ket_hop_04_luc_than_de_biet_chuyen_gi_xay_ra_ket_hop_5_de_biet_tinh_chat_the_nao
+```
+
+## Source Boundary
+
+- file này giữ ownership cho định nghĩa lục thần (6 gods), quy tắc gán theo ngày bốc, và tính chất của từng thần.
+- lục thần KHÔNG quyết định cát hung — chỉ xác định tính chất và nguyên nhân.
+- lớp quan hệ (đối tượng): xem `04-luc-than.md`; chọn dụng thần: xem `07-dung-than.md`.
+
+```yaml
+# TYPE: provenance | boundary
+# SECTION: source_boundary
+source_boundary:
+  owns:
+    - luc_than_6gods_definitions
+    - assignment_by_day_stem
+    - quality_characteristics_per_god
+  delegates_to:
+    - src/iching/knowledge/luc-hao/reference/04-luc-than.md: relation_identity_layer
+    - src/iching/knowledge/luc-hao/reference/07-dung-than.md: dung_than_selection_context
 ```
 
 ## Schema
