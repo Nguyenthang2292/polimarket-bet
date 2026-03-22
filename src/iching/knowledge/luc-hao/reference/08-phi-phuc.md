@@ -14,6 +14,10 @@ topic: phi_than_phuc_than
 status: active
 last_updated: 2026-03-17
 source_type: summary
+source_coverage:
+  primary_source: "Phi Thần Phục Thần — Lục Hào truyền thống"
+  direct_from_source: true
+  normalized_or_inferred_structure: false
 parsing_hint:
   primary_sections:
     - schema
@@ -26,6 +30,45 @@ parsing_hint:
     - relation
     - outcome
     - cat_hung
+```
+
+## Retrieval Notes
+
+```yaml
+# TYPE: metadata | retrieval_config
+verified_from: "Phi Thần Phục Thần — Lục Hào truyền thống"
+recommended_chunk_units:
+  - terms
+  - interaction_rules
+  - favorable_conditions
+  - unfavorable_conditions
+retrieval_aliases:
+  - phi than phuc than
+  - phi thần phục thần
+  - hidden god covered god
+should_link_with:
+  - 07-dung-than.md
+  - 13-suy-vuong-cua-hao.md
+  - 03-bat-quai.md
+caution: >
+  Phi/Phục chỉ áp dụng khi Dụng thần không xuất hiện trong quẻ chủ.
+  Đánh giá lực lượng Phi/Phục phải kết hợp vượng suy từ 13-suy-vuong-cua-hao.md.
+```
+
+## Source Boundary
+
+File này sở hữu toàn bộ logic nhận diện và đánh giá Phi Thần - Phục Thần, bao gồm các quy tắc tương tác và điều kiện thuận/nghịch.
+
+```yaml
+# TYPE: metadata | source_boundary
+owns:
+  - phi_than_phuc_than_definitions
+  - interaction_rules_phi_phuc
+  - favorable_unfavorable_conditions
+delegates_to:
+  07-dung-than.md: dung_than_selection
+  03-bat-quai.md: ban_cung_structure
+  13-suy-vuong-cua-hao.md: vuong_suy_assessment
 ```
 
 ## Schema

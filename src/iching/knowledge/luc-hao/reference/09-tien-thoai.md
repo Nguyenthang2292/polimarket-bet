@@ -14,6 +14,10 @@ topic: tien_than_thoai_than
 status: active
 last_updated: 2026-03-17
 source_type: summary
+source_coverage:
+  primary_source: "Tiến Thần Thoái Thần — Lục Hào truyền thống"
+  direct_from_source: true
+  normalized_or_inferred_structure: false
 parsing_hint:
   primary_sections:
     - schema
@@ -28,6 +32,45 @@ parsing_hint:
     - thoai_than
     - state
     - timing
+```
+
+## Retrieval Notes
+
+```yaml
+# TYPE: metadata | retrieval_config
+verified_from: "Tiến Thần Thoái Thần — Lục Hào truyền thống"
+recommended_chunk_units:
+  - transformation_pairs
+  - interpretation_by_target
+  - context_exceptions
+  - timing_rules
+retrieval_aliases:
+  - tien than thoai than
+  - tiến thần thoái thần
+  - advancing retreating god
+should_link_with:
+  - 00-ngu-hanh.md
+  - 02-dia-chi.md
+  - 13-suy-vuong-cua-hao.md
+  - 17-sinh-khac-hao-dong-tinh.md
+caution: >
+  Tiến/Thoái là xu hướng biến hóa của hào động — phải kết hợp với vượng suy
+  và bối cảnh câu hỏi. Không áp dụng máy móc.
+```
+
+## Source Boundary
+
+File này sở hữu toàn bộ bảng cặp Tiến/Thoái thần, quy tắc giải nghĩa và timing ứng nghiệm.
+
+```yaml
+# TYPE: metadata | source_boundary
+owns:
+  - tien_than_thoai_than_pair_map
+  - interpretation_rules_for_advance_retreat
+  - timing_impact_rules
+delegates_to:
+  13-suy-vuong-cua-hao.md: vuong_suy_assessment
+  17-sinh-khac-hao-dong-tinh.md: hao_dong_interaction
 ```
 
 ## Schema
