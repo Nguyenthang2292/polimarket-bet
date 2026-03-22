@@ -59,9 +59,8 @@ retrieval_notes:
       - static_hexagram_rules
       - chapter_13_intro_only
     pages_82_95:
-      - case_patterns
-      - extended_examples
-      - later_chapter_13_rules
+      - am_dong_nhat_pha_examples_only
+      - case_patterns_cho_truc_dong_tinh
   recommended_chunk_units:
     - definitions
     - core_rules
@@ -82,6 +81,7 @@ retrieval_notes:
   caution:
     - neu_chi_co_nguon_pages_65_81_khong_duoc_xem_case_patterns_la_da_xac_minh_day_du
     - am_dong_nhat_pha_rules_trong_file_nay_duoc_ke_thua_tu_chuong_nhat_than_khong_phai_toan_bo_tu_dau_chuong_13
+    - cac_chuong_luc_hop_tam_hop_luc_xung_tam_hinh_trong_pages_82_95_khong_nam_trong_ownership_cua_file_nay
 ```
 
 ## Schema
@@ -149,6 +149,7 @@ definitions:
 - phần `Definitions`, `Core Rules`, và `Static Hexagram Rules` được nguồn `pages_65_81` hỗ trợ trực tiếp từ phần mở đầu chương 13.
 - mục `Ám Động Cùng Nhật Phá` được giữ lại để thuận tiện retrieval, nhưng về provenance nó dựa nhiều vào chương `Tác dụng của Nhật thần` hơn là riêng phần mở đầu chương 13.
 - các `Case Patterns` và nhiều kết luận ở `Principles` cần đối chiếu thêm với `pages_82_95`; không nên xem là đã xác minh chỉ bằng `pages_65_81`.
+- các chương `Lục hợp`, `Tam hợp cục`, `Lục xung`, `Tam hình` trong `pages_82_95` không thuộc ownership của file này và phải route sang `18-21`.
 
 ```yaml
 # TYPE: provenance | boundary
@@ -163,6 +164,11 @@ source_boundary:
   requires_pages_82_95:
     - case_patterns
     - extended_principles
+  excludes_from_pages_82_95:
+    - luc_hop
+    - tam_hop_cuc
+    - luc_xung
+    - tam_hinh
 ```
 
 ## Core Rules

@@ -364,4 +364,38 @@ Quẻ không có hào động gọi là quẻ tĩnh. Trong quẻ tĩnh hào vư�
 
 **Ví dụ 1:** ngày Nhâm Thân tháng Hợi, một nữ sĩ xem mẹ đã chín mươi ba tuổi đang bị bệnh có thọ không, được quẻ Thủy Phong Tỉnh biến Phong Thiên Tiểu Súc.
 
-<!-- Trang 78 -->
+### CHÍNH QUÁI: THỦY PHONG TỈNH - BIẾN QUÁI: PHONG THIÊN TIỂU SÚC
+
+| Hào | T/Ư | Lục Thần | Chi | Phục | TK | Lục Thần | Chi | TK | Lục Thú | Hào |
+|---|---|---|---|---|---|---|---|---|---|---|
+| ━━  ━━ | | Phụ Mẫu | Tý-Thủy | | | Huynh Đệ | Mão-Mộc | | Bạch Hổ | ━━━━━━ |
+| ━━━━━━ | Thế | Thê Tài | Tuất-Thổ | | | Tử Tôn | Tị-Hỏa | | Đằng Xà | ━━━━━━ |
+| ━━  ━━ | | Quan Quỷ | Thân-Kim | Tử-Ngọ | | Thê Tài | Mùi-Thổ | | Câu Trần | ━━  ━━ |
+| ━━━━━━ | | Quan Quỷ | Dậu-Kim | | | Thê Tài | Thìn-Thổ | | Chu Tước | ━━━━━━ |
+| ━━━━━━ | Ứng | Phụ Mẫu | Hợi-Thủy | Huynh-Dần | | Huynh Đệ | Dần-Mộc | | Thanh Long | ━━━━━━ |
+| ━━  ━━ | | Thê Tài | Sửu-Thổ | | | Phụ Mẫu | Tý-Thủy | | Huyền Vũ | ━━━━━━ |
+
+TUẦN KHÔNG: Tuất, Hợi
+
+Lấy Phụ mẫu làm Dụng thần, Dụng thần lưỡng hiện, Hợi Thủy lâm nguyệt tuần không, Tý thủy vượng tướng phát động, lấy Phụ mẫu Tý thủy làm Dụng thần. Phụ mẫu Tý thủy được nguyệt kiến sinh đỡ, nhật thần sinh phù là vượng tướng. Thê tài Sửu thổ kị thần phát động khắc dụng, kị thần chỉ trường sinh tại nhật thần Thân kim, trừ cái đó ra lại không có hào nào sinh phù, nhưng lúc này Sửu thổ mặc dù yếu, đến tháng Sửu Sửu thổ đắc thế, mà Tý thủy biến yếu, sợ là không tốt. Sau đó mẹ cô mất tháng Sửu cùng năm.
+
+**Ví dụ 2:** ngày Nhâm Dần tháng Mão, một người đàn ông xem thi nghiên cứu cứu sinh, được quẻ Lôi Hỏa Phong.
+
+### CHÍNH QUÁI: LÔI HỎA PHONG - BIẾN QUÁI: LÔI HỎA PHONG
+
+| Hào | T/Ư | Lục Thần | Chi | Phục | TK | Lục Thần | Chi | TK | Lục Thú | Hào |
+|---|---|---|---|---|---|---|---|---|---|---|
+| ━━  ━━ | | Quan Quỷ | Tuất-Thổ | | | Quan Quỷ | Tuất-Thổ | | Bạch Hổ | ━━  ━━ |
+| ━━  ━━ | Thế | Phụ Mẫu | Thân-Kim | | | Phụ Mẫu | Thân-Kim | | Đằng Xà | ━━  ━━ |
+| ━━━━━━ | | Thê Tài | Ngọ-Hỏa | | | Thê Tài | Ngọ-Hỏa | | Câu Trần | ━━━━━━ |
+| ━━━━━━ | | Huynh Đệ | Hợi-Thủy | | | Huynh Đệ | Hợi-Thủy | | Chu Tước | ━━━━━━ |
+| ━━  ━━ | Ứng | Quan Quỷ | Sửu-Thổ | | | Quan Quỷ | Sửu-Thổ | | Thanh Long | ━━  ━━ |
+| ━━━━━━ | | Tử Tôn | Mão-Mộc | | | Tử Tôn | Mão-Mộc | | Huyền Vũ | ━━━━━━ |
+
+---
+
+Xem thi cử, lấy Phụ mẫu cùng Quan quỷ làm Dụng thần. Phụ mẫu là điểm số, thư thông báo trúng tuyển, Quan quỷ là thứ hạng. Đây là quẻ tĩnh, Phụ mẫu Thân kim mặc dù trì thế, nhưng không được nhật nguyệt sinh phù, Quan quỷ lưỡng hiện đều bị nhật nguyệt khắc thương, kị thần Tử tôn cùng Thê tài lại được nhật nguyệt sinh đỡ, hào tĩnh vượng tướng có thể khắc hào tĩnh hưu tù, thi nghiên cứu sinh rất khó đậu.
+
+Kết quả không thi đậu.
+
+---

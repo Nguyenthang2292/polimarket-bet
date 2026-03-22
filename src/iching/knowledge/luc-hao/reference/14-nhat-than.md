@@ -69,6 +69,31 @@ retrieval_notes:
   caution:
     - muc_5_dieu_kien_am_dong_la_tong_hop_thuan_tien_cho_agent_khong_phai_cach_trinh_bay_nguyen_van_cua_ban_goc
     - khi_truy_hoi_vi_du_mat_tien_can_giu_ca_phan_tuong_duong_tui_ao_duong_di
+    - cac_chuong_luc_hop_tam_hop_luc_xung_tam_hinh_trong_pages_82_95_khong_thuoc_ownership_cua_file_nay
+```
+
+## Source Boundary
+
+- file này giữ ownership cho `Nhật thần`, `ám động`, `nhật phá`, `xung thực`, `xung khai`, `hợp trụ` ở góc nhìn tác động theo ngày.
+- dù `pages_82_95` tiếp tục có ví dụ chạm tới `ám động`, file này không nhận ownership cho các chương sau như `Lục hợp`, `Tam hợp cục`, `Lục xung`, `Tam hình`.
+- khi truy hồi các ví dụ động/tĩnh lấy từ `pages_82_95`, agent nên ưu tiên kiểm tra `17-sinh-khac-hao-dong-tinh.md`; khi hỏi về các chương sau, route sang `18-21`.
+
+```yaml
+# TYPE: provenance | boundary
+# SECTION: source_boundary
+source_boundary:
+  owns:
+    - nhat_than_definition
+    - core_effects
+    - am_dong_conditions
+    - am_dong_vs_nhat_pha
+    - special_action_notes
+  delegates_to:
+    - src/iching/knowledge/luc-hao/reference/17-sinh-khac-hao-dong-tinh.md: am_dong_case_patterns_tu_pages_82_95
+    - src/iching/knowledge/luc-hao/reference/18-luc-hop.md: luc_hop
+    - src/iching/knowledge/luc-hao/reference/19-tam-hop-cuc.md: tam_hop_cuc
+    - src/iching/knowledge/luc-hao/reference/20-luc-xung.md: luc_xung
+    - src/iching/knowledge/luc-hao/reference/21-tam-hinh.md: tam_hinh
 ```
 
 ## Schema
