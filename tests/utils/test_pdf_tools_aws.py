@@ -5,7 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from src.utils.pdf_tools_aws import (
     AwsJobCancelledError,
@@ -103,9 +103,9 @@ class ConvertAwsTests(unittest.TestCase):
             sm = _FakeSageMakerClient(statuses=["InProgress", "Completed"])
             status_messages: list[str] = []
 
-            with patch("src.utils.pdf_tools_aws.boto3.client", side_effect=[s3, sm]), patch(
+            with patch("src.utils.pdf_tools_aws.boto3.client", side_effect=[s3, sm, MagicMock()]), patch(
                 "src.utils.pdf_tools_aws.time.sleep", return_value=None
-            ):
+            ), patch("src.utils.pdf_tools_aws._repair_with_gemini"):
                 output_path = convert_pdf_to_markdown_aws(
                     input_pdf=str(input_pdf),
                     output_dir=str(output_dir),
@@ -136,7 +136,7 @@ class ConvertAwsTests(unittest.TestCase):
             cancel_event = Event()
             cancel_event.set()
 
-            with patch("src.utils.pdf_tools_aws.boto3.client", side_effect=[s3, sm]), patch(
+            with patch("src.utils.pdf_tools_aws.boto3.client", side_effect=[s3, sm, MagicMock()]), patch(
                 "src.utils.pdf_tools_aws.time.sleep", return_value=None
             ):
                 with self.assertRaises(AwsJobCancelledError):
@@ -163,7 +163,7 @@ class ConvertAwsTests(unittest.TestCase):
             s3 = _FakeS3Client(markdown_text="# Title\n\nAWS OK")
             sm = _FakeSageMakerClient(statuses=["Completed"])
 
-            with patch("src.utils.pdf_tools_aws.boto3.client", side_effect=[s3, sm]), patch(
+            with patch("src.utils.pdf_tools_aws.boto3.client", side_effect=[s3, sm, MagicMock()]), patch(
                 "src.utils.pdf_tools_aws.time.sleep", return_value=None
             ), patch("src.utils.pdf_tools_aws._repair_with_gemini") as repair_mock:
                 output_path = convert_pdf_to_markdown_aws(
@@ -173,7 +173,7 @@ class ConvertAwsTests(unittest.TestCase):
                 )
 
             repair_mock.assert_called_once()
-            called_input_pdf, called_md_path, _called_config, _called_progress = repair_mock.call_args.args
+            called_input_pdf, called_md_path, _called_progress = repair_mock.call_args.args
             self.assertEqual(Path(called_input_pdf), input_pdf.resolve())
             self.assertEqual(Path(called_md_path), Path(output_path))
 
@@ -194,11 +194,10 @@ class ConvertAwsTests(unittest.TestCase):
                 instance_type="ml.g4dn.xlarge",
             )
 
-            with patch.dict("src.utils.pdf_tools_aws.os.environ", {}, clear=True):
+            with patch.dict("src.utils.pdf_gemini_repair_runner.os.environ", {}, clear=True):
                 _repair_with_gemini(
                     input_pdf=str(pdf_path),
                     md_path=md_path,
-                    config=config,
                     progress_callback=messages.append,
                 )
 

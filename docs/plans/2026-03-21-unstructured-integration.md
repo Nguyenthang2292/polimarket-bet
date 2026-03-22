@@ -1,7 +1,7 @@
 # Design: Tích hợp Unstructured.io vào small_pdf_helpers
 
 **Ngày:** 2026-03-21
-**Status:** Validated — Sẵn sàng implement
+**Status:** Implemented ✅ (2026-03-21)
 
 ---
 
@@ -132,9 +132,10 @@ def test_convert_bad_file_raises(tmp_path):
 
 ## Implementation Plan
 
-1. Thêm `pdf-unstructured` vào `pyproject.toml`
-2. Tạo `src/utils/pdf_tools_unstructured.py`
-3. Viết tests trong `tests/utils/test_pdf_tools_unstructured.py`
-4. Update `small_pdf_helpers/main.py` — thêm radio button + dispatch
-5. Update `small_pdf_helpers/pdf_markdown.py` — export thêm nếu cần
-6. Smoke test thủ công với file PDF thật
+1. ✅ DONE — Thêm `pdf-unstructured` vào `pyproject.toml`
+2. ✅ DONE — Tạo `src/utils/pdf_tools_unstructured.py`
+3. ✅ DONE — Viết tests trong `tests/utils/test_pdf_tools_unstructured.py`
+4. ✅ DONE — Update `small_pdf_helpers/main.py` — thêm option Unstructured + dispatch
+5. ✅ DONE — Update `small_pdf_helpers/pdf_markdown.py` — export thêm nếu cần
+6. ✅ DONE — Smoke test thủ công với file PDF thật
+

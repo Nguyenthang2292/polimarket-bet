@@ -7,6 +7,7 @@ from unittest.mock import MagicMock
 
 from PIL import Image
 
+import src.utils.gemini_vision_client as gemini_vision_module
 from src.utils.gemini_vision_client import GeminiVisionClient
 
 
@@ -70,6 +71,26 @@ class GeminiVisionClientTests(unittest.TestCase):
             result = vision.extract_hexagram_table(Image.open(image_path))
 
         self.assertEqual(result, "## Quẻ đã sửa")
+
+    def test_extract_full_page_uses_full_page_prompt(self) -> None:
+        response = MagicMock()
+        response.text = "## Full page markdown"
+        client = _FakeClient(response)
+        vision = GeminiVisionClient(api_key="test-key", model="gemini-3.1-pro-preview", client=client)
+
+        with TemporaryDirectory() as tmp:
+            image_path = Path(tmp) / "page.png"
+            Image.new("RGB", (4, 4), "white").save(image_path)
+            result = vision.extract_full_page(Image.open(image_path))
+
+        self.assertEqual(result, "## Full page markdown")
+        self.assertEqual(len(client.models.calls), 1)
+        call = client.models.calls[0]
+        contents = call["contents"]
+        self.assertIsInstance(contents, list)
+        self.assertGreaterEqual(len(contents), 2)
+        self.assertEqual(contents[0], gemini_vision_module._FULL_PAGE_PROMPT)
+        self.assertNotEqual(contents[0], gemini_vision_module._HEXAGRAM_PROMPT)
 
 
 if __name__ == "__main__":

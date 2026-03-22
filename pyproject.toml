@@ -24,6 +24,7 @@ dependencies = [
     "dearpygui>=2.2",
     "cairosvg>=2.9.0",
     "pypdf>=5.0.0",
+    "pymupdf>=1.24.0",
     "pdf2image>=1.17",
     "marker-pdf>=1.6.0,<2.0.0",
 ]
@@ -50,6 +51,14 @@ iching = [
 pdf = [
     "marker-pdf>=1.6.0,<2.0.0",
 ]
+pdf-unstructured = [
+    "unstructured==0.15.14",
+    "unstructured-inference==0.7.36",
+    "unstructured-client==0.18.0",
+    "pi-heif==0.22.0",
+    "pdfminer.six==20221105",
+    "chardet<6.0.0",
+]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
@@ -71,3 +80,4 @@ include = ["src*"]
 
 [tool.uv.sources]
 torch = { url = "https://download.pytorch.org/whl/cu121/torch-2.3.0%2Bcu121-cp312-cp312-win_amd64.whl" }
+

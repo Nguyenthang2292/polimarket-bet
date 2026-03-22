@@ -1,15 +1,18 @@
 from __future__ import annotations
 
 import sys
+import types
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 import unittest
-from unittest.mock import MagicMock, call, patch
+from unittest.mock import MagicMock, patch
 
 from pypdf import PdfReader
 
 from src.utils.pdf_tools import (
+    _detect_vram_gb,
+    _get_marker_config,
     convert_pdf_to_markdown,
     extract_pdf_page_range,
     resolve_markdown_output_path,
@@ -241,6 +244,51 @@ class ResolvePdfOutputPathTests(unittest.TestCase):
             resolved_path = resolve_markdown_output_path(str(output_dir), str(input_pdf))
 
             self.assertEqual(resolved_path, output_dir / "sample_1.md")
+
+
+class DetectVramGbTests(unittest.TestCase):
+    def test_no_gpu_returns_zero(self) -> None:
+        fake_torch = types.SimpleNamespace(
+            cuda=types.SimpleNamespace(
+                is_available=MagicMock(return_value=False),
+            )
+        )
+        with patch.dict(sys.modules, {"torch": fake_torch}):
+            self.assertEqual(_detect_vram_gb(), 0.0)
+
+    def test_torch_import_error_returns_zero(self) -> None:
+        with patch.dict(sys.modules, {"torch": None}):
+            self.assertEqual(_detect_vram_gb(), 0.0)
+
+    def test_with_gpu_returns_vram(self) -> None:
+        mock_props = types.SimpleNamespace(total_memory=8 * 1024**3)
+        fake_torch = types.SimpleNamespace(
+            cuda=types.SimpleNamespace(
+                is_available=MagicMock(return_value=True),
+                get_device_properties=MagicMock(return_value=mock_props),
+            )
+        )
+
+        with patch.dict(sys.modules, {"torch": fake_torch}):
+            self.assertAlmostEqual(_detect_vram_gb(), 8.0, places=2)
+
+
+class GetMarkerConfigTests(unittest.TestCase):
+    def test_thresholds(self) -> None:
+        cases = [
+            (0.0, 1, 2),   # CPU only
+            (4.0, 1, 2),   # < 6 GB
+            (6.0, 2, 4),   # exactly 6 GB
+            (8.0, 2, 4),   # 6-12 GB
+            (12.0, 4, 4),  # exactly 12 GB
+            (16.0, 4, 4),  # > 12 GB
+        ]
+
+        for vram_gb, expected_multiplier, expected_workers in cases:
+            with self.subTest(vram_gb=vram_gb):
+                config = _get_marker_config(vram_gb)
+                self.assertEqual(config["batch_multiplier"], expected_multiplier)
+                self.assertEqual(config["workers"], expected_workers)
 
 
 if __name__ == "__main__":

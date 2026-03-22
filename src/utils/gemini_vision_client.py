@@ -23,6 +23,18 @@ Nếu trang có bảng quẻ, hãy trích xuất và trả về Markdown theo fo
 Nếu trang KHÔNG có bảng quẻ, trả về chuỗi: NO_HEXAGRAM_TABLE
 Chỉ trả về Markdown, không giải thích thêm."""
 
+_FULL_PAGE_PROMPT = """Ảnh này là một trang sách tiếng Việt về Lục Hào (kinh dịch).
+Hãy trích xuất TOÀN BỘ nội dung trang này thành Markdown:
+
+- Tiêu đề, heading → dùng ## hoặc ###
+- Đoạn văn thường → giữ nguyên
+- Bảng quẻ hexagram → trích xuất đầy đủ theo format bảng Markdown
+  (Hào | T/Ư | Lục Thân | Chi | Phục | TK | ...)
+- Hexagram symbols: vạch dương = ━━━━━━, vạch âm = ━━  ━━
+- Số thứ tự, ghi chú → giữ nguyên
+
+Chỉ trả về Markdown thuần, không giải thích, không thêm nội dung ngoài trang."""
+
 
 class GeminiVisionClient:
     """Gemini vision client for extracting Markdown from PDF page images."""
@@ -55,6 +67,19 @@ class GeminiVisionClient:
         response = self._client.models.generate_content(
             model=model,
             contents=[_HEXAGRAM_PROMPT, self._image_part(image)],
+        )
+        return self._parse_response(response)
+
+    def extract_full_page(self, image: Image.Image) -> str:
+        """Trích xuất toàn bộ nội dung một trang PDF thành Markdown.
+
+        Dùng cho Gemini conversion flow.
+        Khác với extract_hexagram_table() chỉ dùng cho repair flow.
+        """
+        model = self._resolve_model_name()
+        response = self._client.models.generate_content(
+            model=model,
+            contents=[_FULL_PAGE_PROMPT, self._image_part(image)],
         )
         return self._parse_response(response)
 

@@ -10,6 +10,7 @@ from dotenv import load_dotenv
 
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
+from src.utils.pdf_tools_gemini import convert_pdf_to_markdown_gemini
 from src.utils.pdf_tools import configure_marker_env, convert_pdf_to_markdown, extract_pdf_page_range
 from src.utils.pdf_tools_aws import AwsJobCancelledError, convert_pdf_to_markdown_aws
 
@@ -120,6 +121,8 @@ class PdfToMarkdownTab(ttk.Frame):
         self.progress_bar: ttk.Progressbar | None = None
         self.convert_local_button: ttk.Button | None = None
         self.convert_aws_button: ttk.Button | None = None
+        self.convert_unstructured_button: ttk.Button | None = None
+        self.convert_gemini_button: ttk.Button | None = None
         self._aws_cancel_event: threading.Event | None = None
         self._aws_job_running = False
         self._build_ui()
@@ -143,7 +146,7 @@ class PdfToMarkdownTab(ttk.Frame):
 
         ttk.Label(
             self,
-            text="Local: marker trên máy. AWS: SageMaker (cần aws_config.json).",
+            text="Local: marker GPU. AWS: SageMaker. Unstructured: CPU. Gemini: Vision API (scan PDF).",
         ).grid(row=4, column=0, sticky="w", pady=(0, 16))
 
         self.progress_bar = ttk.Progressbar(
@@ -162,6 +165,18 @@ class PdfToMarkdownTab(ttk.Frame):
         self.convert_local_button.grid(row=0, column=0)
         self.convert_aws_button = ttk.Button(button_row, text="Chuyển sang MD (AWS)", command=self.convert_pdf_aws)
         self.convert_aws_button.grid(row=0, column=1, padx=(8, 0))
+        self.convert_unstructured_button = ttk.Button(
+            button_row,
+            text="Chuyển sang MD (Unstructured)",
+            command=self.convert_pdf_unstructured,
+        )
+        self.convert_unstructured_button.grid(row=0, column=2, padx=(8, 0))
+        self.convert_gemini_button = ttk.Button(
+            button_row,
+            text="Chuyển sang MD (Gemini)",
+            command=self.convert_pdf_gemini,
+        )
+        self.convert_gemini_button.grid(row=0, column=3, padx=(8, 0))
 
     def choose_input_pdf(self) -> None:
         selected_file = filedialog.askopenfilename(
@@ -182,6 +197,10 @@ class PdfToMarkdownTab(ttk.Frame):
             self.convert_local_button.configure(state=state)
         if self.convert_aws_button is not None:
             self.convert_aws_button.configure(state=state)
+        if self.convert_unstructured_button is not None:
+            self.convert_unstructured_button.configure(state=state)
+        if self.convert_gemini_button is not None:
+            self.convert_gemini_button.configure(state=state)
 
     def _start_indeterminate(self, message: str) -> None:
         if self.progress_bar is not None:
@@ -207,6 +226,22 @@ class PdfToMarkdownTab(ttk.Frame):
     def _on_aws_status(self, message: str) -> None:
         self._start_indeterminate(message)
 
+    def _on_gemini_progress(self, processed: int, total: int) -> None:
+        if processed == 0:
+            self._stop_progress()
+            if self.progress_bar is not None:
+                self.progress_bar.configure(mode="determinate")
+            self.progress_value_var.set(0.0)
+            self.progress_text_var.set(f"Đang xử lý trang 0/{total}...")
+            return
+
+        pct = (processed / total) * 100
+        self.progress_value_var.set(pct)
+        self.progress_text_var.set(f"Đang xử lý trang {processed}/{total}...")
+
+        if processed == total:
+            self.progress_text_var.set("Hoàn tất chuyển đổi (Gemini).")
+
     def _validate_inputs(self) -> tuple[str, str] | None:
         input_pdf = self.input_pdf_var.get().strip()
         output_dir = self.output_dir_var.get().strip()
@@ -226,6 +261,9 @@ class PdfToMarkdownTab(ttk.Frame):
 
     def _dispatch_aws_status(self, message: str) -> None:
         self.after(0, lambda: self._on_aws_status(message))
+
+    def _dispatch_gemini_progress(self, processed: int, total: int) -> None:
+        self.after(0, lambda: self._on_gemini_progress(processed, total))
 
     def convert_pdf_local(self) -> None:
         validated = self._validate_inputs()
@@ -259,6 +297,45 @@ class PdfToMarkdownTab(ttk.Frame):
             self.progress_value_var.set(0.0)
             self.progress_text_var.set("")
             messagebox.showerror("Lỗi xử lý", f"Không thể chuyển file PDF sang Markdown.\nChi tiết: {error}")
+
+        threading.Thread(target=_run, daemon=True).start()
+
+    def convert_pdf_unstructured(self) -> None:
+        validated = self._validate_inputs()
+        if validated is None:
+            return
+
+        input_pdf, output_dir = validated
+        self.progress_value_var.set(0.0)
+        self.progress_text_var.set("")
+        self._set_convert_busy(True)
+        self._on_local_progress(0, 1)
+
+        def _run() -> None:
+            try:
+                from src.utils.pdf_tools_unstructured import (  # noqa: PLC0415
+                    convert_pdf_to_markdown as convert_pdf_to_markdown_unstructured,
+                )
+
+                output_path = convert_pdf_to_markdown_unstructured(
+                    input_pdf,
+                    output_dir,
+                    progress_callback=self._dispatch_local_progress,
+                )
+                self.after(0, partial(_on_done, output_path))
+            except Exception as error:
+                self.after(0, partial(_on_error, error))
+
+        def _on_done(output_path: str) -> None:
+            self._set_convert_busy(False)
+            messagebox.showinfo("Thành công", f"Đã tạo file Markdown tại:\n{output_path}")
+
+        def _on_error(error: Exception) -> None:
+            self._set_convert_busy(False)
+            self._stop_progress()
+            self.progress_value_var.set(0.0)
+            self.progress_text_var.set("")
+            messagebox.showerror("Lỗi xử lý", f"Không thể chuyển file PDF sang Markdown (Unstructured).\nChi tiết: {error}")
 
         threading.Thread(target=_run, daemon=True).start()
 
@@ -319,6 +396,43 @@ class PdfToMarkdownTab(ttk.Frame):
 
         threading.Thread(target=_run, daemon=True).start()
 
+    def convert_pdf_gemini(self) -> None:
+        validated = self._validate_inputs()
+        if validated is None:
+            return
+
+        input_pdf, output_dir = validated
+        self.progress_value_var.set(0.0)
+        self.progress_text_var.set("")
+        self._set_convert_busy(True)
+
+        def _run() -> None:
+            try:
+                output_path = convert_pdf_to_markdown_gemini(
+                    input_pdf,
+                    output_dir,
+                    progress_callback=self._dispatch_gemini_progress,
+                )
+                self.after(0, partial(_on_done, output_path))
+            except Exception as error:
+                self.after(0, partial(_on_error, error))
+
+        def _on_done(output_path: str) -> None:
+            self._set_convert_busy(False)
+            messagebox.showinfo("Thành công", f"Đã tạo file Markdown tại:\n{output_path}")
+
+        def _on_error(error: Exception) -> None:
+            self._set_convert_busy(False)
+            self._stop_progress()
+            self.progress_value_var.set(0.0)
+            self.progress_text_var.set("")
+            messagebox.showerror(
+                "Lỗi xử lý",
+                f"Không thể chuyển file PDF sang Markdown (Gemini).\nChi tiết: {error}",
+            )
+
+        threading.Thread(target=_run, daemon=True).start()
+
     def is_aws_job_running(self) -> bool:
         return self._aws_job_running
 
@@ -376,6 +490,12 @@ class SmallPdfApp:
 
 
 def main() -> None:
+    import logging  # noqa: PLC0415
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+        datefmt="%H:%M:%S",
+    )
     configure_marker_env()
     root = tk.Tk()
     SmallPdfApp(root)

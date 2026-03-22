@@ -859,3 +859,9 @@ Tử tôn hàm nghĩa: Đại biểu con cái, trẻ con, vãn bối, hậu đ�
 Bởi vì Lục Thân là từ quan hệ sinh khắc Ngũ Hành diễn hóa, bởi vậy, giữa chúng giống như Ngũ Hành cũng tồn tại quan hệ sinh khắc.
 
 ### Lục Thân tương sinh
+
+Tử tôn sinh Thê tài, Thê tài sinh Quan quỷ, Quan quỷ sinh Phụ mẫu, Phụ mẫu sinh Huynh đệ, Huynh đệ sinh Tử tôn.
+
+### Lục thân tương khắc
+
+Tử tôn khắc Quan quỷ, Quan quỷ khắc Huynh đệ, Huynh đệ khắc Thê tài, Thê tài khắc Phụ mẫu, Phụ mẫu khắc Tử tôn.

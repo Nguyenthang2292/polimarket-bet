@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import os
 import time
 import uuid
 from dataclasses import dataclass
@@ -12,6 +11,7 @@ from typing import Callable
 import boto3
 from botocore.exceptions import ClientError, NoCredentialsError, PartialCredentialsError
 
+from src.utils.pdf_gemini_repair_runner import repair_with_gemini as _repair_with_gemini
 from src.utils.pdf_tools import resolve_markdown_output_path
 
 AwsProgressCallback = Callable[[str], None]
@@ -117,31 +117,6 @@ class _CwLogTailer:
         except Exception:
             pass
         return messages
-
-
-def _repair_with_gemini(
-    input_pdf: str,
-    md_path: Path,
-    progress_callback: AwsProgressCallback | None,
-) -> None:
-    api_key = os.environ.get("GEMINI_API_KEY", "")
-    if not api_key:
-        _emit_status(progress_callback, "Bỏ qua Gemini fix: thiếu GEMINI_API_KEY.")
-        return
-
-    try:
-        from src.utils.gemini_vision_client import GeminiVisionClient
-        from src.utils.pdf_hexagram_repair import repair_hexagram_tables
-
-        client = GeminiVisionClient(api_key=api_key)
-        repair_hexagram_tables(
-            md_path=md_path,
-            pdf_path=Path(input_pdf),
-            client=client,
-            progress_cb=lambda msg: _emit_status(progress_callback, msg),
-        )
-    except Exception as error:
-        _emit_status(progress_callback, f"Gemini fix thất bại (bỏ qua): {error}")
 
 
 def _find_output_key(job_id: str) -> str:

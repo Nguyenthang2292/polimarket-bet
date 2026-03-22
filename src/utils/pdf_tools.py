@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+import logging
 import os
 from pathlib import Path
-from typing import Any, Callable
+from typing import Callable
 
 from pypdf import PdfWriter, PdfReader
 
 ProgressCallback = Callable[[int, int], None]
+
+_logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
 # Marker model singleton — loaded once per process
@@ -142,6 +145,27 @@ def _emit_progress(progress_callback: ProgressCallback | None, processed: int, t
         return
 
 
+def _detect_vram_gb() -> float:
+    """Trả về VRAM GPU đầu tiên (GB). Trả 0.0 nếu không có GPU hoặc torch lỗi."""
+    try:
+        import torch  # noqa: PLC0415
+
+        if torch.cuda.is_available():
+            return torch.cuda.get_device_properties(0).total_memory / (1024**3)
+    except Exception:
+        pass
+    return 0.0
+
+
+def _get_marker_config(vram_gb: float) -> dict:
+    """Trả dict config cho PdfConverter dựa trên VRAM khả dụng."""
+    if vram_gb >= 12:
+        return {"batch_multiplier": 4, "workers": 4}
+    if vram_gb >= 6:
+        return {"batch_multiplier": 2, "workers": 4}
+    return {"batch_multiplier": 1, "workers": 2}
+
+
 # ---------------------------------------------------------------------------
 # PDF → Markdown conversion via marker
 # ---------------------------------------------------------------------------
@@ -187,8 +211,20 @@ def convert_pdf_to_markdown(
             "Không thể tải marker. Hãy cài đặt: pip install marker-pdf"
         ) from error
 
+    # TODO: log stage "Đang tải models marker..." (hint: dùng _logger.info)
     models = _get_marker_models()
-    converter = PdfConverter(artifact_dict=models)
+
+    vram_gb = _detect_vram_gb()
+    marker_config = _get_marker_config(vram_gb)
+    # TODO: log vram_gb và batch_multiplier đã chọn
+
+    try:
+        converter = PdfConverter(artifact_dict=models, config=marker_config)
+    except TypeError:
+        # Fallback nếu version marker không nhận config keyword
+        converter = PdfConverter(artifact_dict=models)
+
+    # TODO: log stage "Đang chạy marker trên: <tên file>" (hint: input_path.name)
     rendered = converter(str(input_path))
     text, _metadata, _images = text_from_rendered(rendered)
 
@@ -198,6 +234,11 @@ def convert_pdf_to_markdown(
         text = ""
 
     output_path.write_text(text, encoding="utf-8")
+
+    # TODO: log stage "Marker xong. Chạy Gemini repair..."
+    from src.utils.pdf_gemini_repair_runner import repair_with_gemini  # noqa: PLC0415
+
+    repair_with_gemini(str(input_path), output_path, progress_callback=None)
 
     # Signal done — UI stops indeterminate, shows 100%
     _emit_progress(progress_callback, 1, 1)

@@ -79,11 +79,12 @@ class RepairHexagramTablesTests(unittest.TestCase):
                 "![a](_page_0_Picture_1.png)\n"
                 "| broken **** |\n\n"
                 "![b](_page_1_Picture_1.png)\n"
-                "| keep |\n",
+                "| broken **** table 2 |\n",
                 encoding="utf-8",
             )
             pdf_path.write_bytes(b"%PDF-1.4\n")
 
+            # page-1 → fixed content, page-2 → NO_HEXAGRAM_TABLE (kept as-is)
             client = _FakeClient(["## Fixed page 1", NO_HEXAGRAM_TABLE])
 
             with patch(
@@ -95,6 +96,8 @@ class RepairHexagramTablesTests(unittest.TestCase):
             result = md_path.read_text(encoding="utf-8")
             self.assertIn("## Fixed page 1", result)
             self.assertIn("![b](_page_1_Picture_1.png)", result)
+            # Page 2 keeps original broken content because Gemini returned NO_HEXAGRAM_TABLE
+            self.assertIn("broken **** table 2", result)
             self.assertEqual(client.calls, ["page-1", "page-2"])
 
     def test_repair_hexagram_tables_inserts_fail_comment_on_exception(self) -> None:
