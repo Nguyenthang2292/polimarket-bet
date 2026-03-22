@@ -14,6 +14,16 @@ topic: dung_than
 status: active
 last_updated: 2026-03-17
 source_type: summary
+source_coverage:
+  primary_source: general_iching_foundation
+  direct_from_source:
+    - dung_than_core_selection_rules
+    - selection_by_luc_than
+    - dual_appearance_priority
+    - dual_appearance_exceptions
+  normalized_or_inferred_structure:
+    - schema_metadata_cho_agent
+    - yaml_hoa_de_parse
 parsing_hint:
   primary_sections:
     - schema
@@ -26,6 +36,59 @@ parsing_hint:
     - dung_than
     - luc_than
     - priority
+```
+
+## Retrieval Notes
+
+```yaml
+# TYPE: retrieval | provenance
+# SECTION: retrieval_notes
+retrieval_notes:
+  verified_from:
+    - general_iching_foundation
+  recommended_chunk_units:
+    - core_selection
+    - luc_than_selection
+    - dual_appearance_priority
+    - dual_appearance_exceptions
+  retrieval_aliases:
+    - dụng thần
+    - chọn dụng thần
+    - lưỡng hiện
+    - thế hào dụng thần
+    - ứng hào dụng thần
+  should_link_with:
+    - src/iching/knowledge/luc-hao/reference/04-luc-than.md
+    - src/iching/knowledge/luc-hao/reference/05-luc-than-6-gods.md
+    - src/iching/knowledge/luc-hao/reference/06-the-ung.md
+    - src/iching/knowledge/luc-hao/reference/10-nguyen-than.md
+    - src/iching/knowledge/luc-hao/reference/11-ky-than.md
+    - src/iching/knowledge/luc-hao/reference/12-cuu-than.md
+    - src/iching/knowledge/luc-hao/reference/13-suy-vuong-cua-hao.md
+    - src/iching/knowledge/luc-hao/reference/17-sinh-khac-hao-dong-tinh.md
+  caution:
+    - the_tai_trong_bang_luc_than_selection_la_the_tai_luc_than_khong_phai_the_hao
+    - luong_hien_uu_tien_hao_dong_nhung_khong_tuyet_doi_hoa_can_xet_toan_cuc
+```
+
+## Source Boundary
+
+- file này giữ ownership cho quy tắc chọn dụng thần theo từng tình huống, phạm vi lục thân, và thuật toán ưu tiên lưỡng hiện.
+- lục thân identity và scope: xem `04-luc-than.md`; suy vượng của dụng thần: xem `13-suy-vuong-cua-hao.md`; sinh khắc tác động lên dụng thần: xem `17-sinh-khac-hao-dong-tinh.md`.
+
+```yaml
+# TYPE: provenance | boundary
+# SECTION: source_boundary
+source_boundary:
+  owns:
+    - dung_than_selection_rules_by_scenario
+    - luc_than_scope_definitions
+    - dual_appearance_priority_algorithm
+    - dual_appearance_exceptions
+  delegates_to:
+    - src/iching/knowledge/luc-hao/reference/04-luc-than.md: luc_than_identity_and_scope
+    - src/iching/knowledge/luc-hao/reference/13-suy-vuong-cua-hao.md: vuong_suy_assessment_of_dung_than
+    - src/iching/knowledge/luc-hao/reference/17-sinh-khac-hao-dong-tinh.md: sinh_khac_impact_on_dung_than
 ```
 
 ## Schema
