@@ -229,24 +229,3 @@ principles:
   - id: p5
     rule: "Co the cuu hung khi nguyen than dong thoi phat dong, nhung neu Dung than da qua huu tu den cuc diem thi cuu tro van vo hieu."
 ```
-
-## Glossary
-
-- ky_than: hào khắc Dụng thần.
-- nguyen_than: hào sinh cho Dụng thần.
-- cuu_than: hào sinh cho Kị thần và khắc Nguyên thần.
-- giai_hoa: chuyển thế khắc sang thế sinh, giảm mức độ hung.
-
-```yaml
-# TYPE: data | glossary
-# SECTION: glossary
-glossary:
-  - term: ky_than
-    def: "Hao khac Dung than."
-  - term: nguyen_than
-    def: "Hao sinh cho Dung than."
-  - term: cuu_than
-    def: "Hao sinh cho Ky than va khac Nguyen than."
-  - term: giai_hoa
-    def: "Chuyen the khac sang the sinh, giam muc do hung."
-```

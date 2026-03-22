@@ -296,27 +296,3 @@ principles:
     rule: "Trong kinh nghiem thuc chien, hao Dung than luong hien gap Nguyet pha thuong de ung voi qua khu."
     tag: dich_gia_note
 ```
-
-## Glossary
-
-- dung_than: hào đại diện trực tiếp cho mục tiêu cần dự đoán.
-- the_hao: chủ thể người hỏi hoặc phía chủ động trong quẻ.
-- ung_hao: đối tượng bên ngoài hoặc phía đối ứng.
-- luong_hien: có từ hai hào trở lên cùng có thể đóng vai trò Dụng thần.
-- the_tai: 妻財 (thê tài) — Lục Thân đại diện vợ/bạn gái, tiền bạc, mua bán; khác hoàn toàn với the_hao (Thế hào).
-
-```yaml
-# TYPE: data | glossary
-# SECTION: glossary
-glossary:
-  - term: dung_than
-    def: "Hào đại diện trực tiếp cho mục tiêu cần dự đoán."
-  - term: the_hao
-    def: "Chủ thể người hỏi hoặc phía chủ động trong quẻ."
-  - term: ung_hao
-    def: "Đối tượng bên ngoài hoặc phía đối ứng."
-  - term: luong_hien
-    def: "Có từ hai hào trở lên cùng có thể đóng vai trò Dụng thần."
-  - term: the_tai
-    def: "妻財 (thê tài) — Lục Thân đại diện vợ/bạn gái, tiền bạc, mua bán; KHÔNG phải the_hao (Thế hào)."
-```

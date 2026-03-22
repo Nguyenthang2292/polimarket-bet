@@ -276,24 +276,3 @@ principles:
     rule: "Phi thần sinh phục thần (phuc_sinh_phi) là điều kiện không thuận lợi — phục bị tiết khí, khó xuất."
     note: "Điều kiện cat trong favorable_conditions 'phi_than_huu_tu_hoac_bi_xung_pha' không áp dụng khi phi đang sinh phục."
 ```
-
-## Glossary
-
-- phi_than: hào hiện che lấp dụng ý thật trong quẻ.
-- phuc_than: hào ẩn đại diện Dụng thần khi quẻ thiếu Lục Thân cần xét.
-- xuat_bao: trạng thái phục thần có lực phá lớp che để phát dụng.
-- tiet_khi: trạng thái phục thần hao khí vì sinh cho phi thần.
-
-```yaml
-# TYPE: data | glossary
-# SECTION: glossary
-glossary:
-  - term: phi_than
-    def: "Hào hiện che lấp dụng ý thật trong quẻ."
-  - term: phuc_than
-    def: "Hào ẩn đại diện Dụng thần khi quẻ thiếu Lục Thân cần xét."
-  - term: xuat_bao
-    def: "Trạng thái phục thần có lực phá lớp che để phát dụng."
-  - term: tiet_khi
-    def: "Trạng thái phục thần hao khí vì sinh cho phi thần."
-```

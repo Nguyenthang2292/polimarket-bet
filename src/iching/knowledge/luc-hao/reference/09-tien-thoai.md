@@ -247,21 +247,3 @@ principles:
   - id: p5
     rule: "Quy tac co ngoai le theo ngu canh cau hoi, khong ap dung may moc."
 ```
-
-## Glossary
-
-- tien_than: trạng thái hào động hóa theo chiều tăng lực cùng ngũ hành.
-- thoai_than: trạng thái hào động hóa theo chiều giảm lực cùng ngũ hành.
-- dien_thuc: thời điểm lấp Không/Phá, làm tín hiệu bắt đầu ứng mạnh.
-
-```yaml
-# TYPE: data | glossary
-# SECTION: glossary
-glossary:
-  - term: tien_than
-    def: "Trang thai hao dong hoa theo chieu tang luc cung ngu hanh."
-  - term: thoai_than
-    def: "Trang thai hao dong hoa theo chieu giam luc cung ngu hanh."
-  - term: dien_thuc
-    def: "Thoi diem lap Khong/Pha, lam tin hieu bat dau ung manh."
-```

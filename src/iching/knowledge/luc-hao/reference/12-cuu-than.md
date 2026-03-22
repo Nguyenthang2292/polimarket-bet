@@ -173,24 +173,3 @@ principles:
   - id: p3
     rule: "Doc Cuu than luon phai dat cung tam giac Dung than - Nguyen than - Ky than."
 ```
-
-## Glossary
-
-- cuu_than: hào sinh Kị thần, khắc Nguyên thần.
-- ky_than: hào khắc Dụng thần.
-- nguyen_than: hào sinh Dụng thần.
-- dung_than: mục tiêu trung tâm của quẻ.
-
-```yaml
-# TYPE: data | glossary
-# SECTION: glossary
-glossary:
-  - term: cuu_than
-    def: "Hao sinh Ky than, khac Nguyen than."
-  - term: ky_than
-    def: "Hao khac Dung than."
-  - term: nguyen_than
-    def: "Hao sinh Dung than."
-  - term: dung_than
-    def: "Muc tieu trung tam cua que."
-```

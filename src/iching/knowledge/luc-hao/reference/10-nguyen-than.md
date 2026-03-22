@@ -221,24 +221,3 @@ principles:
   - id: p4
     rule: "Dung than co re la dieu kien nen de Nguyen than phat huy tac dung cuu tro."
 ```
-
-## Glossary
-
-- nguyen_than: hào sinh Dụng thần.
-- dung_than: trung tâm mục tiêu cần luận đoán.
-- thong_quan: cơ chế trung gian giúp chuyển xung khắc thành dòng sinh trợ.
-- co_re: trạng thái Dụng thần còn nền khí, chưa suy kiệt đến mức vô cứu.
-
-```yaml
-# TYPE: data | glossary
-# SECTION: glossary
-glossary:
-  - term: nguyen_than
-    def: "Hao sinh Dung than."
-  - term: dung_than
-    def: "Trung tam muc tieu can luan doan."
-  - term: thong_quan
-    def: "Co che trung gian giup chuyen xung khac thanh dong sinh tro."
-  - term: co_re
-    def: "Trang thai Dung than con nen khi, chua suy kiet den muc vo cuu."
-```
