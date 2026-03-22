@@ -14,6 +14,15 @@ topic: luc_than
 status: active
 last_updated: 2026-03-16
 source_type: summary
+source_coverage:
+  primary_source: general_iching_foundation
+  direct_from_source:
+    - luc_than_definitions
+    - assignment_rules_per_quai
+    - fixtures_lookup_table
+  normalized_or_inferred_structure:
+    - schema_metadata_cho_agent
+    - yaml_hoa_de_parse
 note: >
   Luc Than (six_relations) = Sau moi quan he than toc - PHAN BIET voi Luc Than 6 gods (six_gods)
   o file 05-luc-than-6-gods.md. Ca hai cach goi de nham lan sau khi bo dau, nhung
@@ -32,6 +41,56 @@ parsing_hint:
     - code
     - name_vi
     - ngu_hanh_relation
+```
+
+## Retrieval Notes
+
+```yaml
+# TYPE: retrieval | provenance
+# SECTION: retrieval_notes
+retrieval_notes:
+  verified_from:
+    - general_iching_foundation
+  recommended_chunk_units:
+    - rules
+    - elements
+    - relationships
+    - fixtures
+  retrieval_aliases:
+    - lục thân
+    - sáu quan hệ thân tộc
+    - phụ mẫu huynh đệ thê tài tử tôn quan quỷ
+    - six relations
+  should_link_with:
+    - src/iching/knowledge/luc-hao/reference/03-bat-quai.md
+    - src/iching/knowledge/luc-hao/reference/05-luc-than-6-gods.md
+    - src/iching/knowledge/luc-hao/reference/06-the-ung.md
+    - src/iching/knowledge/luc-hao/reference/07-dung-than.md
+  caution:
+    - luc_than_xac_dinh_doi_tuong_khac_luc_than_6_gods_xac_dinh_tinh_chat_khong_nham_lan
+    - ket_hop_the_ung_o_06_de_biet_hao_nao_la_ta_hao_nao_la_doi_tuong
+```
+
+## Source Boundary
+
+- file này giữ ownership cho định nghĩa lục thân, quy tắc gán lục thân và bảng fixtures tra cứu.
+- lớp tính chất (tinh chất) của sự việc: xem `05-luc-than-6-gods.md`.
+- chọn dụng thần theo lục thân: xem `07-dung-than.md`.
+- vị trí thế/ứng: xem `06-the-ung.md`.
+
+```yaml
+# TYPE: provenance | boundary
+# SECTION: source_boundary
+source_boundary:
+  owns:
+    - luc_than_definitions
+    - luc_than_assignment_rules
+    - luc_than_scope_per_relation
+    - fixtures_lookup_all_quai
+  delegates_to:
+    - src/iching/knowledge/luc-hao/reference/05-luc-than-6-gods.md: tinh_chat_quality_layer
+    - src/iching/knowledge/luc-hao/reference/07-dung-than.md: dung_than_selection_by_luc_than
+    - src/iching/knowledge/luc-hao/reference/06-the-ung.md: the_ung_position_layer
 ```
 
 ## Schema
