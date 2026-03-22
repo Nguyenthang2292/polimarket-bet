@@ -76,8 +76,8 @@ retrieval_notes:
     - hồi đầu khắc
     - quẻ tĩnh
   should_link_with:
-    - src/iching/knowledge/luc-hao/reference/14-nhat-than.md
-    - src/iching/knowledge/luc-hao/reference/13-suy-vuong-cua-hao.md
+    - 14-nhat-than.md
+    - 13-suy-vuong-cua-hao.md
   caution:
     - neu_chi_co_nguon_pages_65_81_khong_duoc_xem_case_patterns_la_da_xac_minh_day_du
     - am_dong_nhat_pha_rules_trong_file_nay_duoc_ke_thua_tu_chuong_nhat_than_khong_phai_toan_bo_tu_dau_chuong_13
