@@ -14,6 +14,17 @@ topic: ngu_hanh
 status: active
 last_updated: 2026-03-16
 source_type: summary
+source_coverage:
+  primary_source: general_iching_foundation
+  direct_from_source:
+    - ngu_hanh_element_definitions
+    - tuong_sinh_tuong_khac_relationships
+    - vuong_suy_by_season
+    - am_duong_ngu_hanh_map
+    - dia_chi_reverse_lookup
+  normalized_or_inferred_structure:
+    - schema_metadata_cho_agent
+    - yaml_hoa_de_parse
 parsing_hint:
   primary_sections:
     - schema
@@ -25,6 +36,58 @@ parsing_hint:
     - relation
     - from
     - to
+```
+
+## Retrieval Notes
+
+```yaml
+# TYPE: retrieval | provenance
+# SECTION: retrieval_notes
+retrieval_notes:
+  verified_from:
+    - general_iching_foundation
+  recommended_chunk_units:
+    - foundation
+    - elements
+    - relationships
+    - vuong_suy
+    - am_duong
+  retrieval_aliases:
+    - ngũ hành
+    - tương sinh
+    - tương khắc
+    - vượng tướng hưu tù tử
+    - mộc hỏa thổ kim thủy
+  should_link_with:
+    - src/iching/knowledge/luc-hao/reference/01-thien-can.md
+    - src/iching/knowledge/luc-hao/reference/02-dia-chi.md
+    - src/iching/knowledge/luc-hao/reference/13-suy-vuong-cua-hao.md
+  caution:
+    - vuong_suy_theo_mua_o_day_la_cho_ngu_hanh_tong_quat_vuong_suy_cua_hao_trong_que_xem_tai_13
+    - tra_cuu_thuoc_tinh_dia_chi_day_du_xem_tai_02_dia_chi
+```
+```
+
+## Source Boundary
+
+- file này giữ ownership cho định nghĩa ngũ hành, quan hệ tương sinh tương khắc, và vượng suy theo mùa ở cấp độ nền tảng.
+- mapping ngũ hành → thiên can: xem `01-thien-can.md`; mapping ngũ hành → địa chi: xem `02-dia-chi.md`.
+- vượng suy của từng hào trong quẻ (kết hợp với nguyệt kiến): xem `13-suy-vuong-cua-hao.md`.
+
+```yaml
+# TYPE: provenance | boundary
+# SECTION: source_boundary
+source_boundary:
+  owns:
+    - ngu_hanh_element_definitions
+    - tuong_sinh_tuong_khac_cycles
+    - vuong_suy_by_season_general
+    - am_duong_ngu_hanh_map
+  delegates_to:
+    - src/iching/knowledge/luc-hao/reference/01-thien-can.md: thien_can_ngu_hanh_mapping
+    - src/iching/knowledge/luc-hao/reference/02-dia-chi.md: dia_chi_ngu_hanh_mapping
+    - src/iching/knowledge/luc-hao/reference/13-suy-vuong-cua-hao.md: vuong_suy_application_in_hexagram
+```
 ```
 
 ## Schema
