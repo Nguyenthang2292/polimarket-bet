@@ -67,9 +67,9 @@ retrieval_notes:
     - điền thực
     - hợp cục
   should_link_with:
-    - src/iching/knowledge/luc-hao/reference/13-suy-vuong-cua-hao.md
-    - src/iching/knowledge/luc-hao/reference/15-khong-vong.md
-    - src/iching/knowledge/luc-hao/reference/18-luc-hop.md
+    - 13-suy-vuong-cua-hao.md
+    - 15-khong-vong.md
+    - 18-luc-hop.md
   caution:
     - chi_nhat_nguyet_hao_dong_bien_hao_va_am_dong_moi_duoc_tinh_vao_hop_cuc
     - khong_nham_lan_tam_hop_cuc_voi_quan_he_luc_hop_tung_cap
@@ -124,8 +124,8 @@ source_boundary:
     - nua_cuc_va_thieu_mot_doi_dung
     - timing_rules_cho_hop_cuc
   delegates_to:
-    - src/iching/knowledge/luc-hao/reference/15-khong-vong.md: dien_thuc_xuat_khong
-    - src/iching/knowledge/luc-hao/reference/13-suy-vuong-cua-hao.md: nguyet_pha_va_vuong_suy
+    - 15-khong-vong.md: dien_thuc_xuat_khong
+    - 13-suy-vuong-cua-hao.md: nguyet_pha_va_vuong_suy
 ```
 
 ## Definitions

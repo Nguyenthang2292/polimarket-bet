@@ -67,9 +67,9 @@ retrieval_notes:
     - quẻ lục hợp
     - lục xung biến lục hợp
   should_link_with:
-    - src/iching/knowledge/luc-hao/reference/14-nhat-than.md
-    - src/iching/knowledge/luc-hao/reference/17-sinh-khac-hao-dong-tinh.md
-    - src/iching/knowledge/luc-hao/reference/19-tam-hop-cuc.md
+    - 14-nhat-than.md
+    - 17-sinh-khac-hao-dong-tinh.md
+    - 19-tam-hop-cuc.md
   caution:
     - hop_trong_file_nay_la_khai_niem_luc_hop_khong_thay_the_toan_bo_phan_nhat_hop_xung_khai_hop_tru_o_file_14
     - khong_doc_luc_hop_tach_roi_dung_than_va_boi_canh_benh_gan_benh_lau
@@ -124,8 +124,8 @@ source_boundary:
     - nghia_cua_hop_theo_boi_canh
     - case_patterns_luc_hop
   delegates_to:
-    - src/iching/knowledge/luc-hao/reference/14-nhat-than.md: nhat_hop_xung_khai_hop_tru
-    - src/iching/knowledge/luc-hao/reference/19-tam-hop-cuc.md: tam_hop_cuc
+    - 14-nhat-than.md: nhat_hop_xung_khai_hop_tru
+    - 19-tam-hop-cuc.md: tam_hop_cuc
 ```
 
 ## Definitions

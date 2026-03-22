@@ -26,6 +26,7 @@ source_coverage:
     - tom_tat_hoa_19_quy_luat_ung_ky_thanh_rule_table
     - tach_rieng_cac_nhom_tinh_trang_dung_than_nguyen_than_ky_than
     - case_patterns_tieu_bieu_cho_agent
+    - dac_le_ung_ky_theo_tung_loai_su_viec
 parsing_hint:
   primary_sections:
     - schema
@@ -64,14 +65,14 @@ retrieval_notes:
     - ứng kỳ tương lai
     - 19 quy luật ứng kỳ
   should_link_with:
-    - src/iching/knowledge/luc-hao/reference/07-dung-than.md
-    - src/iching/knowledge/luc-hao/reference/10-nguyen-than.md
-    - src/iching/knowledge/luc-hao/reference/11-ky-than.md
-    - src/iching/knowledge/luc-hao/reference/15-khong-vong.md
-    - src/iching/knowledge/luc-hao/reference/16-thap-nhi-trang-thai-sinh-diet.md
-    - src/iching/knowledge/luc-hao/reference/18-luc-hop.md
-    - src/iching/knowledge/luc-hao/reference/09-tien-thoai.md
-    - src/iching/knowledge/luc-hao/reference/08-phi-phuc.md
+    - 07-dung-than.md
+    - 10-nguyen-than.md
+    - 11-ky-than.md
+    - 15-khong-vong.md
+    - 16-thap-nhi-trang-thai-sinh-diet.md
+    - 18-luc-hop.md
+    - 09-tien-thoai.md
+    - 08-phi-phuc.md
   caution:
     - phai_xac_dinh_cat_hung_truoc_roi_moi_lay_quy_luat_ung_ky
     - khong_duoc_rut_ung_ky_tu_rule_table_nhu_cong_thuc_co_dinh_khong_can_boi_canh
@@ -105,6 +106,12 @@ case_pattern_fields:
   - timing_rule
   - resolved_time
   - note
+
+special_case_fields:
+  - scenario_type
+  - alternate_focus
+  - trigger_logic
+  - note
 ```
 
 ## Source Boundary
@@ -123,14 +130,14 @@ source_boundary:
     - timing_rules_1_to_19
     - case_patterns_ung_ky
   delegates_to:
-    - src/iching/knowledge/luc-hao/reference/07-dung-than.md: dung_than_selection
-    - src/iching/knowledge/luc-hao/reference/10-nguyen-than.md: nguyen_than
-    - src/iching/knowledge/luc-hao/reference/11-ky-than.md: ky_than
-    - src/iching/knowledge/luc-hao/reference/15-khong-vong.md: khong_vong
-    - src/iching/knowledge/luc-hao/reference/16-thap-nhi-trang-thai-sinh-diet.md: truong_sinh_mo_tuyet
-    - src/iching/knowledge/luc-hao/reference/18-luc-hop.md: hop_xung_logic
-    - src/iching/knowledge/luc-hao/reference/09-tien-thoai.md: tien_than_thoai_than
-    - src/iching/knowledge/luc-hao/reference/08-phi-phuc.md: phuc_than_phi_than
+    - 07-dung-than.md: dung_than_selection
+    - 10-nguyen-than.md: nguyen_than
+    - 11-ky-than.md: ky_than
+    - 15-khong-vong.md: khong_vong
+    - 16-thap-nhi-trang-thai-sinh-diet.md: truong_sinh_mo_tuyet
+    - 18-luc-hop.md: hop_xung_logic
+    - 09-tien-thoai.md: tien_than_thoai_than
+    - 08-phi-phuc.md: phuc_than_phi_than
 ```
 
 ## Definitions
@@ -304,6 +311,21 @@ timing_rules:
 | nguoi_chong_bo_tron_quay_ve | dung_than_phuc_tang | 15 | giờ Hợi ngày Hợi | phục thần lộ ra là ứng |
 | xin_cap_nha | ky_than_tri_the_dong_hoa_phu_mau | 18 | tháng Hợi | thế hào và biến hào cho mốc |
 | tai_van_gan_co_tien | dung_than_dong_hoa_khong | 19 | ngày Ất Mùi | xuất không thì tài đến |
+| benh_bo_dung_than_qua_vuong_hung | dung_than_qua_vuong_phi_than_dong_sinh | 3 | ngày Đinh Mão | Phụ mẫu quá vượng vì nhật nguyệt và phi thần đều sinh; đoán hung lấy trường sinh Dụng thần (Mão) là ứng — vật cực tắc phản |
+| xem_tuoi_tho_ky_than_nhap_mo | the_hao_yeu_ky_than_trung_dieu | 3 | năm Mùi | Thế hào bị nhật khắc, hai hào kị thần đều động quá vượng; kị thần quá vượng đoán hung lấy nhập mộ Mùi là ứng |
+| benh_bo_ky_than_phat_dong_tri | dung_than_nguyet_pha_nhat_pha_nguyen_than_khong | 5 | ngày Tuất | Dụng thần nguyệt phá nhật phá, nguyên thần không vong; kị thần phát động — ứng ngày kị thần trị (Tuất) |
+| chong_di_duong_ve_truong_sinh | dung_than_huu_tu_gap_tuyet | 6 | giờ Hợi ngày Hợi | Quan quỷ (Dụng thần) hưu tù; đoán cát lấy trường sinh Hợi (Mộc sinh tại Hợi) là ứng — về đúng giờ Hợi ngày Hợi |
+| dong_nghiep_benh_dung_than_nhap_mo | dung_than_nhap_mo_tai_nhat_va_hao_dong | 7 | năm Mão tháng Sửu | Tử tôn nhập mộ tại nhật và tại hào động Huynh đệ Sửu; ứng năm nhập mộ (Sửu), ứng tháng xung mộ (Mão) |
+| chong_benh_nhap_mo_xung_khai | dung_than_nhap_mo_tai_nhat | 7 | ngày Tị | Quan quỷ Hợi Thủy nhập mộ tại nhật Thân; ngày Tị xung Hợi xuất mộ = khỏi bệnh |
+| xin_giay_phep_dung_than_dong_hoa_hop | dung_than_dong_hoa_hop | 8 | ngày Ất Sửu | Phụ mẫu động hóa hợp; ngày Tý xung không ứng (tàng khắc); ngày Sửu phương thành xung khai hợp thần = được giấy phép |
+| benh_con_ky_than_hop_xung_khai_hung | ky_than_doc_phat_hoa_hop | 9 | ngày Sửu | Kị thần độc phát hóa hợp; ngày Sửu xung khai hợp thần, Dụng thần nhập mộ tại đó = hung phát |
+| dut_ngon_tay_nguyet_pha_thuc_pha | dung_than_nguyet_pha | 10 | năm Giáp Tuất | Quan quỷ Tuất thổ bị nguyệt xung phá; năm Giáp Tuất thực phá = ứng đúng năm xảy ra tai nạn |
+| con_benh_lau_khong_vong_xuat_khong | dung_than_khong_vong_ky_than_doc_phat | 11 | tháng Ngọ | Tử tôn (Dụng thần) lâm không vong; kị thần Hợi độc phát; tháng Ngọ xuất không liền bị khắc = hung |
+| tai_van_ky_than_hoa_mo_bi_xung | dung_than_dong_sinh_the_ky_than_hoa_mo | 12 | giờ Tị và ngày Tuất | Thê tài vượng động sinh thế nhưng hóa mộ; kị thần hóa mộ; giờ Tị xung mộ Dụng thần → có tài; ngày Tuất xung biến hào → cũng có tài |
+| vo_chet_ky_than_tien_xuat_khong | ky_than_dong_hoa_tien_than_khong_vong | 13 | ngày Giáp Thìn | Kị thần hóa tiến thần Thìn thổ không vong; ngày Giáp Thìn xuất không = hung phát; Dụng thần nhập mộ cùng ngày |
+| me_vo_chet_thoai_than_gap_hop | ky_than_doc_phat_hoa_thoai_gap_hop | 14 | tháng Mão | Tử tôn độc phát hóa thoái Mùi; tháng Mão hợp Tuất (thoái thần) — hợp trói thoái thần, ưu tan → ứng tháng Mão |
+| mo_lo_than_doc_phat | dung_than_vuong_doc_phat | 16 | tháng Thìn năm Hợi | Phụ mẫu độc phát tại hào ba; Dụng thần Thê tài vượng tướng; ứng chi hào độc phát (Hợi) = năm Hợi bắt đầu khai thác |
+| con_gai_benh_doc_tinh | da_dong_chi_the_tinh | 17 | ngày Dần | Năm hào động, chỉ Thế Ngọ Hỏa tĩnh = độc tĩnh; Hỏa trường sinh tại Dần → ngày Dần khỏi bệnh |
 
 ```yaml
 # TYPE: data | case_patterns
@@ -344,6 +366,112 @@ case_patterns:
     timing_rule: 19
     resolved_time: ngay_at_mui
     note: xuat_khong_thi_tai_den
+  - scenario: benh_bo_dung_than_qua_vuong_hung
+    dung_than_state: dung_than_qua_vuong_phi_than_dong_sinh
+    timing_rule: 3
+    resolved_time: ngay_dinh_mao
+    note: dung_than_qua_vuong_doan_hung_lay_truong_sinh_la_ung_vat_cuc_tac_phan
+  - scenario: xem_tuoi_tho_ky_than_nhap_mo
+    dung_than_state: the_hao_yeu_ky_than_trung_dieu
+    timing_rule: 3
+    resolved_time: nam_mui
+    note: ky_than_qua_vuong_doan_hung_lay_ky_than_nhap_mo_la_ung
+  - scenario: benh_bo_ky_than_phat_dong_tri
+    dung_than_state: dung_than_nguyet_pha_nhat_pha_nguyen_than_khong
+    timing_rule: 5
+    resolved_time: ngay_tuat
+    note: ky_than_phat_dong_ung_ngay_ky_than_tri
+  - scenario: chong_di_duong_ve_truong_sinh
+    dung_than_state: dung_than_huu_tu_gap_tuyet
+    timing_rule: 6
+    resolved_time: gio_hoi_ngay_hoi
+    note: dung_than_huu_tu_doan_cat_lay_truong_sinh_hoi_la_ung_moc_sinh_tai_hoi
+  - scenario: dong_nghiep_benh_dung_than_nhap_mo
+    dung_than_state: dung_than_nhap_mo_tai_nhat_va_hao_dong
+    timing_rule: 7
+    resolved_time: nam_mao_thang_suu
+    note: ung_nam_nhap_mo_suu_ung_thang_xung_mo_mao
+  - scenario: chong_benh_nhap_mo_xung_khai
+    dung_than_state: dung_than_nhap_mo_tai_nhat
+    timing_rule: 7
+    resolved_time: ngay_ti
+    note: quan_quy_hoi_nhap_mo_tai_nhat_than_ngay_ti_xung_hoi_xuat_mo_khoi_benh
+  - scenario: xin_giay_phep_dung_than_dong_hoa_hop
+    dung_than_state: dung_than_dong_hoa_hop
+    timing_rule: 8
+    resolved_time: ngay_at_suu
+    note: phu_mau_dong_hoa_hop_ngay_ty_khong_ung_ngay_suu_phuong_thanh_xung_khai
+  - scenario: benh_con_ky_than_hop_xung_khai_hung
+    dung_than_state: ky_than_doc_phat_hoa_hop
+    timing_rule: 9
+    resolved_time: ngay_suu
+    note: ky_than_hoa_hop_ngay_suu_xung_khai_hop_than_dung_than_nhap_mo_hung_phat
+  - scenario: dut_ngon_tay_nguyet_pha_thuc_pha
+    dung_than_state: dung_than_nguyet_pha
+    timing_rule: 10
+    resolved_time: nam_giap_tuat
+    note: quan_quy_tuat_nguyet_pha_nam_giap_tuat_thuc_pha_ung_thoi_diem_tai_nan
+  - scenario: con_benh_lau_khong_vong_xuat_khong
+    dung_than_state: dung_than_khong_vong_ky_than_doc_phat
+    timing_rule: 11
+    resolved_time: thang_ngo
+    note: tu_ton_khong_vong_xuat_khong_thang_ngo_bi_ky_than_khac_hung
+  - scenario: tai_van_ky_than_hoa_mo_bi_xung
+    dung_than_state: dung_than_dong_sinh_the_ky_than_hoa_mo
+    timing_rule: 12
+    resolved_time: gio_ti_va_ngay_tuat
+    note: ky_than_bi_xung_mo_dung_than_thoat_mo_co_tai
+  - scenario: vo_chet_ky_than_tien_xuat_khong
+    dung_than_state: ky_than_dong_hoa_tien_than_khong_vong
+    timing_rule: 13
+    resolved_time: ngay_giap_thin
+    note: tien_than_thin_xuat_khong_hung_phat_dung_than_nhap_mo_cung_ngay
+  - scenario: me_vo_chet_thoai_than_gap_hop
+    dung_than_state: ky_than_doc_phat_hoa_thoai_gap_hop
+    timing_rule: 14
+    resolved_time: thang_mao
+    note: thoai_than_gap_hop_thang_mao_hop_troi_khong_thoai_duoc_ung_thang_mao
+  - scenario: mo_lo_than_doc_phat
+    dung_than_state: dung_than_vuong_doc_phat
+    timing_rule: 16
+    resolved_time: thang_thin_nam_hoi
+    note: hao_doc_phat_chi_hoi_ung_khi_hoi_bat_dau_khai_thac
+  - scenario: con_gai_benh_doc_tinh
+    dung_than_state: da_dong_chi_the_tinh
+    timing_rule: 17
+    resolved_time: ngay_dan
+    note: doc_tinh_ngo_hoa_truong_sinh_tai_dan_ung_ngay_dan
+```
+
+## Special Cases
+
+| scenario_type | alternate_focus | trigger_logic | note |
+| --- | --- | --- | --- |
+| hon_nhan | phu_mau | có trường hợp lấy Phụ mẫu để định ứng kỳ thay vì bám một rule tổng quát | chỉ dùng khi cấu trúc quẻ khiến Phụ mẫu thật sự giữ trục phát việc |
+| sinh_con | tu_ton_thai_duong | có thể lấy thai địa hoặc dưỡng địa của hào Tử tôn làm mốc | là ngoại lệ theo loại việc chứ không phải phủ định 19 rule |
+| nguoi_di_duong_dung_than_tinh_hop_nhat | dung_than | nếu Dụng thần tĩnh mà hợp nhật thì chính ngày đó có thể ứng | áp dụng khi Dụng thần yên tĩnh hợp với nhật; phân biệt với trường hợp Dụng thần hưu tù lấy trường sinh (xem case chong_di_duong_ve_truong_sinh) |
+| nguoi_di_duong_dung_than_nhap_mo_tai_nhat | dung_than | nếu Dụng thần nhập mộ tại nhật thì chính ngày đó cũng có thể ứng | cần đọc cùng bối cảnh người đi đường hoặc thời điểm quay về |
+
+```yaml
+# TYPE: data | special_cases
+# SECTION: special_cases
+special_cases:
+  - scenario_type: hon_nhan
+    alternate_focus: phu_mau
+    trigger_logic: co_truong_hop_lay_phu_mau_de_dinh_ung_ky_thay_vi_bam_mot_rule_tong_quat
+    note: chi_dung_khi_cau_truc_que_khien_phu_mau_that_su_giu_truc_phat_viec
+  - scenario_type: sinh_con
+    alternate_focus: tu_ton_thai_duong
+    trigger_logic: co_the_lay_thai_dia_hoac_duong_dia_cua_hao_tu_ton_lam_moc
+    note: la_ngoai_le_theo_loai_viec_chu_khong_phai_phu_dinh_muoi_chin_rule
+  - scenario_type: nguoi_di_duong_dung_than_tinh_hop_nhat
+    alternate_focus: dung_than
+    trigger_logic: neu_dung_than_tinh_ma_hop_nhat_thi_chinh_ngay_do_co_the_ung
+    note: ap_dung_khi_dung_than_yen_tinh_hop_voi_nhat_phan_biet_voi_dung_than_huu_tu_lay_truong_sinh_xem_case_chong_di_duong_ve_truong_sinh
+  - scenario_type: nguoi_di_duong_dung_than_nhap_mo_tai_nhat
+    alternate_focus: dung_than
+    trigger_logic: neu_dung_than_nhap_mo_tai_nhat_thi_chinh_ngay_do_cung_co_the_ung
+    note: can_doc_cung_boi_canh_nguoi_di_duong_hoac_thoi_diem_quay_ve
 ```
 
 ## Principles
@@ -353,6 +481,7 @@ case_patterns:
 - Việc gần ưu tiên `ngày/giờ`, việc xa ưu tiên `năm/tháng`.
 - Mọi rule đều phải đọc trong bối cảnh `Dụng thần`, `Nguyên thần`, `Kị thần`, `hợp/xung`, `không/phá`, `tiến/thoái`, `phục/phi`.
 - Khi nhiều rule cùng đúng, ưu tiên rule bám chặt nhất vào trục tác động thực sự của quẻ.
+- Ngoài 19 rule tổng quát, một số loại việc như `hôn nhân`, `sinh con`, `người đi đường` có thể có điểm lấy ứng kỳ riêng.
 - Có thể tự sáng tạo rule ứng kỳ nếu đã xác định đúng cơ chế cát hung của quẻ.
 
 ```yaml
@@ -370,5 +499,8 @@ principles:
   - id: p5
     rule: khi_nhieu_rule_cung_dung_uu_tien_rule_bam_chat_nhat_vao_truc_tac_dong_thuc_su_cua_que
   - id: p6
+    rule: ngoai_muoi_chin_rule_tong_quat_mot_so_loai_viec_nhu_hon_nhan_sinh_con_nguoi_di_duong_co_the_co_diem_lay_ung_ky_rieng
+  - id: p7
     rule: co_the_tu_sang_tao_rule_ung_ky_neu_da_xac_dinh_dung_co_che_cat_hung_cua_que
 ```
+

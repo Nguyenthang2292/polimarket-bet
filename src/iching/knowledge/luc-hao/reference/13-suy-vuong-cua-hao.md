@@ -63,8 +63,8 @@ retrieval_notes:
     - thực phá
     - hợp phá
   should_link_with:
-    - src/iching/knowledge/luc-hao/reference/14-nhat-than.md
-    - src/iching/knowledge/luc-hao/reference/15-khong-vong.md
+    - 14-nhat-than.md
+    - 15-khong-vong.md
   caution:
     - phan_biet_noi_dung_truc_tiep_tu_ban_goc_voi_phan_case_pattern_da_duoc_chuan_hoa
     - khi_truy_hoi_ung_ky_can_giu_nguyen_bo_ba_nguyet_pha_thuc_pha_hop_pha

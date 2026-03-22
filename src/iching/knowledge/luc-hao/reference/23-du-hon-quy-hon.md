@@ -69,10 +69,10 @@ retrieval_notes:
     - tâm thần không yên
     - quy hồn không xuất gia
   should_link_with:
-    - src/iching/knowledge/luc-hao/reference/03-bat-quai.md
-    - src/iching/knowledge/luc-hao/reference/06-the-ung.md
-    - src/iching/knowledge/luc-hao/reference/07-dung-than.md
-    - src/iching/knowledge/luc-hao/reference/17-sinh-khac-hao-dong-tinh.md
+    - 03-bat-quai.md
+    - 06-the-ung.md
+    - 07-dung-than.md
+    - 17-sinh-khac-hao-dong-tinh.md
   caution:
     - du_hon_va_quy_hon_khong_duoc_dung_doc_lap_de_quyet_cat_hung_thanh_bai
     - vai_tro_chinh_cua_hai_loai_que_la_phu_hoa_dung_than_va_bo_sung_tin_tuc
@@ -124,9 +124,9 @@ source_boundary:
     - quy_hon_hexagram_list
     - case_patterns_du_hon_quy_hon
   delegates_to:
-    - src/iching/knowledge/luc-hao/reference/03-bat-quai.md: cung_positions_and_hexagram_codes
-    - src/iching/knowledge/luc-hao/reference/06-the-ung.md: the_ung_positions
-    - src/iching/knowledge/luc-hao/reference/07-dung-than.md: dung_than_selection
+    - 03-bat-quai.md: cung_positions_and_hexagram_codes
+    - 06-the-ung.md: the_ung_positions
+    - 07-dung-than.md: dung_than_selection
 ```
 
 ## Definitions

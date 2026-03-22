@@ -68,8 +68,8 @@ retrieval_notes:
     - mộ khố
     - tuyệt xứ phùng sinh
   should_link_with:
-    - src/iching/knowledge/luc-hao/reference/13-suy-vuong-cua-hao.md
-    - src/iching/knowledge/luc-hao/reference/15-khong-vong.md
+    - 13-suy-vuong-cua-hao.md
+    - 15-khong-vong.md
   caution:
     - he_12_trang_thai_duoc_dung_de_lay_tuong_va_bo_sung_dien_giai_khong_thay_the_hoan_toan_phep_can_luc_nhat_nguyet
     - cac_cot_cat_hung_weight_la_nhan_bien_tap_phuc_vu_rag_khong_phai_thuat_ngu_nguyen_van

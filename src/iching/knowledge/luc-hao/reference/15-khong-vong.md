@@ -63,8 +63,8 @@ retrieval_notes:
     - thực không
     - xung không
   should_link_with:
-    - src/iching/knowledge/luc-hao/reference/14-nhat-than.md
-    - src/iching/knowledge/luc-hao/reference/16-thap-nhi-trang-thai-sinh-diet.md
+    - 14-nhat-than.md
+    - 16-thap-nhi-trang-thai-sinh-diet.md
   caution:
     - xuat_khong_thuc_khong_xung_khong_la_bo_ba_can_truy_hoi_cung_nhau
     - phai_phan_biet_benh_gan_va_benh_lau_truoc_khi_suy_dien_hung_cat

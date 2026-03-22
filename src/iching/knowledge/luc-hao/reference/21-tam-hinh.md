@@ -62,9 +62,9 @@ retrieval_notes:
     - vô ân hình
     - tự hình
   should_link_with:
-    - src/iching/knowledge/luc-hao/reference/17-sinh-khac-hao-dong-tinh.md
-    - src/iching/knowledge/luc-hao/reference/07-dung-than.md
-    - src/iching/knowledge/luc-hao/reference/20-luc-xung.md
+    - 17-sinh-khac-hao-dong-tinh.md
+    - 07-dung-than.md
+    - 20-luc-xung.md
   caution:
     - tam_hinh_la_tin_hieu_phu_tro_khong_duoc_dung_mot_minh_de_quyet_cat_hung
     - phai_doc_sau_truc_sinh_khac_dung_than_va_ky_than
@@ -113,8 +113,8 @@ source_boundary:
     - light_weight_rules
     - case_patterns_tam_hinh
   delegates_to:
-    - src/iching/knowledge/luc-hao/reference/17-sinh-khac-hao-dong-tinh.md: core_sinh_khac_logic
-    - src/iching/knowledge/luc-hao/reference/20-luc-xung.md: luc_xung
+    - 17-sinh-khac-hao-dong-tinh.md: core_sinh_khac_logic
+    - 20-luc-xung.md: luc_xung
 ```
 
 ## Definitions

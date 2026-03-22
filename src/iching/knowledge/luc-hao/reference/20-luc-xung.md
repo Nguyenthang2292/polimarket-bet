@@ -67,9 +67,9 @@ retrieval_notes:
     - quẻ lục xung
     - lục hợp biến lục xung
   should_link_with:
-    - src/iching/knowledge/luc-hao/reference/14-nhat-than.md
-    - src/iching/knowledge/luc-hao/reference/18-luc-hop.md
-    - src/iching/knowledge/luc-hao/reference/21-tam-hinh.md
+    - 14-nhat-than.md
+    - 18-luc-hop.md
+    - 21-tam-hinh.md
   caution:
     - nhat_xung_trong_file_nay_chi_duoc_giu_o_goc_nhin_luc_xung_muon_phan_biet_am_dong_nhat_pha_phai_link_sang_file_14
     - vi_du_hon_nhan_bat_thuan_ly_khong_duoc_overfit_thanh_quy_tac_tuyet_doi_vi_thuc_te_con_co_moc_hon_ky_khac
@@ -125,8 +125,8 @@ source_boundary:
     - severity_ranking
     - case_pattern_bat_thuan_ly
   delegates_to:
-    - src/iching/knowledge/luc-hao/reference/14-nhat-than.md: am_dong_vs_nhat_pha
-    - src/iching/knowledge/luc-hao/reference/21-tam-hinh.md: tam_hinh
+    - 14-nhat-than.md: am_dong_vs_nhat_pha
+    - 21-tam-hinh.md: tam_hinh
 ```
 
 ## Definitions

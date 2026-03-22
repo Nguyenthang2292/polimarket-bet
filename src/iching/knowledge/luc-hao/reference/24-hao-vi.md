@@ -25,6 +25,9 @@ source_coverage:
     - vi_du_truong_hop_truong_bung
     - vi_du_nha_o_vach_tuong_am_uot
     - vi_du_phong_thuy_nha_lon_it_nguoi
+    - vi_du_hao_nam_lanh_dao_dong_hoa_thoai
+    - vi_du_phu_mau_khong_vong_chu_thu_tuc_giay_to
+    - vi_du_ung_la_the_tai_ket_hop_so_hao_doan_vo_benh_o_dui
   normalized_or_inferred_structure:
     - schema_metadata_cho_agent
     - bang_hoa_y_nghia_theo_sau_hao
@@ -70,10 +73,10 @@ retrieval_notes:
     - bộ vị cơ thể theo hào
     - phong thủy theo hào vị
   should_link_with:
-    - src/iching/knowledge/luc-hao/reference/07-dung-than.md
-    - src/iching/knowledge/luc-hao/reference/17-sinh-khac-hao-dong-tinh.md
-    - src/iching/knowledge/luc-hao/reference/04-luc-than.md
-    - src/iching/knowledge/luc-hao/reference/05-luc-than-6-gods.md
+    - 07-dung-than.md
+    - 17-sinh-khac-hao-dong-tinh.md
+    - 04-luc-than.md
+    - 05-luc-than-6-gods.md
   caution:
     - hao_vi_chi_la_truc_rut_tuong_bo_sung_khong_thay_the_dung_than
     - moi_ham_nghia_hao_vi_can_duoc_doc_cung_ngu_hanh_luc_than_luc_than_6_gods_va_sinh_khac
@@ -128,10 +131,10 @@ source_boundary:
     - use_cases_benh_tuong_mao_phong_thuy
     - case_patterns_hao_vi
   delegates_to:
-    - src/iching/knowledge/luc-hao/reference/07-dung-than.md: dung_than_selection
-    - src/iching/knowledge/luc-hao/reference/17-sinh-khac-hao-dong-tinh.md: core_sinh_khac_logic
-    - src/iching/knowledge/luc-hao/reference/04-luc-than.md: luc_than_layer
-    - src/iching/knowledge/luc-hao/reference/05-luc-than-6-gods.md: luc_than_6_gods_layer
+    - 07-dung-than.md: dung_than_selection
+    - 17-sinh-khac-hao-dong-tinh.md: core_sinh_khac_logic
+    - 04-luc-than.md: luc_than_layer
+    - 05-luc-than-6-gods.md: luc_than_6_gods_layer
 ```
 
 ## Definitions
@@ -165,12 +168,12 @@ definitions:
 
 | line | line_name | human_roles | body_parts | places | clothing |
 | --- | --- | --- | --- | --- | --- |
-| 1 | so_hao | dân chúng, hài tử, nhân viên tạm thời, bộ hạ | chân, gót chân, cổ chân, ngón chân | nông thôn, giếng nước, nền nhà, cống rãnh, cầu, hàng xóm | giày, bít tất |
-| 2 | hao_hai | trưởng phòng, vợ chồng, thai nhi | đầu gối, hậu môn, bộ phận sinh dục, bàng quang, đại tràng, tử cung | nhà, phòng ở, phòng bếp, viện tử, nhà mẹ đẻ, thị trấn | quần, bao đầu gối, quần đùi |
-| 3 | hao_ba | trưởng phòng, chủ nhiệm, xưởng trưởng, học sinh trung học, anh chị em | eo, rốn, bụng, mông, tỳ vị, gan mật, thận, bàng quang, tử cung | thành phố, cửa, giường, phòng ngủ, gian giữa | đồ lót, váy, tạp dề |
-| 4 | hao_bon | thị trưởng, sở trưởng, trợ lý, lãnh đạo trung tầng, mẹ, chú thím, cậu | ngực, lưng, nhũ phòng, tim, phổi, thận, bả vai | đại môn, cửa sổ, nhà vệ sinh, thành phố lớn, tỉnh chính phủ | áo, nội y, áo lót |
-| 5 | hao_nam | chủ tịch, lãnh đạo, quản lý, cấp trên, gia trưởng | ngũ quan, cổ, cánh tay, tay, cổ họng, tim, khí quản, lồng ngực | con đường, thủ đô, trung tâm, lữ điếm, đại học nhất lưu | áo ngoài, khăn quàng, kính mắt, khẩu trang, trang sức |
-| 6 | hao_sau | người nghỉ hưu, lão nhân, tổ tiên, thần phật | đầu, tóc, gương mặt, đại não, thần kinh não, đầu lâu | nước ngoài, biên cảnh, phương xa, từ đường, nóc nhà, mộ tổ | mũ, khăn trùm đầu, khăn cô dâu, kẹp tóc |
+| 1 | so_hao | dân chúng, thị dân, học sinh tiểu học, hài tử, nô lệ, viên chức, nhân viên tạm thời, bộ hạ, khoa viên | chân, bệnh phù chân, gót chân, cổ chân, ngón chân | nông thôn, nhà trẻ, giếng nước, nền nhà, cống rãnh, dòng sông, cầu, hàng xóm | giày, bít tất |
+| 2 | hao_hai | khoa trưởng, người phụ trách phòng, trưởng phòng, công chức, vợ chồng, thai nhi | chân, đầu gối, hậu môn, bộ phận sinh dục, bàng quang, đại tràng, trực tràng, tử cung, gan mật | thị trấn, cộng đồng, nhà, phòng ở, phòng bếp, viện tử, gian phòng, nhà mẹ đẻ | quần, bao đầu gối, quần đùi |
+| 3 | hao_ba | trưởng phòng, phó sảnh trưởng, chủ nhiệm, xưởng trưởng, học sinh trung học, anh chị em | eo, rốn, phần bụng, mông, tỳ vị, gan mật, thận, bàng quang, tử cung | chính phủ, thành phố, thành thị, cửa, giường, phòng ngủ, gian giữa | đồ lót, váy, tạp dề |
+| 4 | hao_bon | thị trưởng, sở trưởng, trưởng phòng, trợ lý, nhân sự lãnh đạo, học sinh cấp ba, mẹ, chú, thím, cậu | ngực, lưng, nhũ phòng, tim, tỳ vị, phổi, thận, bả vai | đại môn, cửa sổ, nhà vệ sinh, phòng vệ sinh, thành phố lớn, tỉnh chính phủ, trường trung học | áo, nội y, trang phục, áo lót |
+| 5 | hao_nam | thủ tướng, chủ tịch, lãnh đạo, quản lý, cấp trên, gia trưởng, đế vương, nhân khẩu | ngũ quan, cổ, cánh tay, ngực, lưng, tay, phổi, cổ họng, tim, khí quản, thực quản, lồng ngực | con đường, thủ đô, đại học nhất lưu, trung tâm, lữ điếm | áo ngoài, áo ngực, khăn quàng, kính mắt, khẩu trang, trang sức |
+| 6 | hao_sau | người nghỉ hưu, lão nhân, tổ tiên, thần, phật, thiên sứ | đầu, tóc, bộ mặt, gương mặt, hai tóc mai, đại não, thần kinh não, đầu lâu, xương đầu, bả vai | nước ngoài, biên cảnh, phương xa, tông miếu, từ đường, lương đống, vách tường, nóc nhà, hàng xóm, mộ tổ | khăn trùm đầu, mũ, khăn cô dâu, đồ trang sức, kẹp tóc |
 
 ```yaml
 # TYPE: data | line_meanings
@@ -178,40 +181,40 @@ definitions:
 line_meanings:
   - line: 1
     line_name: so_hao
-    human_roles: [dan_chung, hai_tu, nhan_vien_tam_thoi, bo_ha]
-    body_parts: [chan, got_chan, co_chan, ngon_chan]
-    places: [nong_thon, gieng_nuoc, nen_nha, cong_ranh, cau, hang_xom]
+    human_roles: [dan_chung, thi_dan, hoc_sinh_tieu_hoc, hai_tu, no_le, vien_chuc, nhan_vien_tam_thoi, bo_ha, khoa_vien]
+    body_parts: [chan, benh_phu_chan, got_chan, co_chan, ngon_chan]
+    places: [nong_thon, nha_tre, gieng_nuoc, nen_nha, cong_ranh, dong_song, cau, hang_xom]
     clothing: [giay, bit_tat]
   - line: 2
     line_name: hao_hai
-    human_roles: [truong_phong, vo_chong, thai_nhi]
-    body_parts: [dau_goi, hau_mon, bo_phan_sinh_duc, bang_quang, dai_trang, tu_cung]
-    places: [nha, phong_o, phong_bep, vien_tu, nha_me_de, thi_tran]
+    human_roles: [khoa_truong, nguoi_phu_trach_phong, truong_phong, cong_chuc, vo_chong, thai_nhi]
+    body_parts: [chan, dau_goi, hau_mon, bo_phan_sinh_duc, bang_quang, dai_trang, truc_trang, tu_cung, gan_mat]
+    places: [thi_tran, cong_dong, nha, phong_o, phong_bep, vien_tu, gian_phong, nha_me_de]
     clothing: [quan, bao_dau_goi, quan_dui]
   - line: 3
     line_name: hao_ba
-    human_roles: [truong_phong, chu_nhiem, xuong_truong, hoc_sinh_trung_hoc, anh_chi_em]
-    body_parts: [eo, ron, bung, mong, ty_vi, gan_mat, than, bang_quang, tu_cung]
-    places: [thanh_pho, cua, giuong, phong_ngu, gian_giua]
+    human_roles: [truong_phong, pho_sanh_truong, chu_nhiem, xuong_truong, hoc_sinh_trung_hoc, anh_chi_em]
+    body_parts: [eo, ron, phan_bung, mong, ty_vi, gan_mat, than, bang_quang, tu_cung]
+    places: [chinh_phu, thanh_pho, thanh_thi, cua, giuong, phong_ngu, gian_giua]
     clothing: [do_lot, vay, tap_de]
   - line: 4
     line_name: hao_bon
-    human_roles: [thi_truong, so_truong, tro_ly, lanh_dao_trung_tang, me, chu_thim, cau]
-    body_parts: [nguc, lung, nhu_phong, tim, phoi, than, ba_vai]
-    places: [dai_mon, cua_so, nha_ve_sinh, thanh_pho_lon, tinh_chinh_phu]
-    clothing: [ao, noi_y, ao_lot]
+    human_roles: [thi_truong, so_truong, truong_phong, tro_ly, nhan_su_lanh_dao, hoc_sinh_cap_ba, me, chu, thim, cau]
+    body_parts: [nguc, lung, nhu_phong, tim, ty_vi, phoi, than, ba_vai]
+    places: [dai_mon, cua_so, nha_ve_sinh, phong_ve_sinh, thanh_pho_lon, tinh_chinh_phu, truong_trung_hoc]
+    clothing: [ao, noi_y, trang_phuc, ao_lot]
   - line: 5
     line_name: hao_nam
-    human_roles: [chu_tich, lanh_dao, quan_ly, cap_tren, gia_truong]
-    body_parts: [ngu_quan, co, canh_tay, tay, co_hong, tim, khi_quan, long_nguc]
-    places: [con_duong, thu_do, trung_tam, lu_diem, dai_hoc_nhat_luu]
-    clothing: [ao_ngoai, khan_quang, kinh_mat, khau_trang, trang_suc]
+    human_roles: [thu_tuong, chu_tich, lanh_dao, quan_ly, cap_tren, gia_truong, de_vuong, nhan_khau]
+    body_parts: [ngu_quan, co, canh_tay, nguc, lung, tay, phoi, co_hong, tim, khi_quan, thuc_quan, long_nguc]
+    places: [con_duong, thu_do, dai_hoc_nhat_luu, trung_tam, lu_diem]
+    clothing: [ao_ngoai, ao_nguc, khan_quang, kinh_mat, khau_trang, trang_suc]
   - line: 6
     line_name: hao_sau
-    human_roles: [nguoi_nghi_huu, lao_nhan, to_tien, than_phat]
-    body_parts: [dau, toc, guong_mat, dai_nao, than_kinh_nao, dau_lau]
-    places: [nuoc_ngoai, bien_canh, phuong_xa, tu_duong, noc_nha, mo_to]
-    clothing: [mu, khan_trum_dau, khan_co_dau, kep_toc]
+    human_roles: [nhan_vien_ve_huu, lao_nhan, to_tien, than, phat, thien_su]
+    body_parts: [dau, toc, bo_mat, guong_mat, hai_toc_mai, dai_nao, than_kinh_nao, dau_lau, xuong_dau, ba_vai]
+    places: [nuoc_ngoai, bien_canh, phuong_xa, tong_mieu, tu_duong, luong_dong, vach_tuong, noc_nha, hang_xom, mo_to]
+    clothing: [khan_trum_dau, mu, khan_co_dau, do_trang_suc, kep_toc]
 ```
 
 ## Interpretation Rules
@@ -256,6 +259,9 @@ interpretation_rules:
 | truong_bung_do_nhiem_tu_cua | phu_mau | hao_ba | Khôn là bụng, hào ba là bụng/cửa, quỷ mộc lâm Câu Trần chủ sưng | đoán ra bệnh trướng bụng và nguyên nhân liên quan sửa cửa | hào vị chỉ phát huy sau khi xác định trục bệnh từ Dụng thần/nguyên thần |
 | phong_thuy_nha_moi_vach_tuong_nghieng_am_uot | phu_mau | hao_sau | hào sáu là vách tường và hàng xóm, lâm Huyền Vũ chủ âm ướt | đoán được vách tường nghiêng ẩm và nguyên nhân từ hàng xóm | cần phối Thanh Long, Huyền Vũ, nhật xung, hồi đầu khắc |
 | nha_lon_nhung_trong_it_nguoi | phu_mau | hao_hai_va_hao_nam | hào hai là nhà, hào năm là người; nhà vượng mà hào hai không nhận hào năm sinh do không vong | đoán nhà lớn nhưng trong nhà ít người, trống rỗng | không suy diễn độ lớn chỉ từ hào vị nếu Dụng thần không vượng |
+| lanh_dao_doi_tot_nhung_se_roi_di | quan_quy | hao_nam | hào năm là tầng lãnh đạo; quan quỷ tại hào năm động sinh thế rồi hóa thoái | đoán có lãnh đạo chiếu cố nhưng sắp điều chuyển hoặc rời vị trí | phải phân biệt quan quỷ ở đây đại diện công việc hay chức quyền |
+| nha_chua_co_so_do_vi_thu_tuc_con_treo | phu_mau | hao_hai_va_the | Phụ mẫu vừa chủ nhà ở vừa chủ thủ tục giấy tờ; lâm không vong thì hồ sơ chưa hoàn tất | đoán nhà đã ở nhưng giấy tờ, sổ đỏ, thủ tục còn dang dở | không dùng pattern này nếu Phụ mẫu không liên hệ trực tiếp câu hỏi về nhà đất |
+| mua_nha_con_vuong_no_tai_chinh | phu_mau | the_hao | thế lâm Phụ mẫu nhập mộ tại nhật tài, cho thấy nhà ở bị tiền tài vây khốn | đoán mua nhà phải vay mượn và còn khoản nợ chưa xử lý xong | cần phối nhập mộ, nhật thần và lớp nghĩa tài chứ không chỉ nhìn hào vị |
 | vo_benh_o_dui | the_tai | so_hao | sơ hào chủ chân đùi dưới, ứng lâm Thê tài chỉ vợ | đoán đúng vợ có bệnh ở đùi/chân | phải có đối tượng vợ được chốt trước qua Ứng và Thê tài |
 
 ```yaml
@@ -280,6 +286,24 @@ case_patterns:
     interpretation: hao_hai_la_nha_hao_nam_la_nguoi_nha_vuong_ma_hao_hai_khong_nhan_hao_nam_sinh_do_khong_vong
     outcome: doan_nha_lon_nhung_trong_nha_it_nguoi_trong_rong
     caution: khong_suy_dien_do_lon_chi_tu_hao_vi_neu_dung_than_khong_vuong
+  - scenario: lanh_dao_doi_tot_nhung_se_roi_di
+    dung_than: quan_quy
+    line_focus: hao_nam
+    interpretation: hao_nam_la_tang_lanh_dao_quan_quy_tai_hao_nam_dong_sinh_the_roi_hoa_thoai
+    outcome: doan_co_lanh_dao_chieu_co_nhung_sap_dieu_chuyen_hoac_roi_vi_tri
+    caution: phai_phan_biet_quan_quy_o_day_dai_dien_cong_viec_hay_chuc_quyen
+  - scenario: nha_chua_co_so_do_vi_thu_tuc_con_treo
+    dung_than: phu_mau
+    line_focus: hao_hai_va_the
+    interpretation: phu_mau_vua_chu_nha_o_vua_chu_thu_tuc_giay_to_lam_khong_vong_thi_ho_so_chua_hoan_tat
+    outcome: doan_nha_da_o_nhung_giay_to_so_do_thu_tuc_con_dang_do
+    caution: khong_dung_pattern_nay_neu_phu_mau_khong_lien_he_truc_tiep_cau_hoi_ve_nha_dat
+  - scenario: mua_nha_con_vuong_no_tai_chinh
+    dung_than: phu_mau
+    line_focus: the_hao
+    interpretation: the_lam_phu_mau_nhap_mo_tai_nhat_tai_cho_thay_nha_o_bi_tien_tai_vay_khon
+    outcome: doan_mua_nha_phai_vay_muon_va_con_khoan_no_chua_xu_ly_xong
+    caution: can_phoi_nhap_mo_nhat_than_va_lop_nghia_tai_chu_khong_chi_nhin_hao_vi
   - scenario: vo_benh_o_dui
     dung_than: the_tai
     line_focus: so_hao
@@ -296,6 +320,7 @@ case_patterns:
 - Khi nhiều nghĩa cùng xuất hiện, phải ưu tiên lớp nghĩa ăn khớp nhất với chủ đề câu hỏi và trục Dụng thần.
 - `Hào vị` thường rất mạnh để xác định nguyên nhân cụ thể, vị trí xảy ra, và bộ vị bị ảnh hưởng.
 - Không dùng hào vị đơn độc để quyết định cát hung toàn cục.
+- Danh sách hàm nghĩa hào vị trên đây là gợi ý tổng hợp, **không phải danh sách đầy đủ**; trong thực tế còn nhiều hàm nghĩa khác — cần linh hoạt ứng dụng thêm tùy bối cảnh quẻ và loại câu hỏi.
 
 ```yaml
 # TYPE: data | rule_set
@@ -313,4 +338,7 @@ principles:
     rule: hao_vi_thuong_rat_manh_de_xac_dinh_nguyen_nhan_cu_the_vi_tri_xay_ra_va_bo_vi_bi_anh_huong
   - id: p6
     rule: khong_dung_hao_vi_don_doc_de_quyet_dinh_cat_hung_toan_cuc
+  - id: p7
+    rule: danh_sach_ham_nghia_hao_vi_la_goi_y_tong_hop_khong_exhaustive_can_linh_hoat_ung_dung_them_theo_boi_canh_que_va_loai_cau_hoi
 ```
+

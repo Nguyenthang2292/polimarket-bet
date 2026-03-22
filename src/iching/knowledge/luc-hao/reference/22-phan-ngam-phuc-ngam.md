@@ -67,10 +67,10 @@ retrieval_notes:
     - ngoại phản ngâm
     - nội phục ngâm
   should_link_with:
-    - src/iching/knowledge/luc-hao/reference/07-dung-than.md
-    - src/iching/knowledge/luc-hao/reference/17-sinh-khac-hao-dong-tinh.md
-    - src/iching/knowledge/luc-hao/reference/20-luc-xung.md
-    - src/iching/knowledge/luc-hao/reference/21-tam-hinh.md
+    - 07-dung-than.md
+    - 17-sinh-khac-hao-dong-tinh.md
+    - 20-luc-xung.md
+    - 21-tam-hinh.md
   caution:
     - phan_ngam_va_phuc_ngam_la_tin_hieu_manh_nhung_khong_thay_the_truc_dung_than
     - phan_ngam_thuong_xau_nhung_khong_duoc_suy_dien_tuyet_doi_vi_van_co_truong_hop_ket_qua_cuoi_cung_tot
@@ -124,9 +124,9 @@ source_boundary:
     - interpretation_rules_phan_phuc_ngam
     - case_patterns_phan_phuc_ngam
   delegates_to:
-    - src/iching/knowledge/luc-hao/reference/07-dung-than.md: dung_than_selection
-    - src/iching/knowledge/luc-hao/reference/17-sinh-khac-hao-dong-tinh.md: core_sinh_khac_logic
-    - src/iching/knowledge/luc-hao/reference/20-luc-xung.md: luc_xung_general_context
+    - 07-dung-than.md: dung_than_selection
+    - 17-sinh-khac-hao-dong-tinh.md: core_sinh_khac_logic
+    - 20-luc-xung.md: luc_xung_general_context
 ```
 
 ## Definitions
