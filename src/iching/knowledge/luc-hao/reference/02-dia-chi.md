@@ -29,6 +29,69 @@ parsing_hint:
     - relation_type
     - participants
     - result
+source_coverage:
+  primary_source: general_iching_foundation
+  direct_from_source:
+    - dia_chi_element_definitions
+    - luc_hop_pairs
+    - luc_xung_pairs
+    - tam_hop_cuc_groups
+    - tam_hinh_groups
+  normalized_or_inferred_structure:
+    - schema_metadata_cho_agent
+    - yaml_hoa_de_parse
+```
+
+## Retrieval Notes
+
+```yaml
+# TYPE: retrieval | provenance
+# SECTION: retrieval_notes
+retrieval_notes:
+  verified_from:
+    - general_iching_foundation
+  recommended_chunk_units:
+    - elements
+    - relationships
+  retrieval_aliases:
+    - địa chi
+    - thập nhị địa chi
+    - tý sửu dần mão thìn tị ngọ mùi thân dậu tuất hợi
+    - lục hợp địa chi
+    - lục xung địa chi
+    - tam hợp cục
+    - tam hình
+  should_link_with:
+    - src/iching/knowledge/luc-hao/reference/00-ngu-hanh.md
+    - src/iching/knowledge/luc-hao/reference/01-thien-can.md
+    - src/iching/knowledge/luc-hao/reference/18-luc-hop.md
+    - src/iching/knowledge/luc-hao/reference/19-tam-hop-cuc.md
+    - src/iching/knowledge/luc-hao/reference/20-luc-xung.md
+    - src/iching/knowledge/luc-hao/reference/21-tam-hinh.md
+  caution:
+    - file_nay_chi_liet_ke_du_lieu_tra_cuu_co_ban_ung_dung_luc_hop_luc_xung_trong_luan_que_xem_18_den_21
+```
+
+## Source Boundary
+
+- file này giữ ownership cho định nghĩa địa chi, ngũ hành và âm dương của từng chi, và các bảng tra cứu quan hệ cơ bản.
+- ứng dụng lục hợp, lục xung, tam hợp, tam hình trong luận quẻ: xem các file 18–21 tương ứng.
+- mapping ngũ hành của địa chi: phối hợp với `00-ngu-hanh.md`.
+
+```yaml
+# TYPE: provenance | boundary
+# SECTION: source_boundary
+source_boundary:
+  owns:
+    - dia_chi_definitions
+    - ngu_hanh_am_duong_per_chi
+    - basic_relationship_lookup_tables
+  delegates_to:
+    - src/iching/knowledge/luc-hao/reference/00-ngu-hanh.md: element_relationship_cycles
+    - src/iching/knowledge/luc-hao/reference/18-luc-hop.md: luc_hop_application_rules
+    - src/iching/knowledge/luc-hao/reference/19-tam-hop-cuc.md: tam_hop_cuc_application_rules
+    - src/iching/knowledge/luc-hao/reference/20-luc-xung.md: luc_xung_application_rules
+    - src/iching/knowledge/luc-hao/reference/21-tam-hinh.md: tam_hinh_application_rules
 ```
 
 ## Schema
