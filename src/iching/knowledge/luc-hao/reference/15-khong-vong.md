@@ -70,6 +70,22 @@ retrieval_notes:
     - phai_phan_biet_benh_gan_va_benh_lau_truoc_khi_suy_dien_hung_cat
 ```
 
+## Source Boundary
+
+File này sở hữu toàn bộ bảng lục giáp không vong, quy tắc hữu dụng/vô dụng và timing ứng kỳ liên quan đến trạng thái không vong.
+
+```yaml
+# TYPE: metadata | source_boundary
+owns:
+  - khong_vong_definition
+  - void_cycles_luc_giap
+  - utility_rules_khong_vong
+  - medical_timing_rules
+delegates_to:
+  14-nhat-than.md: nhat_than_daily_authority
+  16-thap-nhi-trang-thai-sinh-diet.md: stage_matrix_lookup
+```
+
 ## Schema
 
 ```yaml

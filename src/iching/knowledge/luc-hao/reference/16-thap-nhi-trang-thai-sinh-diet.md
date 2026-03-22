@@ -75,6 +75,22 @@ retrieval_notes:
     - cac_cot_cat_hung_weight_la_nhan_bien_tap_phuc_vu_rag_khong_phai_thuat_ngu_nguyen_van
 ```
 
+## Source Boundary
+
+File này sở hữu toàn bộ bảng 12 trạng thái sinh diệt theo ngũ hành, ý nghĩa từng trạng thái và các trường hợp đặc biệt của Kim và Thổ.
+
+```yaml
+# TYPE: metadata | source_boundary
+owns:
+  - stage_matrix_twelve_states
+  - stage_meanings
+  - high_priority_states_rules
+  - special_cases_per_ngu_hanh
+delegates_to:
+  13-suy-vuong-cua-hao.md: vuong_suy_assessment
+  15-khong-vong.md: khong_vong_assessment
+```
+
 ## Schema
 
 ```yaml

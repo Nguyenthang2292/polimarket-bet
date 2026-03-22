@@ -70,6 +70,22 @@ retrieval_notes:
     - khi_truy_hoi_ung_ky_can_giu_nguyen_bo_ba_nguyet_pha_thuc_pha_hop_pha
 ```
 
+## Source Boundary
+
+File này sở hữu toàn bộ quy tắc vượng suy hào theo nguyệt kiến, nguyệt phá và timing ứng nghiệm. Đây là file hub cho mọi đánh giá lực lượng hào trong quẻ.
+
+```yaml
+# TYPE: metadata | source_boundary
+owns:
+  - vuong_suy_monthly_rules
+  - nguyet_pha_rules
+  - timing_rules_for_vuong_suy
+  - case_patterns_vuong_suy
+delegates_to:
+  14-nhat-than.md: nhat_than_daily_authority
+  15-khong-vong.md: khong_vong_assessment
+```
+
 ## Schema
 
 ```yaml
