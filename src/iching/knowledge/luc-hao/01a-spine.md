@@ -1,13 +1,13 @@
-# Hào Strength Ranking: dữ liệu chuẩn hóa cho agent
+# Hào Strength Ranking — Spine (pipeline, schema, output): dữ liệu chuẩn hóa cho agent
 
 ## Metadata
 
 ```yaml
 # TYPE: metadata | source_map
 # SECTION: document_metadata
-id: hao_strength_ranking_reference_v1
+id: hao_strength_spine_v1
 version: "1.0.0"
-content_hash: "" # sha256sum 26-hao-strength-ranking.md | cut -c1-16
+content_hash: "" # sha256sum 01a-spine.md | cut -c1-16
 language: vi
 domain: iching
 topic: hao_strength_ranking
@@ -25,11 +25,11 @@ parsing_hint:
     - computation_order
     - base_score_table
     - gate_conditions
-    - l2_modifiers
-    - l3_modifiers
     - output_structure
     - edge_cases
     - timing_signals
+    - api_reference
+    - principles
   preferred_lookup_keys:
     - status
     - condition
@@ -41,19 +41,15 @@ parsing_hint:
 
 ```yaml
 # TYPE: metadata | retrieval_config
+# SECTION: retrieval_notes
 verified_from: "docs/superpowers/specs/2026-03-23-hao-strength-ranking-design.md"
 recommended_chunk_units:
   - computation_order
   - base_score_table
   - gate_conditions
-  - l2_modifiers_nhat_than
-  - l2_modifiers_12_stages
-  - l2_modifiers_khong_vong
-  - l2_modifiers_dong_tinh
-  - l3_modifiers_tam_giac_luc
-  - l3_modifiers_phi_phuc
-  - l3_modifiers_hop_xung_hinh
   - output_structure
+  - edge_cases
+  - timing_signals
 retrieval_aliases:
   - hao strength
   - strength score
@@ -61,38 +57,42 @@ retrieval_aliases:
   - diem so hao
   - rank hao
   - tinh diem hao
+  - pipeline tinh hao
+  - computation order
 caution: >
-  File này là nguồn duy nhất cho hệ thống tính điểm strength của hào.
+  File này là entry point chính cho hệ thống tính điểm strength.
   Không tự tính toán — dùng hàm rank_hao_strength() từ src/iching/core/hao_strength.py.
   Đọc cùng 07-dung-than.md để xác định dụng thần trước khi gọi API.
+  Chi tiết modifiers: xem 01b-l2-modifiers.md và 01c-l3-modifiers.md.
 should_link_with:
+  - 01b-l2-modifiers.md
+  - 01c-l3-modifiers.md
   - 07-dung-than.md
   - 13-suy-vuong-cua-hao.md
   - 14-nhat-than.md
   - 15-khong-vong.md
-  - 16-thap-nhi-trang-thai-sinh-diet.md
-  - 17-sinh-khac-hao-dong-tinh.md
-  - 09-tien-thoai.md
-  - 10-nguyen-than.md
-  - 11-ky-than.md
-  - 12-cuu-than.md
+  - 25-ung-ky.md
 ```
 
 ## Source Boundary
 
-File này sở hữu hệ thống tính điểm strength (phân tầng) và output schema cho agent.
+File này sở hữu pipeline computation, schema input/output, và nguyên tắc tổng thể.
+Chi tiết từng modifier layer: xem `01b-l2-modifiers.md` (L2) và `01c-l3-modifiers.md` (L3).
 
 ```yaml
 # TYPE: metadata | source_boundary
+# SECTION: source_boundary
 owns:
   - hao_strength_computation_pipeline
   - base_score_nguyet_kien
   - gate_inert_conditions
-  - l2_absolute_modifiers
-  - l3_relative_modifiers
   - output_schema_hao_strength_result
   - timing_signals_definition
+  - api_reference
+  - principles
 delegates_to:
+  01b-l2-modifiers.md: l2_absolute_modifiers_detail
+  01c-l3-modifiers.md: l3_relative_modifiers_detail
   07-dung-than.md: dung_than_selection
   13-suy-vuong-cua-hao.md: nguyet_kien_vuong_suy_rules
   14-nhat-than.md: nhat_than_modifier_details
@@ -173,12 +173,14 @@ computation_order:
   - step: 3
     action: calc_l2_delta_per_hao_independent
     note: no_inter_hao_dependency
+    detail_ref: 01b-l2-modifiers.md
   - step: 4
     action: l2_score_equals_clamp_base_plus_l2_delta
     note: must_complete_before_step_5
   - step: 5
     action: l3_delta_using_stabilized_l2_scores
     note: source_l2_score_gte_2_required
+    detail_ref: 01c-l3-modifiers.md
   - step: 6
     action: final_score_equals_clamp_l2_score_plus_l3_delta
     note: range_0_to_15
@@ -258,330 +260,6 @@ inert_output:
   inert: true
   score: null
   reason: [huu_tu, tuan_khong, bat_dong, no_external_support]
-```
-
-## L2 Modifiers — Nhật Thần
-
-Ref: 14-nhat-than.md
-
-| action | condition | delta | flag |
-| --- | --- | --- | --- |
-| nhat_sinh | SINH[day_nh] == hao_nh | +2 | — |
-| nhat_ty_hoa | day_chi == hao_chi | +2 | — |
-| nhat_khac_huu_tu | KHAC[day_nh] == hao_nh AND hưu/tù | -3 | — |
-| am_dong | hào tĩnh + 1/5 đk + nhật xung | +3 | am_dong |
-| nhat_pha | hào tĩnh hưu/tù + nguyệt khắc + nhật xung | -4 | nhat_pha |
-| xung_thuc | tuần không + nhật xung | +2 | xung_thuc |
-| hop_tru | đang xung + nhật hợp | -1 | hop_tru |
-| xung_khai | đang hợp + nhật xung | +1 | xung_khai |
-
-```yaml
-# TYPE: data | l2_modifiers
-# SECTION: l2_modifiers_nhat_than
-l2_modifiers_nhat_than:
-  - action: nhat_sinh
-    condition: SINH_day_nh_equals_hao_nh
-    delta: +2
-    flag: null
-  - action: nhat_ty_hoa
-    condition: day_chi_equals_hao_chi
-    delta: +2
-    flag: null
-  - action: nhat_khac_huu_tu
-    condition: KHAC_day_nh_equals_hao_nh_AND_huu_tu
-    delta: -3
-    flag: null
-  - action: am_dong
-    condition: hao_tinh_AND_nhat_xung_AND_one_of_5_conditions
-    delta: +3
-    flag: am_dong
-    am_dong_5_conditions:
-      - hao_tinh_lam_nguyet
-      - hao_tinh_vuong_hoac_tuong
-      - hao_tinh_duoc_hao_dong_trong_que_sinh_tro
-      - hao_tinh_cung_nguyet_tuong_hop
-      - hao_tinh_truong_sinh_tai_nguyet
-  - action: nhat_pha
-    condition: hao_tinh_huu_tu_AND_nguyet_khac_AND_nhat_xung
-    delta: -4
-    flag: nhat_pha
-    note: phan_biet_voi_am_dong_vi_hao_suy_bi_nguyet_khac_chong
-  - action: xung_thuc
-    condition: tuan_khong_AND_nhat_xung
-    delta: +2
-    flag: xung_thuc
-  - action: hop_tru
-    condition: dang_xung_AND_nhat_hop
-    delta: -1
-    flag: hop_tru
-  - action: xung_khai
-    condition: dang_hop_AND_nhat_xung
-    delta: +1
-    flag: xung_khai
-```
-
-## L2 Modifiers — 12 Trạng Thái Sinh Diệt
-
-Ref: 16-thap-nhi-trang-thai-sinh-diet.md
-Chỉ 4 trạng thái cat_hung_weight cao tham gia score.
-
-| stage | condition | delta | flag |
-| --- | --- | --- | --- |
-| truong_sinh | tại nhật hoặc nguyệt | +2 | truong_sinh |
-| de_vuong | tại nhật hoặc nguyệt | +2 | de_vuong |
-| mo (nhập khố) | hưu/tù không phá | -3 | nhap_mo_hung |
-| mo (nhập khố) | vượng/tướng | 0 | nhap_mo_neutral |
-| tuyet | vô khí | -3 | tuyet_hung |
-| tu_dia | phát động đơn độc (không có sinh trợ) | -3 | tu_dia |
-
-```yaml
-# TYPE: data | l2_modifiers
-# SECTION: l2_modifiers_12_stages
-l2_modifiers_12_stages:
-  cat_hung_weight_cao:
-    - stage: truong_sinh
-      condition: at_nhat_or_nguyet
-      delta: +2
-      flag: truong_sinh
-    - stage: de_vuong
-      condition: at_nhat_or_nguyet
-      delta: +2
-      flag: de_vuong
-    - stage: mo
-      condition: huu_tu_not_nguyet_pha
-      delta: -3
-      flag: nhap_mo_hung
-    - stage: mo
-      condition: vuong_tuong
-      delta: 0
-      flag: nhap_mo_neutral
-    - stage: tuyet
-      condition: vo_khi
-      delta: -3
-      flag: tuyet_hung
-    - stage: tu_dia
-      condition: phat_dong_don_doc_no_support
-      delta: -3
-      flag: tu_dia
-  cat_hung_weight_thap:
-    note: cac_stage_con_lai_chi_ghi_flag_tuong_khong_tham_gia_score
-```
-
-## L2 Modifiers — Không Vong
-
-Ref: 15-khong-vong.md
-
-| condition | delta | flag |
-| --- | --- | --- |
-| tuần không + hưu/tù + bất động | → Gate (inert) | — |
-| tuần không + vượng/tướng | -1 | tuan_khong_vuong |
-| tuần không + phát động | 0 | tuan_khong_dong |
-| xuất không | +1 | xuat_khong_pending |
-
-```yaml
-# TYPE: data | l2_modifiers
-# SECTION: l2_modifiers_khong_vong
-l2_modifiers_khong_vong:
-  - condition: tuan_khong_AND_huu_tu_AND_bat_dong
-    delta: gate_inert
-    flag: null
-  - condition: tuan_khong_AND_vuong_tuong
-    delta: -1
-    flag: tuan_khong_vuong
-  - condition: tuan_khong_AND_phat_dong
-    delta: 0
-    flag: tuan_khong_dong
-  - condition: xuat_khong
-    delta: +1
-    flag: xuat_khong_pending
-```
-
-## L2 Modifiers — Động / Tĩnh / Biến Hào
-
-Ref: 17-sinh-khac-hao-dong-tinh.md, 09-tien-thoai.md, 22-phan-ngam-phuc-ngam.md
-
-| trạng thái | delta | flag |
-| --- | --- | --- |
-| hao_dong | +2 | dong |
-| hoi_dau_sinh (biến sinh hào động) | +2 | hoi_dau_sinh |
-| hoi_dau_khac (biến khắc hào động) | -3 | hoi_dau_khac |
-| tien_than (biến hào mạnh hơn) | +1 | tien_than |
-| thoai_than (biến hào yếu hơn) | -2 | thoai_than |
-| phan_ngam (biến hào xung gốc) | -2 | phan_ngam |
-| phuc_ngam (biến hào = gốc) | -1 | phuc_ngam |
-
-```yaml
-# TYPE: data | l2_modifiers
-# SECTION: l2_modifiers_dong_tinh
-l2_modifiers_dong_tinh:
-  - state: hao_dong
-    delta: +2
-    flag: dong
-  - state: hoi_dau_sinh
-    condition: SINH_bien_nh_equals_hao_nh
-    delta: +2
-    flag: hoi_dau_sinh
-  - state: hoi_dau_khac
-    condition: KHAC_bien_nh_equals_hao_nh
-    delta: -3
-    flag: hoi_dau_khac
-  - state: tien_than
-    condition: stage_strength_bien_gt_stage_strength_hao
-    delta: +1
-    flag: tien_than
-  - state: thoai_than
-    condition: stage_strength_bien_lt_stage_strength_hao
-    delta: -2
-    flag: thoai_than
-  - state: phan_ngam
-    condition: LUC_XUNG_bien_hao_chi_equals_hao_chi
-    delta: -2
-    flag: phan_ngam
-  - state: phuc_ngam
-    condition: bien_hao_chi_equals_hao_chi
-    delta: -1
-    flag: phuc_ngam
-```
-
-## L3 Modifiers — Tam Giác Lực
-
-Ref: 10-nguyen-than.md, 11-ky-than.md, 12-cuu-than.md
-Điều kiện chạy: source l2_score ≥ 2. Không áp dụng khi dung_than_is_hidden=True.
-
-| quan hệ | điều kiện source | delta lên target | flag |
-| --- | --- | --- | --- |
-| nguyen_than sinh target | l2_score ≥ 2, không hop_tru | +2 | nguyen_than_active |
-| nguyen_than sinh target | l2_score ≥ 2, bị hop_tru | +0 | nguyen_than_bi_hop |
-| nguyen_than + hoi_dau_sinh | động + hồi đầu sinh | +3 | nguyen_than_hoi_dau_sinh |
-| ky_than khắc target | l2_score ≥ 2, phát động | -3 | ky_than_active |
-| ky_than khắc target | hưu/tù tĩnh | -1 | ky_than_huu_tu |
-| cuu_than sinh ky_than | l2_score ≥ 2 | -1 | cuu_than_sinh_ky |
-| cuu_than khắc nguyen_than | l2_score ≥ 2 | -1 | cuu_than_khac_nguyen |
-
-```yaml
-# TYPE: data | l3_modifiers
-# SECTION: l3_modifiers_tam_giac_luc
-l3_modifiers_tam_giac_luc:
-  activation_condition: source_l2_score_gte_2
-  applies_when: dung_than_is_hidden_equals_false
-  modifiers:
-    - relation: nguyen_than_sinh_target
-      condition: not_hop_tru
-      delta: +2
-      flag: nguyen_than_active
-    - relation: nguyen_than_sinh_target
-      condition: hop_tru
-      delta: 0
-      flag: nguyen_than_bi_hop
-    - relation: nguyen_than_hoi_dau_sinh
-      condition: dong_AND_hoi_dau_sinh
-      delta: +3
-      flag: nguyen_than_hoi_dau_sinh
-    - relation: ky_than_khac_target
-      condition: phat_dong
-      delta: -3
-      flag: ky_than_active
-    - relation: ky_than_khac_target
-      condition: huu_tu_tinh
-      delta: -1
-      flag: ky_than_huu_tu
-    - relation: cuu_than_sinh_ky_than
-      condition: l2_score_gte_2
-      delta: -1
-      flag: cuu_than_sinh_ky
-    - relation: cuu_than_khac_nguyen_than
-      condition: l2_score_gte_2
-      delta: -1
-      flag: cuu_than_khac_nguyen
-```
-
-## L3 Modifiers — Phi Thần / Phục Thần
-
-Ref: 08-phi-phuc.md
-Chỉ áp dụng khi dung_than_is_hidden = True.
-
-| quan hệ phi-phục | delta lên phục thần | flag |
-| --- | --- | --- |
-| phi sinh phục | -1 (tiết khí phục) | phi_sinh_phuc |
-| phục khắc phi | +2 (phá thế che) | phuc_khac_phi |
-| phục sinh phi | -2 (phục bị tiết) | phuc_sinh_phi |
-| phi khắc phục | -3 | phi_khac_phuc |
-| phi hưu/tù hoặc bị xung/phá | +1 (giảm áp chế) | phi_yeu_giam_ap |
-
-```yaml
-# TYPE: data | l3_modifiers
-# SECTION: l3_modifiers_phi_phuc
-l3_modifiers_phi_phuc:
-  applies_when: dung_than_is_hidden_equals_true
-  modifiers:
-    - relation: phi_sinh_phuc
-      delta: -1
-      flag: phi_sinh_phuc
-    - relation: phuc_khac_phi
-      delta: +2
-      flag: phuc_khac_phi
-    - relation: phuc_sinh_phi
-      delta: -2
-      flag: phuc_sinh_phi
-    - relation: phi_khac_phuc
-      delta: -3
-      flag: phi_khac_phuc
-    - relation: phi_huu_tu_or_bi_xung_pha
-      delta: +1
-      flag: phi_yeu_giam_ap
-```
-
-## L3 Modifiers — Lục Hợp / Lục Xung / Tam Hợp Cục / Tam Hình
-
-Ref: 18-luc-hop.md, 19-tam-hop-cuc.md, 20-luc-xung.md, 21-tam-hinh.md, 22-phan-ngam-phuc-ngam.md
-
-| pattern | điều kiện | delta | flag |
-| --- | --- | --- | --- |
-| hao_hop_hao | cả hai hào active trong quẻ | +1 mỗi hào | hao_hop |
-| dong_bi_hop | target là hào động bị hào khác hợp | -2 | dong_bi_hop |
-| luc_xung_noi | hai hào trong quẻ xung nhau | +1 nếu là dụng thần / -1 nếu không | luc_xung_noi |
-| tam_hop_cuc_thanh | đủ 3 chi tạo cục trong quẻ | +3 | tam_hop_cuc |
-| tam_hinh | hào nằm trong thế hình | -1 | tam_hinh |
-| phan_ngam_critical | biến hào xung Dụng thần | -2 thêm | phan_ngam_critical |
-
-```yaml
-# TYPE: data | l3_modifiers
-# SECTION: l3_modifiers_hop_xung_hinh
-l3_modifiers_hop_xung_hinh:
-  - pattern: hao_hop_hao
-    condition: ca_hai_hao_active_l2_gt_0
-    delta: +1_per_hao
-    flag: hao_hop
-  - pattern: dong_bi_hop
-    condition: target_dong_AND_other_hao_hop_target
-    delta: -2
-    flag: dong_bi_hop
-  - pattern: luc_xung_noi
-    condition: hai_hao_trong_que_xung_nhau
-    delta: +1_neu_dung_than_else_minus1
-    flag: luc_xung_noi
-  - pattern: tam_hop_cuc_thanh
-    condition: du_3_chi_tao_cuc_trong_que
-    delta: +3
-    flag: tam_hop_cuc
-    cuc_groups:
-      - {chis: [dan, ngo, tuat], ngu_hanh: hoa}
-      - {chis: [hoi, mao, mui],  ngu_hanh: moc}
-      - {chis: [Tị, dau, suu],   ngu_hanh: kim}
-      - {chis: [than, ty, thin],  ngu_hanh: thuy}
-  - pattern: tam_hinh
-    condition: hao_chi_in_hinh_group_va_co_du_2_member
-    delta: -1
-    flag: tam_hinh
-    hinh_groups:
-      - {chis: [dan, Tị, than], type: tri_the_hinh}
-      - {chis: [suu, tuat, mui], type: vo_an_hinh}
-      - {chis: [ty, mao],       type: vo_le_hinh}
-      - {chis: [thin, ngo, dau, hoi], type: tu_hinh}
-  - pattern: phan_ngam_critical
-    condition: bien_hao_xung_dung_than_chi
-    delta: -2
-    flag: phan_ngam_critical
 ```
 
 ## Output Structure
@@ -678,6 +356,8 @@ usage_note: >
   Cung cấp dung_than_hao_id để L3 tam giác lực hoạt động đầy đủ.
   Nếu dụng thần là phục thần, set dung_than_is_hidden=True và
   điền phuc_than_chi vào hào phi thần tương ứng.
+  Chi tiết L2 modifiers: 01b-l2-modifiers.md
+  Chi tiết L3 modifiers: 01c-l3-modifiers.md
 ```
 
 ## Principles

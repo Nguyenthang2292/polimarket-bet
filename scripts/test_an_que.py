@@ -37,7 +37,7 @@ if str(_ROOT) not in sys.path:
 
 # ── Kích thước cửa sổ & ảnh ─────────────────────────────────────
 WIN_W  = 1100
-WIN_H  = 780
+WIN_H  = 960
 _IMG_W = 200
 _IMG_H = 200
 _ICON_W = 18
@@ -173,6 +173,32 @@ def _read_input() -> tuple[list[int], list[bool]]:
 _PHAI_COLS = ("hao", "the_ung", "luc_than", "can_chi", "phuc_than", "tk")
 _TRAI_COLS = ("luc_than", "can_chi", "luc_thu", "tk", "hao")
 
+# ── Label mapping cho V-S và 12 Trạng Thái ──────────────────────────────────
+_VS_LABEL: dict[str, str] = {
+    "vuong": "Vượng",
+    "tuong": "Tướng",
+    "huu":   "Hưu",
+    "tu":    "Tù",
+    "tu_":   "Tử",
+}
+
+_TS_LABEL: dict[str, str] = {
+    "truong_sinh": "T.Sinh",
+    "moc_duc":     "M.Đức",
+    "quan_dai":    "Q.Đới",
+    "lam_quan":    "L.Quan",
+    "de_vuong":    "Đ.Vượng",
+    "suy":         "Suy",
+    "benh":        "Bệnh",
+    "tu_dia":      "Tử",
+    "mo":          "Mộ",
+    "tuyet":       "Tuyệt",
+    "thai":        "Thai",
+    "duong":       "Dưỡng",
+}
+
+_VS_COLS = ("hao", "vs", "ts_ngay", "ts_thang")
+
 
 def _clear_output() -> None:
     dpg.set_value("lbl_nhat_than",      "Nhật thần:   —")
@@ -203,6 +229,14 @@ def _clear_output() -> None:
                 dpg.configure_item(tag, color=_C_WHITE)
             except SystemError:
                 pass
+        for col in _VS_COLS:
+            for prefix in ("vsp", "vst"):
+                tag = f"{prefix}_{i}_{col}"
+                try:
+                    dpg.set_value(tag, "")
+                    dpg.configure_item(tag, color=_C_WHITE)
+                except SystemError:
+                    pass
 
 
 def _render_result(result: IChingResult) -> None:
@@ -271,6 +305,28 @@ def _render_result(result: IChingResult) -> None:
         else:
             dpg.set_value(f"t_{i}_tk", "")
             dpg.configure_item(f"t_{i}_tk", color=_C_WHITE)
+
+    # ── Bảng V-S — Quẻ Phải ─────────────────────────────────────
+    for hao in result.que_phai:
+        i = hao.hao - 1
+        color = _C_DONG if hao.is_dong else _C_WHITE
+        dpg.set_value(f"vsp_{i}_hao",      hao.can_chi)
+        dpg.set_value(f"vsp_{i}_vs",       _VS_LABEL.get(hao.vuong_suy or "", "—"))
+        dpg.set_value(f"vsp_{i}_ts_ngay",  _TS_LABEL.get(hao.ts_ngay or "", "—"))
+        dpg.set_value(f"vsp_{i}_ts_thang", _TS_LABEL.get(hao.ts_thang or "", "—"))
+        for col in _VS_COLS:
+            dpg.configure_item(f"vsp_{i}_{col}", color=color)
+
+    # ── Bảng V-S — Quẻ Trái ─────────────────────────────────────
+    for hao in result.que_trai:
+        i = hao.hao - 1
+        color = _C_DONG if hao.is_dong else _C_WHITE
+        dpg.set_value(f"vst_{i}_hao",      hao.can_chi)
+        dpg.set_value(f"vst_{i}_vs",       _VS_LABEL.get(hao.vuong_suy or "", "—"))
+        dpg.set_value(f"vst_{i}_ts_ngay",  _TS_LABEL.get(hao.ts_ngay or "", "—"))
+        dpg.set_value(f"vst_{i}_ts_thang", _TS_LABEL.get(hao.ts_thang or "", "—"))
+        for col in _VS_COLS:
+            dpg.configure_item(f"vst_{i}_{col}", color=color)
 
 
 def _render_error(exc: Exception) -> None:
@@ -353,7 +409,7 @@ def _build_input_panel() -> None:
 def _build_image_panel() -> None:
     with dpg.group(horizontal=True):
         # ── Quẻ Phải ──────────────────────────────────────────────
-        with getattr(dpg, "child_window")(width=310, height=240, border=False, no_scrollbar=True):
+        with getattr(dpg, "child_window")(width=310, height=240, border=False, no_scrollbar=True, no_scroll_with_mouse=True):
             with dpg.group(horizontal=True):
                 dpg.add_spacer(width=52)
                 _add_icon_if_exists("ico_phai")
@@ -365,7 +421,7 @@ def _build_image_panel() -> None:
             dpg.add_spacer(height=4)
             dpg.add_text("", tag="lbl_phai_xunghop", color=_C_LABEL, indent=52)
         # ── Quẻ Trái ──────────────────────────────────────────────
-        with getattr(dpg, "child_window")(width=-1, height=240, border=False, no_scrollbar=True):
+        with getattr(dpg, "child_window")(width=-1, height=240, border=False, no_scrollbar=True, no_scroll_with_mouse=True):
             with dpg.group(horizontal=True):
                 dpg.add_spacer(width=52)
                 _add_icon_if_exists("ico_trai")
@@ -414,6 +470,36 @@ def _build_table_trai() -> None:
                 dpg.add_text("", tag=f"t_{i}_hao")
 
 
+def _build_table_vs_phai() -> None:
+    with dpg.table(tag="tbl_vs_phai", width=-1, **_TBL_FLAGS):
+        dpg.add_table_column(label="Hào",      width_fixed=True, init_width_or_weight=145)
+        dpg.add_table_column(label="V-S",      width_fixed=True, init_width_or_weight=68)
+        dpg.add_table_column(label="T.S-Ngày", width_fixed=True, init_width_or_weight=80)
+        dpg.add_table_column(label="T.S-Tháng",width_fixed=True, init_width_or_weight=80)
+        for display_hao in range(6, 0, -1):
+            i = display_hao - 1
+            with dpg.table_row():
+                dpg.add_text("", tag=f"vsp_{i}_hao")
+                dpg.add_text("", tag=f"vsp_{i}_vs")
+                dpg.add_text("", tag=f"vsp_{i}_ts_ngay")
+                dpg.add_text("", tag=f"vsp_{i}_ts_thang")
+
+
+def _build_table_vs_trai() -> None:
+    with dpg.table(tag="tbl_vs_trai", width=-1, **_TBL_FLAGS):
+        dpg.add_table_column(label="Hào",      width_fixed=True, init_width_or_weight=145)
+        dpg.add_table_column(label="V-S",      width_fixed=True, init_width_or_weight=68)
+        dpg.add_table_column(label="T.S-Ngày", width_fixed=True, init_width_or_weight=80)
+        dpg.add_table_column(label="T.S-Tháng",width_fixed=True, init_width_or_weight=80)
+        for display_hao in range(6, 0, -1):
+            i = display_hao - 1
+            with dpg.table_row():
+                dpg.add_text("", tag=f"vst_{i}_hao")
+                dpg.add_text("", tag=f"vst_{i}_vs")
+                dpg.add_text("", tag=f"vst_{i}_ts_ngay")
+                dpg.add_text("", tag=f"vst_{i}_ts_thang")
+
+
 def _build_ui() -> None:
     with dpg.window(
         label="Test An Quẻ",
@@ -430,9 +516,9 @@ def _build_ui() -> None:
 
         # ── TOP: Input (trái) | Ảnh quẻ (phải) ─────────────────
         with dpg.group(horizontal=True):
-            with getattr(dpg, "child_window")(width=400, height=250, border=False, no_scrollbar=True):
+            with getattr(dpg, "child_window")(width=400, height=250, border=False, no_scrollbar=True, no_scroll_with_mouse=True):
                 _build_input_panel()
-            with getattr(dpg, "child_window")(width=-1, height=250, border=False, no_scrollbar=True):
+            with getattr(dpg, "child_window")(width=-1, height=250, border=False, no_scrollbar=True, no_scroll_with_mouse=True):
                 _build_image_panel()
 
         dpg.add_separator()
@@ -450,11 +536,21 @@ def _build_ui() -> None:
 
         # ── BOTTOM: Quẻ Phải (trái) | Quẻ Trái (phải) ──────────
         with dpg.group(horizontal=True):
-            with getattr(dpg, "child_window")(width=534, height=225, border=True, no_scrollbar=True):
+            with getattr(dpg, "child_window")(width=534, height=225, border=True, no_scrollbar=True, no_scroll_with_mouse=True):
                 _build_table_phai()
             dpg.add_spacer(width=4)
-            with getattr(dpg, "child_window")(width=-1, height=225, border=True, no_scrollbar=True):
+            with getattr(dpg, "child_window")(width=-1, height=225, border=True, no_scrollbar=True, no_scroll_with_mouse=True):
                 _build_table_trai()
+
+        dpg.add_spacer(height=4)
+
+        # ── V-S: Vượng Suy + 12 Trạng Thái ──────────────────────
+        with dpg.group(horizontal=True):
+            with getattr(dpg, "child_window")(width=534, height=175, border=True, no_scrollbar=True, no_scroll_with_mouse=True):
+                _build_table_vs_phai()
+            dpg.add_spacer(width=4)
+            with getattr(dpg, "child_window")(width=-1, height=175, border=True, no_scrollbar=True, no_scroll_with_mouse=True):
+                _build_table_vs_trai()
 
         dpg.add_spacer(height=6)
         dpg.add_separator()

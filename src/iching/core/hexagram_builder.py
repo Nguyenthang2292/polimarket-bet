@@ -8,6 +8,7 @@ from dataclasses import dataclass
 
 from src.iching.core import analysis
 from src.iching.core.data_models import HaoInfo, IChingResult
+from src.iching.core.hao_strength import get_sinh_diet_stage, get_vuong_suy
 from src.iching.core.tables import (
     BITS_TO_TRIGRAM,
     CHI_DISPLAY,
@@ -148,6 +149,9 @@ def build(inp: HexagramInput) -> IChingResult:
             luc_thu=luc_thu_list[i],
             is_dong=inp.moving[i],
             phuc_than=phuc_than_map.get(i),
+            vuong_suy=get_vuong_suy(di_chi[i], inp.nguyet_chi),
+            ts_ngay=get_sinh_diet_stage(di_chi[i], inp.nhat_chi),
+            ts_thang=get_sinh_diet_stage(di_chi[i], inp.nguyet_chi),
         )
         for i in range(6)
     ]
@@ -190,6 +194,9 @@ def build(inp: HexagramInput) -> IChingResult:
             luc_thu=luc_thu_list[i],
             is_dong=inp.moving[i],
             phuc_than=None,
+            vuong_suy=get_vuong_suy(bien_di_chi[i], inp.nguyet_chi),
+            ts_ngay=get_sinh_diet_stage(bien_di_chi[i], inp.nhat_chi),
+            ts_thang=get_sinh_diet_stage(bien_di_chi[i], inp.nguyet_chi),
         )
         for i in range(6)
     ]

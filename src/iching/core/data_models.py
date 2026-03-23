@@ -16,6 +16,10 @@ class HaoInfo:
     luc_thu: Optional[str] = None
     is_dong: bool = False
     phuc_than: Optional[str] = None
+    # ── Sức mạnh hào ─────────────────────────────────────────────────
+    vuong_suy: Optional[str] = None   # "vuong"|"tuong"|"huu"|"tu"|"tu_"
+    ts_ngay: Optional[str] = None     # 12 trạng thái tại nhật thần
+    ts_thang: Optional[str] = None    # 12 trạng thái tại nguyệt lệnh
 
 
 @dataclass(frozen=True)
@@ -97,6 +101,9 @@ class IChingResult:
                     "is_dong": h.is_dong,
                     "phuc_than": h.phuc_than,
                     "luc_thu": h.luc_thu,
+                    "vuong_suy": h.vuong_suy,
+                    "ts_ngay": h.ts_ngay,
+                    "ts_thang": h.ts_thang,
                 }
                 for h in self.que_trai
             ],
@@ -107,6 +114,9 @@ class IChingResult:
                     "can_chi": h.can_chi,
                     "luc_thu": h.luc_thu,
                     "is_dong": h.is_dong,
+                    "vuong_suy": h.vuong_suy,
+                    "ts_ngay": h.ts_ngay,
+                    "ts_thang": h.ts_thang,
                 }
                 for h in self.que_phai
             ],
@@ -133,6 +143,9 @@ class IChingResult:
                 luc_thu=h.get("luc_thu"),
                 is_dong=h.get("is_dong", False),
                 phuc_than=h.get("phuc_than"),
+                vuong_suy=h.get("vuong_suy"),
+                ts_ngay=h.get("ts_ngay"),
+                ts_thang=h.get("ts_thang"),
             )
             for h in data.get("que_trai", [])
         ]
@@ -144,6 +157,9 @@ class IChingResult:
                 can_chi=h["can_chi"],
                 luc_thu=h.get("luc_thu"),
                 is_dong=h.get("is_dong", False),
+                vuong_suy=h.get("vuong_suy"),
+                ts_ngay=h.get("ts_ngay"),
+                ts_thang=h.get("ts_thang"),
             )
             for h in data.get("que_phai", [])
         ]

@@ -36,6 +36,11 @@ Source references:
     22-phan-ngam-phuc-ngam.md        — L2/L3 phản/phục ngâm
 
 Design spec: docs/superpowers/specs/2026-03-23-hao-strength-ranking-design.md
+
+Knowledge files (RAG):
+    01a-spine.md          — pipeline, schema, gate conditions, output, edge cases
+    01b-l2-modifiers.md   — L2 modifier call signatures & delta values
+    01c-l3-modifiers.md   — L3 modifier call signatures & delta values
 """
 
 from __future__ import annotations
@@ -230,6 +235,49 @@ class HaoStrengthResult:
 
     timing_signals: list[str]
     """Subset flags phục vụ agent ứng kỳ"""
+
+
+# ─── V-S: Vượng Suy theo mùa ─────────────────────────────────────────────────
+# Ref: 00-ngu-hanh.md → vuong_suy_by_season
+# Tứ Quý (Thìn/Mùi/Tuất/Sửu) = Thổ vượng — dùng month_chi đã resolve qua eacal.
+
+_CHI_TO_MUA: dict[str, str] = {
+    "dan": "xuan",    "mao": "xuan",
+    "Tị": "ha",       "ngo": "ha",
+    "than": "thu",    "dau": "thu",
+    "hoi": "dong",    "ty": "dong",
+    "thin": "tu_quy", "mui": "tu_quy",
+    "tuat": "tu_quy", "suu": "tu_quy",
+}
+
+_VUONG_SUY_MUA: dict[str, dict[str, str]] = {
+    "xuan":   {"moc": "vuong", "hoa": "tuong", "thuy": "huu", "kim": "tu",   "tho": "tu_"},
+    "ha":     {"hoa": "vuong", "tho": "tuong",  "moc": "huu",  "thuy": "tu",  "kim": "tu_"},
+    "thu":    {"kim": "vuong", "thuy": "tuong", "tho": "huu",  "hoa": "tu",   "moc": "tu_"},
+    "dong":   {"thuy":"vuong", "moc": "tuong",  "kim": "huu",  "tho": "tu",   "hoa": "tu_"},
+    "tu_quy": {"tho": "vuong", "kim": "tuong",  "hoa": "huu",  "moc": "tu",  "thuy": "tu_"},
+}
+
+
+def get_vuong_suy(hao_chi: str, month_chi: str) -> str:
+    """Tính Vượng Suy của hào theo nguyệt lệnh.
+
+    Returns: 'vuong'|'tuong'|'huu'|'tu'|'tu_'
+    Ref: 00-ngu-hanh.md → vuong_suy_by_season
+    """
+    mua = _CHI_TO_MUA[month_chi]
+    ngu_hanh = CHI_NGU_HANH[hao_chi]
+    return _VUONG_SUY_MUA[mua][ngu_hanh]
+
+
+def get_sinh_diet_stage(hao_chi: str, at_chi: str) -> Optional[str]:
+    """12 trạng thái sinh diệt của hào tại một chi (nhật hoặc nguyệt).
+
+    Returns: 'truong_sinh'|'moc_duc'|'quan_dai'|'lam_quan'|'de_vuong'|'suy'|
+             'benh'|'tu_dia'|'mo'|'tuyet'|'thai'|'duong'|None
+    Ref: 16-thap-nhi-trang-thai-sinh-diet.md
+    """
+    return _sinh_diet_stage(hao_chi, at_chi)
 
 
 # ─── Internal helpers ─────────────────────────────────────────────────────────
