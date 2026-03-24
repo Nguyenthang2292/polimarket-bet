@@ -1,11 +1,21 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
 from typing import Any, cast
 
+_log = logging.getLogger(__name__)
+
 
 _AUTO_MODEL_VALUES = {"", "auto", "latest"}
+
+# Fallback models dùng khi auto-discovery (models.list) thất bại (timeout, firewall, v.v.)
+_FALLBACK_MODELS = [
+    "gemini-2.0-flash",
+    "gemini-1.5-flash",
+    "gemini-1.5-pro",
+]
 
 
 class GeminiTextClient:
@@ -53,7 +63,18 @@ class GeminiTextClient:
             self.model = self._resolved_model
             return self._resolved_model
 
-        self._resolved_model = await asyncio.to_thread(self._discover_latest_model)
+        # Auto-discovery: nếu models.list() thất bại (timeout, firewall), fallback ngay
+        try:
+            self._resolved_model = await asyncio.to_thread(self._discover_latest_model)
+        except Exception as exc:
+            self._resolved_model = _FALLBACK_MODELS[0]
+            _log.warning(
+                "Auto-discovery Gemini model thất bại (%s). "
+                "Dùng fallback: %s",
+                exc,
+                self._resolved_model,
+            )
+
         self.model = self._resolved_model
         return self._resolved_model
 

@@ -42,3 +42,15 @@ class KnowledgeLoader:
             parts.append(path.read_text(encoding="utf-8"))
         return "\n\n".join(parts)
 
+    def load_named_files(self, filenames: list[str]) -> str:
+        """Return concatenated text of specific named files from knowledge_dir.
+
+        Files that do not exist are silently skipped.
+        """
+        parts = []
+        for filename in filenames:
+            path = self.knowledge_dir / filename
+            if path.exists():
+                parts.append(path.read_text(encoding="utf-8"))
+        return "\n\n".join(parts)
+

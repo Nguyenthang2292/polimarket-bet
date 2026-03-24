@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -7,6 +8,9 @@ from typing import Any
 from src.enrichment.gemini_text_client import GeminiTextClient
 from src.iching.core.data_models import IChingResult
 from src.iching.rag.knowledge_loader import KnowledgeLoader, ReasoningStep
+
+# Files chứa kiến thức nền về độ mạnh/yếu của hào (Spine + L2 + L3 modifiers)
+_STRENGTH_FILES = ["01a-spine.md", "01b-l2-modifiers.md", "01c-l3-modifiers.md"]
 
 @dataclass
 class StepResult:
@@ -23,10 +27,24 @@ class ChainResult:
 
 
 class RAGChain:
-    def __init__(self, knowledge_dir: Path, gemini_api_key: str) -> None:
+    def __init__(
+        self,
+        knowledge_dir: Path,
+        gemini_api_key: str,
+        base_knowledge_dir: Path | None = None,
+    ) -> None:
         self.loader = KnowledgeLoader(knowledge_dir)
-        self.gemini = GeminiTextClient(api_key=gemini_api_key)
-        self._reference = self.loader.load_reference()
+
+        # Nếu có base_knowledge_dir (vd: luc-hao/) thì load reference + strength từ đó.
+        # Ngược lại fallback về knowledge_dir (giữ tương thích với CLI hiện tại).
+        _base = KnowledgeLoader(base_knowledge_dir) if base_knowledge_dir else self.loader
+        self._reference = _base.load_reference()
+        self._strength_knowledge = _base.load_named_files(_STRENGTH_FILES)
+
+        # Đọc model từ env var GEMINI_TEXT_MODEL để bỏ qua auto-discovery nếu cần.
+        # Nếu không set, dùng "auto" → GeminiTextClient tự discover nhưng có fallback.
+        _model = os.environ.get("GEMINI_TEXT_MODEL", "auto")
+        self.gemini = GeminiTextClient(api_key=gemini_api_key, model=_model)
 
     async def run(self, iching_result: IChingResult) -> ChainResult:
         steps_meta = self.loader.load_steps()
@@ -64,11 +82,16 @@ class RAGChain:
             if self._reference
             else ""
         )
+        strength_section = (
+            f"=== ĐỘ MẠNH/YẾU HÀO (SPINE + MODIFIERS) ===\n{self._strength_knowledge}\n\n"
+            if self._strength_knowledge
+            else ""
+        )
 
         return f"""\
 Bạn đang luận đoán quẻ theo từng khía cạnh.
 
-{reference_section}=== THÔNG TIN QUẺ ===
+{reference_section}{strength_section}=== THÔNG TIN QUẺ ===
 Nhật thần: {hexagram.nhat_than}
 Nguyệt lệnh: {hexagram.nguyet_lenh}
 Hào động: {hao_dong_str}
