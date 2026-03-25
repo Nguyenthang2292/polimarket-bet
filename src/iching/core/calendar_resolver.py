@@ -69,6 +69,9 @@ _CHI_WORD_TO_CODE: dict[str, str] = {
 
 
 def _normalize_text(text: str) -> str:
+    # Replace đ/Đ first — NFD does not decompose the d-with-stroke (U+0110/U+0111)
+    # into a base 'd' + combining mark, so it must be handled explicitly.
+    text = text.replace("đ", "d").replace("Đ", "D")
     decomposed = unicodedata.normalize("NFD", text)
     stripped = "".join(ch for ch in decomposed if unicodedata.category(ch) != "Mn")
     return " ".join(stripped.replace("-", " ").lower().split())
