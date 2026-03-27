@@ -1,8 +1,10 @@
 from __future__ import annotations
 
-from pathlib import Path
 import textwrap
-from unittest.mock import AsyncMock, patch
+from pathlib import Path
+import shutil
+from unittest.mock import AsyncMock
+from uuid import uuid4
 
 import pytest
 
@@ -10,21 +12,26 @@ from src.iching.core.data_models import HaoInfo, IChingResult
 from src.iching.rag.chain import ChainResult, RAGChain, StepResult
 
 
+class _MockLLM:
+    def __init__(self, side_effect: list[str] | None = None) -> None:
+        self.complete = AsyncMock(side_effect=side_effect)
+
+
 def test_step_result_fields() -> None:
-    sr = StepResult(step_id="ban-que", topic="Bản Quẻ", reasoning="Quẻ Càn thuần dương.")
-    assert sr.step_id == "ban-que"
-    assert sr.reasoning == "Quẻ Càn thuần dương."
+    step = StepResult(step_id="ban-que", topic="Ban Que", reasoning="Luan doan A")
+    assert step.step_id == "ban-que"
+    assert step.reasoning == "Luan doan A"
 
 
 def test_chain_result_fields() -> None:
-    sr = StepResult(step_id="ban-que", topic="Bản Quẻ", reasoning="Luận đoán A")
-    cr = ChainResult(
-        steps=[sr],
-        final_interpretation="Tổng hợp cuối cùng.",
+    step = StepResult(step_id="ban-que", topic="Ban Que", reasoning="Luan doan A")
+    result = ChainResult(
+        steps=[step],
+        final_interpretation="Tong hop cuoi cung.",
         hexagram_context={"nhat_than": "Suu-Tho"},
     )
-    assert cr.final_interpretation == "Tổng hợp cuối cùng."
-    assert len(cr.steps) == 1
+    assert result.final_interpretation == "Tong hop cuoi cung."
+    assert len(result.steps) == 1
 
 
 FAKE_RESULT = IChingResult(
@@ -41,7 +48,9 @@ FAKE_RESULT = IChingResult(
 
 
 @pytest.fixture
-def kb_dir(tmp_path: Path) -> Path:
+def kb_dir() -> Path:
+    tmp_path = Path.cwd() / "tmp_test_kb" / uuid4().hex
+    tmp_path.mkdir(parents=True, exist_ok=True)
     start = textwrap.dedent(
         """\
         ---
@@ -49,46 +58,64 @@ def kb_dir(tmp_path: Path) -> Path:
         version: "1.0"
         steps:
           - step_id: ban-que
-            topic: Bản Quẻ
+            topic: Ban Que
             file: 01-ban-que.md
-            description: Xác định bản quẻ
+            description: Xac dinh ban que
         ---
     """
     )
     (tmp_path / "00-start.md").write_text(start, encoding="utf-8")
-    (tmp_path / "01-ban-que.md").write_text("# Bản Quẻ\nKiến thức về bản quẻ.", encoding="utf-8")
-    return tmp_path
+    (tmp_path / "01-ban-que.md").write_text("# Ban Que\nKnowledge.", encoding="utf-8")
+    try:
+        yield tmp_path
+    finally:
+        shutil.rmtree(tmp_path, ignore_errors=True)
 
 
 @pytest.mark.anyio
 async def test_run_returns_chain_result(kb_dir: Path) -> None:
-    mock_complete = AsyncMock(side_effect=["Luận đoán bản quẻ.", "Tổng hợp cuối."])
-
-    with patch("src.iching.rag.chain.GeminiTextClient") as mock_client:
-        mock_client.return_value.complete = mock_complete
-        chain = RAGChain(knowledge_dir=kb_dir, gemini_api_key="fake-key")
-        result = await chain.run(FAKE_RESULT)
+    llm = _MockLLM(side_effect=["Luan doan ban que.", "Tong hop cuoi."])
+    chain = RAGChain(knowledge_dir=kb_dir, llm_client=llm)
+    result = await chain.run(FAKE_RESULT)
 
     assert isinstance(result, ChainResult)
     assert len(result.steps) == 1
     assert result.steps[0].step_id == "ban-que"
-    assert result.steps[0].reasoning == "Luận đoán bản quẻ."
-    assert result.final_interpretation == "Tổng hợp cuối."
-    assert result.hexagram_context == FAKE_RESULT.to_dict()
+    assert result.steps[0].reasoning == "Luan doan ban que."
+    assert result.final_interpretation == "Tong hop cuoi."
+    assert result.hexagram_context["nhat_than"] == "Suu-Tho"
+    assert result.hexagram_context["structured_signals"] is not None
 
 
 @pytest.mark.anyio
-async def test_run_accumulates_context(kb_dir: Path) -> None:
-    """Verify the second Gemini call (synthesize) receives accumulated context."""
+async def test_run_keeps_existing_structured_signals(kb_dir: Path) -> None:
+    preset_signals = {"schema_version": "preset", "signals": {"custom": True}}
+    result_with_signals = IChingResult.from_dict(
+        {
+            **FAKE_RESULT.to_dict(),
+            "structured_signals": preset_signals,
+        }
+    )
+
+    llm = _MockLLM(side_effect=["Luan doan.", "Tong hop."])
+    chain = RAGChain(knowledge_dir=kb_dir, llm_client=llm)
+    result = await chain.run(result_with_signals)
+
+    assert result.hexagram_context["structured_signals"] == preset_signals
+
+
+@pytest.mark.anyio
+async def test_run_accumulates_context_and_includes_structured_block(kb_dir: Path) -> None:
     captured_prompts: list[str] = []
 
     async def capture(prompt: str) -> str:
         captured_prompts.append(prompt)
         return f"response-{len(captured_prompts)}"
 
-    with patch("src.iching.rag.chain.GeminiTextClient") as mock_client:
-        mock_client.return_value.complete = capture
-        chain = RAGChain(knowledge_dir=kb_dir, gemini_api_key="fake-key")
-        await chain.run(FAKE_RESULT)
+    llm = _MockLLM()
+    llm.complete = capture
+    chain = RAGChain(knowledge_dir=kb_dir, llm_client=llm)
+    await chain.run(FAKE_RESULT)
 
     assert "response-1" in captured_prompts[1]
+    assert "TIN HIEU CAU TRUC (JSON)" in captured_prompts[0]

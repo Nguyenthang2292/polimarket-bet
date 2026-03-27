@@ -77,9 +77,24 @@ _C_TK_RED = (255, 80, 80)
 _ICON_SPECS: dict[str, tuple[str, str]] = {
     "ico_title": ("sparkles", "#c8c8ff"),
     "ico_submit": ("rocket", "#64c8ff"),
-    "ico_phai": ("file_text", "#8cc8ff"),
-    "ico_trai": ("repeat", "#8cc8ff"),
+    "ico_send": ("rocket", "#64c8ff"),
+    "ico_predict": ("bar_chart_2", "#64c8ff"),
+    "ico_phai": ("scroll_text", "#8cc8ff"),
+    "ico_trai": ("scroll_text", "#8cc8ff"),
 }
+
+
+# -- Date input modes ----------------------------------------------------------
+_DATE_MODE_NOW    = "Ngày hiện tại"
+_DATE_MODE_DUONG  = "Dương lịch"
+_DATE_MODE_CANCHI = "Can-Chi"
+
+from src.iching.core.tables import CAN_ORDER, CHI_ORDER, CAN_DISPLAY, CHI_DISPLAY  # noqa: E402
+
+_CAN_ITEMS = [CAN_DISPLAY[c] for c in CAN_ORDER]
+_CHI_ITEMS = [CHI_DISPLAY[c] for c in CHI_ORDER]
+_CAN_REV   = {v: k for k, v in CAN_DISPLAY.items()}
+_CHI_REV   = {v: k for k, v in CHI_DISPLAY.items()}
 
 
 # -- Betting modes -------------------------------------------------------------
@@ -129,6 +144,7 @@ class _StreamingRAGChain(RAGChain):
         self._allowed_step_ids = allowed_step_ids
 
     async def run(self, iching_result: IChingResult) -> ChainResult:
+        working_hexagram = self._ensure_structured_signals(iching_result)
         all_steps = self.loader.load_steps()
         steps_meta = (
             all_steps
@@ -140,18 +156,19 @@ class _StreamingRAGChain(RAGChain):
         accumulated_context = ""
 
         for idx, step in enumerate(steps_meta):
-            prompt = self._build_step_prompt(step, iching_result, accumulated_context)
+            docs = self.loader.load_topic(step.file)
+            prompt = self._build_prompt(working_hexagram, docs, step, accumulated_context)
             response = await self.gemini.complete(prompt)
             step_result = StepResult(step.step_id, step.topic, response)
             results.append(step_result)
             accumulated_context += f"\n### {step.topic}\n{response}\n"
             self._on_step_done(idx, step_result)
 
-        final = await self._synthesize(iching_result, accumulated_context)
+        final = await self._synthesize(working_hexagram, accumulated_context)
         chain_result = ChainResult(
             steps=results,
             final_interpretation=final,
-            hexagram_context=iching_result.to_dict(),
+            hexagram_context=working_hexagram.to_dict(),
         )
         self._on_chain_done(chain_result)
         return chain_result
@@ -194,9 +211,9 @@ def _load_font() -> None:
     global _large_font
 
     candidates = [
-        "C:/Windows/Fonts/arial.ttf",
-        "C:/Windows/Fonts/segoeui.ttf",
-        "C:/Windows/Fonts/tahoma.ttf",
+        "C:/Windows/Fonts/arial.ttf",     # Arial: clean Latin + Vietnamese
+        "C:/Windows/Fonts/segoeui.ttf",   # Segoe UI fallback
+        "C:/Windows/Fonts/tahoma.ttf",    # Tahoma fallback
     ]
     with dpg.font_registry():
         for path in candidates:
@@ -225,21 +242,44 @@ def _init_textures() -> None:
         _register_icon_textures()
 
 
+def _make_fallback_icon(color_hex: str, size: tuple[int, int]) -> tuple[int, int, list[float]] | None:
+    """Colored circle fallback when cairosvg is unavailable."""
+    try:
+        from PIL import Image, ImageDraw  # type: ignore
+
+        w, h = size
+        img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(img)
+        hex_str = color_hex.lstrip("#")
+        r, g, b = int(hex_str[0:2], 16), int(hex_str[2:4], 16), int(hex_str[4:6], 16)
+        draw.ellipse([2, 2, w - 3, h - 3], fill=(r, g, b, 255))
+        raw = img.tobytes()
+        return (w, h, [v / 255.0 for v in raw])
+    except Exception:
+        return None
+
+
 def _register_icon_textures() -> None:
     try:
         from src.utils.svg_icons import get_dpg_texture_data
+        _svg_ok = True
     except Exception:
-        return
+        _svg_ok = False
 
     for tex_tag, (icon_key, color) in _ICON_SPECS.items():
-        try:
-            texture = get_dpg_texture_data(
-                key=icon_key,
-                size=(_ICON_W, _ICON_H),
-                color=color,
-            )
-        except Exception:
-            texture = None
+        texture = None
+        if _svg_ok:
+            try:
+                texture = get_dpg_texture_data(
+                    key=icon_key,
+                    size=(_ICON_W, _ICON_H),
+                    color=color,
+                )
+            except Exception:
+                pass
+
+        if texture is None:
+            texture = _make_fallback_icon(color, (_ICON_W, _ICON_H))
 
         if texture is None:
             continue
@@ -318,8 +358,8 @@ def _clear_output() -> None:
     dpg.set_value("lbl_trai_xunghop", "")
     dpg.set_value("lbl_ngan", "")
 
-    if dpg.does_item_exist("btn_send_to_predict"):
-        dpg.hide_item("btn_send_to_predict")
+    if dpg.does_item_exist("grp_send_to_predict"):
+        dpg.hide_item("grp_send_to_predict")
 
     for i in range(6):
         for col in _PHAI_COLS:
@@ -442,7 +482,7 @@ def _on_submit() -> None:
     global _last_result
 
     from src.iching.core.image_generator import create_hexagram_image
-    from src.iching.core.local_builder import an_que
+    from src.iching.core.local_builder import an_que, an_que_from_canchi
 
     lines, moving = _read_input()
     _clear_output()
@@ -460,10 +500,29 @@ def _on_submit() -> None:
         pass
 
     try:
-        result = an_que(lines, moving)
+        mode = cast(str, dpg.get_value("date_mode_radio"))
+
+        if mode == _DATE_MODE_DUONG:
+            year  = int(dpg.get_value("inp_year"))
+            month = int(dpg.get_value("inp_month"))
+            day   = int(dpg.get_value("inp_day"))
+            hour, minute = (23, 30) if dpg.get_value("chk_sang_ngay") else (12, 0)
+            result = an_que(lines, moving, dt=datetime(year, month, day, hour, minute))
+
+        elif mode == _DATE_MODE_CANCHI:
+            result = an_que_from_canchi(
+                lines, moving,
+                nhat_can   = _CAN_REV[cast(str, dpg.get_value("cmb_nhat_can"))],
+                nhat_chi   = _CHI_REV[cast(str, dpg.get_value("cmb_nhat_chi"))],
+                nguyet_chi = _CHI_REV[cast(str, dpg.get_value("cmb_nguyet_chi"))],
+            )
+
+        else:  # _DATE_MODE_NOW
+            result = an_que(lines, moving)
+
         _last_result = result
         _render_result(result)
-        dpg.show_item("btn_send_to_predict")
+        dpg.show_item("grp_send_to_predict")
     except Exception as exc:
         _render_error(exc)
 
@@ -561,12 +620,27 @@ def _show_predict_verdict(verdict: str) -> None:
     dpg.configure_item("pd_verdict_sub", default_value=label, color=color, show=True)
 
 
-async def _run_pipeline_direct(iching_result: IChingResult, mode: str) -> None:
+def _make_llm_client() -> object:
+    """Tạo LLM client (Gemini hoặc OpenAI) dựa theo lựa chọn trong UI."""
+    provider = cast(str, dpg.get_value("llm_provider_radio")) if dpg.does_item_exist("llm_provider_radio") else "Gemini"
+    if provider == "OpenAI":
+        from src.enrichment.openai_text_client import OpenAITextClient
+        api_key = os.environ.get("OPENAI_API_KEY", "")
+        model = os.environ.get("OPENAI_TEXT_MODEL", "auto")
+        return OpenAITextClient(api_key=api_key, model=model)
+    # Default: Gemini
+    from src.enrichment.gemini_text_client import GeminiTextClient
     api_key = os.environ.get("GEMINI_TEXT_API_KEY", "")
+    model = os.environ.get("GEMINI_TEXT_MODEL", "auto")
+    return GeminiTextClient(api_key=api_key, model=model)
+
+
+async def _run_pipeline_direct(iching_result: IChingResult, mode: str) -> None:
     allowed_ids = _BETTING_MODES.get(mode)
     active_steps = _all_steps if allowed_ids is None else [s for s in _all_steps if s.step_id in allowed_ids]
     total = len(active_steps)
-    dpg.set_value("predict_status", f"Chạy RAG [{mode}] — {total} bước...")
+    provider = cast(str, dpg.get_value("llm_provider_radio")) if dpg.does_item_exist("llm_provider_radio") else "Gemini"
+    dpg.set_value("predict_status", f"Chạy RAG [{mode}] — {total} bước... ({provider})")
 
     def on_step_done(idx: int, step: StepResult) -> None:
         dpg.configure_item(f"pd_step_group_{step.step_id}", show=True)
@@ -587,9 +661,10 @@ async def _run_pipeline_direct(iching_result: IChingResult, mode: str) -> None:
         dpg.set_value("predict_status", "Trạng thái: Đang rút ra kết luận YES/NO...")
 
     try:
+        llm_client = _make_llm_client()
         chain = _StreamingRAGChain(
             knowledge_dir=BETTING_KNOWLEDGE_DIR,
-            gemini_api_key=api_key,
+            llm_client=llm_client,  # type: ignore[arg-type]
             base_knowledge_dir=KNOWLEDGE_DIR,
             allowed_step_ids=allowed_ids,
             on_step_done=on_step_done,
@@ -599,7 +674,7 @@ async def _run_pipeline_direct(iching_result: IChingResult, mode: str) -> None:
     except Exception as exc:
         err_str = str(exc)
         msg = (
-            "Lỗi mạng: Không kết nối được Gemini API."
+            "Lỗi mạng: Không kết nối được API."
             if ("10060" in err_str or "timed out" in err_str.lower() or "WinError" in err_str)
             else f"Lỗi RAG: {exc}"
         )
@@ -686,6 +761,11 @@ _TBL_FLAGS: dict[str, bool] = dict(
 )
 
 
+def _on_date_mode_changed(mode: str) -> None:
+    dpg.configure_item("grp_date_duong",  show=(mode == _DATE_MODE_DUONG))
+    dpg.configure_item("grp_date_canchi", show=(mode == _DATE_MODE_CANCHI))
+
+
 def _build_input_panel() -> None:
     dpg.add_text(
         "INPUT   (Hào 6 = trên cùng  /  Hào 1 = dưới cùng)",
@@ -693,6 +773,42 @@ def _build_input_panel() -> None:
         indent=4,
     )
     dpg.add_spacer(height=6)
+
+    # --- Date mode selector ---------------------------------------------------
+    dpg.add_radio_button(
+        items=[_DATE_MODE_NOW, _DATE_MODE_DUONG, _DATE_MODE_CANCHI],
+        tag="date_mode_radio",
+        horizontal=True,
+        default_value=_DATE_MODE_NOW,
+        callback=lambda s, a, u: _on_date_mode_changed(cast(str, a)),
+    )
+
+    with dpg.group(tag="grp_date_duong", show=False, horizontal=True):
+        dpg.add_text("Năm")
+        dpg.add_input_int(tag="inp_year",  default_value=2026,
+                          min_value=1900, max_value=2100, width=68, step=0)
+        dpg.add_text("Tháng")
+        dpg.add_input_int(tag="inp_month", default_value=1,
+                          min_value=1, max_value=12, width=44, step=0)
+        dpg.add_text("Ngày")
+        dpg.add_input_int(tag="inp_day",   default_value=1,
+                          min_value=1, max_value=31, width=44, step=0)
+        dpg.add_checkbox(label="Sang ngày", tag="chk_sang_ngay")
+
+    with dpg.group(tag="grp_date_canchi", show=False, horizontal=True):
+        dpg.add_text("Ngày")
+        dpg.add_combo(tag="cmb_nhat_can",   items=_CAN_ITEMS,
+                      default_value=_CAN_ITEMS[0], width=72)
+        dpg.add_combo(tag="cmb_nhat_chi",   items=_CHI_ITEMS,
+                      default_value=_CHI_ITEMS[0], width=72)
+        dpg.add_spacer(width=8)
+        dpg.add_text("Tháng")
+        dpg.add_combo(tag="cmb_nguyet_chi", items=_CHI_ITEMS,
+                      default_value=_CHI_ITEMS[0], width=72)
+
+    dpg.add_spacer(height=4)
+    # -------------------------------------------------------------------------
+
     for display_hao in range(6, 0, -1):
         i = display_hao - 1
         with dpg.group(horizontal=True):
@@ -717,14 +833,16 @@ def _build_input_panel() -> None:
             width=140,
             height=34,
         )
-        dpg.add_button(
-            label="▶ Gửi sang Dự đoán",
-            tag="btn_send_to_predict",
-            callback=_on_send_to_predict,
-            width=180,
-            height=34,
-            show=False,
-        )
+        with dpg.group(horizontal=True, tag="grp_send_to_predict", show=False):
+            dpg.add_spacer(width=8)
+            _add_icon_if_exists("ico_send")
+            dpg.add_button(
+                label="Gửi sang Dự đoán",
+                tag="btn_send_to_predict",
+                callback=_on_send_to_predict,
+                width=180,
+                height=34,
+            )
 
 
 def _build_image_panel() -> None:
@@ -842,7 +960,7 @@ def _build_an_que_tab() -> None:
     with dpg.group(horizontal=True):
         with getattr(dpg, "child_window")(
             width=400,
-            height=250,
+            height=330,
             border=False,
             no_scrollbar=True,
             no_scroll_with_mouse=True,
@@ -850,7 +968,7 @@ def _build_an_que_tab() -> None:
             _build_input_panel()
         with getattr(dpg, "child_window")(
             width=-1,
-            height=250,
+            height=330,
             border=False,
             no_scrollbar=True,
             no_scroll_with_mouse=True,
@@ -941,6 +1059,19 @@ def _build_predict_tab() -> None:
 
     dpg.add_spacer(height=6)
 
+    # --- LLM provider selector -----------------------------------------------
+    with dpg.group(horizontal=True):
+        dpg.add_text("Mô hình AI:", color=_C_LABEL)
+        dpg.add_spacer(width=8)
+        dpg.add_radio_button(
+            items=["Gemini", "OpenAI"],
+            tag="llm_provider_radio",
+            horizontal=True,
+            default_value="Gemini",
+        )
+    dpg.add_spacer(height=4)
+    # -------------------------------------------------------------------------
+
     with dpg.group(tag="grp_predict_summary"):
         dpg.add_text("", tag="lbl_predict_badge")
         dpg.add_text("", tag="lbl_predict_summary_nhat")
@@ -963,8 +1094,9 @@ def _build_predict_tab() -> None:
             width=200,
         )
         dpg.add_spacer(width=12)
+        _add_icon_if_exists("ico_predict")
         dpg.add_button(
-            label="▶ Dự đoán",
+            label="Dự đoán",
             tag="predict_run_btn",
             callback=_on_predict_run_clicked,
             enabled=False,
@@ -1017,9 +1149,9 @@ def _build_ui() -> None:
         no_close=True,
     ):
         with dpg.tab_bar(tag="main_tabs"):
-            with dpg.tab(label="⚊ An Quẻ", tag="tab_an_que"):
+            with dpg.tab(label="An Quẻ", tag="tab_an_que"):
                 _build_an_que_tab()
-            with dpg.tab(label="★ Dự Đoán", tag="tab_du_doan"):
+            with dpg.tab(label="Dự Đoán", tag="tab_du_doan"):
                 _build_predict_tab()
 
 

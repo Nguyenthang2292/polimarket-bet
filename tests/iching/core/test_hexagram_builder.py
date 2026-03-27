@@ -87,3 +87,10 @@ def test_build_que_trai_luc_thu_populated() -> None:
     )
     for hao in result.que_trai:
         assert hao.luc_thu is not None, f"que_trai hao {hao.hao} luc_thu is None"
+
+
+def test_build_populates_structured_signals() -> None:
+    result = build(_KIEN_THUAN)
+    assert result.structured_signals is not None
+    assert result.structured_signals.get("schema_version") == "1.0.0"
+    assert "signals" in result.structured_signals

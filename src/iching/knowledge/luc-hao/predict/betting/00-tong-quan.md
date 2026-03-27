@@ -1,4 +1,4 @@
-# Du doan danh bac ca do: tong quan cho agent
+# Du doan danh bac, ca do: tong quan cho agent
 
 ## Metadata
 
@@ -94,10 +94,10 @@ retrieval_notes:
 
 ## Source Boundary
 
-- file nay giu ownership cho nguyen tac tong quat phan biet du doan betting vs tai van, va routing logic den 7 files con.
-- NHANH 1 - doi khang (co doi thu truc tiep): xem `01` den `04` (Gia Binh Nhien - logic dao nguoc).
-- NHANH 2 - lottery/xo so (khong doi thu truc tiep): xem `05` den `07` (Vuong Ho Ung - logic chuan).
-- cac khai niem nen tang (luc than, the ung, dung than, phi phuc): xem reference tuong ung.
+- File nay giu ownership cho cac nguyen tac tong quat: phan biet du doan betting voi du doan tai van, va routing logic den 7 file con.
+- NHANH 1 - doi khang (co doi thu truc tiep): xem `01` den `04` theo logic dao nguoc cua Gia Binh Nhien.
+- NHANH 2 - lottery/xo so (khong co doi thu truc tiep): xem `05` den `07` theo logic chuan cua Vuong Ho Ung.
+- Cac khai niem nen tang nhu luc than, The/Ung, dung than, phi phuc: xem cac file reference tuong ung.
 
 ```yaml
 # TYPE: provenance | boundary
@@ -146,7 +146,7 @@ routing_rule_fields:
 
 ## Betting Type Classifier
 
-**Buoc dau tien khi nhan cau hoi betting: xac dinh loai hinh danh bac.**
+**Buoc dau tien khi nhan cau hoi betting la xac dinh dung loai hinh danh bac.**
 
 | betting_type | description | co_doi_thu | logic_phan_doan | dung_than | route_nhanh |
 | --- | --- | --- | --- | --- | --- |
@@ -187,11 +187,11 @@ betting_type_classifier:
 
 ## Foundation
 
-- Du doan danh bac ca do KHAC voi du doan tai van thong thuong.
-- Du doan tai van: The tai vuong tuong = tot, bi khac = xau. Du doan betting: The tai vuong chua chac thang, bi khac chua chac thua.
-- Mau chot cua du doan betting: xac dinh The tai trong que THUOC VE AI (ta hay doi phuong), roi xem tien do chay ve dau.
-- Co phap dung sinh khac The Ung de dinh thang thua CHI DUNG cho tro choi khong lien quan tien. Khi co tien thang thua, PHAI lay The tai duoc mat ma phan doan.
-- Phuong phap dinh vi: (1) xem The tai la tien cua ai, (2) xem tien nay cuoi cung chuyen vao dau.
+- Du doan danh bac, ca do KHAC voi du doan tai van thong thuong.
+- Trong du doan tai van, The Tai vuong tuong thuong la tot, bi khac thuong la xau. Trong betting thi khong the ket luan theo cach nay.
+- Mau chot cua du doan betting la xac dinh The Tai trong que THUOC VE AI (ta hay doi phuong), roi xem dong tien cuoi cung chay ve dau.
+- Cach dung sinh khac The/Ung de dinh thang thua CHI DUNG cho tro choi khong lien quan den tien. Khi co tien thang thua, PHAI lay The Tai da duoc giai ma de phan doan.
+- Phuong phap dinh vi gom 2 buoc: (1) xem The Tai la tien cua ai, (2) xem tien nay cuoi cung chuyen vao dau.
 
 ```yaml
 # TYPE: data | foundation
@@ -211,7 +211,7 @@ foundation:
 
 ## Routing Rules
 
-### NHANH 1: Doi khang (logic dao nguoc) — Gia Binh Nhien
+### NHANH 1: Doi khang (logic dao nguoc) - Gia Binh Nhien
 
 | rule | condition | route_to | effect |
 | --- | --- | --- | --- |
@@ -220,7 +220,7 @@ foundation:
 | tai_dong_sinh_nguoi_khac | The tai phat dong/am dong/lam Nhat Nguyet sinh hao Ung hoac hao dong | 03-tai-dong-sinh-nguoi-khac.md | Tien dang chay sang nguoi khac, cach doan dao nguoc |
 | quan_huynh_cung_dong | Hao Quan dong tiet khi Tai + Huynh de dong khac che | 04-quan-huynh-cung-dong.md | Nguoc lai la thang |
 
-### NHANH 2: Lottery / Xo so (logic chuan) — Vuong Ho Ung
+### NHANH 2: Lottery / Xo so (logic chuan) - Vuong Ho Ung
 
 | rule | condition | route_to | effect |
 | --- | --- | --- | --- |
@@ -273,9 +273,9 @@ routing_rules:
 
 ## Diem Khieu (Quick Reference)
 
-- Tai o The cung la von cua ta, Tai o Ung cung von cua doi phuong.
-- The Tai ton thuong doi phuong thang, Ung Tai sinh The ben ta thang.
-- Phuong phap nay dat xac suat trung 70% tro len neu van dung thuan thuc.
+- Tai o The cung la von cua ta; Tai o Ung cung la von cua doi phuong.
+- The Tai ton thuong thi doi phuong thang; Ung Tai sinh The thi ben ta thang.
+- Phuong phap nay co the dat xac suat trung tu 70% tro len neu van dung thuan thuc.
 
 ```yaml
 # TYPE: data | quick_reference
@@ -288,12 +288,12 @@ diem_khieu:
 
 ## Principles
 
-- Du doan betting va du doan tai van KHONG giong nhau. Nhieu khi The tai cang bi khac che thi lai cang thang nhieu; The tai cang vuong tuong lai thua cang nhieu.
-- Neu van dua theo phuong phap du doan tai van, thay Tai vuong doan thang, The tai bi khac doan thua, chi co mot ket qua: du doan that bai.
-- Phan biet 2 nhanh: doi khang (co doi thu = Ung) va lottery (khong co doi thu). Hai nhanh dung NGUOC NHAU, TUYET DOI KHONG TRON LAN.
-- Nhanh doi khang: logic dao nguoc, The tai vuong chua chac thang.
-- Nhanh lottery: logic chuan, The tai vuong = trung thuong, suy = khong trung. Dua ngua: Quan Quy vuong hao vi cao = hang cao.
-- Xo so co the lien tuc gieo que nhung khong nen nhieu hon 2-3 que vi thong tin que se bi anh huong.
+- Du doan betting va du doan tai van KHONG giong nhau. Nhieu khi The Tai cang bi khac che thi lai cang thang nhieu; nguoc lai, The Tai cang vuong tuong co khi lai thua cang nhieu.
+- Neu van ap dung cach doan cua tai van thong thuong, thay Tai vuong thi doan thang, thay The Tai bi khac thi doan thua, ket qua thuong se sai.
+- Can phan biet ro 2 nhanh: doi khang (co doi thu = Ung) va lottery (khong co doi thu truc tiep). Hai nhanh dung logic NGUOC NHAU, TUYET DOI KHONG TRON LAN.
+- Nhanh doi khang dung logic dao nguoc: The Tai vuong chua chac thang.
+- Nhanh lottery dung logic chuan: The Tai vuong = trung thuong, suy = khong trung. Rieng dua ngua thi Quan Quy vuong, hao vi cao = hang cao.
+- Xo so co the gieo que lien tuc, nhung khong nen qua 2-3 que, vi thong tin que de bi anh huong.
 
 ```yaml
 # TYPE: data | rule_set

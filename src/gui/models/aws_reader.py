@@ -1,11 +1,75 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from importlib import import_module
+from typing import Any, Protocol, TypedDict, cast
 
-import boto3
+boto3: Any = import_module("boto3")
 
 
-METRIC_NAMES = ["DecisionCount", "GrokError", "OrderFill", "DailyPnL"]
+METRIC_NAMES: list[str] = ["DecisionCount", "GrokError", "OrderFill", "DailyPnL"]
+
+
+class _SQSAttributes(TypedDict):
+    ApproximateNumberOfMessages: str
+
+
+class _SQSGetQueueAttributesResponse(TypedDict):
+    Attributes: _SQSAttributes
+
+
+class _SQSClient(Protocol):
+    def get_queue_attributes(
+        self,
+        *,
+        QueueUrl: str,
+        AttributeNames: list[str],
+    ) -> _SQSGetQueueAttributesResponse: ...
+
+
+class _ECSListTasksResponse(TypedDict, total=False):
+    taskArns: list[str]
+
+
+class _ECSTask(TypedDict, total=False):
+    group: str
+    lastStatus: str
+
+
+class _ECSDescribeTasksResponse(TypedDict, total=False):
+    tasks: list[_ECSTask]
+
+
+class _ECSClient(Protocol):
+    def list_tasks(self, *, cluster: str) -> _ECSListTasksResponse: ...
+
+    def describe_tasks(
+        self,
+        *,
+        cluster: str,
+        tasks: list[str],
+    ) -> _ECSDescribeTasksResponse: ...
+
+
+class _CloudWatchDatapoint(TypedDict, total=False):
+    Sum: float
+
+
+class _CloudWatchMetricStatisticsResponse(TypedDict, total=False):
+    Datapoints: list[_CloudWatchDatapoint]
+
+
+class _CloudWatchClient(Protocol):
+    def get_metric_statistics(
+        self,
+        *,
+        Namespace: str,
+        MetricName: str,
+        StartTime: datetime,
+        EndTime: datetime,
+        Period: int,
+        Statistics: list[str],
+    ) -> _CloudWatchMetricStatisticsResponse: ...
 
 
 class AWSReader:
@@ -17,9 +81,11 @@ class AWSReader:
     ) -> None:
         self._queue_urls = queue_urls
         self._cluster = ecs_cluster
-        self._sqs = boto3.client("sqs", region_name=region)
-        self._ecs = boto3.client("ecs", region_name=region)
-        self._cw = boto3.client("cloudwatch", region_name=region)
+        self._sqs: _SQSClient = cast(_SQSClient, boto3.client("sqs", region_name=region))
+        self._ecs: _ECSClient = cast(_ECSClient, boto3.client("ecs", region_name=region))
+        self._cw: _CloudWatchClient = cast(
+            _CloudWatchClient, boto3.client("cloudwatch", region_name=region)
+        )
 
     def get_queue_depths(self) -> dict[str, int]:
         result: dict[str, int] = {}
@@ -66,7 +132,7 @@ class AWSReader:
                     Statistics=["Sum"],
                 )
                 points = response.get("Datapoints", [])
-                result[metric] = points[0]["Sum"] if points else None
+                result[metric] = points[0].get("Sum") if points else None
             except Exception:
                 result[metric] = None
 

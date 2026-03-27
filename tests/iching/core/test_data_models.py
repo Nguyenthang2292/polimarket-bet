@@ -21,6 +21,7 @@ def test_ichingresult_new_fields_default_none() -> None:
     assert r.que_phai_hop_label is None
     assert r.que_trai_hop_label is None
     assert r.ngan_label is None
+    assert r.structured_signals is None
 
 
 def test_ichingresult_new_fields_set() -> None:
@@ -35,8 +36,10 @@ def test_ichingresult_new_fields_set() -> None:
         que_trai_cung_label="Quy Hon",
         que_phai_xung_label="Luc Xung",
         ngan_label="Phan Ngam",
+        structured_signals={"schema_version": "1.0.0"},
     )
     assert r.que_phai_cung_label == "Du Hon"
     assert r.que_trai_cung_label == "Quy Hon"
     assert r.que_phai_xung_label == "Luc Xung"
     assert r.ngan_label == "Phan Ngam"
+    assert r.structured_signals == {"schema_version": "1.0.0"}

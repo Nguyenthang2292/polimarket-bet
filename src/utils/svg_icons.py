@@ -178,6 +178,15 @@ _SVG_DEFS: dict[str, str] = {
         '<path d="M10 8h.01"/><path d="M12 12h.01"/><path d="M14 8h.01"/><path d="M16 12h.01"/><path d="M18 8h.01"/><path d="M6 8h.01"/><path d="M7 16h10"/><path d="M8 12h.01"/><rect width="20" height="16" x="2" y="4" rx="2"/>'
     ),
     "square": ('<rect width="18" height="18" x="3" y="3" rx="2" ry="2"/>'),
+    # logs / journal / server log lines
+    "logs": (
+        '<path d="M13 12h8"/>'
+        '<path d="M13 18h8"/>'
+        '<path d="M13 6h8"/>'
+        '<path d="M3 12h1"/>'
+        '<path d="M3 18h1"/>'
+        '<path d="M3 6h1"/>'
+    ),
 }
 
 # Public alias — human-readable names used in actions_section

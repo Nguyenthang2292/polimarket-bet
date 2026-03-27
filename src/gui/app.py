@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from typing import Any
+import os
+from typing import Any, Callable
 
 import dearpygui.dearpygui as dpg
 
@@ -18,6 +19,22 @@ SIDEBAR_WIDTH = 72
 PANEL_REGISTRY: dict[str, Any] = {}
 
 
+def _pick_font_path() -> str | None:
+    env_font = os.getenv("POLYMARKET_GUI_FONT_PATH")
+    candidates: list[str] = [
+        "C:/Windows/Fonts/segoeui.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/System/Library/Fonts/SFNS.ttf",
+    ]
+    if env_font:
+        candidates.insert(0, env_font)
+
+    for path in candidates:
+        if os.path.exists(path):
+            return path
+    return None
+
+
 class App:
     def __init__(self, bus: AppEventBus) -> None:
         self._bus = bus
@@ -25,6 +42,7 @@ class App:
 
     def build(self) -> None:
         dpg.create_context()
+        self._configure_global_font()
         dpg.create_viewport(title="Polymarket Bot Dashboard", width=1100, height=700)
         dpg.setup_dearpygui()
 
@@ -39,6 +57,18 @@ class App:
 
         dpg.set_primary_window("main_window", True)
 
+    def _configure_global_font(self) -> None:
+        font_path = _pick_font_path()
+        if font_path is None:
+            return
+
+        font_size = int(os.getenv("POLYMARKET_GUI_FONT_SIZE", "18"))
+        with dpg.font_registry(tag="global_font_registry"):
+            with dpg.font(font_path, font_size, tag="global_ui_font"):
+                dpg.add_font_range_hint(dpg.mvFontRangeHint_Default)
+                dpg.add_font_range_hint(dpg.mvFontRangeHint_Vietnamese)
+        dpg.bind_font("global_ui_font")
+
     def _build_sidebar(self) -> None:
         with dpg.child_window(width=SIDEBAR_WIDTH, tag="sidebar", border=False):
             dpg.add_spacer(height=8)
@@ -50,8 +80,14 @@ class App:
                     tag=f"sidebar_btn_{name}",
                     width=56,
                     height=40,
-                    callback=lambda _s, _a, panel=name: self._switch_panel(panel),
+                    callback=self._make_switch_panel_callback(name),
                 )
+
+    def _make_switch_panel_callback(self, panel_name: str) -> Callable[[Any, Any], None]:
+        def _callback(_sender: Any, _app_data: Any) -> None:
+            self._switch_panel(panel_name)
+
+        return _callback
 
     def _switch_panel(self, name: str) -> None:
         if self._active_panel == name:

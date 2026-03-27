@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from src.iching.core import analysis
 from src.iching.core.data_models import HaoInfo, IChingResult
 from src.iching.core.hao_strength import get_sinh_diet_stage, get_vuong_suy
+from src.iching.core.luc_hao_signals import build_structured_luc_hao_signals
 from src.iching.core.tables import (
     BITS_TO_TRIGRAM,
     CHI_DISPLAY,
@@ -185,6 +186,14 @@ def build(inp: HexagramInput) -> IChingResult:
         inp.moving, di_chi, bien_di_chi,
         lower_tg, upper_tg, bien_lower_tg, bien_upper_tg,
     )
+    structured_signals = build_structured_luc_hao_signals(
+        di_chi_6=di_chi,
+        bien_di_chi_6=bien_di_chi,
+        moving=inp.moving,
+        nhat_chi=inp.nhat_chi,
+        nguyet_chi=inp.nguyet_chi,
+        ngan_label=ngan,
+    )
 
     que_trai = [
         HaoInfo(
@@ -222,4 +231,5 @@ def build(inp: HexagramInput) -> IChingResult:
         que_phai_hop_label=que_phai_hop,
         que_trai_hop_label=que_trai_hop,
         ngan_label=ngan,
+        structured_signals=structured_signals,
     )

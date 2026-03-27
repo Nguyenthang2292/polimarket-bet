@@ -43,6 +43,7 @@ class IChingResult:
     que_phai_hop_label: Optional[str] = None
     que_trai_hop_label: Optional[str] = None
     ngan_label: Optional[str] = None
+    structured_signals: Optional[dict[str, Any]] = None
 
     def __post_init__(self) -> None:
         if not self.nhat_than.strip():
@@ -131,6 +132,7 @@ class IChingResult:
             "que_phai_hop_label": self.que_phai_hop_label,
             "que_trai_hop_label": self.que_trai_hop_label,
             "ngan_label": self.ngan_label,
+            "structured_signals": self.structured_signals,
         }
 
     @classmethod
@@ -212,4 +214,5 @@ class IChingResult:
             que_phai_hop_label=data.get("que_phai_hop_label"),
             que_trai_hop_label=data.get("que_trai_hop_label"),
             ngan_label=data.get("ngan_label"),
+            structured_signals=data.get("structured_signals"),
         )

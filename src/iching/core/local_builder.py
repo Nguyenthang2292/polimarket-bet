@@ -26,3 +26,20 @@ def an_que(
     )
     return build(inp)
 
+
+def an_que_from_canchi(
+    lines: list[int],
+    moving: list[bool],
+    nhat_can: str,
+    nhat_chi: str,
+    nguyet_chi: str,
+) -> IChingResult:
+    inp = HexagramInput(
+        lines=lines,
+        moving=moving,
+        nhat_can=nhat_can,
+        nhat_chi=nhat_chi,
+        nguyet_chi=nguyet_chi,
+    )
+    return build(inp)
+

@@ -4,7 +4,7 @@ services:
   localstack:
     image: localstack/localstack:3.4
     environment:
-      - SERVICES=sqs,s3,secretsmanager,ssm,dynamodb
+      - SERVICES=sqs,s3,secretsmanager,ssm,dynamodb,ecs,cloudwatch
       - DEFAULT_REGION=ap-southeast-1
     ports:
       - "4566:4566"
@@ -14,8 +14,12 @@ services:
     command: python -m src.ingestion.worker
     env_file: .env
     environment:
+      AWS_REGION: ${AWS_REGION:-ap-southeast-1}
+      AWS_DEFAULT_REGION: ${AWS_REGION:-ap-southeast-1}
+      AWS_ENDPOINT_URL: http://localstack:4566
       DYNAMODB_TABLE_PREFIX: polymarket-bot
       DYNAMODB_ENDPOINT_URL: http://localstack:4566
+      SQS_MARKET_CANDIDATES_URL: http://localstack:4566/000000000000/market_candidates
     depends_on:
       - localstack
 
@@ -24,17 +28,27 @@ services:
     command: python -m src.enrichment.worker
     env_file: .env
     environment:
+      AWS_REGION: ${AWS_REGION:-ap-southeast-1}
+      AWS_DEFAULT_REGION: ${AWS_REGION:-ap-southeast-1}
+      AWS_ENDPOINT_URL: http://localstack:4566
       DYNAMODB_TABLE_PREFIX: polymarket-bot
       DYNAMODB_ENDPOINT_URL: http://localstack:4566
+      SQS_MARKET_CANDIDATES_URL: http://localstack:4566/000000000000/market_candidates
+      SQS_ENRICHED_SIGNALS_URL: http://localstack:4566/000000000000/enriched_signals
     depends_on:
       - localstack
 
-  scoring:
+  execution:
     build: .
-    command: python -m src.pipeline.worker
+    command: python -m src.execution.worker
     env_file: .env
     environment:
+      AWS_REGION: ${AWS_REGION:-ap-southeast-1}
+      AWS_DEFAULT_REGION: ${AWS_REGION:-ap-southeast-1}
+      AWS_ENDPOINT_URL: http://localstack:4566
       DYNAMODB_TABLE_PREFIX: polymarket-bot
       DYNAMODB_ENDPOINT_URL: http://localstack:4566
+      SQS_TRADE_DECISIONS_URL: http://localstack:4566/000000000000/trade_decisions
+      SQS_EXECUTION_RESULTS_URL: http://localstack:4566/000000000000/execution_results
     depends_on:
       - localstack

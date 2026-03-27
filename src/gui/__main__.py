@@ -4,19 +4,19 @@ import os
 
 from src.gui.app import App, PANEL_REGISTRY
 from src.gui.event_bus import AppEventBus
-from src.gui.poller import BackgroundPoller
+from src.gui.poller import AWSReaderLike, BackgroundPoller, DynamoReaderLike
 
 MOCK_MODE = os.getenv("POLYMARKET_GUI_MOCK", "0") == "1"
 
 
 class _MockDynamoReader:
-    def get_open_positions(self) -> list[dict]:
+    def get_open_positions(self) -> list[dict[str, object]]:
         return [
             {"market_id": "MKT-001", "side": "YES", "entry_price": 0.55, "size": 12.5, "pnl_unrealized": 2.4, "state": "OPEN", "opened_at": "2026-03-15T12:00:00+00:00"},
             {"market_id": "MKT-003", "side": "NO", "entry_price": 0.48, "size": 25.0, "pnl_unrealized": 0.1, "state": "OPEN", "opened_at": "2026-03-15T13:45:00+00:00"},
         ]
 
-    def get_active_martingale_session(self) -> dict | None:
+    def get_active_martingale_session(self) -> dict[str, object] | None:
         return {"step": 2, "max_steps": 5, "status": "ACTIVE", "strategy": "CLASSIC"}
 
 
@@ -46,7 +46,7 @@ class _MockAWSReader:
         }
 
 
-def _build_models() -> tuple[object, object]:
+def _build_models() -> tuple[DynamoReaderLike, AWSReaderLike]:
     if MOCK_MODE:
         return _MockDynamoReader(), _MockAWSReader()
 
@@ -84,13 +84,14 @@ def main() -> None:
     log_capture = LogCapture()
     log_capture.install()
 
-    poller = BackgroundPoller(bus=bus, dynamo=dynamo, aws=aws)
-
     from src.gui.models.control_proxy import ControlProxy
     from src.gui.panels import aws as aws_panel
     from src.gui.panels import control, logs, pipeline, positions
 
-    PANEL_REGISTRY["control"] = control.ControlPanel(bus=bus, proxy=ControlProxy())
+    control_proxy = ControlProxy()
+    poller = BackgroundPoller(bus=bus, dynamo=dynamo, aws=aws, control=control_proxy)
+
+    PANEL_REGISTRY["control"] = control.ControlPanel(bus=bus, proxy=control_proxy)
     PANEL_REGISTRY["aws"] = aws_panel.AWSPanel(bus=bus)
     PANEL_REGISTRY["pipeline"] = pipeline.PipelinePanel(bus=bus)
     PANEL_REGISTRY["logs"] = logs.LogPanel(bus=bus, capture=log_capture)

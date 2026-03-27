@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Any
+
 import dearpygui.dearpygui as dpg
 
 from src.gui.event_bus import AppEventBus
@@ -23,6 +25,7 @@ class ControlPanel(BasePanel):
     def __init__(self, bus: AppEventBus, proxy: ControlProxy) -> None:
         super().__init__(bus, tag="panel_control")
         self._proxy = proxy
+        self._kill_switch_active = False
 
     def build(self, visible: bool = True) -> None:
         with dpg.child_window(tag=self._tag, show=visible, border=False):
@@ -94,6 +97,7 @@ class ControlPanel(BasePanel):
         if dpg.does_item_exist("ks_confirm_modal"):
             dpg.delete_item("ks_confirm_modal")
         self._proxy.activate_kill_switch()
+        self._refresh_kill_switch({"kill_switch_active": True})
 
     def _on_cb_reset(self, *_args) -> None:
         with dpg.window(label="Confirm", modal=True, tag="cb_confirm_modal", width=320, height=100):
@@ -110,15 +114,26 @@ class ControlPanel(BasePanel):
     def _on_risk_profile(self, profile: str) -> None:
         self._proxy.set_risk_profile(profile)
 
-    def _refresh_kill_switch(self, _payload) -> None:
-        active = self._proxy.kill_switch_active()
+    def _refresh_kill_switch(self, payload: dict[str, Any] | None) -> None:
+        active = self._kill_switch_active
+        if isinstance(payload, dict) and "kill_switch_active" in payload:
+            active = bool(payload["kill_switch_active"])
+            self._kill_switch_active = active
+
         text = "Status: ACTIVE" if active else "Status: INACTIVE"
         color = (247, 37, 133) if active else (123, 237, 159)
         dpg.set_value("ks_status_text", text)
         dpg.configure_item("ks_status_text", color=color)
 
-    def _refresh_circuit_breaker(self, _payload) -> None:
-        state = self._proxy.circuit_breaker_state()
+    def _refresh_circuit_breaker(self, payload: dict[str, Any] | None) -> None:
+        state: dict[str, Any] | None = None
+        if isinstance(payload, dict):
+            cb_state = payload.get("circuit_breaker")
+            if isinstance(cb_state, dict):
+                state = cb_state
+        if state is None:
+            state = self._proxy.circuit_breaker_state()
+
         colors = {
             "CLOSED": (123, 237, 159),
             "OPEN": (247, 37, 133),

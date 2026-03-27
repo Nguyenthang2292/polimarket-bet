@@ -155,4 +155,3 @@ Người này xin visa không được nên không đi được.
 Lấy Quan quỷ làm Dụng thần. Trong quẻ Quan quỷ lưỡng hiện, lấy hào Quan quỷ Dậu kim phát động làm Dụng thần. Quan quỷ phát động, chính là tin tức muốn thay đổi công việc. Dụng thần được Nguyệt sinh phù, không tính hưu tù, nhưng động hóa không, hóa tuyệt, lại hóa nhập quẻ quy hồn là không tốt. Quy hồn không xuất gia, rất khó rời khỏi quê quán. quê quán là địa phương xa xôi, Dụng thần lâm hào sáu, hào sáu là nơi xa, nhập mộ tại Nguyệt, công việc tại đơn vị cấp dưới không động được, rất khó thay đổi công việc.
 
 Cuối cùng không chuyển được.
-
