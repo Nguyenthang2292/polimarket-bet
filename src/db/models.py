@@ -122,6 +122,7 @@ class MartingaleEventType(str, Enum):
 
 class MartingaleSession(BaseModel):
     session_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    source: str = "live"
     strategy: str
     resolved_strategy: str | None = None
     status: MartingaleSessionStatus = MartingaleSessionStatus.ACTIVE
@@ -140,6 +141,7 @@ class MartingaleSession(BaseModel):
 
 class MartingaleEvent(BaseModel):
     event_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    source: str = "live"
     session_id: str
     event_type: MartingaleEventType
     position_id: str
@@ -155,10 +157,19 @@ class MartingaleEvent(BaseModel):
 
 
 @dataclass(frozen=True)
+class DynamoGlobalSecondaryIndexDefinition:
+    name: str
+    partition_key: str
+    sort_key: str | None = None
+    projection_type: str = "ALL"
+
+
+@dataclass(frozen=True)
 class DynamoTableDefinition:
     logical_name: str
     partition_key: str = "pk"
     sort_key: str = "sk"
+    gsis: tuple[DynamoGlobalSecondaryIndexDefinition, ...] = ()
 
 
 TABLE_DEFINITIONS: dict[str, DynamoTableDefinition] = {
@@ -170,4 +181,30 @@ TABLE_DEFINITIONS: dict[str, DynamoTableDefinition] = {
     "positions": DynamoTableDefinition(logical_name="positions"),
     "martingale_sessions": DynamoTableDefinition(logical_name="martingale_sessions"),
     "martingale_events": DynamoTableDefinition(logical_name="martingale_events"),
+    "paper_positions": DynamoTableDefinition(
+        logical_name="paper_positions",
+        gsis=(
+            DynamoGlobalSecondaryIndexDefinition(
+                name="gsi_session_id",
+                partition_key="session_id",
+                sort_key="opened_at",
+            ),
+            DynamoGlobalSecondaryIndexDefinition(
+                name="gsi_state",
+                partition_key="state",
+                sort_key="opened_at",
+            ),
+        ),
+    ),
+    "paper_price_snapshots": DynamoTableDefinition(logical_name="paper_price_snapshots"),
+    "paper_sessions": DynamoTableDefinition(
+        logical_name="paper_sessions",
+        gsis=(
+            DynamoGlobalSecondaryIndexDefinition(
+                name="gsi_status",
+                partition_key="status",
+                sort_key="last_updated_at",
+            ),
+        ),
+    ),
 }

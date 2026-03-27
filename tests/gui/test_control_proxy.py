@@ -63,3 +63,10 @@ def test_set_martingale_strategy() -> None:
     with patch("src.gui.models.control_proxy.settings") as mock_settings:
         proxy.set_martingale_strategy("FIBONACCI")
         assert mock_settings.martingale_strategy == "FIBONACCI"
+
+
+def test_set_paper_mode() -> None:
+    proxy = ControlProxy()
+    with patch("src.gui.models.control_proxy.settings") as mock_settings:
+        proxy.set_paper_mode(True)
+        assert mock_settings.paper_mode is True

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 
+from src.config import settings
 from src.gui.app import App, PANEL_REGISTRY
 from src.gui.event_bus import AppEventBus
 from src.gui.poller import AWSReaderLike, BackgroundPoller, DynamoReaderLike
@@ -65,7 +66,7 @@ def _build_models() -> tuple[DynamoReaderLike, AWSReaderLike]:
             "trade_decisions": settings.sqs_trade_decisions_url,
             "execution_results": settings.sqs_execution_results_url,
         },
-        ecs_cluster="",
+        ecs_cluster=settings.ecs_cluster,
         region=settings.aws_region,
     )
     return dynamo, aws
@@ -86,16 +87,48 @@ def main() -> None:
 
     from src.gui.models.control_proxy import ControlProxy
     from src.gui.panels import aws as aws_panel
-    from src.gui.panels import control, logs, pipeline, positions
+    from src.gui.panels import control, logs, paper, pipeline, positions
+    from src.paper_trading.replay import MartingaleReplayEngine
+    from src.paper_trading.repository import PaperRepository
+    from src.paper_trading.resolver import PaperMarketResolver
+    from src.paper_trading.session import PaperSessionManager
 
     control_proxy = ControlProxy()
-    poller = BackgroundPoller(bus=bus, dynamo=dynamo, aws=aws, control=control_proxy)
+
+    paper_repo = PaperRepository(prefix=settings.dynamodb_table_prefix)
+    paper_session_manager = PaperSessionManager(repository=paper_repo)
+    if settings.paper_mode:
+        paper_session_manager.load_or_create()
+    paper_replay_engine = MartingaleReplayEngine(repository=paper_repo)
+    paper_resolver = PaperMarketResolver(
+        session_manager=paper_session_manager,
+        repository=paper_repo,
+        event_bus=bus,
+        interval_sec=settings.paper_snapshot_interval_sec,
+    )
+    paper_resolver.start()
+
+    poller = BackgroundPoller(
+        bus=bus,
+        dynamo=dynamo,
+        aws=aws,
+        control=control_proxy,
+        paper_repo=paper_repo,
+        paper_mode=settings.paper_mode,
+    )
 
     PANEL_REGISTRY["control"] = control.ControlPanel(bus=bus, proxy=control_proxy)
     PANEL_REGISTRY["aws"] = aws_panel.AWSPanel(bus=bus)
     PANEL_REGISTRY["pipeline"] = pipeline.PipelinePanel(bus=bus)
     PANEL_REGISTRY["logs"] = logs.LogPanel(bus=bus, capture=log_capture)
     PANEL_REGISTRY["positions"] = positions.PositionsPanel(bus=bus)
+    PANEL_REGISTRY["paper"] = paper.PaperPanel(
+        bus=bus,
+        repository=paper_repo,
+        session_manager=paper_session_manager,
+        replay_engine=paper_replay_engine,
+        enabled=settings.paper_mode,
+    )
 
     poller.start()
     app = App(bus=bus)
@@ -103,6 +136,8 @@ def main() -> None:
         app.run()
     finally:
         poller.stop()
+        if paper_resolver is not None:
+            paper_resolver.stop()
         log_capture.uninstall()
 
 

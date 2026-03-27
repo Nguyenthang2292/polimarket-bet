@@ -25,6 +25,7 @@ class MartingaleRepository:
             "pk": self._PK,
             "sk": sk,
             "session_id": session.session_id,
+            "source": session.source,
             "strategy": session.strategy,
             "resolved_strategy": session.resolved_strategy,
             "status": session.status.value,
@@ -56,6 +57,7 @@ class MartingaleRepository:
             if item.get("status") == MartingaleSessionStatus.ACTIVE.value:
                 return MartingaleSession(
                     session_id=item["session_id"],
+                    source=item.get("source", "live"),
                     strategy=item["strategy"],
                     resolved_strategy=item.get("resolved_strategy"),
                     status=MartingaleSessionStatus(item["status"]),
@@ -79,6 +81,7 @@ class MartingaleRepository:
             "pk": f"MARTINGALE_EVENT#{event.session_id}",
             "sk": sk,
             "event_id": event.event_id,
+            "source": event.source,
             "session_id": event.session_id,
             "event_type": event.event_type.value,
             "position_id": event.position_id,
@@ -107,6 +110,7 @@ class MartingaleRepository:
             results.append(
                 MartingaleEvent(
                     event_id=item["event_id"],
+                    source=item.get("source", "live"),
                     session_id=item["session_id"],
                     event_type=MartingaleEventType(item["event_type"]),
                     position_id=item["position_id"],

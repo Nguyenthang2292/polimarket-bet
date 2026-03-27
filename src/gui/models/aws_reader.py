@@ -4,7 +4,10 @@ from datetime import datetime, timedelta, timezone
 from importlib import import_module
 from typing import Any, Protocol, TypedDict, cast
 
+import structlog
+
 boto3: Any = import_module("boto3")
+logger = structlog.get_logger()
 
 
 METRIC_NAMES: list[str] = ["DecisionCount", "GrokError", "OrderFill", "DailyPnL"]
@@ -96,7 +99,14 @@ class AWSReader:
                     AttributeNames=["ApproximateNumberOfMessages"],
                 )
                 result[name] = int(response["Attributes"]["ApproximateNumberOfMessages"])
-            except Exception:
+            except Exception as exc:
+                logger.warning(
+                    "aws_reader.sqs_get_queue_attributes_error",
+                    queue_name=name,
+                    queue_url=url,
+                    error_type=type(exc).__name__,
+                    error=str(exc),
+                )
                 result[name] = -1
         return result
 
@@ -114,7 +124,13 @@ class AWSReader:
                 }
                 for task in tasks
             ]
-        except Exception:
+        except Exception as exc:
+            logger.warning(
+                "aws_reader.ecs_tasks_error",
+                cluster=self._cluster,
+                error_type=type(exc).__name__,
+                error=str(exc),
+            )
             return []
 
     def get_cloudwatch_metrics(self) -> dict[str, float | None]:
@@ -133,7 +149,13 @@ class AWSReader:
                 )
                 points = response.get("Datapoints", [])
                 result[metric] = points[0].get("Sum") if points else None
-            except Exception:
+            except Exception as exc:
+                logger.warning(
+                    "aws_reader.cloudwatch_metric_error",
+                    metric_name=metric,
+                    error_type=type(exc).__name__,
+                    error=str(exc),
+                )
                 result[metric] = None
 
         return result

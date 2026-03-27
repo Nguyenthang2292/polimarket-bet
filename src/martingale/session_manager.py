@@ -12,6 +12,7 @@ class MartingaleSessionManager:
         repo: MartingaleRepository,
         engine: MartingaleEngine,
         profile: str,
+        source: str = "live",
         strategy: str = MartingaleStrategyEnum.CLASSIC.value,
         max_steps: int = 5,
         max_exposure_pct: float = 10.0,
@@ -19,6 +20,7 @@ class MartingaleSessionManager:
         self._repo = repo
         self._engine = engine
         self._profile = profile
+        self._source = source
         self._strategy = strategy
         self._max_steps = max_steps
         self._max_exposure_pct = max_exposure_pct
@@ -38,6 +40,7 @@ class MartingaleSessionManager:
                 return
 
             session = MartingaleSession(
+                source=self._source,
                 strategy=self._strategy,
                 base_stake=base_stake,
                 current_stake=base_stake,
@@ -59,6 +62,7 @@ class MartingaleSessionManager:
             self._repo.save_session(session)
             self._repo.append_event(
                 MartingaleEvent(
+                    source=self._source,
                     session_id=session.session_id,
                     event_type=MartingaleEventType.SESSION_STARTED,
                     position_id=position.position_id,
@@ -84,6 +88,7 @@ class MartingaleSessionManager:
             self._repo.save_session(session)
             self._repo.append_event(
                 MartingaleEvent(
+                    source=self._source,
                     session_id=session.session_id,
                     event_type=MartingaleEventType.SESSION_RESET,
                     position_id=position.position_id,
@@ -117,6 +122,7 @@ class MartingaleSessionManager:
         event_type = MartingaleEventType.STEP_HELD if result.capped else MartingaleEventType.STEP_ADVANCED
         self._repo.append_event(
             MartingaleEvent(
+                source=self._source,
                 session_id=session.session_id,
                 event_type=event_type,
                 position_id=position.position_id,

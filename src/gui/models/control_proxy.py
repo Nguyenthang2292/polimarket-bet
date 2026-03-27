@@ -43,3 +43,6 @@ class ControlProxy:
 
     def set_martingale_strategy(self, value: str) -> None:
         settings.martingale_strategy = value
+
+    def set_paper_mode(self, value: bool) -> None:
+        settings.paper_mode = value

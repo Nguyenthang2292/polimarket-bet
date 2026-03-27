@@ -41,6 +41,7 @@ class Settings(BaseSettings):
     # AWS
     aws_region: str = "ap-southeast-1"
     aws_secrets_manager_prefix: str = "polymarket-bot"
+    ecs_cluster: str = ""
 
     # Runtime
     env: str = "dev"
@@ -59,6 +60,12 @@ class Settings(BaseSettings):
     martingale_max_exposure_pct_balanced: float = 10.0
     martingale_max_exposure_pct_aggressive: float = 20.0
     martingale_enabled: bool = False
+
+    # Paper Trading
+    paper_mode: bool = False
+    paper_starting_bankroll: float = 1000.0
+    paper_snapshot_interval_sec: int = 300
+    paper_data_ttl_days: int = 90
 
     # DynamoDB
     dynamodb_table_prefix: str = "polymarket-bot"

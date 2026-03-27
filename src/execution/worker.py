@@ -13,6 +13,9 @@ from src.execution.order_builder import SignedOrderBuilder
 from src.execution.quote_resolver import PolymarketQuoteResolver, QuoteResolutionError
 from src.execution.trade_executor import TradeExecutor
 from src.messaging.sqs import SQSConsumer, SQSPublisher
+from src.paper_trading.executor import PaperTradeExecutor
+from src.paper_trading.repository import PaperRepository
+from src.paper_trading.session import PaperSessionManager
 
 logger = structlog.get_logger()
 
@@ -25,7 +28,7 @@ class ExecutionWorker:
         consumer: SQSConsumer,
         publisher: SQSPublisher,
         quote_resolver: PolymarketQuoteResolver,
-        trade_executor: TradeExecutor,
+        trade_executor: TradeExecutor | PaperTradeExecutor,
     ):
         self.consumer = consumer
         self.publisher = publisher
@@ -79,25 +82,34 @@ def build_default_worker() -> ExecutionWorker:
     publisher = SQSPublisher(queue_url=settings.sqs_execution_results_url)
 
     quote_resolver = PolymarketQuoteResolver()
-    order_builder = SignedOrderBuilder(
-        host=settings.polymarket_host,
-        chain_id=settings.polymarket_chain_id,
-        private_key=settings.polymarket_private_key,
-        api_key=settings.polymarket_api_key,
-        api_secret=settings.polymarket_api_secret,
-        api_passphrase=settings.polymarket_api_passphrase,
-        signature_type=settings.polymarket_signature_type,
-        funder_address=settings.polymarket_funder_address,
-    )
-    clob_client = CLOBClient(
-        host=settings.polymarket_host,
-        api_key=settings.polymarket_api_key,
-        api_secret=settings.polymarket_api_secret,
-        api_passphrase=settings.polymarket_api_passphrase,
-        funder_address=settings.polymarket_funder_address,
-        dry_run=settings.dry_run,
-    )
-    trade_executor = TradeExecutor(order_builder=order_builder, clob_client=clob_client)
+    if settings.paper_mode:
+        paper_repo = PaperRepository(prefix=settings.dynamodb_table_prefix)
+        paper_session_manager = PaperSessionManager(repository=paper_repo)
+        paper_session_manager.load_or_create()
+        trade_executor: TradeExecutor | PaperTradeExecutor = PaperTradeExecutor(
+            repository=paper_repo,
+            session_manager=paper_session_manager,
+        )
+    else:
+        order_builder = SignedOrderBuilder(
+            host=settings.polymarket_host,
+            chain_id=settings.polymarket_chain_id,
+            private_key=settings.polymarket_private_key,
+            api_key=settings.polymarket_api_key,
+            api_secret=settings.polymarket_api_secret,
+            api_passphrase=settings.polymarket_api_passphrase,
+            signature_type=settings.polymarket_signature_type,
+            funder_address=settings.polymarket_funder_address,
+        )
+        clob_client = CLOBClient(
+            host=settings.polymarket_host,
+            api_key=settings.polymarket_api_key,
+            api_secret=settings.polymarket_api_secret,
+            api_passphrase=settings.polymarket_api_passphrase,
+            funder_address=settings.polymarket_funder_address,
+            dry_run=settings.dry_run,
+        )
+        trade_executor = TradeExecutor(order_builder=order_builder, clob_client=clob_client)
 
     return ExecutionWorker(
         consumer=consumer,

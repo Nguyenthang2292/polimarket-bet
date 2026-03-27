@@ -4,7 +4,7 @@ from decimal import Decimal
 
 from botocore.exceptions import ClientError  # type: ignore[import-untyped]
 
-from src.db.engine import get_table
+from src.db.engine import ensure_tables_exist, get_dynamodb_client, get_table
 from src.db.models import RiskProfileConfig
 
 
@@ -71,3 +71,10 @@ def seed_risk_profiles(*, table=None, prefix: str | None = None) -> None:
             error_code = exc.response.get("Error", {}).get("Code", "")
             if error_code != "ConditionalCheckFailedException":
                 raise
+
+
+def bootstrap_database(prefix: str | None = None) -> list[str]:
+    client = get_dynamodb_client()
+    created_tables = ensure_tables_exist(client=client, prefix=prefix)
+    seed_risk_profiles(prefix=prefix)
+    return created_tables
