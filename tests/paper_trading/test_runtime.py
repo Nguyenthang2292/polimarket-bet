@@ -1,0 +1,134 @@
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime, timezone
+
+from moto import mock_aws
+
+from src.config import settings
+from src.db.engine import ensure_tables_exist
+from src.db.models import RiskProfileConfig
+from src.events.schemas import EnrichedSignalEvent, MarketCandidateEvent
+from src.execution.trade_executor import ExecutionQuote
+from src.gui.event_bus import AppEventBus
+from src.paper_trading.repository import PaperRepository
+from src.paper_trading.runtime import PaperTradingRuntime
+from src.paper_trading.session import PaperSessionManager
+
+
+class _FakeMarketClient:
+    def __init__(self, markets: list[MarketCandidateEvent]) -> None:
+        self._markets = markets
+
+    async def fetch_sports_markets(self) -> list[MarketCandidateEvent]:
+        return list(self._markets)
+
+
+class _FakeEnrichmentService:
+    async def process(self, event: MarketCandidateEvent) -> EnrichedSignalEvent:
+        return EnrichedSignalEvent(
+            market_id=event.market_id,
+            grok_status="success",
+            agreement_ratio=0.82,
+            confidence_score=0.79,
+            source_quality=0.88,
+        )
+
+
+class _FakeQuoteResolver:
+    async def resolve(self, _decision) -> ExecutionQuote:
+        return ExecutionQuote(token_id="token-yes", price=0.50)
+
+
+def _profile() -> RiskProfileConfig:
+    return RiskProfileConfig(
+        name="aggressive",
+        max_loss_day_pct=10.0,
+        max_stake_trade_pct=7.0,
+        max_open_positions=15,
+        kelly_fraction=0.75,
+        kelly_cap_pct=10.0,
+        martingale_strategy="CLASSIC",
+        martingale_max_steps=8,
+        martingale_max_exposure_pct=20.0,
+    )
+
+
+def _candidate(market_id: str, liquidity: float = 50_000.0) -> MarketCandidateEvent:
+    return MarketCandidateEvent(
+        market_id=market_id,
+        condition_id=f"condition-{market_id}",
+        token_yes=f"yes-{market_id}",
+        token_no=f"no-{market_id}",
+        sport="soccer",
+        spread=0.01,
+        liquidity=liquidity,
+        volume=100_000.0,
+        resolve_time=datetime(2026, 12, 31, tzinfo=timezone.utc),
+        implied_prob_yes=0.55,
+    )
+
+
+@mock_aws
+def test_runtime_cycle_creates_paper_position(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "paper_mode", True)
+    ensure_tables_exist(prefix="test-bot")
+    repository = PaperRepository(prefix="test-bot")
+    session_manager = PaperSessionManager(repository=repository)
+    session_manager.load_or_create()
+
+    bus = AppEventBus()
+    logs: list[dict] = []
+    statuses: list[dict] = []
+    bus.subscribe("PAPER_LOG_LINE", lambda payload: logs.append(payload))
+    bus.subscribe("PAPER_STATUS", lambda payload: statuses.append(payload))
+
+    runtime = PaperTradingRuntime(
+        bus=bus,
+        repository=repository,
+        session_manager=session_manager,
+        market_client=_FakeMarketClient([_candidate("mkt-1")]),
+        enrichment_service=_FakeEnrichmentService(),
+        quote_resolver=_FakeQuoteResolver(),
+        profile_loader=lambda _name: _profile(),
+        market_limit=3,
+    )
+
+    asyncio.run(runtime.run_cycle())
+    bus.drain()
+
+    open_positions = repository.list_open_positions()
+    assert len(open_positions) == 1
+    assert open_positions[0].market_id == "mkt-1"
+    assert any(item["scope"] == "scan" and item["state"] == "SCANNING" for item in statuses)
+    assert any(item["scope"] == "scan" and item["state"] == "IDLE" for item in statuses)
+    assert any("paper trade entered market=mkt-1" in item["message"] for item in logs)
+
+
+@mock_aws
+def test_runtime_cycle_skips_market_with_existing_open_position(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "paper_mode", True)
+    ensure_tables_exist(prefix="test-bot")
+    repository = PaperRepository(prefix="test-bot")
+    session_manager = PaperSessionManager(repository=repository)
+    session_manager.load_or_create()
+
+    bus = AppEventBus()
+    runtime = PaperTradingRuntime(
+        bus=bus,
+        repository=repository,
+        session_manager=session_manager,
+        market_client=_FakeMarketClient([_candidate("mkt-1"), _candidate("mkt-2", liquidity=40_000.0)]),
+        enrichment_service=_FakeEnrichmentService(),
+        quote_resolver=_FakeQuoteResolver(),
+        profile_loader=lambda _name: _profile(),
+        market_limit=3,
+    )
+
+    asyncio.run(runtime.run_cycle())
+    asyncio.run(runtime.run_cycle())
+    bus.drain()
+
+    open_positions = repository.list_open_positions()
+    market_ids = sorted(position.market_id for position in open_positions)
+    assert market_ids == ["mkt-1", "mkt-2"]

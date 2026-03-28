@@ -6,6 +6,8 @@ from src.config import settings
 from src.gui.app import App, PANEL_REGISTRY
 from src.gui.event_bus import AppEventBus
 from src.gui.poller import AWSReaderLike, BackgroundPoller, DynamoReaderLike
+from src.paper_trading.event_helpers import publish_paper_log_line as _publish_paper_log_line
+from src.paper_trading.event_helpers import publish_paper_status as _publish_paper_status
 
 MOCK_MODE = os.getenv("POLYMARKET_GUI_MOCK", "0") == "1"
 
@@ -91,6 +93,7 @@ def main() -> None:
     from src.paper_trading.replay import MartingaleReplayEngine
     from src.paper_trading.repository import PaperRepository
     from src.paper_trading.resolver import PaperMarketResolver
+    from src.paper_trading.runtime import PaperTradingRuntime
     from src.paper_trading.session import PaperSessionManager
 
     control_proxy = ControlProxy()
@@ -100,12 +103,35 @@ def main() -> None:
     if settings.paper_mode:
         paper_session_manager.load_or_create()
     paper_replay_engine = MartingaleReplayEngine(repository=paper_repo)
+    paper_runtime = PaperTradingRuntime(
+        bus=bus,
+        repository=paper_repo,
+        session_manager=paper_session_manager,
+        poll_seconds=settings.paper_scan_interval_sec,
+        market_limit=settings.paper_scan_market_limit,
+    )
     paper_resolver = PaperMarketResolver(
         session_manager=paper_session_manager,
         repository=paper_repo,
         event_bus=bus,
         interval_sec=settings.paper_snapshot_interval_sec,
     )
+    _publish_paper_status(
+        bus,
+        source="main",
+        scope="engine",
+        state="RUNNING" if settings.paper_mode else "STOPPED",
+        message="paper monitoring bootstrap",
+        reason="application startup",
+    )
+    _publish_paper_log_line(
+        bus,
+        source="main",
+        message="paper monitoring bootstrap",
+        state="RUNNING" if settings.paper_mode else "STOPPED",
+        interval_sec=settings.paper_snapshot_interval_sec,
+    )
+    paper_runtime.start()
     paper_resolver.start()
 
     poller = BackgroundPoller(
@@ -135,7 +161,22 @@ def main() -> None:
     try:
         app.run()
     finally:
+        _publish_paper_status(
+            bus,
+            source="main",
+            scope="engine",
+            state="STOPPED",
+            message="paper monitoring shutdown",
+            reason="application shutdown",
+        )
+        _publish_paper_log_line(
+            bus,
+            source="main",
+            message="paper monitoring shutdown",
+            state="STOPPED",
+        )
         poller.stop()
+        paper_runtime.stop()
         if paper_resolver is not None:
             paper_resolver.stop()
         log_capture.uninstall()

@@ -5,6 +5,7 @@ from typing import Any
 from src.config import settings
 from src.control.circuit_breaker import CircuitBreaker
 from src.control.kill_switch import KillSwitch
+from src.gui.models.config_store import ControlConfigStore
 
 
 class ControlProxy:
@@ -12,9 +13,31 @@ class ControlProxy:
         self,
         kill_switch: KillSwitch | None = None,
         circuit_breaker: CircuitBreaker | None = None,
+        config_store: ControlConfigStore | None = None,
     ) -> None:
         self._ks = kill_switch or KillSwitch()
         self._cb = circuit_breaker or CircuitBreaker()
+        self._store = config_store or ControlConfigStore()
+        self._load_persisted()
+
+    def _load_persisted(self) -> None:
+        data = self._store.load()
+        settings.risk_profile = data["risk_profile"]  # type: ignore[assignment]
+        settings.dry_run = bool(data["dry_run"])
+        settings.martingale_enabled = bool(data["martingale_enabled"])
+        settings.paper_mode = bool(data["paper_mode"])
+        settings.martingale_strategy = str(data["martingale_strategy"])
+
+    def _persist(self) -> None:
+        self._store.save(
+            {
+                "risk_profile": settings.risk_profile,
+                "dry_run": settings.dry_run,
+                "martingale_enabled": settings.martingale_enabled,
+                "paper_mode": settings.paper_mode,
+                "martingale_strategy": settings.martingale_strategy,
+            }
+        )
 
     def activate_kill_switch(self) -> None:
         self._ks.activate()
@@ -34,15 +57,20 @@ class ControlProxy:
 
     def set_risk_profile(self, value: str) -> None:
         settings.risk_profile = value  # type: ignore[assignment]
+        self._persist()
 
     def set_dry_run(self, value: bool) -> None:
         settings.dry_run = value
+        self._persist()
 
     def set_martingale_enabled(self, value: bool) -> None:
         settings.martingale_enabled = value
+        self._persist()
 
     def set_martingale_strategy(self, value: str) -> None:
         settings.martingale_strategy = value
+        self._persist()
 
     def set_paper_mode(self, value: bool) -> None:
         settings.paper_mode = value
+        self._persist()

@@ -28,6 +28,33 @@ SAMPLE_MARKET: dict[str, Any] = {
     "bestBid": 0.63,
     "bestAsk": 0.65,
 }
+SAMPLE_NEW_SCHEMA_SPORTS = [
+    {
+        "id": 1,
+        "sport": "nhl",
+        "tags": "1,100149,100639",
+    }
+]
+SAMPLE_NEW_SCHEMA_MARKET: dict[str, Any] = {
+    "id": "mkt-nhl-001",
+    "conditionId": "cond-nhl-001",
+    "clobTokenIds": "[\"0xYES2\", \"0xNO2\"]",
+    "tags": None,
+    "spread": 0.03,
+    "liquidity": 75000.0,
+    "volume24hr": 12000.0,
+    "endDate": "2026-06-01T00:00:00Z",
+    "bestBid": 0.54,
+    "bestAsk": 0.58,
+    "question": "Will the Carolina Hurricanes win the 2026 NHL Stanley Cup?",
+    "events": [
+        {
+            "title": "2026 NHL Stanley Cup Champion",
+            "slug": "2026-nhl-stanley-cup-champion",
+            "ticker": "2026-nhl-stanley-cup-champion",
+        }
+    ],
+}
 
 
 @respx.mock
@@ -149,3 +176,45 @@ async def test_fetch_sports_markets_handles_markets_pagination() -> None:
 
     assert call_index["value"] == 2
     assert len(markets) == 501
+
+
+@respx.mock
+@pytest.mark.asyncio
+async def test_fetch_sports_markets_supports_current_gamma_schema() -> None:
+    respx.get(f"{GAMMA_BASE}/sports").mock(
+        return_value=httpx.Response(200, json=SAMPLE_NEW_SCHEMA_SPORTS),
+    )
+    respx.get(f"{GAMMA_BASE}/markets").mock(
+        return_value=httpx.Response(200, json=[SAMPLE_NEW_SCHEMA_MARKET]),
+    )
+
+    client = PolymarketClient()
+    markets = await client.fetch_sports_markets()
+
+    assert len(markets) == 1
+    assert markets[0].market_id == "mkt-nhl-001"
+    assert markets[0].sport == "nhl"
+    assert markets[0].token_yes == "0xYES2"
+    assert markets[0].token_no == "0xNO2"
+
+
+@respx.mock
+@pytest.mark.asyncio
+async def test_fetch_sports_markets_keeps_non_sports_out_when_tags_missing() -> None:
+    respx.get(f"{GAMMA_BASE}/sports").mock(
+        return_value=httpx.Response(200, json=SAMPLE_NEW_SCHEMA_SPORTS),
+    )
+    non_sports_market: dict[str, Any] = {
+        **SAMPLE_NEW_SCHEMA_MARKET,
+        "id": "mkt-politics-001",
+        "question": "Will candidate X win the election?",
+        "events": [{"title": "2028 election winner", "slug": "2028-election-winner", "ticker": "2028-election"}],
+    }
+    respx.get(f"{GAMMA_BASE}/markets").mock(
+        return_value=httpx.Response(200, json=[non_sports_market]),
+    )
+
+    client = PolymarketClient()
+    markets = await client.fetch_sports_markets()
+
+    assert markets == []

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from datetime import datetime
+import json
+import re
 from typing import Any
 
 import httpx
@@ -19,6 +21,23 @@ MARKETS_QUERY_PARAMS = {
 }
 MARKETS_PAGE_LIMIT = 500
 
+_SPORT_ALIASES: dict[str, set[str]] = {
+    "combat": {"ufc", "mma", "boxing", "fight night", "bellator"},
+    "cricket": {"ipl", "t20", "odi"},
+    "formula1": {"formula 1", "f1", "grand prix"},
+    "golf": {"pga", "masters", "ryder cup"},
+    "horse-racing": {"horse racing", "kentucky derby", "preakness", "belmont stakes"},
+    "mlb": {"baseball", "world series"},
+    "nba": {"basketball"},
+    "ncaab": {"college basketball", "march madness"},
+    "ncaaf": {"college football"},
+    "nfl": {"super bowl"},
+    "nhl": {"hockey", "stanley cup"},
+    "soccer": {"fifa", "uefa", "premier league", "champions league", "la liga", "serie a", "bundesliga"},
+    "tennis": {"atp", "wta", "wimbledon", "french open", "australian open", "us open"},
+    "wnba": {"women's basketball"},
+}
+
 
 class PolymarketAPIError(Exception):
     """Raised when Polymarket Gamma API returns non-success responses."""
@@ -34,23 +53,23 @@ class PolymarketClient:
             raw_markets = await self._fetch_markets(client)
 
         parsed: list[MarketCandidateEvent] = []
+        parse_error_counts: dict[str, int] = {}
         for market in raw_markets:
             if not isinstance(market, dict):
                 logger.warning("ingestion.skip_market_invalid_payload", payload=market)
                 continue
 
-            tag_ids = self._extract_tag_ids(market.get("tags", []))
-            if not tag_ids.intersection(set(sports_tags_by_id.keys())):
+            sport = self._resolve_market_sport(market, sports_tags_by_id)
+            if sport is None:
                 continue
 
             try:
-                parsed.append(self._parse_market(market, tag_ids, sports_tags_by_id))
+                parsed.append(self._parse_market(market, sport))
             except (TypeError, ValueError, KeyError) as exc:
-                logger.warning(
-                    "ingestion.skip_market_parse_error",
-                    market_id=market.get("id"),
-                    error=str(exc),
-                )
+                parse_error_counts[str(exc)] = parse_error_counts.get(str(exc), 0) + 1
+
+        if parse_error_counts:
+            logger.warning("ingestion.skip_market_parse_summary", reasons=parse_error_counts)
 
         logger.info("ingestion.fetched_sports_markets", count=len(parsed))
         return parsed
@@ -75,20 +94,18 @@ class PolymarketClient:
             if not isinstance(item, dict):
                 continue
 
-            raw_id = item.get("id", item.get("tag_id"))
-            if raw_id is None:
-                continue
-
-            tag_id = str(raw_id).strip().lower()
-            if not tag_id:
-                continue
-
-            sport_name = (
-                str(item.get("slug") or item.get("name") or item.get("label") or "unknown")
-                .strip()
-                .lower()
+            sport_name = self._normalize_sport_name(
+                item.get("sport") or item.get("slug") or item.get("name") or item.get("label"),
             )
-            sports_tags_by_id[tag_id] = sport_name
+            if sport_name is None:
+                continue
+
+            tag_ids = set()
+            tag_ids.update(self._coerce_tag_ids(item.get("id")))
+            tag_ids.update(self._coerce_tag_ids(item.get("tag_id")))
+            tag_ids.update(self._coerce_tag_ids(item.get("tags")))
+            for tag_id in tag_ids:
+                sports_tags_by_id[tag_id] = sport_name
 
         if not sports_tags_by_id:
             raise PolymarketAPIError("Gamma /sports returned no usable sport tag IDs.")
@@ -135,11 +152,10 @@ class PolymarketClient:
     def _parse_market(
         self,
         market: dict[str, Any],
-        tag_ids: set[str],
-        sports_tags_by_id: dict[str, str],
+        sport: str,
     ) -> MarketCandidateEvent:
-        token_ids = market["clobTokenIds"]
-        if not isinstance(token_ids, list) or len(token_ids) < 2:
+        token_ids = self._parse_token_ids(market["clobTokenIds"])
+        if len(token_ids) < 2:
             raise ValueError("Invalid clobTokenIds.")
 
         best_bid_raw = market.get("bestBid")
@@ -156,10 +172,17 @@ class PolymarketClient:
         if not (0.0 <= implied_prob_yes <= 1.0):
             raise ValueError("Invalid implied probability range.")
 
-        resolve_time_raw = str(market["endDate"]).replace("Z", "+00:00")
-        resolve_time = datetime.fromisoformat(resolve_time_raw)
+        resolve_time_value = (
+            market.get("endDate")
+            or market.get("gameStartTime")
+            or self._first_event_value(market, "endDate")
+            or self._first_event_value(market, "gameStartTime")
+        )
+        if resolve_time_value is None:
+            raise ValueError("Missing endDate/gameStartTime.")
 
-        sport = next((sports_tags_by_id[tag_id] for tag_id in tag_ids if tag_id in sports_tags_by_id), "unknown")
+        resolve_time_raw = str(resolve_time_value).replace("Z", "+00:00")
+        resolve_time = datetime.fromisoformat(resolve_time_raw)
 
         return MarketCandidateEvent(
             market_id=str(market["id"]),
@@ -174,22 +197,166 @@ class PolymarketClient:
             implied_prob_yes=implied_prob_yes,
         )
 
-    @staticmethod
-    def _extract_tag_ids(raw_tags: Any) -> set[str]:
+    def _resolve_market_sport(
+        self,
+        market: dict[str, Any],
+        sports_tags_by_id: dict[str, str],
+    ) -> str | None:
+        tag_ids = self._extract_market_tag_ids(market)
+        for tag_id in tag_ids:
+            sport = sports_tags_by_id.get(tag_id)
+            if sport is not None:
+                return sport
+
+        known_sports = set(sports_tags_by_id.values())
+        direct_sport_candidates = [
+            market.get("sport"),
+            self._first_event_value(market, "sport"),
+        ]
+        for candidate in direct_sport_candidates:
+            normalized = self._normalize_sport_name(candidate)
+            if normalized is not None and normalized in known_sports:
+                return normalized
+
+        text = self._market_search_text(market)
+        if not text:
+            return None
+        tokens = self._market_search_tokens(text)
+
+        for sport, keywords in self._keyword_map(known_sports).items():
+            if any(self._keyword_matches_text(keyword, text, tokens) for keyword in keywords):
+                return sport
+
+        return None
+
+    @classmethod
+    def _keyword_map(cls, sports: set[str]) -> dict[str, set[str]]:
+        keywords_by_sport: dict[str, set[str]] = {}
+        for sport in sports:
+            keywords = {sport, sport.replace("-", " "), sport.replace("_", " ")}
+            keywords.update(_SPORT_ALIASES.get(sport, set()))
+            keywords_by_sport[sport] = {keyword.lower() for keyword in keywords if keyword}
+        return keywords_by_sport
+
+    @classmethod
+    def _parse_token_ids(cls, raw_token_ids: Any) -> list[str]:
+        token_ids = raw_token_ids
+        if isinstance(raw_token_ids, str):
+            try:
+                token_ids = json.loads(raw_token_ids)
+            except json.JSONDecodeError as exc:
+                raise ValueError("Invalid clobTokenIds.") from exc
+
+        if not isinstance(token_ids, list):
+            raise ValueError("Invalid clobTokenIds.")
+
+        parsed = [str(token_id) for token_id in token_ids if str(token_id).strip()]
+        if len(parsed) < 2:
+            raise ValueError("Invalid clobTokenIds.")
+        return parsed
+
+    @classmethod
+    def _extract_market_tag_ids(cls, market: dict[str, Any]) -> set[str]:
+        tag_ids = cls._extract_tag_ids(market.get("tags"))
+        events = market.get("events")
+        if isinstance(events, list):
+            for event in events:
+                if isinstance(event, dict):
+                    tag_ids.update(cls._extract_tag_ids(event.get("tags")))
+        return tag_ids
+
+    @classmethod
+    def _extract_tag_ids(cls, raw_tags: Any) -> set[str]:
+        if isinstance(raw_tags, dict):
+            raw_tags = [raw_tags]
+
+        if isinstance(raw_tags, str):
+            return cls._coerce_tag_ids(raw_tags)
+
         if not isinstance(raw_tags, list):
             return set()
 
         tag_ids: set[str] = set()
         for tag in raw_tags:
             if isinstance(tag, dict):
-                raw_id = tag.get("id", tag.get("tag_id"))
-                if raw_id is not None:
-                    cleaned_id = str(raw_id).strip().lower()
-                    if cleaned_id:
-                        tag_ids.add(cleaned_id)
+                tag_ids.update(cls._coerce_tag_ids(tag.get("id")))
+                tag_ids.update(cls._coerce_tag_ids(tag.get("tag_id")))
+                tag_ids.update(cls._coerce_tag_ids(tag.get("tags")))
             elif isinstance(tag, str):
-                cleaned = tag.strip().lower()
-                if cleaned:
-                    tag_ids.add(cleaned)
+                tag_ids.update(cls._coerce_tag_ids(tag))
         return tag_ids
 
+    @staticmethod
+    def _coerce_tag_ids(raw_value: Any) -> set[str]:
+        if raw_value is None:
+            return set()
+
+        if isinstance(raw_value, (list, tuple, set)):
+            tag_ids: set[str] = set()
+            for item in raw_value:
+                tag_ids.update(PolymarketClient._coerce_tag_ids(item))
+            return tag_ids
+
+        raw_text = str(raw_value).strip().lower()
+        if not raw_text:
+            return set()
+
+        return {part.strip() for part in raw_text.split(",") if part.strip()}
+
+    @staticmethod
+    def _normalize_sport_name(raw_value: Any) -> str | None:
+        if raw_value is None:
+            return None
+        normalized = str(raw_value).strip().lower().replace(" ", "-")
+        if not normalized:
+            return None
+        return normalized
+
+    @staticmethod
+    def _first_event_value(market: dict[str, Any], field: str) -> Any:
+        events = market.get("events")
+        if not isinstance(events, list):
+            return None
+        for event in events:
+            if isinstance(event, dict) and event.get(field) is not None:
+                return event.get(field)
+        return None
+
+    @classmethod
+    def _market_search_text(cls, market: dict[str, Any]) -> str:
+        text_parts = [
+            market.get("question"),
+            market.get("title"),
+            market.get("description"),
+            market.get("slug"),
+            market.get("groupItemTitle"),
+        ]
+
+        events = market.get("events")
+        if isinstance(events, list):
+            for event in events:
+                if isinstance(event, dict):
+                    text_parts.extend(
+                        [
+                            event.get("title"),
+                            event.get("description"),
+                            event.get("slug"),
+                            event.get("ticker"),
+                            event.get("subtitle"),
+                        ]
+                    )
+
+        return " ".join(str(part).lower() for part in text_parts if part)
+
+    @staticmethod
+    def _market_search_tokens(text: str) -> set[str]:
+        return {token for token in re.split(r"[^a-z0-9]+", text.lower()) if token}
+
+    @staticmethod
+    def _keyword_matches_text(keyword: str, text: str, tokens: set[str]) -> bool:
+        normalized = keyword.strip().lower()
+        if not normalized:
+            return False
+        if " " in normalized:
+            return normalized in text
+        return normalized in tokens

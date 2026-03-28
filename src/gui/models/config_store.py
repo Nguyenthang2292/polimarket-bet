@@ -1,0 +1,46 @@
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+CONTROL_CONFIG_PATH = Path("control_config.yaml")
+
+DEFAULTS: dict[str, Any] = {
+    "risk_profile": "AGGRESSIVE",
+    "dry_run": True,
+    "martingale_enabled": False,
+    "paper_mode": False,
+    "martingale_strategy": "CLASSIC",
+}
+
+
+class ControlConfigStore:
+    def __init__(self, path: Path = CONTROL_CONFIG_PATH) -> None:
+        self._path = path
+
+    def load(self) -> dict[str, Any]:
+        """Return saved config, falling back to DEFAULTS for missing keys."""
+        if not self._path.exists():
+            return dict(DEFAULTS)
+
+        with self._path.open("r", encoding="utf-8") as handle:
+            data = yaml.safe_load(handle) or {}
+
+        if not isinstance(data, dict):
+            raise ValueError("control_config.yaml must contain a mapping")
+
+        return {key: data.get(key, default) for key, default in DEFAULTS.items()}
+
+    def save(self, data: dict[str, Any]) -> None:
+        """Write only the 5 control keys to YAML."""
+        payload = {key: data.get(key, DEFAULTS[key]) for key in DEFAULTS}
+        with self._path.open("w", encoding="utf-8") as handle:
+            yaml.safe_dump(
+                payload,
+                handle,
+                default_flow_style=False,
+                allow_unicode=True,
+                sort_keys=False,
+            )

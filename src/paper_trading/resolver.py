@@ -9,6 +9,7 @@ import structlog
 
 from src.config import settings
 from src.gui.event_bus import AppEventBus
+from src.paper_trading.event_helpers import publish_paper_log_line, publish_paper_status
 from src.paper_trading.models import (
     PaperPosition,
     PaperPositionState,
@@ -42,10 +43,38 @@ class PaperMarketResolver:
         self._thread = threading.Thread(target=self._loop, daemon=True)
 
     def start(self) -> None:
+        publish_paper_status(
+            self._event_bus,
+            source="resolver",
+            scope="engine",
+            state="RUNNING" if settings.paper_mode else "STOPPED",
+            reason="resolver thread starting" if settings.paper_mode else "paper mode disabled",
+        )
+        publish_paper_log_line(
+            self._event_bus,
+            source="resolver",
+            message="paper resolver starting",
+            interval_sec=self._interval_sec,
+            paper_mode=settings.paper_mode,
+        )
         self._thread.start()
 
     def stop(self) -> None:
         self._stop_event.set()
+        publish_paper_log_line(
+            self._event_bus,
+            source="resolver",
+            level="info",
+            message="paper resolver stopping",
+            state="STOPPED",
+        )
+        publish_paper_status(
+            self._event_bus,
+            source="resolver",
+            scope="engine",
+            state="STOPPED",
+            reason="resolver thread stopping",
+        )
         self._thread.join(timeout=5)
 
     def _loop(self) -> None:
@@ -54,6 +83,22 @@ class PaperMarketResolver:
                 self._run_cycle()
             except Exception as exc:
                 logger.warning("paper.resolver_cycle_failed", error=str(exc))
+                _publish_paper_status(
+                    self._event_bus,
+                    source="resolver",
+                    scope="scan",
+                    state="ERROR",
+                    reason="paper resolver cycle failed",
+                    error=str(exc),
+                )
+                publish_paper_log_line(
+                    self._event_bus,
+                    source="resolver",
+                    level="warning",
+                    message="paper resolver cycle failed",
+                    state="ERROR",
+                    error=str(exc),
+                )
             self._stop_event.wait(self._interval_sec)
 
     def _run_cycle(self) -> None:
@@ -61,10 +106,58 @@ class PaperMarketResolver:
             return
 
         open_positions = self._repository.list_open_positions()
+        active_session = self._session_manager.get_active_session()
+        publish_paper_status(
+            self._event_bus,
+            source="resolver",
+            scope="scan",
+            state="SCANNING" if open_positions else "IDLE",
+            session_id=getattr(active_session, "session_id", None),
+            open_positions=len(open_positions),
+            reason="paper scan cycle started" if open_positions else "no open positions",
+        )
+        publish_paper_log_line(
+            self._event_bus,
+            source="resolver",
+            message="paper scan cycle started",
+            open_positions=len(open_positions),
+            session_id=getattr(active_session, "session_id", None),
+        )
         if not open_positions:
+            publish_paper_log_line(
+                self._event_bus,
+                source="resolver",
+                message="paper scan cycle idle",
+                state="IDLE",
+                open_positions=0,
+                session_id=getattr(active_session, "session_id", None),
+            )
             return
 
         markets = self._fetch_markets(open_positions)
+        publish_paper_log_line(
+            self._event_bus,
+            source="resolver",
+            message="paper markets fetched",
+            market_count=len(markets),
+        )
+        for position in open_positions:
+            if position.market_id in markets:
+                self._event_bus.publish(
+                    "PAPER_SIGNAL_EVENT",
+                    {
+                        "market_id": position.market_id,
+                        "phase": "SCANNING",
+                        "action": None,
+                        "confidence_score": None,
+                        "agreement_ratio": None,
+                        "source_quality": None,
+                        "profile": None,
+                        "reasons": [],
+                        "summary": "candidate detected",
+                        "timestamp": utc_now().isoformat(),
+                    },
+                )
         self._update_snapshots(open_positions, markets)
         self._resolve_positions(open_positions, markets)
 
@@ -76,6 +169,24 @@ class PaperMarketResolver:
                 "session": active_session.model_dump(),
                 "open_positions": [item.model_dump() for item in active_positions],
             },
+        )
+        publish_paper_status(
+            self._event_bus,
+            source="resolver",
+            scope="scan",
+            state="IDLE",
+            session_id=active_session.session_id,
+            open_positions=len(active_positions),
+            market_count=len(markets),
+        )
+        publish_paper_log_line(
+            self._event_bus,
+            source="resolver",
+            message="paper scan cycle completed",
+            state="IDLE",
+            session_id=active_session.session_id,
+            open_positions=len(active_positions),
+            market_count=len(markets),
         )
 
     def _fetch_markets(self, positions: list[PaperPosition]) -> dict[str, dict[str, Any]]:
@@ -189,6 +300,17 @@ class PaperMarketResolver:
                         "resolved_side": resolved_side,
                         "current_bankroll": session.current_bankroll,
                     },
+                )
+                _publish_paper_log_line(
+                    self._event_bus,
+                    source="resolver",
+                    message="paper position resolved",
+                    state="IDLE",
+                    market_id=position.market_id,
+                    position_id=position.position_id,
+                    pnl_realized=pnl_realized,
+                    outcome=outcome.value,
+                    resolved_side=resolved_side,
                 )
                 logger.info(
                     "paper_position_resolved",

@@ -19,6 +19,14 @@ PROFILE = RiskProfileConfig(
 )
 
 
+class FakeEventBus:
+    def __init__(self) -> None:
+        self.events: list[tuple[str, object]] = []
+
+    def publish(self, event_type: str, payload: object = None) -> None:
+        self.events.append((event_type, payload))
+
+
 def make_candidate(market_id: str = "m1", implied_prob_yes: float = 0.55, liquidity: float = 50_000) -> MarketCandidateEvent:
     return MarketCandidateEvent(
         market_id=market_id,
@@ -50,7 +58,8 @@ def make_signal(
 
 
 def test_enter_decision_when_all_gates_pass() -> None:
-    engine = DecisionEngine(bankroll=10_000, open_positions=2, daily_loss_pct=0.5)
+    bus = FakeEventBus()
+    engine = DecisionEngine(bankroll=10_000, open_positions=2, daily_loss_pct=0.5, event_bus=bus)
     decision = engine.decide(
         candidate=make_candidate(implied_prob_yes=0.55),
         signal=make_signal(),
@@ -61,9 +70,21 @@ def test_enter_decision_when_all_gates_pass() -> None:
     assert decision.stake_usdc is not None
     assert decision.stake_usdc > 0
 
+    signal_events = [payload for event_type, payload in bus.events if event_type == "PAPER_SIGNAL_EVENT"]
+    log_events = [payload for event_type, payload in bus.events if event_type == "PAPER_LOG_LINE"]
+    assert signal_events
+    assert log_events
+    event = signal_events[-1]
+    assert event["action"] == "ENTER"
+    assert event["confidence_score"] == pytest.approx(0.80)
+    assert event["agreement_ratio"] == pytest.approx(0.72)
+    assert "edge_score" in event
+    assert event["reasons"]
+
 
 def test_skip_when_grok_failed() -> None:
-    engine = DecisionEngine(bankroll=10_000, open_positions=2, daily_loss_pct=0.5)
+    bus = FakeEventBus()
+    engine = DecisionEngine(bankroll=10_000, open_positions=2, daily_loss_pct=0.5, event_bus=bus)
     signal = make_signal(status="error")
     signal.agreement_ratio = None
     signal.confidence_score = None
@@ -76,9 +97,17 @@ def test_skip_when_grok_failed() -> None:
     assert decision.action == "SKIP"
     assert any("grok" in reason.lower() for reason in decision.reasons)
 
+    signal_events = [payload for event_type, payload in bus.events if event_type == "PAPER_SIGNAL_EVENT"]
+    assert signal_events
+    event = signal_events[-1]
+    assert event["action"] == "SKIP"
+    assert event["summary"] == "grok signal unavailable or failed"
+    assert event["confidence_score"] is None
+
 
 def test_skip_when_agreement_below_gate() -> None:
-    engine = DecisionEngine(bankroll=10_000, open_positions=2, daily_loss_pct=0.5)
+    bus = FakeEventBus()
+    engine = DecisionEngine(bankroll=10_000, open_positions=2, daily_loss_pct=0.5, event_bus=bus)
     decision = engine.decide(
         candidate=make_candidate(),
         signal=make_signal(agreement=0.50),
@@ -86,6 +115,12 @@ def test_skip_when_agreement_below_gate() -> None:
         sizing_mode="percent",
     )
     assert decision.action == "SKIP"
+    signal_events = [payload for event_type, payload in bus.events if event_type == "PAPER_SIGNAL_EVENT"]
+    assert signal_events
+    event = signal_events[-1]
+    assert event["action"] == "SKIP"
+    assert event["agreement_ratio"] == pytest.approx(0.50)
+    assert "agreement ratio below gate" in event["summary"]
 
 
 def test_skip_when_risk_gate_rejects() -> None:

@@ -1,15 +1,16 @@
-import time
 from unittest.mock import MagicMock
 
+from src.config import settings
 from src.gui.event_bus import AppEventBus
 from src.gui.poller import BackgroundPoller
 
 
-def test_poller_publishes_events() -> None:
+def test_poller_publishes_events(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "paper_mode", True)
     bus = AppEventBus()
-    received: list[dict] = []
-    bus.subscribe("DATA_UPDATED", lambda p: received.append(p))
-    bus.subscribe("AWS_STATUS", lambda p: received.append(p))
+    received: dict[str, list[dict]] = {"DATA_UPDATED": [], "AWS_STATUS": [], "PAPER_DATA_UPDATED": [], "PAPER_STATUS": [], "PAPER_LOG_LINE": []}
+    for event_type in received:
+        bus.subscribe(event_type, lambda payload, event_type=event_type: received[event_type].append(payload))
 
     dynamo = MagicMock()
     dynamo.get_open_positions.return_value = []
@@ -20,19 +21,28 @@ def test_poller_publishes_events() -> None:
     aws.get_ecs_tasks.return_value = []
     aws.get_cloudwatch_metrics.return_value = {}
 
-    poller = BackgroundPoller(bus=bus, dynamo=dynamo, aws=aws, interval=0.05)
-    poller.start()
-    time.sleep(0.15)
-    poller.stop()
+    repo = MagicMock()
+    repo.is_storage_available.return_value = True
+    repo.get_active_session.return_value = None
+    repo.list_open_positions.return_value = []
 
+    poller = BackgroundPoller(bus=bus, dynamo=dynamo, aws=aws, paper_repo=repo, paper_mode=True, interval=0.05)
+    poller._poll()
     bus.drain()
-    assert len(received) >= 2
+
+    assert received["DATA_UPDATED"]
+    assert received["AWS_STATUS"]
+    assert received["PAPER_DATA_UPDATED"]
+    assert any(item["scope"] == "scan" and item["state"] == "SCANNING" for item in received["PAPER_STATUS"])
+    assert any(item["scope"] == "scan" and item["state"] == "IDLE" for item in received["PAPER_STATUS"])
+    assert any(item["message"] == "paper snapshot refreshed" for item in received["PAPER_LOG_LINE"])
 
 
-def test_poller_continues_after_error() -> None:
+def test_poller_continues_after_error(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "paper_mode", True)
     bus = AppEventBus()
-    published: list[dict] = []
-    bus.subscribe("DATA_UPDATED", lambda p: published.append(p))
+    aws_updates: list[dict] = []
+    bus.subscribe("AWS_STATUS", lambda p: aws_updates.append(p))
 
     dynamo = MagicMock()
     dynamo.get_open_positions.side_effect = [Exception("boom"), [], []]
@@ -43,10 +53,21 @@ def test_poller_continues_after_error() -> None:
     aws.get_ecs_tasks.return_value = []
     aws.get_cloudwatch_metrics.return_value = {}
 
-    poller = BackgroundPoller(bus=bus, dynamo=dynamo, aws=aws, interval=0.05)
-    poller.start()
-    time.sleep(0.2)
-    poller.stop()
+    repo = MagicMock()
+    repo.is_storage_available.return_value = False
+    repo.get_active_session.return_value = None
+    repo.list_open_positions.return_value = []
 
+    statuses: list[dict] = []
+    logs: list[dict] = []
+    bus.subscribe("PAPER_STATUS", lambda payload: statuses.append(payload))
+    bus.subscribe("PAPER_LOG_LINE", lambda payload: logs.append(payload))
+
+    poller = BackgroundPoller(bus=bus, dynamo=dynamo, aws=aws, paper_repo=repo, paper_mode=True, interval=0.05)
+    poller._poll()
     bus.drain()
-    assert len(published) >= 1
+
+    assert aws_updates
+    assert any(item["state"] == "ERROR" and item["reason"] == "paper storage unavailable" for item in statuses)
+    assert any(item["message"] == "paper storage unavailable" for item in logs)
+    repo.get_active_session.assert_not_called()

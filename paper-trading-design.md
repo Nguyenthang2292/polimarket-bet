@@ -32,12 +32,12 @@ When `PAPER_MODE=true`, a single swap happens at the execution stage. Everything
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
-│                     EXISTING PIPELINE (unchanged)                │
-│                                                                  │
-│  Polymarket API → Ingestion → SQS → Enrichment (Grok/Gemini)   │
-│       → SQS → Scoring → Risk Gate → Decision Engine → SQS      │
-│                                        ↓                         │
-│                              TradeDecisionEvent                  │
+│                     EXISTING PIPELINE (unchanged)               │
+│                                                                 │
+│  Polymarket API → Ingestion → SQS → Enrichment (Grok/Gemini)    │
+│       → SQS → Scoring → Risk Gate → Decision Engine → SQS       │
+│                                        ↓                        | 
+│                              TradeDecisionEvent                 |
 └─────────────────────────────────────────────────────────────────┘
                                         ↓
               ┌─────────────────────────────────────────┐
@@ -56,10 +56,10 @@ When `PAPER_MODE=true`, a single swap happens at the execution stage. Everything
                           paper-martingale-sessions (DynamoDB)
 
 ┌──────────────────────────────────────────────────────┐
-│               BACKGROUND DAEMON (new)                 │
-│                                                       │
-│  PaperMarketResolver (5-min interval)                 │
-│  ├── Price snapshot → paper-price-snapshots           │
+│               BACKGROUND DAEMON (new)                │
+│                                                      │
+│  PaperMarketResolver (5-min interval)                │
+│  ├── Price snapshot → paper-price-snapshots          │
 │  └── Resolution check → close positions, calc PnL    │
 └──────────────────────────────────────────────────────┘
 ```

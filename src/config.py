@@ -1,6 +1,11 @@
 from enum import Enum
+from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict  # type: ignore[import-not-found]
+
+# Resolve to project root .env regardless of working directory
+_ENV_FILE = Path(__file__).parent.parent / ".env"
+
 
 class RiskProfile(str, Enum):
     LIGHT = "light"
@@ -14,7 +19,7 @@ class SizingMode(str, Enum):
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(env_file=str(_ENV_FILE), extra="ignore")
 
     # Polymarket
     polymarket_host: str = "https://clob.polymarket.com"
@@ -64,6 +69,8 @@ class Settings(BaseSettings):
     # Paper Trading
     paper_mode: bool = False
     paper_starting_bankroll: float = 1000.0
+    paper_scan_interval_sec: int = 30
+    paper_scan_market_limit: int = 5
     paper_snapshot_interval_sec: int = 300
     paper_data_ttl_days: int = 90
 

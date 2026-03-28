@@ -7,6 +7,8 @@ import structlog
 
 from src.config import settings
 from src.gui.event_bus import AppEventBus
+from src.paper_trading.event_helpers import publish_paper_log_line as _publish_paper_log_line
+from src.paper_trading.event_helpers import publish_paper_status as _publish_paper_status
 
 logger = structlog.get_logger()
 
@@ -92,22 +94,101 @@ class BackgroundPoller:
             logger.warning("poller.dynamo_error", error=str(exc))
 
         if settings.paper_mode and self._paper_repo is not None:
-            try:
-                paper_session = self._paper_repo.get_active_session()
-                open_positions = (
-                    self._paper_repo.list_open_positions(session_id=paper_session.session_id)
-                    if paper_session is not None
-                    else []
+            storage_available = True
+            if hasattr(self._paper_repo, "is_storage_available"):
+                try:
+                    storage_available = bool(self._paper_repo.is_storage_available())
+                except Exception as exc:
+                    storage_available = False
+                    logger.warning("poller.paper_storage_probe_failed", error=str(exc))
+                    _publish_paper_status(
+                        self._bus,
+                        source="poller",
+                        scope="scan",
+                        state="ERROR",
+                        reason="paper storage probe failed",
+                        error=str(exc),
+                    )
+                    _publish_paper_log_line(
+                        self._bus,
+                        source="poller",
+                        level="warning",
+                        message="paper storage probe failed",
+                        error=str(exc),
+                    )
+            if not storage_available:
+                _publish_paper_status(
+                    self._bus,
+                    source="poller",
+                    scope="scan",
+                    state="ERROR",
+                    reason="paper storage unavailable",
+                    storage_available=False,
                 )
-                self._bus.publish(
-                    "PAPER_DATA_UPDATED",
-                    {
-                        "session": paper_session.model_dump() if paper_session else None,
-                        "open_positions": [pos.model_dump() for pos in open_positions],
-                    },
+                _publish_paper_log_line(
+                    self._bus,
+                    source="poller",
+                    level="warning",
+                    message="paper storage unavailable",
                 )
-            except Exception as exc:
-                logger.warning("poller.paper_error", error=str(exc))
+            else:
+                _publish_paper_status(
+                    self._bus,
+                    source="poller",
+                    scope="scan",
+                    state="SCANNING",
+                    reason="snapshot refresh",
+                    storage_available=True,
+                )
+                try:
+                    paper_session = self._paper_repo.get_active_session()
+                    open_positions = (
+                        self._paper_repo.list_open_positions(session_id=paper_session.session_id)
+                        if paper_session is not None
+                        else []
+                    )
+                    self._bus.publish(
+                        "PAPER_DATA_UPDATED",
+                        {
+                            "session": paper_session.model_dump() if paper_session else None,
+                            "open_positions": [pos.model_dump() for pos in open_positions],
+                        },
+                    )
+                    _publish_paper_status(
+                        self._bus,
+                        source="poller",
+                        scope="scan",
+                        state="IDLE",
+                        session_id=paper_session.session_id if paper_session else None,
+                        open_positions=len(open_positions),
+                        storage_available=True,
+                    )
+                    _publish_paper_log_line(
+                        self._bus,
+                        source="poller",
+                        message="paper snapshot refreshed",
+                        session_id=paper_session.session_id if paper_session else None,
+                        open_positions=len(open_positions),
+                    )
+                except Exception as exc:
+                    logger.warning("poller.paper_error", error=str(exc))
+                    _publish_paper_status(
+                        self._bus,
+                        source="poller",
+                        scope="scan",
+                        state="ERROR",
+                        reason="paper snapshot refresh failed",
+                        error=str(exc),
+                    )
+                    _publish_paper_log_line(
+                        self._bus,
+                        source="poller",
+                        level="warning",
+                        message="paper snapshot refresh failed",
+                        state="ERROR",
+                        error=str(exc),
+                    )
+                
 
         try:
             depths = self._aws.get_queue_depths()

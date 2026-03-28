@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from typing import Any
 
 from pydantic import ValidationError
 import structlog
@@ -14,36 +15,71 @@ from src.enrichment.grok_client import GrokClient
 from src.enrichment.signal_extractor import SignalExtractor
 from src.events.schemas import MarketCandidateEvent
 from src.messaging.sqs import SQSConsumer, SQSPublisher
+from src.events.schemas import utc_now
 
 logger = structlog.get_logger()
 
 DEFAULT_POLL_SECONDS = 30
 
 
+def _publish_paper_log_line(event_bus: Any | None, *, level: str, message: str, market_id: str | None = None) -> None:
+    if event_bus is None:
+        return
+
+    event_bus.publish(
+        "PAPER_LOG_LINE",
+        {
+            "level": level,
+            "message": message,
+            "scope": "paper",
+            "market_id": market_id,
+            "timestamp": utc_now().isoformat(),
+        },
+    )
+
+
 async def run_enrichment_cycle(
     consumer: SQSConsumer,
     service: EnrichmentService,
+    event_bus: Any | None = None,
 ) -> int:
     messages = consumer.receive()
     processed = 0
 
+    _publish_paper_log_line(event_bus, level="info", message="paper enrichment cycle started")
     for message in messages:
         body = message.get("Body")
         receipt_handle = message.get("ReceiptHandle")
         if not body or not receipt_handle:
             logger.warning("enrichment.skip_message_missing_fields", message=message)
+            _publish_paper_log_line(
+                event_bus,
+                level="warning",
+                message="paper enrichment skipped message with missing fields",
+            )
             continue
 
         try:
             event = MarketCandidateEvent.model_validate_json(body)
         except ValidationError as exc:
             logger.error("enrichment.invalid_event_payload", error=str(exc))
+            _publish_paper_log_line(
+                event_bus,
+                level="error",
+                message=f"paper enrichment invalid payload: {exc}",
+            )
             continue
 
         try:
             await service.process(event)
         except GrokTimeoutError:
             # Keep message in queue for visibility-timeout retry.
+            _publish_paper_log_line(
+                event_bus,
+                level="warning",
+                message=f"paper enrichment timeout for {event.market_id}",
+                market_id=event.market_id,
+            )
             continue
         except GrokAPIError as exc:
             # Keep message for retry/DLQ according to queue policy.
@@ -52,11 +88,24 @@ async def run_enrichment_cycle(
                 market_id=event.market_id,
                 error=str(exc),
             )
+            _publish_paper_log_line(
+                event_bus,
+                level="error",
+                message=f"paper enrichment api error for {event.market_id}: {exc}",
+                market_id=event.market_id,
+            )
             continue
 
         consumer.delete(receipt_handle)
         processed += 1
+        _publish_paper_log_line(
+            event_bus,
+            level="info",
+            message=f"paper enrichment processed {event.market_id}",
+            market_id=event.market_id,
+        )
 
+    _publish_paper_log_line(event_bus, level="info", message=f"paper enrichment cycle complete processed={processed}")
     return processed
 
 
@@ -64,14 +113,15 @@ async def run_forever(
     consumer: SQSConsumer,
     service: EnrichmentService,
     cycle_seconds: int = DEFAULT_POLL_SECONDS,
+    event_bus: Any | None = None,
 ) -> None:
     while True:
-        processed = await run_enrichment_cycle(consumer=consumer, service=service)
+        processed = await run_enrichment_cycle(consumer=consumer, service=service, event_bus=event_bus)
         logger.info("enrichment.cycle_complete", processed=processed)
         await asyncio.sleep(cycle_seconds)
 
 
-def build_default_service() -> EnrichmentService:
+def build_default_service(event_bus: Any | None = None) -> EnrichmentService:
     grok_timeout = getattr(settings, "grok_timeout", getattr(settings, "grok_timeout_seconds", 15.0))
     grok_max_retries = getattr(settings, "grok_max_retries", 3)
     grok_search_max_results = getattr(settings, "grok_search_max_results", 20)
@@ -101,13 +151,14 @@ def build_default_service() -> EnrichmentService:
         publisher=publisher,
         table=table,
         grok_search_max_results=grok_search_max_results,
+        event_bus=event_bus,
     )
 
 
-def main() -> None:
+def main(event_bus: Any | None = None) -> None:
     consumer = SQSConsumer(queue_url=settings.sqs_market_candidates_url)
-    service = build_default_service()
-    asyncio.run(run_forever(consumer=consumer, service=service))
+    service = build_default_service(event_bus=event_bus)
+    asyncio.run(run_forever(consumer=consumer, service=service, event_bus=event_bus))
 
 
 if __name__ == "__main__":
