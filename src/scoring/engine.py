@@ -5,6 +5,7 @@ from dataclasses import dataclass
 
 
 AGREEMENT_GATE = 0.60
+EDGE_SCORE_GATE = 0.05   # minimum 5 % edge over the market-implied probability
 
 W_AGREEMENT = 0.35
 W_SOURCE_QUALITY = 0.25
@@ -50,7 +51,10 @@ class ScoringEngine:
             + W_LIQUIDITY_QUALITY * liquidity_quality
         )
 
-        passes_gate = agreement_ratio >= AGREEMENT_GATE
+        passes_gate = (
+            agreement_ratio >= AGREEMENT_GATE
+            and edge_score >= EDGE_SCORE_GATE
+        )
 
         return OpportunityScore(
             market_id=market_id,

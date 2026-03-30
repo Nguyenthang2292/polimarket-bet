@@ -15,6 +15,11 @@ logger = structlog.get_logger()
 GAMMA_BASE = "https://gamma-api.polymarket.com"
 CLOB_BASE = "https://clob.polymarket.com"
 
+# Entry prices outside this range indicate near-certain losers (lottery tickets)
+# and should never be entered regardless of Grok signal.
+MIN_ENTRY_PRICE = 0.05
+MAX_ENTRY_PRICE = 0.95
+
 
 class QuoteResolutionError(Exception):
     """Raised when market metadata or executable quote cannot be resolved."""
@@ -53,6 +58,11 @@ class PolymarketQuoteResolver:
             raise QuoteResolutionError("Unable to determine executable quote price.")
         if not (0.0 < price < 1.0):
             raise QuoteResolutionError(f"Resolved price out of range: {price}")
+        if not (MIN_ENTRY_PRICE <= price <= MAX_ENTRY_PRICE):
+            raise QuoteResolutionError(
+                f"Entry price {price:.4f} outside tradable range "
+                f"[{MIN_ENTRY_PRICE}, {MAX_ENTRY_PRICE}] — market too one-sided."
+            )
 
         return ExecutionQuote(
             token_id=resolved_market.token_id,
@@ -76,7 +86,15 @@ class PolymarketQuoteResolver:
 
     @staticmethod
     def _resolve_market_metadata(market: dict[str, Any], side: str) -> ResolvedMarket:
+        import json as _json
+
         token_ids = market.get("clobTokenIds") or market.get("clob_token_ids")
+        # Polymarket API sometimes returns clobTokenIds as a JSON-encoded string
+        if isinstance(token_ids, str):
+            try:
+                token_ids = _json.loads(token_ids)
+            except (ValueError, _json.JSONDecodeError):
+                token_ids = None
         if not isinstance(token_ids, list) or len(token_ids) < 2:
             raise QuoteResolutionError("Market missing clobTokenIds.")
 

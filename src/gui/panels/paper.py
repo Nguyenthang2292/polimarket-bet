@@ -105,30 +105,42 @@ class PaperPanel(BasePanel):
                 )
 
             dpg.add_spacer(height=8)
-            dpg.add_text("Latest Signals", color=(255, 214, 10))
-            with dpg.table(
-                tag="paper_latest_signals_table",
-                header_row=True,
-                borders_innerH=True,
-                borders_outerH=True,
-                borders_innerV=True,
-                borders_outerV=True,
-                row_background=True,
-                resizable=True,
+            with dpg.group(horizontal=True):
+                dpg.add_text("Latest Signals", color=(255, 214, 10))
+                dpg.add_text(
+                    f"(last {self.SIGNAL_LIMIT})",
+                    color=(160, 160, 160),
+                )
+            with dpg.child_window(
+                tag="paper_latest_signals_scroll",
+                border=False,
                 width=-1,
+                height=220,
             ):
-                for label in [
-                    "Time",
-                    "Market",
-                    "Phase",
-                    "Action",
-                    "Confidence",
-                    "Agreement",
-                    "Source Q",
-                    "Profile",
-                    "Reason Summary",
-                ]:
-                    dpg.add_table_column(label=label)
+                with dpg.table(
+                    tag="paper_latest_signals_table",
+                    header_row=True,
+                    borders_innerH=True,
+                    borders_outerH=True,
+                    borders_innerV=True,
+                    borders_outerV=True,
+                    row_background=True,
+                    resizable=True,
+                    scrollY=True,
+                    width=-1,
+                ):
+                    for label in [
+                        "Time",
+                        "Market",
+                        "Phase",
+                        "Action",
+                        "Confidence",
+                        "Agreement",
+                        "Source Q",
+                        "Profile",
+                        "Reason Summary",
+                    ]:
+                        dpg.add_table_column(label=label)
 
             dpg.add_spacer(height=8)
             dpg.add_text("Paper Logs", color=(123, 237, 159))
@@ -158,7 +170,7 @@ class PaperPanel(BasePanel):
                 resizable=True,
                 width=-1,
             ):
-                for label in ["Market", "Side", "Entry", "Stake", "Current", "Unreal PnL", "Age"]:
+                for label in ["Market", "Side", "Entry", "Stake", "Current", "Unreal PnL", "Age", "Expires"]:
                     dpg.add_table_column(label=label)
 
             dpg.add_spacer(height=8)
@@ -498,36 +510,6 @@ class PaperPanel(BasePanel):
                 dpg.add_text(f"{result.win_rate*100:.1f}%")
                 dpg.add_text(str(result.max_consecutive_losses))
 
-    @staticmethod
-    def _compute_age(opened_at_raw: Any, now: datetime) -> str:
-        if not opened_at_raw:
-            return "-"
-        try:
-            dt = datetime.fromisoformat(str(opened_at_raw).replace("Z", "+00:00"))
-            minutes = int((now - dt).total_seconds() // 60)
-            if minutes < 60:
-                return f"{minutes}m"
-            hours = minutes // 60
-            if hours < 24:
-                return f"{hours}h"
-            days, remaining_hours = divmod(hours, 24)
-            return f"{days}d {remaining_hours}h"
-        except Exception:
-            return "-"
-
-    @staticmethod
-    def _compute_duration(start: datetime, end: datetime | None) -> str:
-        if end is None:
-            return "-"
-        delta = end - start
-        total_seconds = int(delta.total_seconds())
-        hours, rem = divmod(total_seconds, 3600)
-        minutes, _ = divmod(rem, 60)
-        if hours < 24:
-            return f"{hours}h {minutes}m"
-        days, hours = divmod(hours, 24)
-        return f"{days}d {hours}h"
-
     def _reload_closed_positions(self, session_id: str) -> None:
         if self._repository is None:
             return
@@ -538,17 +520,6 @@ class PaperPanel(BasePanel):
             if position.resolve_outcome is not None:
                 item["resolve_outcome"] = position.resolve_outcome.value
             self._cached_closed_positions.append(item)
-
-    @staticmethod
-    def _parse_datetime(value: Any) -> datetime | None:
-        if value is None:
-            return None
-        if isinstance(value, datetime):
-            return value
-        try:
-            return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-        except Exception:
-            return None
 
     def _refresh_from_repository(self) -> None:
         if not self._is_mode_enabled() or self._repository is None:
@@ -620,6 +591,10 @@ class PaperPanel(BasePanel):
                 color = (123, 237, 159) if pnl >= 0 else (247, 37, 133)
                 dpg.add_text(f"{pnl:+.2f}", color=color)
                 dpg.add_text(self._compute_age(position.get("opened_at"), now))
+                expires_text, expires_color = self._compute_time_to_close(
+                    position.get("resolve_time"), now
+                )
+                dpg.add_text(expires_text, color=expires_color) if expires_color else dpg.add_text(expires_text)
 
     def _render_closed_positions(self) -> None:
         dpg.delete_item("paper_closed_table", children_only=True, slot=1)
@@ -736,117 +711,3 @@ class PaperPanel(BasePanel):
             parts.append(f"agreement={float(agreement):.1%}")
         return " | ".join(parts)
 
-    @staticmethod
-    def _format_reasons(reasons: Any, as_list: bool = False) -> str | list[str]:
-        if reasons is None:
-            return [] if as_list else "-"
-        if isinstance(reasons, str):
-            values = [reasons]
-        elif isinstance(reasons, (list, tuple)):
-            values = [str(item) for item in reasons if str(item).strip()]
-        else:
-            values = [str(reasons)]
-        values = [value.strip() for value in values if value.strip()]
-        if as_list:
-            return values
-        if not values:
-            return "-"
-        return "\n".join(f"- {item}" for item in values)
-
-    @staticmethod
-    def _normalize_action(value: Any) -> str:
-        if value is None:
-            return "-"
-        return str(value).upper()
-
-    @staticmethod
-    def _coerce_float(value: Any) -> float | None:
-        if value is None:
-            return None
-        try:
-            return float(value)
-        except Exception:
-            return None
-
-    def _format_ratio(self, value: Any) -> str:
-        numeric = self._coerce_float(value)
-        if numeric is None:
-            return "-"
-        return f"{numeric:.1%}"
-
-    @staticmethod
-    def _truncate(value: Any, max_len: int) -> str:
-        text = str(value or "-")
-        if len(text) <= max_len:
-            return text
-        return f"{text[: max_len - 3]}..."
-
-    @staticmethod
-    def _payload_dict(payload: dict[str, Any] | None) -> dict[str, Any]:
-        if payload is None:
-            return {}
-        if isinstance(payload, dict):
-            return payload
-        return {}
-
-    @staticmethod
-    def _normalize_timestamp(value: Any) -> str | None:
-        if value is None:
-            return None
-        dt = PaperPanel._parse_datetime(value)
-        if dt is None:
-            return str(value)
-        return dt.isoformat()
-
-    @staticmethod
-    def _format_timestamp(value: Any) -> str:
-        dt = PaperPanel._parse_datetime(value)
-        if dt is None:
-            return "-" if value is None else str(value)
-        return dt.astimezone(timezone.utc).strftime("%H:%M:%S")
-
-    @staticmethod
-    def _parse_datetime(value: Any) -> datetime | None:
-        if value is None:
-            return None
-        if isinstance(value, datetime):
-            return value
-        try:
-            return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-        except Exception:
-            return None
-    @staticmethod
-    def _status_color(status: str) -> tuple[int, int, int]:
-        palette = {
-            "RUNNING": (123, 237, 159),
-            "OK": (123, 237, 159),
-            "IDLE": (160, 160, 160),
-            "STOPPED": (247, 37, 133),
-            "ERROR": (247, 37, 133),
-            "SCANNING": (255, 214, 10),
-            "ENRICHING": (76, 201, 240),
-            "DECIDING": (255, 159, 67),
-            "EXECUTING": (123, 237, 159),
-            "SKIPPED": (160, 160, 160),
-        }
-        return palette.get(str(status).upper(), (220, 220, 220))
-
-    @staticmethod
-    def _action_color(action: Any) -> tuple[int, int, int]:
-        value = str(action or "-").upper()
-        palette = {
-            "ENTER": (123, 237, 159),
-            "EXIT": (255, 159, 67),
-            "SKIP": (160, 160, 160),
-        }
-        return palette.get(value, (220, 220, 220))
-
-    @staticmethod
-    def _set_text_color(tag: str, color: tuple[int, int, int]) -> None:
-        if dpg.does_item_exist(tag):
-            dpg.configure_item(tag, color=color)
-
-    @staticmethod
-    def _set_text_value(tag: str, value: Any) -> None:
-        if dpg.does_item_exist(tag):
-            dpg.set_value(tag, value)

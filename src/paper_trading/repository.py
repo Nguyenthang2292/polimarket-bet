@@ -162,6 +162,7 @@ class PaperRepository:
         item["opened_at"] = position.opened_at.isoformat()
         item["closed_at"] = position.closed_at.isoformat() if position.closed_at else None
         item["resolved_at"] = position.resolved_at.isoformat() if position.resolved_at else None
+        item["resolve_time"] = position.resolve_time.isoformat() if position.resolve_time else None
         try:
             self._positions.put_item(
                 Item={k: _to_decimal(v) for k, v in item.items() if v is not None},
@@ -424,6 +425,7 @@ class PaperRepository:
         item["opened_at"] = datetime.fromisoformat(item["opened_at"])
         item["closed_at"] = datetime.fromisoformat(item["closed_at"]) if item.get("closed_at") else None
         item["resolved_at"] = datetime.fromisoformat(item["resolved_at"]) if item.get("resolved_at") else None
+        item["resolve_time"] = datetime.fromisoformat(item["resolve_time"]) if item.get("resolve_time") else None
         return PaperPosition(**item)
 
     @staticmethod

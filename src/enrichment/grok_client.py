@@ -114,12 +114,11 @@ class GrokClient:
         search_parameters: dict[str, Any] | None = None,
         response_format: dict[str, Any] | None = None,
     ) -> str:
+        """Standard chat completions (no web search). Use chat_complete_with_tools for search."""
         payload: dict[str, Any] = {
             "model": model,
             "messages": messages,
         }
-        if search_parameters is not None:
-            payload["search_parameters"] = search_parameters
         if response_format is not None:
             payload["response_format"] = response_format
 
@@ -160,6 +159,62 @@ class GrokClient:
 
         raise GrokAPIError("Unexpected retry exhaustion in chat_complete")
 
+    async def chat_complete_with_tools(
+        self,
+        model: str,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None = None,
+    ) -> str:
+        """Call /v1/responses (Agent Tools API) with web_search / x_search tools.
+
+        This replaces the deprecated `search_parameters` on /v1/chat/completions.
+        """
+        payload: dict[str, Any] = {
+            "model": model,
+            "input": messages,
+        }
+        if tools:
+            payload["tools"] = tools
+
+        # Web/X search can take significantly longer than plain completions.
+        search_timeout = max(self.timeout, 60.0)
+        for attempt in range(self.max_retries + 1):
+            try:
+                async with httpx.AsyncClient(timeout=search_timeout) as client:
+                    response = await client.post(
+                        f"{self.base_url}/v1/responses",
+                        headers=self._headers(),
+                        json=payload,
+                    )
+            except httpx.TimeoutException as exc:
+                if attempt < self.max_retries:
+                    await asyncio.sleep(2**attempt)
+                    continue
+                raise GrokTimeoutError("Grok responses timed out after retries") from exc
+            except httpx.HTTPError as exc:
+                if attempt < self.max_retries:
+                    await asyncio.sleep(2**attempt)
+                    continue
+                raise GrokAPIError(f"Grok responses failed: {exc}") from exc
+
+            if response.status_code >= 500:
+                if attempt < self.max_retries:
+                    logger.warning(
+                        "grok.server_retry",
+                        status_code=response.status_code,
+                        attempt=attempt + 1,
+                    )
+                    await asyncio.sleep(2**attempt)
+                    continue
+                raise GrokServerError(
+                    f"Grok server error {response.status_code}: {response.text[:300]}",
+                )
+
+            self._raise_for_response_error(response=response, model=model)
+            return self._extract_responses_content(response.json())
+
+        raise GrokAPIError("Unexpected retry exhaustion in chat_complete_with_tools")
+
     @staticmethod
     def _extract_message_content(payload: dict[str, Any]) -> str:
         choices = payload.get("choices")
@@ -190,6 +245,37 @@ class GrokClient:
                 return "\n".join(parts)
 
         raise GrokAPIError("Grok response does not include message content")
+
+    @staticmethod
+    def _extract_responses_content(payload: dict[str, Any]) -> str:
+        """Extract text content from the /v1/responses API payload."""
+        # Convenience shortcut returned by some xAI response shapes
+        top_level_text = payload.get("output_text")
+        if isinstance(top_level_text, str) and top_level_text.strip():
+            return top_level_text.strip()
+
+        # Standard shape: output is a list of items (messages + tool call records)
+        output = payload.get("output")
+        if isinstance(output, list):
+            parts: list[str] = []
+            for item in output:
+                if not isinstance(item, dict):
+                    continue
+                # Message items have a 'content' list of content blocks
+                content_blocks = item.get("content")
+                if isinstance(content_blocks, list):
+                    for block in content_blocks:
+                        if isinstance(block, dict) and block.get("type") == "output_text":
+                            text = block.get("text", "")
+                            if isinstance(text, str) and text.strip():
+                                parts.append(text.strip())
+                # Fallback: direct text field on the item itself
+                elif isinstance(item.get("text"), str) and item["text"].strip():
+                    parts.append(item["text"].strip())
+            if parts:
+                return "\n".join(parts)
+
+        raise GrokAPIError("Grok /v1/responses did not return any text content")
 
     def _raise_for_response_error(self, response: httpx.Response, model: str | None = None) -> None:
         status = response.status_code

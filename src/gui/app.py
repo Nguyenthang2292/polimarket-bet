@@ -7,12 +7,11 @@ import dearpygui.dearpygui as dpg
 
 from src.gui.event_bus import AppEventBus
 
-PANELS = ["control", "aws", "pipeline", "logs", "positions", "paper"]
+PANELS = ["control", "aws", "pipeline", "positions", "paper"]
 PANEL_LABELS = {
     "control": "CTRL",
     "aws": "AWS",
     "pipeline": "PIPE",
-    "logs": "LOGS",
     "positions": "POS",
     "paper": "PAPER",
 }

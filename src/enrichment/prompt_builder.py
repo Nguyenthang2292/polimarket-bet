@@ -10,7 +10,7 @@ class MarketPromptBuilder:
     def build_search_prompt(
         event: MarketCandidateEvent,
         max_search_results: int = 20,
-    ) -> tuple[list[dict[str, str]], dict[str, Any]]:
+    ) -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
         resolve_time_iso = event.resolve_time.isoformat()
         messages = [
             {
@@ -34,16 +34,12 @@ class MarketPromptBuilder:
             },
         ]
 
-        search_parameters: dict[str, Any] = {
-            "mode": "on",
-            "sources": [
-                {"type": "x"},
-                {"type": "web"},
-            ],
-            "max_search_results": max_search_results,
-            "return_citations": True,
-        }
-        return messages, search_parameters
+        # Agent Tools API (replaces deprecated search_parameters on /v1/chat/completions)
+        tools: list[dict[str, Any]] = [
+            {"type": "web_search"},
+            {"type": "x_search"},
+        ]
+        return messages, tools
 
     @staticmethod
     def build_extraction_prompt(raw_analysis: str) -> list[dict[str, str]]:

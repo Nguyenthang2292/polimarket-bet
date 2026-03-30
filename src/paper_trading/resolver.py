@@ -40,15 +40,21 @@ class PaperMarketResolver:
         self._interval_sec = interval_sec
         self._gamma_base_url = gamma_base_url.rstrip("/")
         self._stop_event = threading.Event()
+        self._wake_event = threading.Event()
+        self._scan_enabled = bool(settings.paper_mode)
+        self._thread_started = False
         self._thread = threading.Thread(target=self._loop, daemon=True)
 
     def start(self) -> None:
+        if self._thread.is_alive():
+            self._wake_event.set()
+            return
         publish_paper_status(
             self._event_bus,
             source="resolver",
             scope="engine",
-            state="RUNNING" if settings.paper_mode else "STOPPED",
-            reason="resolver thread starting" if settings.paper_mode else "paper mode disabled",
+            state="RUNNING" if self._scan_enabled and settings.paper_mode else "STOPPED",
+            reason="resolver thread starting" if self._scan_enabled and settings.paper_mode else "paper mode disabled",
         )
         publish_paper_log_line(
             self._event_bus,
@@ -57,10 +63,12 @@ class PaperMarketResolver:
             interval_sec=self._interval_sec,
             paper_mode=settings.paper_mode,
         )
+        self._thread_started = True
         self._thread.start()
 
     def stop(self) -> None:
         self._stop_event.set()
+        self._wake_event.set()
         publish_paper_log_line(
             self._event_bus,
             source="resolver",
@@ -75,15 +83,47 @@ class PaperMarketResolver:
             state="STOPPED",
             reason="resolver thread stopping",
         )
-        self._thread.join(timeout=5)
+        if self._thread_started:
+            self._thread.join(timeout=5)
+
+    def set_scan_enabled(self, enabled: bool) -> None:
+        self._scan_enabled = bool(enabled)
+        publish_paper_status(
+            self._event_bus,
+            source="resolver",
+            scope="engine",
+            state="RUNNING" if self._scan_enabled and settings.paper_mode else "STOPPED",
+            reason="resolver scan enabled" if self._scan_enabled else "resolver scan disabled",
+        )
+        publish_paper_status(
+            self._event_bus,
+            source="resolver",
+            scope="scan",
+            state="IDLE" if self._scan_enabled and settings.paper_mode else "STOPPED",
+            reason="resolver waiting for next scan" if self._scan_enabled else "resolver paused",
+        )
+        publish_paper_log_line(
+            self._event_bus,
+            source="resolver",
+            message="paper resolver scan started" if self._scan_enabled else "paper resolver scan stopped",
+            state="RUNNING" if self._scan_enabled and settings.paper_mode else "STOPPED",
+        )
+        self._wake_event.set()
+
+    def is_scan_enabled(self) -> bool:
+        return bool(self._scan_enabled)
 
     def _loop(self) -> None:
         while not self._stop_event.is_set():
+            if not self._scan_enabled:
+                self._wake_event.wait(0.25)
+                self._wake_event.clear()
+                continue
             try:
                 self._run_cycle()
             except Exception as exc:
                 logger.warning("paper.resolver_cycle_failed", error=str(exc))
-                _publish_paper_status(
+                publish_paper_status(
                     self._event_bus,
                     source="resolver",
                     scope="scan",
@@ -99,10 +139,11 @@ class PaperMarketResolver:
                     state="ERROR",
                     error=str(exc),
                 )
-            self._stop_event.wait(self._interval_sec)
+            self._wake_event.wait(self._interval_sec)
+            self._wake_event.clear()
 
     def _run_cycle(self) -> None:
-        if not settings.paper_mode:
+        if not settings.paper_mode or not self._scan_enabled:
             return
 
         open_positions = self._repository.list_open_positions()

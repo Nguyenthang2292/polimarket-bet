@@ -56,6 +56,7 @@ class PaperPosition(BaseModel):
     opened_at: datetime = Field(default_factory=utc_now)
     closed_at: datetime | None = None
     resolved_at: datetime | None = None
+    resolve_time: datetime | None = None   # market expiry / end time
     ttl: int | None = None
 
 

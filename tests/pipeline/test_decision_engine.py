@@ -71,8 +71,10 @@ def test_enter_decision_when_all_gates_pass() -> None:
     assert decision.stake_usdc > 0
 
     signal_events = [payload for event_type, payload in bus.events if event_type == "PAPER_SIGNAL_EVENT"]
+    live_events = [payload for event_type, payload in bus.events if event_type == "LIVE_SIGNAL_EVENT"]
     log_events = [payload for event_type, payload in bus.events if event_type == "PAPER_LOG_LINE"]
     assert signal_events
+    assert live_events
     assert log_events
     event = signal_events[-1]
     assert event["action"] == "ENTER"
@@ -80,6 +82,23 @@ def test_enter_decision_when_all_gates_pass() -> None:
     assert event["agreement_ratio"] == pytest.approx(0.72)
     assert "edge_score" in event
     assert event["reasons"]
+
+    live_event = live_events[-1]
+    assert live_event["market_id"] == "m1"
+    assert live_event["phase"] == "DECIDED"
+    assert live_event["action"] == "ENTER"
+    assert live_event["side"] in {"YES", "NO"}
+    assert live_event["stake_usdc"] == pytest.approx(decision.stake_usdc)
+    assert live_event["profile"] == PROFILE.name
+    assert live_event["sizing_mode"] == "percent"
+    assert live_event["grok_status"] == "success"
+    assert live_event["grok_model"] is None
+    assert live_event["confidence_score"] == pytest.approx(0.80)
+    assert live_event["agreement_ratio"] == pytest.approx(0.72)
+    assert live_event["source_quality"] == pytest.approx(0.85)
+    assert live_event["reasons"]
+    assert live_event["summary"] == "trade entry approved"
+    assert live_event["timestamp"]
 
 
 def test_skip_when_grok_failed() -> None:
@@ -98,11 +117,20 @@ def test_skip_when_grok_failed() -> None:
     assert any("grok" in reason.lower() for reason in decision.reasons)
 
     signal_events = [payload for event_type, payload in bus.events if event_type == "PAPER_SIGNAL_EVENT"]
+    live_events = [payload for event_type, payload in bus.events if event_type == "LIVE_SIGNAL_EVENT"]
     assert signal_events
+    assert live_events
     event = signal_events[-1]
     assert event["action"] == "SKIP"
     assert event["summary"] == "grok signal unavailable or failed"
     assert event["confidence_score"] is None
+
+    live_event = live_events[-1]
+    assert live_event["action"] == "SKIP"
+    assert live_event["summary"] == "grok signal unavailable or failed"
+    assert live_event["confidence_score"] is None
+    assert live_event["grok_status"] == "error"
+    assert live_event["grok_model"] is None
 
 
 def test_skip_when_agreement_below_gate() -> None:
@@ -116,11 +144,18 @@ def test_skip_when_agreement_below_gate() -> None:
     )
     assert decision.action == "SKIP"
     signal_events = [payload for event_type, payload in bus.events if event_type == "PAPER_SIGNAL_EVENT"]
+    live_events = [payload for event_type, payload in bus.events if event_type == "LIVE_SIGNAL_EVENT"]
     assert signal_events
+    assert live_events
     event = signal_events[-1]
     assert event["action"] == "SKIP"
     assert event["agreement_ratio"] == pytest.approx(0.50)
     assert "agreement ratio below gate" in event["summary"]
+
+    live_event = live_events[-1]
+    assert live_event["action"] == "SKIP"
+    assert live_event["agreement_ratio"] == pytest.approx(0.50)
+    assert live_event["summary"] == "agreement ratio below gate"
 
 
 def test_skip_when_risk_gate_rejects() -> None:

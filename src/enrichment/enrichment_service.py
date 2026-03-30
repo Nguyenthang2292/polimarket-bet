@@ -30,6 +30,9 @@ class _PaperApiTelemetryClient:
     async def chat_complete(self, *args: Any, **kwargs: Any) -> Any:
         return await self._call("chat_complete", self._client.chat_complete, *args, **kwargs)
 
+    async def chat_complete_with_tools(self, *args: Any, **kwargs: Any) -> Any:
+        return await self._call("chat_complete_with_tools", self._client.chat_complete_with_tools, *args, **kwargs)
+
     async def complete(self, *args: Any, **kwargs: Any) -> Any:
         return await self._call("complete", self._client.complete, *args, **kwargs)
 
@@ -101,14 +104,14 @@ class EnrichmentService:
         )
         try:
             model = await self.grok_client.get_latest_model()
-            messages, search_parameters = MarketPromptBuilder.build_search_prompt(
+            messages, tools = MarketPromptBuilder.build_search_prompt(
                 event=event,
                 max_search_results=self.grok_search_max_results,
             )
-            raw_analysis = await self.grok_client.chat_complete(
+            raw_analysis = await self.grok_client.chat_complete_with_tools(
                 model=model,
                 messages=messages,
-                search_parameters=search_parameters,
+                tools=tools,
             )
 
             try:

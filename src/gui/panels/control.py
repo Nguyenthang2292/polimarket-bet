@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections import deque
+from datetime import datetime, timezone
 from typing import Any, Callable, TypedDict
 
 import dearpygui.dearpygui as dpg
@@ -8,6 +10,8 @@ from src.config import settings
 from src.gui.event_bus import AppEventBus
 from src.gui.models.control_proxy import ControlProxy
 from src.gui.panels.base import BasePanel
+from src.paper_trading.replay import MartingaleReplayEngine
+from src.paper_trading.repository import PaperRepository
 
 STRATEGIES = [
     "CLASSIC",
@@ -20,9 +24,38 @@ STRATEGIES = [
     "AUTO",
 ]
 RISK_PROFILES = ["LIGHT", "BALANCED", "AGGRESSIVE"]
+LOG_LEVELS = ("debug", "info", "warning", "error")
+MAX_LOG_LINES = 500
+VISIBLE_LOG_LINES = 200
+LIVE_SIGNAL_LIMIT = 20
+CLOSED_POSITION_LIMIT = 200
+LOG_FILTER_ACTIVE_COLORS: dict[str, dict[str, tuple[int, int, int, int]]] = {
+    "debug": {
+        "button": (124, 154, 195, 255),
+        "hovered": (145, 174, 215, 255),
+        "active": (106, 136, 176, 255),
+        "text": (12, 18, 26, 255),
+    },
+    "info": {
+        "button": (76, 201, 240, 255),
+        "hovered": (104, 218, 250, 255),
+        "active": (56, 181, 214, 255),
+        "text": (0, 0, 0, 255),
+    },
+    "warning": {
+        "button": (255, 214, 10, 255),
+        "hovered": (255, 226, 76, 255),
+        "active": (255, 190, 0, 255),
+        "text": (0, 0, 0, 255),
+    },
+    "error": {
+        "button": (255, 99, 132, 255),
+        "hovered": (255, 122, 150, 255),
+        "active": (233, 77, 112, 255),
+        "text": (22, 0, 6, 255),
+    },
+}
 
-# Some DearPyGui APIs used here are available at runtime but absent in our
-# static type stubs. Route those calls via an Any alias to keep mypy clean.
 _dpg_any: Any = dpg
 
 
@@ -32,14 +65,48 @@ class CircuitBreakerState(TypedDict):
     threshold: int
 
 
+class LiveStatusState(TypedDict):
+    engine_state: str
+    scan_state: str
+    grok_status: str
+    gemini_status: str
+
+
 class ControlPanel(BasePanel):
-    def __init__(self, bus: AppEventBus, proxy: ControlProxy) -> None:
+    def __init__(
+        self,
+        bus: AppEventBus,
+        proxy: ControlProxy,
+        log_capture: Any | None = None,
+        scan_controller: Any | None = None,
+    ) -> None:
         super().__init__(bus, tag="panel_control")
         self._proxy = proxy
+        self._log_capture = log_capture
+        self._scan_controller = scan_controller
         self._kill_switch_active = False
         self._subscriptions_bound = False
         self._active_risk_theme: Any | None = None
         self._inactive_risk_theme: Any | None = None
+        self._log_active_level_themes: dict[str, Any] = {}
+        self._log_inactive_theme: Any | None = None
+        self._log_lines: deque[dict[str, Any]] = deque(maxlen=MAX_LOG_LINES)
+        self._active_log_levels: set[str] = set(LOG_LEVELS)
+        self._log_filter_text = ""
+        self._live_status: LiveStatusState = {
+            "engine_state": "STOPPED",
+            "scan_state": "IDLE",
+            "grok_status": "IDLE",
+            "gemini_status": "IDLE",
+        }
+        self._current_live_signal: dict[str, Any] | None = None
+        self._latest_live_signals: list[dict[str, Any]] = []
+        self._live_session: dict[str, Any] | None = None
+        self._live_open_positions: list[dict[str, Any]] = []
+        self._live_closed_positions: list[dict[str, Any]] = []
+        self._replay_results: list[dict[str, Any]] = []
+        self._paper_repository: PaperRepository | None = None
+        self._replay_engine: MartingaleReplayEngine | None = None
 
     def build(self, visible: bool = True) -> None:
         self._ensure_themes()
@@ -48,12 +115,7 @@ class ControlPanel(BasePanel):
             with dpg.group(horizontal=True):
                 dpg.add_text("CONTROL PANEL", color=(247, 37, 133))
                 dpg.add_spacer(width=8)
-                dpg.add_button(
-                    label="?",
-                    width=28,
-                    callback=self._on_help,
-                    tag="control_help_button",
-                )
+                dpg.add_button(label="?", width=28, callback=self._on_help, tag="control_help_button")
 
             dpg.add_separator()
             dpg.add_spacer(height=10)
@@ -63,11 +125,28 @@ class ControlPanel(BasePanel):
                 dpg.add_spacer(width=10)
                 self._build_summary_box()
 
+            dpg.add_spacer(height=10)
+            self._build_live_monitoring_section()
+            dpg.add_spacer(height=12)
+            self._build_logs_section()
+
         self._bind_subscriptions()
         self._refresh_kill_switch(None)
         self._refresh_circuit_breaker(None)
         self._refresh_summary(None)
+        self._apply_live_mode_state()
         self._update_risk_highlight(self._current_risk_profile())
+        self._refresh_log_filter_button_state()
+        self._render_live_status(None)
+        self._render_current_live_signal()
+        self._render_latest_signals()
+        self._render_session_info(self._live_session)
+        self._render_open_positions(self._live_open_positions)
+        self._render_closed_positions(self._live_closed_positions)
+        self._render_replay_results(self._replay_results)
+        self._redraw_logs()
+        self._refresh_program_scan_controls()
+        self._refresh_from_repository()
 
     def _build_left_column(self) -> None:
         with dpg.group():
@@ -82,10 +161,11 @@ class ControlPanel(BasePanel):
             self._build_strategy_section()
 
     def _build_summary_box(self) -> None:
-        with dpg.child_window(width=-1, border=True, autosize_y=True, no_scrollbar=True):
+        # Keep the config summary compact so the live/log sections start higher.
+        with dpg.child_window(width=360, height=250, border=True, no_scrollbar=True):
             dpg.add_text("CURRENT CONFIG", color=(76, 201, 240))
             dpg.add_separator()
-            dpg.add_spacer(height=8)
+            dpg.add_spacer(height=4)
 
             self._summary_row("Kill Switch", "sum_ks_status")
             self._summary_row("Circuit Breaker", "sum_cb_state")
@@ -119,7 +199,11 @@ class ControlPanel(BasePanel):
         dpg.add_text("Circuit Breaker", color=(255, 214, 10))
         dpg.add_text("", tag="cb_state_text")
         _dpg_any.add_progress_bar(tag="cb_progress", default_value=0.0, width=300)
-        dpg.add_button(label="Reset Circuit Breaker", callback=self._on_cb_reset, tag="cb_btn_reset")
+        dpg.add_button(
+            label="Reset Circuit Breaker",
+            callback=self._on_cb_reset,
+            tag="cb_btn_reset",
+        )
         self._attach_tooltip(
             "cb_state_text",
             [
@@ -206,12 +290,202 @@ class ControlPanel(BasePanel):
             ],
         )
 
+    def _build_live_monitoring_section(self) -> None:
+        dpg.add_separator()
+        dpg.add_spacer(height=8)
+        dpg.add_text("LIVE TRADING", color=(76, 201, 240))
+        dpg.add_separator()
+        dpg.add_text("", tag="live_mode_notice", color=(255, 159, 67))
+        dpg.add_spacer(height=4)
+
+        with dpg.group(horizontal=True):
+            dpg.add_text("Program Scan:", color=(255, 214, 10))
+            dpg.add_button(label="START", tag="live_btn_start_scan", width=90, callback=self._on_start_scan)
+            dpg.add_button(label="STOP", tag="live_btn_stop_scan", width=90, callback=self._on_stop_scan)
+            dpg.add_spacer(width=10)
+            dpg.add_text("Status:", color=(76, 201, 240))
+            dpg.add_text("STOPPED", tag="live_program_scan_status")
+
+        dpg.add_spacer(height=8)
+        with dpg.group(horizontal=True):
+            dpg.add_text("Engine:", color=(76, 201, 240))
+            dpg.add_text("STOPPED", tag="live_engine_status")
+            dpg.add_spacer(width=10)
+            dpg.add_text("Scan:", color=(76, 201, 240))
+            dpg.add_text("IDLE", tag="live_scan_state")
+            dpg.add_spacer(width=10)
+            dpg.add_text("Grok:", color=(76, 201, 240))
+            dpg.add_text("IDLE", tag="live_api_grok_status")
+            dpg.add_spacer(width=10)
+            dpg.add_text("Gemini:", color=(76, 201, 240))
+            dpg.add_text("IDLE", tag="live_api_gemini_status")
+
+        dpg.add_spacer(height=8)
+        dpg.add_text("Current Signal", color=(255, 214, 10))
+        with dpg.child_window(tag="live_signal_card", border=True, width=-1, height=180):
+            with dpg.group(horizontal=True):
+                with dpg.group():
+                    dpg.add_text("Market")
+                    dpg.add_text("-", tag="live_signal_market")
+                    dpg.add_text("Phase")
+                    dpg.add_text("-", tag="live_signal_phase")
+                    dpg.add_text("Profile")
+                    dpg.add_text("-", tag="live_signal_profile")
+                dpg.add_spacer(width=18)
+                with dpg.group():
+                    dpg.add_text("Action")
+                    dpg.add_text("-", tag="live_signal_action")
+                    dpg.add_text("Confidence")
+                    dpg.add_text("-", tag="live_signal_confidence")
+                    dpg.add_text("Agreement")
+                    dpg.add_text("-", tag="live_signal_agreement")
+                    dpg.add_text("Source Q")
+                    dpg.add_text("-", tag="live_signal_source_quality")
+            dpg.add_spacer(height=6)
+            dpg.add_text("Summary")
+            dpg.add_text("-", tag="live_signal_summary", wrap=-1)
+            dpg.add_text("Reasons")
+            dpg.add_input_text(
+                tag="live_signal_reasons",
+                default_value="-",
+                multiline=True,
+                readonly=True,
+                width=-1,
+                height=72,
+            )
+
+        dpg.add_spacer(height=8)
+        with dpg.group(horizontal=True):
+            dpg.add_text("Latest Signals", color=(255, 214, 10))
+            dpg.add_text(f"(last {LIVE_SIGNAL_LIMIT})", color=(160, 160, 160))
+        with dpg.child_window(tag="live_latest_signals_scroll", border=False, width=-1, height=220):
+            with dpg.table(
+                tag="live_latest_signals_table",
+                header_row=True,
+                borders_innerH=True,
+                borders_outerH=True,
+                borders_innerV=True,
+                borders_outerV=True,
+                row_background=True,
+                resizable=True,
+                scrollY=True,
+                width=-1,
+            ):
+                for label in [
+                    "Time",
+                    "Market",
+                    "Phase",
+                    "Action",
+                    "Confidence",
+                    "Agreement",
+                    "Source Q",
+                    "Profile",
+                    "Reason Summary",
+                ]:
+                    dpg.add_table_column(label=label)
+
+        dpg.add_spacer(height=8)
+        dpg.add_text("Session Info", color=(255, 214, 10))
+        dpg.add_text("-", tag="live_session_info", wrap=-1)
+
+        dpg.add_spacer(height=8)
+        dpg.add_text("Open Positions", color=(123, 237, 159))
+        with dpg.table(
+            tag="live_open_table",
+            header_row=True,
+            borders_innerH=True,
+            borders_outerH=True,
+            borders_innerV=True,
+            borders_outerV=True,
+            row_background=True,
+            resizable=True,
+            width=-1,
+        ):
+            for label in ["Market", "Side", "Entry", "Stake", "Current", "Unreal PnL", "Age", "Expires"]:
+                dpg.add_table_column(label=label)
+
+        dpg.add_spacer(height=8)
+        dpg.add_text("Closed Positions", color=(76, 201, 240))
+        with dpg.table(
+            tag="live_closed_table",
+            header_row=True,
+            borders_innerH=True,
+            borders_outerH=True,
+            borders_innerV=True,
+            borders_outerV=True,
+            row_background=True,
+            resizable=True,
+            width=-1,
+        ):
+            for label in ["Market", "Side", "Entry", "Exit", "PnL", "Outcome", "Duration"]:
+                dpg.add_table_column(label=label)
+
+        dpg.add_spacer(height=8)
+        dpg.add_text("Martingale Strategy Replay", color=(255, 214, 10))
+        with dpg.group(horizontal=True):
+            dpg.add_input_text(tag="live_replay_from", default_value=self._default_replay_start(), width=140)
+            dpg.add_input_text(tag="live_replay_to", default_value=self._default_replay_end(), width=140)
+            dpg.add_button(label="Run Replay", callback=self._on_run_replay, width=120, tag="live_btn_run_replay")
+
+        with dpg.table(
+            tag="live_replay_table",
+            header_row=True,
+            borders_innerH=True,
+            borders_outerH=True,
+            borders_innerV=True,
+            borders_outerV=True,
+            row_background=True,
+            resizable=True,
+            width=-1,
+        ):
+            for label in ["Strategy", "Total PnL", "Max DD", "Win Rate", "Max Consec Loss"]:
+                dpg.add_table_column(label=label)
+
+    def _build_logs_section(self) -> None:
+        dpg.add_separator()
+        dpg.add_spacer(height=8)
+        dpg.add_text("LOGS", color=(255, 214, 10))
+        dpg.add_spacer(height=6)
+
+        with dpg.group(horizontal=True):
+            for level in LOG_LEVELS:
+                dpg.add_button(
+                    label=level.upper(),
+                    tag=f"ctrl_log_filter_{level}",
+                    callback=lambda _s, _a, value=level: self._toggle_log_level(value),
+                    width=70,
+                )
+            dpg.add_input_text(
+                tag="ctrl_log_filter_text",
+                hint="filter...",
+                width=220,
+                callback=self._on_log_filter_text,
+            )
+            dpg.add_button(label="Clear", callback=self._clear_logs)
+
+        dpg.add_spacer(height=4)
+        dpg.add_input_text(
+            tag="ctrl_log_output",
+            default_value="",
+            multiline=True,
+            readonly=True,
+            width=-1,
+            height=300,
+        )
+
     def _bind_subscriptions(self) -> None:
         if self._subscriptions_bound:
             return
         self._bus.subscribe("CONTROL_STATUS", self._refresh_kill_switch)
         self._bus.subscribe("CONTROL_STATUS", self._refresh_circuit_breaker)
         self._bus.subscribe("CONTROL_STATUS", self._refresh_summary)
+        self._bus.subscribe("LOG_LINE", self._on_ctrl_log_line)
+        self._bus.subscribe("DATA_UPDATED", self._on_data_updated)
+        self._bus.subscribe("DATA_UPDATED", self._sync_ctrl_logs)
+        self._bus.subscribe("AWS_STATUS", self._sync_ctrl_logs)
+        self._bus.subscribe("LIVE_SIGNAL_EVENT", self._on_live_signal_event)
+        self._bus.subscribe("LIVE_STATUS", self._on_live_status)
+        self._bus.subscribe("PROGRAM_SCAN_STATUS", self._on_program_scan_status)
         self._subscriptions_bound = True
 
     def _attach_tooltip(self, parent: str, lines: list[str]) -> None:
@@ -228,7 +502,12 @@ class ControlPanel(BasePanel):
             dpg.add_text("", tag=tag)
 
     def _ensure_themes(self) -> None:
-        if self._active_risk_theme is not None and self._inactive_risk_theme is not None:
+        if (
+            self._active_risk_theme is not None
+            and self._inactive_risk_theme is not None
+            and self._log_inactive_theme is not None
+            and len(self._log_active_level_themes) == len(LOG_LEVELS)
+        ):
             return
 
         with dpg.theme() as self._active_risk_theme:
@@ -244,6 +523,24 @@ class ControlPanel(BasePanel):
                 dpg.add_theme_color(dpg.mvThemeCol_ButtonHovered, (70, 70, 80, 255))
                 dpg.add_theme_color(dpg.mvThemeCol_ButtonActive, (90, 90, 100, 255))
                 dpg.add_theme_color(dpg.mvThemeCol_Text, (150, 150, 150, 255))
+
+        with dpg.theme() as self._log_inactive_theme:
+            with dpg.theme_component(dpg.mvButton):
+                dpg.add_theme_color(dpg.mvThemeCol_Button, (50, 50, 60, 255))
+                dpg.add_theme_color(dpg.mvThemeCol_ButtonHovered, (70, 70, 80, 255))
+                dpg.add_theme_color(dpg.mvThemeCol_ButtonActive, (90, 90, 100, 255))
+                dpg.add_theme_color(dpg.mvThemeCol_Text, (150, 150, 150, 255))
+
+        self._log_active_level_themes.clear()
+        for level in LOG_LEVELS:
+            palette = LOG_FILTER_ACTIVE_COLORS.get(level, LOG_FILTER_ACTIVE_COLORS["info"])
+            with dpg.theme() as theme:
+                with dpg.theme_component(dpg.mvButton):
+                    dpg.add_theme_color(dpg.mvThemeCol_Button, palette["button"])
+                    dpg.add_theme_color(dpg.mvThemeCol_ButtonHovered, palette["hovered"])
+                    dpg.add_theme_color(dpg.mvThemeCol_ButtonActive, palette["active"])
+                    dpg.add_theme_color(dpg.mvThemeCol_Text, palette["text"])
+            self._log_active_level_themes[level] = theme
 
     def _make_risk_profile_callback(self, profile: str) -> Callable[[Any, Any], None]:
         def _callback(_sender: Any, _app_data: Any) -> None:
@@ -266,7 +563,6 @@ class ControlPanel(BasePanel):
     def _on_strategy_changed(self, _sender: Any, app_data: Any) -> None:
         self._proxy.set_martingale_strategy(str(app_data))
         self._refresh_summary(None)
-
     def _on_kill_switch(self, *_args: object) -> None:
         with dpg.window(label="Confirm", modal=True, tag="ks_confirm_modal", width=360, height=120):
             dpg.add_text("Activate kill switch? This only affects this process.")
@@ -384,14 +680,14 @@ class ControlPanel(BasePanel):
         if isinstance(payload, dict) and "kill_switch_active" in payload:
             active = bool(payload["kill_switch_active"])
             self._kill_switch_active = active
-        elif self._proxy is not None:
+        else:
             active = bool(self._proxy.kill_switch_active())
             self._kill_switch_active = active
 
         text = "Status: ACTIVE" if active else "Status: INACTIVE"
         color = (247, 37, 133) if active else (123, 237, 159)
-        dpg.set_value("ks_status_text", text)
-        dpg.configure_item("ks_status_text", color=color)
+        self._set_text_value("ks_status_text", text)
+        self._set_text_color("ks_status_text", color)
 
     def _refresh_circuit_breaker(self, payload: dict[str, Any] | None) -> None:
         state: CircuitBreakerState | None = None
@@ -417,15 +713,13 @@ class ControlPanel(BasePanel):
             "HALF_OPEN": (255, 214, 10),
         }
         color = colors.get(state["state"], (200, 200, 200))
-        dpg.set_value(
-            "cb_state_text",
-            f"State: {state['state']} ({state['failures']}/{state['threshold']} failures)",
-        )
-        dpg.configure_item("cb_state_text", color=color)
+        self._set_text_value("cb_state_text", f"State: {state['state']} ({state['failures']}/{state['threshold']} failures)")
+        self._set_text_color("cb_state_text", color)
 
         threshold = state["threshold"] or 1
         progress = state["failures"] / threshold
-        dpg.set_value("cb_progress", min(progress, 1.0))
+        if dpg.does_item_exist("cb_progress"):
+            dpg.set_value("cb_progress", min(progress, 1.0))
 
     def _refresh_summary(self, payload: dict[str, Any] | None) -> None:
         control_state = payload if isinstance(payload, dict) else {}
@@ -446,13 +740,764 @@ class ControlPanel(BasePanel):
                 "threshold": int(raw_state.get("threshold", 1)),
             }
 
-        dpg.set_value("sum_ks_status", "ACTIVE" if kill_switch_active else "INACTIVE")
-        dpg.set_value("sum_cb_state", f"{cb_state['state']} ({cb_state['failures']}/{cb_state['threshold']})")
-        dpg.set_value("sum_risk_profile", self._current_risk_profile())
-        dpg.set_value("sum_dry_run", "ON" if bool(settings.dry_run) else "OFF")
-        dpg.set_value("sum_martingale", "ON" if bool(settings.martingale_enabled) else "OFF")
-        dpg.set_value("sum_paper", "ON" if bool(settings.paper_mode) else "OFF")
-        dpg.set_value("sum_strategy", self._current_strategy())
+        self._set_text_value("sum_ks_status", "ACTIVE" if kill_switch_active else "INACTIVE")
+        self._set_text_value("sum_cb_state", f"{cb_state['state']} ({cb_state['failures']}/{cb_state['threshold']})")
+        self._set_text_value("sum_risk_profile", self._current_risk_profile())
+        self._set_text_value("sum_dry_run", "ON" if bool(settings.dry_run) else "OFF")
+        self._set_text_value("sum_martingale", "ON" if bool(settings.martingale_enabled) else "OFF")
+        self._set_text_value("sum_paper", "ON" if bool(settings.paper_mode) else "OFF")
+        self._set_text_value("sum_strategy", self._current_strategy())
+        self._apply_live_mode_state()
+
+    def _on_ctrl_log_line(self, payload: dict[str, Any] | None) -> None:
+        self._append_log_payload(payload)
+
+    def _sync_ctrl_logs(self, payload: dict[str, Any] | None) -> None:
+        self._drain_log_capture()
+        self._append_log_payload(payload)
+
+    def _on_log_filter_text(self, _sender: Any, app_data: Any) -> None:
+        self._log_filter_text = str(app_data or "").strip().lower()
+        self._redraw_logs()
+
+    def _toggle_log_level(self, level: str) -> None:
+        normalized = self._normalize_log_level(level)
+        if normalized in self._active_log_levels:
+            self._active_log_levels.discard(normalized)
+        else:
+            self._active_log_levels.add(normalized)
+        self._refresh_log_filter_button_state()
+        self._redraw_logs()
+
+    def _clear_logs(self, *_args: object) -> None:
+        self._log_lines.clear()
+        self._redraw_logs()
+
+    def _refresh_log_filter_button_state(self) -> None:
+        for level in LOG_LEVELS:
+            tag = f"ctrl_log_filter_{level}"
+            if dpg.does_item_exist(tag):
+                if level in self._active_log_levels:
+                    theme = self._log_active_level_themes.get(level)
+                else:
+                    theme = self._log_inactive_theme
+                if theme is not None:
+                    dpg.bind_item_theme(tag, theme)
+
+    def _append_log_payload(self, payload: Any) -> None:
+        entries = self._extract_log_entries(payload)
+        if not entries:
+            return
+        for entry in entries:
+            self._log_lines.append(entry)
+        self._redraw_logs()
+
+    def _extract_log_entries(self, payload: Any) -> list[dict[str, Any]]:
+        if payload is None:
+            return []
+        if isinstance(payload, list):
+            entries: list[dict[str, Any]] = []
+            for item in payload:
+                entries.extend(self._extract_log_entries(item))
+            return entries
+
+        if hasattr(payload, "model_dump"):
+            try:
+                payload = payload.model_dump()  # type: ignore[call-arg]
+            except Exception:
+                payload = {}
+
+        if not isinstance(payload, dict):
+            payload = {"message": str(payload)}
+
+        entries: list[dict[str, Any]] = []
+        if any(key in payload for key in ("message", "summary", "event", "level", "timestamp", "created_at", "updated_at")):
+            entry = self._normalize_log_record(payload)
+            if entry is not None:
+                entries.append(entry)
+
+        for nested_key in ("logs", "log_lines", "records", "events"):
+            nested = payload.get(nested_key)
+            if isinstance(nested, list):
+                for item in nested:
+                    entries.extend(self._extract_log_entries(item))
+
+        return entries
+
+    def _redraw_logs(self) -> None:
+        visible = [
+            line
+            for line in self._log_lines
+            if line["level"] in self._active_log_levels
+            and (not self._log_filter_text or self._log_filter_text in self._format_log_record(line).lower())
+        ]
+        text = "\n".join(self._format_log_record(line) for line in visible[-VISIBLE_LOG_LINES:])
+        self._set_text_value("ctrl_log_output", text)
+
+    def _on_live_status(self, payload: dict[str, Any] | None) -> None:
+        data = self._payload_dict(payload)
+        if not data:
+            return
+
+        state = dict(self._live_status)
+        if any(key in data for key in ("engine_state", "state", "status", "running", "active")):
+            state["engine_state"] = self._normalize_engine_state(data, fallback=state["engine_state"])
+        if any(key in data for key in ("scan_state", "phase")):
+            state["scan_state"] = self._normalize_scan_state(data, fallback=state["scan_state"])
+        if "grok_status" in data or "grok" in data:
+            state["grok_status"] = self._normalize_api_status(data.get("grok_status", data.get("grok")))
+        if "gemini_status" in data or "gemini" in data:
+            state["gemini_status"] = self._normalize_api_status(data.get("gemini_status", data.get("gemini")))
+
+        api_statuses = data.get("api_statuses")
+        if isinstance(api_statuses, dict):
+            if "grok" in api_statuses:
+                state["grok_status"] = self._normalize_api_status(api_statuses.get("grok"))
+            if "gemini" in api_statuses:
+                state["gemini_status"] = self._normalize_api_status(api_statuses.get("gemini"))
+
+        self._live_status = state
+        self._render_live_status(data)
+
+    def _on_program_scan_status(self, payload: dict[str, Any] | None) -> None:
+        self._refresh_program_scan_controls(payload)
+
+    def _on_live_signal_event(self, payload: dict[str, Any] | None) -> None:
+        data = self._payload_dict(payload)
+        if not data:
+            return
+
+        signal = self._normalize_signal_record(data)
+        self._current_live_signal = signal
+        self._latest_live_signals.append(signal)
+        self._latest_live_signals = self._latest_live_signals[-LIVE_SIGNAL_LIMIT:]
+        self._render_current_live_signal()
+        self._render_latest_signals()
+
+    def _on_data_updated(self, payload: dict[str, Any] | None) -> None:
+        data = self._payload_dict(payload)
+        if not data:
+            return
+
+        session = self._extract_session_payload(data)
+        if session is not None:
+            self._live_session = session
+            self._render_session_info(session)
+
+        open_positions, closed_positions = self._extract_positions_payload(data)
+        if open_positions is not None:
+            self._live_open_positions = open_positions
+            self._render_open_positions(open_positions)
+        if closed_positions is not None:
+            self._live_closed_positions = closed_positions[-CLOSED_POSITION_LIMIT:]
+            self._render_closed_positions(self._live_closed_positions)
+
+        replay_results = data.get("replay_results")
+        if isinstance(replay_results, list):
+            self._replay_results = [self._normalize_replay_result(item) for item in replay_results if item is not None]
+            self._render_replay_results(self._replay_results)
+
+    def _render_live_status(self, payload: dict[str, Any] | None = None) -> None:
+        state = dict(self._live_status)
+        if isinstance(payload, dict):
+            if "engine_state" in payload or "state" in payload or "status" in payload or "running" in payload or "active" in payload:
+                state["engine_state"] = self._normalize_engine_state(payload, fallback=state["engine_state"])
+            if "scan_state" in payload or "phase" in payload:
+                state["scan_state"] = self._normalize_scan_state(payload, fallback=state["scan_state"])
+            if "grok_status" in payload or "grok" in payload:
+                state["grok_status"] = self._normalize_api_status(payload.get("grok_status", payload.get("grok")))
+            if "gemini_status" in payload or "gemini" in payload:
+                state["gemini_status"] = self._normalize_api_status(payload.get("gemini_status", payload.get("gemini")))
+
+        self._set_text_value("live_engine_status", state["engine_state"])
+        self._set_text_color("live_engine_status", self._status_color(state["engine_state"]))
+        self._set_text_value("live_scan_state", state["scan_state"])
+        self._set_text_color("live_scan_state", self._status_color(state["scan_state"]))
+        self._set_text_value("live_api_grok_status", state["grok_status"])
+        self._set_text_color("live_api_grok_status", self._status_color(state["grok_status"]))
+        self._set_text_value("live_api_gemini_status", state["gemini_status"])
+        self._set_text_color("live_api_gemini_status", self._status_color(state["gemini_status"]))
+
+    def _render_current_live_signal(self) -> None:
+        signal = self._current_live_signal or {}
+        self._set_text_value("live_signal_market", signal.get("market_id", "-"))
+        self._set_text_value("live_signal_phase", signal.get("phase", "-"))
+        self._set_text_value("live_signal_profile", signal.get("profile", "-"))
+        self._set_text_value("live_signal_action", signal.get("action", "-"))
+        self._set_text_color("live_signal_action", self._action_color(signal.get("action")))
+        self._set_text_value("live_signal_confidence", self._format_ratio(signal.get("confidence_score")))
+        self._set_text_value("live_signal_agreement", self._format_ratio(signal.get("agreement_ratio")))
+        self._set_text_value("live_signal_source_quality", self._format_ratio(signal.get("source_quality")))
+        self._set_text_value("live_signal_summary", signal.get("summary") or "-")
+        self._set_text_value("live_signal_reasons", self._format_reasons(signal.get("reasons")))
+
+    def _render_latest_signals(self) -> None:
+        self._clear_table("live_latest_signals_table")
+        signals = self._latest_live_signals[-LIVE_SIGNAL_LIMIT:]
+        if not signals:
+            self._render_placeholder_row("live_latest_signals_table", 9, "No live signals yet")
+            return
+        for signal in signals:
+            with dpg.table_row(parent="live_latest_signals_table"):
+                dpg.add_text(signal.get("display_time", "-"))
+                dpg.add_text(str(signal.get("market_id", "-")))
+                dpg.add_text(str(signal.get("phase", "-")))
+                dpg.add_text(str(signal.get("action", "-")))
+                dpg.add_text(self._format_ratio(signal.get("confidence_score")))
+                dpg.add_text(self._format_ratio(signal.get("agreement_ratio")))
+                dpg.add_text(self._format_ratio(signal.get("source_quality")))
+                dpg.add_text(str(signal.get("profile", "-")))
+                dpg.add_text(str(signal.get("summary_short", "-")))
+    def _render_session_info(self, session: dict[str, Any] | None) -> None:
+        if not session:
+            self._set_text_value("live_session_info", "No live session data")
+            return
+
+        lines: list[str] = []
+        bankroll_value = self._first_float(session, "current_bankroll", "bankroll", "starting_bankroll")
+        starting_bankroll = self._first_float(session, "starting_bankroll", "initial_bankroll", "bankroll")
+        allocated = self._first_float(session, "allocated_bankroll", "allocated", "stake_allocated")
+        available = self._first_float(session, "available_bankroll", "available", "remaining_bankroll")
+        if available is None and bankroll_value is not None and allocated is not None:
+            available = bankroll_value - allocated
+
+        trades = self._first_int(session, "total_trades", "trades", "trade_count")
+        wins = self._first_int(session, "wins", "win_count")
+        losses = self._first_int(session, "losses", "loss_count")
+        win_rate = self._first_float(session, "win_rate", "winrate")
+        total_pnl = self._first_float(session, "total_pnl", "pnl", "pnl_realized")
+        max_dd = self._first_float(session, "max_drawdown", "drawdown")
+
+        bankroll_label = bankroll_value if bankroll_value is not None else starting_bankroll
+        bankroll_text = f"${bankroll_label:,.2f}" if bankroll_label is not None else "-"
+        allocated_text = f"${allocated:,.2f}" if allocated is not None else "-"
+        available_text = f"${available:,.2f}" if available is not None else "-"
+        lines.append(f"Bankroll: {bankroll_text} | Allocated: {allocated_text} | Available: {available_text}")
+
+        if trades is not None or wins is not None or losses is not None or win_rate is not None:
+            lines.append(
+                "Trades: {trades} | Wins: {wins} | Losses: {losses} | Win Rate: {win_rate}".format(
+                    trades=trades if trades is not None else "-",
+                    wins=wins if wins is not None else "-",
+                    losses=losses if losses is not None else "-",
+                    win_rate=f"{win_rate * 100:.1f}%" if win_rate is not None else "-",
+                )
+            )
+
+        if total_pnl is not None or max_dd is not None:
+            lines.append(
+                "PnL: {pnl} | Max DD: {dd}".format(
+                    pnl=f"{total_pnl:+.2f}" if total_pnl is not None else "-",
+                    dd=f"{max_dd * 100:.2f}%" if max_dd is not None else "-",
+                )
+            )
+
+        session_id = session.get("session_id")
+        if session_id:
+            lines.append(f"Session ID: {session_id}")
+
+        self._set_text_value("live_session_info", "\n".join(lines))
+
+    def _render_open_positions(self, positions: list[dict[str, Any]]) -> None:
+        self._clear_table("live_open_table")
+        if not positions:
+            self._render_placeholder_row("live_open_table", 8, "No open positions")
+            return
+
+        now = datetime.now(timezone.utc)
+        for position in positions:
+            with dpg.table_row(parent="live_open_table"):
+                dpg.add_text(str(position.get("market_id", "-")))
+                dpg.add_text(str(position.get("side", "-")))
+                dpg.add_text(self._format_price(position.get("entry_price")))
+                dpg.add_text(self._format_money(position.get("stake_usdc", position.get("size"))))
+                dpg.add_text(self._format_price(position.get("current_price", position.get("mark_price"))))
+                pnl = self._first_float(position, "unrealized_pnl", "pnl_unrealized", "pnl")
+                pnl_value = pnl if pnl is not None else 0.0
+                pnl_color = (123, 237, 159) if pnl_value >= 0 else (247, 37, 133)
+                dpg.add_text(f"{pnl_value:+.2f}", color=pnl_color)
+                dpg.add_text(self._compute_age(position.get("opened_at"), now))
+                expires_text, expires_color = self._compute_time_to_close(position.get("resolve_time", position.get("expires_at")), now)
+                if expires_color is None:
+                    dpg.add_text(expires_text)
+                else:
+                    dpg.add_text(expires_text, color=expires_color)
+
+    def _render_closed_positions(self, positions: list[dict[str, Any]]) -> None:
+        self._clear_table("live_closed_table")
+        if not positions:
+            self._render_placeholder_row("live_closed_table", 7, "No closed positions")
+            return
+
+        for position in positions[-CLOSED_POSITION_LIMIT:]:
+            with dpg.table_row(parent="live_closed_table"):
+                dpg.add_text(str(position.get("market_id", "-")))
+                dpg.add_text(str(position.get("side", "-")))
+                dpg.add_text(self._format_price(position.get("entry_price")))
+                dpg.add_text(self._format_price(position.get("exit_price", position.get("close_price"))))
+                pnl = self._first_float(position, "pnl_realized", "realized_pnl", "pnl")
+                pnl_value = pnl if pnl is not None else 0.0
+                pnl_color = (123, 237, 159) if pnl_value >= 0 else (247, 37, 133)
+                dpg.add_text(f"{pnl_value:+.2f}", color=pnl_color)
+                dpg.add_text(str(position.get("resolve_outcome") or position.get("outcome") or "-"))
+                opened_at = self._parse_datetime(position.get("opened_at"))
+                resolved_at = self._parse_datetime(position.get("resolved_at") or position.get("closed_at"))
+                duration = self._compute_duration(opened_at, resolved_at) if opened_at else "-"
+                dpg.add_text(duration)
+
+    def _render_replay_results(self, results: list[dict[str, Any]]) -> None:
+        self._clear_table("live_replay_table")
+        if not results:
+            self._render_placeholder_row("live_replay_table", 5, "No replay results")
+            return
+
+        for result in results:
+            with dpg.table_row(parent="live_replay_table"):
+                dpg.add_text(str(result.get("strategy", "-")))
+                total_pnl = self._first_float(result, "total_pnl")
+                dpg.add_text(f"{total_pnl:+.2f}" if total_pnl is not None else "-")
+                max_dd = self._first_float(result, "max_drawdown")
+                dpg.add_text(f"{max_dd * 100:.2f}%" if max_dd is not None else "-")
+                win_rate = self._first_float(result, "win_rate")
+                dpg.add_text(f"{win_rate * 100:.1f}%" if win_rate is not None else "-")
+                dpg.add_text(str(result.get("max_consecutive_losses", "-")))
+
+    def _on_run_replay(self, *_args) -> None:
+        replay_engine = self._ensure_replay_engine()
+        if replay_engine is None:
+            self._append_log_record({"level": "warning", "message": "Replay engine unavailable", "scope": "control"})
+            return
+
+        try:
+            from_dt = self._parse_replay_date(dpg.get_value("live_replay_from"))
+            to_dt = self._parse_replay_date(dpg.get_value("live_replay_to"), end_of_day=True)
+        except Exception:
+            self._append_log_record({"level": "warning", "message": "Invalid replay date format. Use YYYY-MM-DD", "scope": "control"})
+            return
+
+        session = self._get_active_session()
+        session_id = session.get("session_id") if session else None
+        starting_bankroll = self._first_float(session or {}, "starting_bankroll", "current_bankroll", "bankroll")
+        if starting_bankroll is None:
+            starting_bankroll = 1000.0
+        base_stake = max(1.0, starting_bankroll * 0.01)
+
+        try:
+            results = replay_engine.run_replay(
+                from_dt=from_dt,
+                to_dt=to_dt,
+                session_id=str(session_id) if session_id else None,
+                starting_bankroll=starting_bankroll,
+                base_stake=base_stake,
+                max_steps=5,
+                max_exposure_pct=10.0,
+            )
+        except Exception as exc:
+            self._append_log_record({"level": "error", "message": f"Replay failed: {exc}", "scope": "control"})
+            return
+
+        self._replay_results = [self._normalize_replay_result(result) for result in results]
+        self._render_replay_results(self._replay_results)
+        self._append_log_record({"level": "info", "message": f"Replay completed with {len(self._replay_results)} result(s)", "scope": "control"})
+
+    def _ensure_replay_engine(self) -> MartingaleReplayEngine | None:
+        if self._replay_engine is not None:
+            return self._replay_engine
+        try:
+            if self._paper_repository is None:
+                self._paper_repository = PaperRepository(prefix=settings.dynamodb_table_prefix)
+            self._replay_engine = MartingaleReplayEngine(repository=self._paper_repository)
+        except Exception as exc:
+            self._append_log_record({"level": "warning", "message": f"Replay unavailable: {exc}", "scope": "control"})
+            self._paper_repository = None
+            self._replay_engine = None
+            return None
+        return self._replay_engine
+
+    def _refresh_from_repository(self) -> None:
+        repository = self._ensure_repository()
+        if repository is None:
+            return
+        if not self._is_live_mode_enabled():
+            return
+
+        repo_is_available = True
+        is_storage_available = getattr(repository, "is_storage_available", None)
+        if callable(is_storage_available):
+            repo_is_available = bool(is_storage_available())
+        if not repo_is_available:
+            self._append_log_record({
+                "level": "warning",
+                "message": "Live trade tables missing in DynamoDB. Run bootstrap_database() first.",
+                "scope": "control",
+            })
+            return
+
+        session = repository.get_active_session()
+        if session is None:
+            return
+
+        self._live_session = session.model_dump()
+        open_positions = [item.model_dump() for item in repository.list_open_positions(session_id=session.session_id)]
+        closed_positions = [item.model_dump() for item in repository.list_closed_positions(session_id=session.session_id)]
+        self._live_open_positions = open_positions
+        self._live_closed_positions = closed_positions[-CLOSED_POSITION_LIMIT:]
+        self._render_session_info(self._live_session)
+        self._render_open_positions(open_positions)
+        self._render_closed_positions(self._live_closed_positions)
+
+    def _ensure_repository(self) -> PaperRepository | None:
+        if self._paper_repository is not None:
+            return self._paper_repository
+        try:
+            self._paper_repository = PaperRepository(prefix=settings.dynamodb_table_prefix)
+        except Exception as exc:
+            self._append_log_record({"level": "warning", "message": f"Paper repository unavailable: {exc}", "scope": "control"})
+            self._paper_repository = None
+        return self._paper_repository
+
+    def _extract_session_payload(self, data: dict[str, Any]) -> dict[str, Any] | None:
+        for key in ("session", "session_info", "active_session", "live_session", "martingale_session"):
+            value = data.get(key)
+            if isinstance(value, dict):
+                return value
+        if any(key in data for key in ("starting_bankroll", "current_bankroll", "bankroll", "total_trades", "wins", "losses", "total_pnl")):
+            return data
+        return None
+
+    def _extract_positions_payload(self, data: dict[str, Any]) -> tuple[list[dict[str, Any]] | None, list[dict[str, Any]] | None]:
+        open_positions = self._normalize_position_list(
+            data.get("open_positions") or data.get("open") or data.get("active_positions"),
+            open_only=True,
+        )
+        closed_positions = self._normalize_position_list(
+            data.get("closed_positions") or data.get("closed") or data.get("resolved_positions"),
+            open_only=False,
+        )
+
+        if open_positions is None and closed_positions is None and isinstance(data.get("positions"), list):
+            open_positions = []
+            closed_positions = []
+            for item in data["positions"]:
+                normalized = self._normalize_position(item, open_only=None)
+                if normalized is None:
+                    continue
+                state = str(normalized.get("state", "")).upper()
+                if state in {"CLOSED", "RESOLVED", "SETTLED", "DONE"}:
+                    closed_positions.append(normalized)
+                else:
+                    open_positions.append(normalized)
+        return open_positions, closed_positions
+
+    def _normalize_position_list(
+        self,
+        value: Any,
+        *,
+        open_only: bool | None,
+    ) -> list[dict[str, Any]] | None:
+        if value is None:
+            return None
+        if not isinstance(value, list):
+            return None
+
+        rows: list[dict[str, Any]] = []
+        for item in value:
+            normalized = self._normalize_position(item, open_only=open_only)
+            if normalized is not None:
+                rows.append(normalized)
+        return rows
+
+    def _normalize_position(
+        self,
+        item: Any,
+        *,
+        open_only: bool | None,
+    ) -> dict[str, Any] | None:
+        if item is None:
+            return None
+        if hasattr(item, "model_dump"):
+            try:
+                item = item.model_dump()  # type: ignore[call-arg]
+            except Exception:
+                return None
+        if not isinstance(item, dict):
+            return None
+
+        state = str(item.get("state", "")).upper()
+        if open_only is True and state in {"CLOSED", "RESOLVED", "SETTLED", "DONE"}:
+            return None
+        if open_only is False and state and state not in {"CLOSED", "RESOLVED", "SETTLED", "DONE"}:
+            return None
+        return item
+
+    def _get_active_session(self) -> dict[str, Any] | None:
+        if isinstance(self._live_session, dict):
+            return self._live_session
+
+        repository = self._ensure_repository()
+        if repository is None:
+            return None
+        try:
+            session = repository.get_active_session()
+        except Exception:
+            return None
+        if session is None:
+            return None
+        if hasattr(session, "model_dump"):
+            return session.model_dump()  # type: ignore[call-arg]
+        if isinstance(session, dict):
+            return session
+        return None
+
+    def _default_replay_start(self) -> str:
+        return datetime.now(timezone.utc).strftime("%Y-%m-01")
+
+    def _default_replay_end(self) -> str:
+        return datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+    @staticmethod
+    def _parse_replay_date(value: Any, *, end_of_day: bool = False) -> datetime:
+        dt = datetime.fromisoformat(str(value)).replace(tzinfo=timezone.utc)
+        if not end_of_day:
+            return dt
+        return dt.replace(hour=23, minute=59, second=59, microsecond=999999)
+
+    def _drain_log_capture(self) -> None:
+        if self._log_capture is None:
+            return
+        drain_fn = getattr(self._log_capture, "drain", None)
+        if not callable(drain_fn):
+            return
+        try:
+            drained = drain_fn()
+        except Exception:
+            return
+        for line in drained:
+            entry = self._normalize_log_record(line)
+            if entry is not None:
+                self._log_lines.append(entry)
+
+    def _append_log_record(self, payload: Any) -> None:
+        entry = self._normalize_log_record(payload)
+        if entry is None:
+            return
+        self._log_lines.append(entry)
+        self._redraw_logs()
+
+    def _normalize_log_level(self, level: Any) -> str:
+        value = str(level or "info").lower().strip()
+        if value == "warn":
+            return "warning"
+        if value in LOG_LEVELS:
+            return value
+        return "info"
+
+    def _normalize_log_record(self, payload: Any) -> dict[str, Any] | None:
+        if payload is None:
+            return None
+        if isinstance(payload, str):
+            data: dict[str, Any] = {"message": payload}
+        elif isinstance(payload, dict):
+            data = payload
+        else:
+            data = {"message": str(payload)}
+
+        message = str(data.get("message") or data.get("summary") or data.get("event") or "").strip()
+        if not message:
+            return None
+        level = self._normalize_log_level(data.get("level"))
+        return {
+            "timestamp": self._format_timestamp(data.get("timestamp") or data.get("created_at") or data.get("updated_at")),
+            "level": level,
+            "message": message,
+            "logger": str(data.get("logger") or data.get("source") or data.get("scope") or ""),
+        }
+
+    @staticmethod
+    def _format_log_record(entry: dict[str, Any]) -> str:
+        prefix = f"{entry.get('timestamp')} " if entry.get("timestamp") else ""
+        level = str(entry.get("level") or "info").upper()[:5]
+        logger = f"{entry.get('logger')} " if entry.get("logger") else ""
+        return f"{prefix}[{level}] {logger}{entry.get('message', '')}".strip()
+
+    def _normalize_engine_state(self, data: dict[str, Any], *, fallback: str = "STOPPED") -> str:
+        if isinstance(data.get("running"), bool):
+            return "RUNNING" if data["running"] else "STOPPED"
+        if isinstance(data.get("active"), bool):
+            return "RUNNING" if data["active"] else "STOPPED"
+        value = data.get("engine_state") or data.get("state") or data.get("status")
+        if value is None:
+            return str(fallback).upper()
+        normalized = str(value).upper()
+        return "RUNNING" if normalized in {"RUNNING", "ACTIVE", "ON", "TRUE"} else normalized
+
+    def _normalize_scan_state(self, data: dict[str, Any], *, fallback: str = "IDLE") -> str:
+        value = data.get("scan_state") or data.get("phase")
+        if value is None:
+            return str(fallback).upper()
+        return str(value).upper()
+
+    @staticmethod
+    def _normalize_api_status(value: Any) -> str:
+        if isinstance(value, dict):
+            status = value.get("status") or value.get("state") or value.get("value") or "IDLE"
+            return str(status).upper()
+        if value is None:
+            return "IDLE"
+        return str(value).upper()
+
+    def _normalize_signal_record(self, payload: dict[str, Any]) -> dict[str, Any]:
+        reasons = payload.get("reasons")
+        if reasons is None and payload.get("reason") is not None:
+            reasons = [payload.get("reason")]
+        formatted_reasons = self._format_reasons(reasons, as_list=True)
+        summary = str(payload.get("summary") or payload.get("message") or "-")
+        return {
+            "timestamp": self._normalize_timestamp(payload.get("timestamp") or payload.get("created_at") or payload.get("updated_at")),
+            "display_time": self._format_timestamp(payload.get("timestamp") or payload.get("created_at") or payload.get("updated_at")),
+            "market_id": str(payload.get("market_id") or "-"),
+            "phase": str(payload.get("phase") or payload.get("scan_state") or payload.get("status") or "DECIDED").upper(),
+            "action": self._normalize_action(payload.get("action")),
+            "confidence_score": self._coerce_float(payload.get("confidence_score")),
+            "agreement_ratio": self._coerce_float(payload.get("agreement_ratio")),
+            "source_quality": self._coerce_float(payload.get("source_quality")),
+            "profile": str(payload.get("profile") or payload.get("risk_profile") or "-"),
+            "reasons": formatted_reasons,
+            "summary": summary,
+            "summary_short": self._truncate(summary, 90),
+        }
+
+    def _normalize_replay_result(self, value: Any) -> dict[str, Any]:
+        if hasattr(value, "__dict__") and not isinstance(value, dict):
+            data = dict(value.__dict__)
+        elif isinstance(value, dict):
+            data = dict(value)
+        else:
+            data = {"strategy": str(value)}
+        return {
+            "strategy": data.get("strategy", "-"),
+            "total_pnl": self._coerce_float(data.get("total_pnl")),
+            "max_drawdown": self._coerce_float(data.get("max_drawdown")),
+            "win_rate": self._coerce_float(data.get("win_rate")),
+            "max_consecutive_losses": data.get("max_consecutive_losses", "-"),
+        }
+
+    def _clear_table(self, tag: str) -> None:
+        if dpg.does_item_exist(tag):
+            dpg.delete_item(tag, children_only=True, slot=1)
+
+    def _render_placeholder_row(self, table_tag: str, columns: int, text: str) -> None:
+        if not dpg.does_item_exist(table_tag):
+            return
+        with dpg.table_row(parent=table_tag):
+            dpg.add_text(text)
+            for _ in range(max(columns - 1, 0)):
+                dpg.add_text("")
+
+    def _on_start_scan(self, *_args: object) -> None:
+        controller = self._scan_controller
+        if controller is None or not callable(getattr(controller, "start_scan", None)):
+            self._append_log_record({"level": "warning", "message": "Program scan controller unavailable.", "scope": "control"})
+            self._refresh_program_scan_controls()
+            return
+        try:
+            controller.start_scan()
+            self._append_log_record({"level": "info", "message": "Program scan started from GUI.", "scope": "control"})
+        except Exception as exc:
+            self._append_log_record({"level": "warning", "message": f"Failed to start program scan: {exc}", "scope": "control"})
+        self._refresh_program_scan_controls()
+
+    def _on_stop_scan(self, *_args: object) -> None:
+        controller = self._scan_controller
+        if controller is None or not callable(getattr(controller, "stop_scan", None)):
+            self._append_log_record({"level": "warning", "message": "Program scan controller unavailable.", "scope": "control"})
+            self._refresh_program_scan_controls()
+            return
+        try:
+            controller.stop_scan()
+            self._append_log_record({"level": "info", "message": "Program scan stopped from GUI.", "scope": "control"})
+        except Exception as exc:
+            self._append_log_record({"level": "warning", "message": f"Failed to stop program scan: {exc}", "scope": "control"})
+        self._refresh_program_scan_controls()
+
+    def _refresh_program_scan_controls(self, payload: dict[str, Any] | None = None) -> None:
+        controller = self._scan_controller
+        enabled: bool | None = None
+        if isinstance(payload, dict) and "enabled" in payload:
+            enabled = bool(payload.get("enabled"))
+        elif controller is not None and callable(getattr(controller, "is_scan_enabled", None)):
+            try:
+                enabled = bool(controller.is_scan_enabled())
+            except Exception:
+                enabled = None
+
+        available = controller is not None and enabled is not None
+        status = "RUNNING" if enabled else "STOPPED"
+        if not available:
+            status = "UNAVAILABLE"
+
+        self._set_text_value("live_program_scan_status", status)
+        self._set_text_color("live_program_scan_status", self._status_color(status))
+
+        if dpg.does_item_exist("live_btn_start_scan"):
+            dpg.configure_item("live_btn_start_scan", enabled=available and not bool(enabled))
+        if dpg.does_item_exist("live_btn_stop_scan"):
+            dpg.configure_item("live_btn_stop_scan", enabled=available and bool(enabled))
+
+    def _apply_live_mode_state(self) -> None:
+        live_enabled = self._is_live_mode_enabled()
+
+        # Notice banner
+        notice = (
+            ""
+            if live_enabled
+            else "Live trading is inactive. Program Scan controls remain available; disable 'Paper Mode' in Config to use live trading."
+        )
+        if dpg.does_item_exist("live_mode_notice"):
+            dpg.set_value("live_mode_notice", notice)
+
+        # Interactive controls only active during live mode
+        for tag in ("live_replay_from", "live_replay_to", "live_btn_run_replay"):
+            if dpg.does_item_exist(tag):
+                dpg.configure_item(tag, enabled=live_enabled)
+
+    @staticmethod
+    def _first_float(data: dict[str, Any], *keys: str) -> float | None:
+        for key in keys:
+            if key in data and data[key] is not None:
+                try:
+                    return float(data[key])
+                except Exception:
+                    continue
+        return None
+
+    @staticmethod
+    def _first_int(data: dict[str, Any], *keys: str) -> int | None:
+        for key in keys:
+            if key in data and data[key] is not None:
+                try:
+                    return int(data[key])
+                except Exception:
+                    continue
+        return None
+
+    @staticmethod
+    def _format_price(value: Any) -> str:
+        if value is None:
+            return "-"
+        try:
+            return f"{float(value):.4f}"
+        except Exception:
+            return str(value)
+
+    @staticmethod
+    def _format_money(value: Any) -> str:
+        if value is None:
+            return "-"
+        try:
+            return f"{float(value):.2f}"
+        except Exception:
+            return str(value)
 
     def _update_risk_highlight(self, active_profile: str | None = None) -> None:
         current = self._normalize_profile(active_profile or self._current_risk_profile())
@@ -483,3 +1528,8 @@ class ControlPanel(BasePanel):
     def _text_value(value: Any) -> str:
         raw = getattr(value, "value", value)
         return str(raw)
+
+    @staticmethod
+    def _is_live_mode_enabled() -> bool:
+        """Live trading is active when paper mode is OFF."""
+        return not bool(settings.paper_mode)

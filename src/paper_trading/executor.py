@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import datetime
+
 from src.config import settings
 from src.events.schemas import ExecutionResultEvent, TradeDecisionEvent
 from src.execution.trade_executor import ExecutionQuote
@@ -17,7 +19,12 @@ class PaperTradeExecutor:
         self._repository = repository
         self._session_manager = session_manager
 
-    async def execute_enter(self, decision: TradeDecisionEvent, quote: ExecutionQuote) -> ExecutionResultEvent:
+    async def execute_enter(
+        self,
+        decision: TradeDecisionEvent,
+        quote: ExecutionQuote,
+        resolve_time: datetime | None = None,
+    ) -> ExecutionResultEvent:
         if decision.action != "ENTER":
             return ExecutionResultEvent(
                 market_id=decision.market_id,
@@ -66,6 +73,7 @@ class PaperTradeExecutor:
             unrealized_pnl=0.0,
             decision_id=decision.event_id,
             opened_at=opened_at,
+            resolve_time=resolve_time,
             ttl=int(opened_at.timestamp()) + settings.paper_data_ttl_days * 86400,
         )
 

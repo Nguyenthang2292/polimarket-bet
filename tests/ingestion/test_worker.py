@@ -32,10 +32,30 @@ async def test_run_ingestion_cycle_publishes_all_markets() -> None:
             return [make_market("m1"), make_market("m2")]
 
     publisher = MagicMock()
-    published = await run_ingestion_cycle(publisher=publisher, client=StubClient())
+    event_bus = MagicMock()
+    published = await run_ingestion_cycle(
+        publisher=publisher,
+        client=StubClient(),
+        event_bus=event_bus,
+    )
 
     assert published == 2
     assert publisher.publish.call_count == 2
+    assert event_bus.publish.call_count == 2
+    assert event_bus.publish.call_args_list[0].args[0] == "LIVE_STATUS"
+    assert event_bus.publish.call_args_list[0].args[1] == {
+        "engine_state": "RUNNING",
+        "scan_state": "SCANNING",
+        "source": "ingestion.worker",
+        "timestamp": event_bus.publish.call_args_list[0].args[1]["timestamp"],
+    }
+    assert event_bus.publish.call_args_list[1].args[0] == "LIVE_STATUS"
+    assert event_bus.publish.call_args_list[1].args[1] == {
+        "engine_state": "RUNNING",
+        "scan_state": "IDLE",
+        "source": "ingestion.worker",
+        "timestamp": event_bus.publish.call_args_list[1].args[1]["timestamp"],
+    }
 
 
 @pytest.mark.asyncio
@@ -45,8 +65,27 @@ async def test_run_ingestion_cycle_returns_zero_on_api_error() -> None:
             raise PolymarketAPIError("upstream error")
 
     publisher = MagicMock()
-    published = await run_ingestion_cycle(publisher=publisher, client=FailingClient())
+    event_bus = MagicMock()
+    published = await run_ingestion_cycle(
+        publisher=publisher,
+        client=FailingClient(),
+        event_bus=event_bus,
+    )
 
     assert published == 0
     publisher.publish.assert_not_called()
-
+    assert event_bus.publish.call_count == 2
+    assert event_bus.publish.call_args_list[0].args[0] == "LIVE_STATUS"
+    assert event_bus.publish.call_args_list[0].args[1] == {
+        "engine_state": "RUNNING",
+        "scan_state": "SCANNING",
+        "source": "ingestion.worker",
+        "timestamp": event_bus.publish.call_args_list[0].args[1]["timestamp"],
+    }
+    assert event_bus.publish.call_args_list[1].args[0] == "LIVE_STATUS"
+    assert event_bus.publish.call_args_list[1].args[1] == {
+        "engine_state": "RUNNING",
+        "scan_state": "ERROR",
+        "source": "ingestion.worker",
+        "timestamp": event_bus.publish.call_args_list[1].args[1]["timestamp"],
+    }

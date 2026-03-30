@@ -12,6 +12,51 @@ from src.paper_trading.event_helpers import publish_paper_status as _publish_pap
 MOCK_MODE = os.getenv("POLYMARKET_GUI_MOCK", "0") == "1"
 
 
+class _ProgramScanController:
+    def __init__(self, *, bus: AppEventBus, runtime: object, resolver: object) -> None:
+        self._bus = bus
+        self._runtime = runtime
+        self._resolver = resolver
+
+    def bootstrap(self) -> None:
+        self._set_scan_enabled(False)
+        self._start_threads()
+        self._publish_status(reason="program scan idle on startup")
+
+    def start_scan(self) -> None:
+        self._start_threads()
+        self._set_scan_enabled(True)
+        self._publish_status(reason="program scan started from control panel")
+
+    def stop_scan(self) -> None:
+        self._set_scan_enabled(False)
+        self._publish_status(reason="program scan stopped from control panel")
+
+    def is_scan_enabled(self) -> bool:
+        runtime_enabled = getattr(self._runtime, "is_scan_enabled", lambda: False)()
+        resolver_enabled = getattr(self._resolver, "is_scan_enabled", lambda: False)()
+        return bool(runtime_enabled or resolver_enabled)
+
+    def _start_threads(self) -> None:
+        getattr(self._runtime, "start")()
+        getattr(self._resolver, "start")()
+
+    def _set_scan_enabled(self, enabled: bool) -> None:
+        getattr(self._runtime, "set_scan_enabled")(enabled)
+        getattr(self._resolver, "set_scan_enabled")(enabled)
+
+    def _publish_status(self, *, reason: str) -> None:
+        enabled = self.is_scan_enabled()
+        self._bus.publish(
+            "PROGRAM_SCAN_STATUS",
+            {
+                "enabled": enabled,
+                "state": "RUNNING" if enabled else "STOPPED",
+                "reason": reason,
+            },
+        )
+
+
 class _MockDynamoReader:
     def get_open_positions(self) -> list[dict[str, object]]:
         return [
@@ -89,7 +134,7 @@ def main() -> None:
 
     from src.gui.models.control_proxy import ControlProxy
     from src.gui.panels import aws as aws_panel
-    from src.gui.panels import control, logs, paper, pipeline, positions
+    from src.gui.panels import control, paper, pipeline, positions
     from src.paper_trading.replay import MartingaleReplayEngine
     from src.paper_trading.repository import PaperRepository
     from src.paper_trading.resolver import PaperMarketResolver
@@ -116,11 +161,12 @@ def main() -> None:
         event_bus=bus,
         interval_sec=settings.paper_snapshot_interval_sec,
     )
+    scan_controller = _ProgramScanController(bus=bus, runtime=paper_runtime, resolver=paper_resolver)
     _publish_paper_status(
         bus,
         source="main",
         scope="engine",
-        state="RUNNING" if settings.paper_mode else "STOPPED",
+        state="STOPPED",
         message="paper monitoring bootstrap",
         reason="application startup",
     )
@@ -128,11 +174,10 @@ def main() -> None:
         bus,
         source="main",
         message="paper monitoring bootstrap",
-        state="RUNNING" if settings.paper_mode else "STOPPED",
+        state="STOPPED",
         interval_sec=settings.paper_snapshot_interval_sec,
     )
-    paper_runtime.start()
-    paper_resolver.start()
+    scan_controller.bootstrap()
 
     poller = BackgroundPoller(
         bus=bus,
@@ -143,10 +188,14 @@ def main() -> None:
         paper_mode=settings.paper_mode,
     )
 
-    PANEL_REGISTRY["control"] = control.ControlPanel(bus=bus, proxy=control_proxy)
+    PANEL_REGISTRY["control"] = control.ControlPanel(
+        bus=bus,
+        proxy=control_proxy,
+        log_capture=log_capture,
+        scan_controller=scan_controller,
+    )
     PANEL_REGISTRY["aws"] = aws_panel.AWSPanel(bus=bus)
     PANEL_REGISTRY["pipeline"] = pipeline.PipelinePanel(bus=bus)
-    PANEL_REGISTRY["logs"] = logs.LogPanel(bus=bus, capture=log_capture)
     PANEL_REGISTRY["positions"] = positions.PositionsPanel(bus=bus)
     PANEL_REGISTRY["paper"] = paper.PaperPanel(
         bus=bus,

@@ -168,30 +168,36 @@ class PaperTradingRuntime:
         self._poll_seconds = poll_seconds
         self._market_limit = market_limit
         self._stop_event = threading.Event()
+        self._wake_event = threading.Event()
+        self._scan_enabled = bool(settings.paper_mode)
+        self._thread_started = False
         self._thread = threading.Thread(target=self._loop, daemon=True, name="paper-trading-runtime")
 
     def start(self) -> None:
         if self._thread.is_alive():
+            self._wake_event.set()
             return
         publish_paper_status(
             self._bus,
             source="paper-runtime",
             scope="engine",
-            state="RUNNING" if settings.paper_mode else "STOPPED",
+            state="RUNNING" if self._scan_enabled and settings.paper_mode else "STOPPED",
             reason="paper trading runtime starting",
         )
         publish_paper_log_line(
             self._bus,
             source="paper-runtime",
             message="paper trading runtime starting",
-            state="RUNNING" if settings.paper_mode else "STOPPED",
+            state="RUNNING" if self._scan_enabled and settings.paper_mode else "STOPPED",
             poll_seconds=self._poll_seconds,
             market_limit=self._market_limit,
         )
+        self._thread_started = True
         self._thread.start()
 
     def stop(self) -> None:
         self._stop_event.set()
+        self._wake_event.set()
         publish_paper_status(
             self._bus,
             source="paper-runtime",
@@ -205,10 +211,42 @@ class PaperTradingRuntime:
             message="paper trading runtime stopping",
             state="STOPPED",
         )
-        self._thread.join(timeout=5)
+        if self._thread_started:
+            self._thread.join(timeout=5)
+
+    def set_scan_enabled(self, enabled: bool) -> None:
+        self._scan_enabled = bool(enabled)
+        publish_paper_status(
+            self._bus,
+            source="paper-runtime",
+            scope="engine",
+            state="RUNNING" if self._scan_enabled and settings.paper_mode else "STOPPED",
+            reason="paper trading runtime scan enabled" if self._scan_enabled else "paper trading runtime scan disabled",
+        )
+        publish_paper_status(
+            self._bus,
+            source="paper-runtime",
+            scope="scan",
+            state="IDLE" if self._scan_enabled and settings.paper_mode else "STOPPED",
+            reason="paper trading runtime waiting for next scan" if self._scan_enabled else "paper trading runtime paused",
+        )
+        publish_paper_log_line(
+            self._bus,
+            source="paper-runtime",
+            message="paper trading runtime scan started" if self._scan_enabled else "paper trading runtime scan stopped",
+            state="RUNNING" if self._scan_enabled and settings.paper_mode else "STOPPED",
+        )
+        self._wake_event.set()
+
+    def is_scan_enabled(self) -> bool:
+        return bool(self._scan_enabled)
 
     def _loop(self) -> None:
         while not self._stop_event.is_set():
+            if not self._scan_enabled:
+                self._wake_event.wait(0.25)
+                self._wake_event.clear()
+                continue
             try:
                 asyncio.run(self.run_cycle())
             except Exception as exc:
@@ -228,7 +266,8 @@ class PaperTradingRuntime:
                     message=f"paper runtime cycle failed: {exc}",
                     state="ERROR",
                 )
-            self._stop_event.wait(self._poll_seconds)
+            self._wake_event.wait(self._poll_seconds)
+            self._wake_event.clear()
 
     async def run_cycle(self) -> None:
         if not settings.paper_mode:
@@ -305,11 +344,12 @@ class PaperTradingRuntime:
         open_market_ids = {position.market_id for position in open_positions}
         available_slots = max(profile.max_open_positions - len(open_positions), 0)
 
+        scan_limit = min(self._market_limit, available_slots)
         candidates = sorted(
             (market for market in markets if market.market_id not in open_market_ids),
             key=lambda market: (market.liquidity, market.volume),
             reverse=True,
-        )[: self._market_limit]
+        )[:scan_limit]
 
         logger.info(
             "paper.runtime_scan_selected",
@@ -383,7 +423,9 @@ class PaperTradingRuntime:
 
             try:
                 quote = await self._quote_resolver.resolve(decision)
-                result = await self._executor.execute_enter(decision, quote)
+                result = await self._executor.execute_enter(
+                    decision, quote, resolve_time=candidate.resolve_time
+                )
             except QuoteResolutionError as exc:
                 logger.warning("paper.runtime_quote_resolution_failed", market_id=candidate.market_id, error=str(exc))
                 publish_paper_log_line(
