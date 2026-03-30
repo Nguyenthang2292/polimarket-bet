@@ -40,6 +40,14 @@ class _FakeQuoteResolver:
         return ExecutionQuote(token_id="token-yes", price=0.50)
 
 
+class _FakeIChingFilter:
+    def __init__(self, verdicts: dict[str, bool]) -> None:
+        self._verdicts = verdicts
+
+    async def check_candidate(self, market_id: str) -> bool:
+        return bool(self._verdicts.get(market_id, False))
+
+
 def _profile() -> RiskProfileConfig:
     return RiskProfileConfig(
         name="aggressive",
@@ -132,3 +140,79 @@ def test_runtime_cycle_skips_market_with_existing_open_position(monkeypatch) -> 
     open_positions = repository.list_open_positions()
     market_ids = sorted(position.market_id for position in open_positions)
     assert market_ids == ["mkt-1", "mkt-2"]
+
+
+@mock_aws
+def test_runtime_cycle_uses_iching_filter_and_skips_no(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "paper_mode", True)
+    monkeypatch.setattr(settings, "iching_filter_enabled", True)
+
+    ensure_tables_exist(prefix="test-bot")
+    repository = PaperRepository(prefix="test-bot")
+    session_manager = PaperSessionManager(repository=repository)
+    session_manager.load_or_create()
+
+    bus = AppEventBus()
+    logs: list[dict] = []
+    bus.subscribe("PAPER_LOG_LINE", lambda payload: logs.append(payload))
+
+    runtime = PaperTradingRuntime(
+        bus=bus,
+        repository=repository,
+        session_manager=session_manager,
+        market_client=_FakeMarketClient([_candidate("mkt-1"), _candidate("mkt-2", liquidity=40_000.0)]),
+        enrichment_service=_FakeEnrichmentService(),
+        quote_resolver=_FakeQuoteResolver(),
+        profile_loader=lambda _name: _profile(),
+        market_limit=3,
+    )
+    runtime._iching_filter = _FakeIChingFilter({"mkt-1": False, "mkt-2": True})
+
+    asyncio.run(runtime.run_cycle())
+    bus.drain()
+
+    open_positions = repository.list_open_positions()
+    assert len(open_positions) == 1
+    assert open_positions[0].market_id == "mkt-2"
+    assert any("I-Ching filter: skip mkt-1 (verdict NO)" in item["message"] for item in logs)
+
+
+@mock_aws
+def test_runtime_cycle_fail_closed_when_iching_raises(monkeypatch) -> None:
+    class _RaisingFilter:
+        async def check_candidate(self, market_id: str) -> bool:
+            if market_id == "mkt-1":
+                raise TimeoutError("request timed out")
+            return True
+
+    monkeypatch.setattr(settings, "paper_mode", True)
+    monkeypatch.setattr(settings, "iching_filter_enabled", True)
+
+    ensure_tables_exist(prefix="test-bot")
+    repository = PaperRepository(prefix="test-bot")
+    session_manager = PaperSessionManager(repository=repository)
+    session_manager.load_or_create()
+
+    bus = AppEventBus()
+    logs: list[dict] = []
+    bus.subscribe("PAPER_LOG_LINE", lambda payload: logs.append(payload))
+
+    runtime = PaperTradingRuntime(
+        bus=bus,
+        repository=repository,
+        session_manager=session_manager,
+        market_client=_FakeMarketClient([_candidate("mkt-1"), _candidate("mkt-2", liquidity=40_000.0)]),
+        enrichment_service=_FakeEnrichmentService(),
+        quote_resolver=_FakeQuoteResolver(),
+        profile_loader=lambda _name: _profile(),
+        market_limit=3,
+    )
+    runtime._iching_filter = _RaisingFilter()
+
+    asyncio.run(runtime.run_cycle())
+    bus.drain()
+
+    open_positions = repository.list_open_positions()
+    assert len(open_positions) == 1
+    assert open_positions[0].market_id == "mkt-2"
+    assert any("I-Ching filter error:" in item["message"] for item in logs)

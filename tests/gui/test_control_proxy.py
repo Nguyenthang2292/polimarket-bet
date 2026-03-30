@@ -13,6 +13,7 @@ def _settings_namespace() -> SimpleNamespace:
         martingale_enabled=False,
         paper_mode=False,
         martingale_strategy="CLASSIC",
+        iching_filter_enabled=False,
     )
 
 
@@ -186,3 +187,17 @@ def test_set_paper_mode() -> None:
             "martingale_strategy": "CLASSIC",
         }
     )
+
+
+def test_set_iching_filter_enabled_is_in_memory_only() -> None:
+    store = MagicMock()
+    store.load.return_value = dict(DEFAULTS)
+    settings_ns = _settings_namespace()
+
+    with patch("src.gui.models.control_proxy.settings", settings_ns):
+        proxy = ControlProxy(config_store=store)
+        store.save.reset_mock()
+        proxy.set_iching_filter_enabled(True)
+
+    assert settings_ns.iching_filter_enabled is True
+    store.save.assert_not_called()

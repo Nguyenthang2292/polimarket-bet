@@ -15,6 +15,10 @@ def test_poller_publishes_events(monkeypatch) -> None:
     dynamo = MagicMock()
     dynamo.get_open_positions.return_value = []
     dynamo.get_active_martingale_session.return_value = None
+    dynamo.get_account_balance_allowance.return_value = {
+        "account_balance": 1500.0,
+        "account_allowance": 1500.0,
+    }
 
     aws = MagicMock()
     aws.get_queue_depths.return_value = {"market_candidates": 3}
@@ -47,6 +51,7 @@ def test_poller_continues_after_error(monkeypatch) -> None:
     dynamo = MagicMock()
     dynamo.get_open_positions.side_effect = [Exception("boom"), [], []]
     dynamo.get_active_martingale_session.return_value = None
+    dynamo.get_account_balance_allowance.return_value = None
 
     aws = MagicMock()
     aws.get_queue_depths.return_value = {}
@@ -71,3 +76,30 @@ def test_poller_continues_after_error(monkeypatch) -> None:
     assert any(item["state"] == "ERROR" and item["reason"] == "paper storage unavailable" for item in statuses)
     assert any(item["message"] == "paper storage unavailable" for item in logs)
     repo.get_active_session.assert_not_called()
+
+
+def test_poller_includes_account_balance_in_data_updated(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "paper_mode", False)
+    bus = AppEventBus()
+    updates: list[dict] = []
+    bus.subscribe("DATA_UPDATED", lambda payload: updates.append(payload))
+
+    dynamo = MagicMock()
+    dynamo.get_open_positions.return_value = []
+    dynamo.get_active_martingale_session.return_value = None
+    dynamo.get_account_balance_allowance.return_value = {
+        "account_balance": 999.5,
+        "account_allowance": 1000.0,
+    }
+
+    aws = MagicMock()
+    aws.get_queue_depths.return_value = {}
+    aws.get_ecs_tasks.return_value = []
+    aws.get_cloudwatch_metrics.return_value = {}
+
+    poller = BackgroundPoller(bus=bus, dynamo=dynamo, aws=aws, interval=0.05)
+    poller._poll()
+    bus.drain()
+
+    assert updates
+    assert updates[-1]["account_balance"] == {"account_balance": 999.5, "account_allowance": 1000.0}

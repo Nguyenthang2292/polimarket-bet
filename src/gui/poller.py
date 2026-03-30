@@ -24,6 +24,8 @@ class DynamoReaderLike(Protocol):
 
     def get_active_martingale_session(self) -> dict[str, Any] | None: ...
 
+    def get_account_balance_allowance(self) -> dict[str, Any] | None: ...
+
 
 class AWSReaderLike(Protocol):
     def get_queue_depths(self) -> dict[str, int]: ...
@@ -86,9 +88,18 @@ class BackgroundPoller:
         try:
             positions = self._dynamo.get_open_positions()
             session = self._dynamo.get_active_martingale_session()
+            account_balance = None
+            try:
+                account_balance = self._dynamo.get_account_balance_allowance()
+            except Exception as exc:
+                logger.warning("poller.account_balance_error", error=str(exc))
             self._bus.publish(
                 "DATA_UPDATED",
-                {"positions": positions, "martingale_session": session},
+                {
+                    "positions": positions,
+                    "martingale_session": session,
+                    "account_balance": account_balance,
+                },
             )
         except Exception as exc:
             logger.warning("poller.dynamo_error", error=str(exc))

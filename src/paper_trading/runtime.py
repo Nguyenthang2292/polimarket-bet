@@ -78,6 +78,10 @@ class QuoteResolverLike(Protocol):
     async def resolve(self, decision: Any) -> Any: ...
 
 
+class IChingFilterLike(Protocol):
+    async def check_candidate(self, market_id: str) -> bool: ...
+
+
 class _NullPublisher:
     def publish(self, _event: Any) -> None:
         return None
@@ -170,6 +174,7 @@ class PaperTradingRuntime:
         self._stop_event = threading.Event()
         self._wake_event = threading.Event()
         self._scan_enabled = bool(settings.paper_mode)
+        self._iching_filter: IChingFilterLike | None = None
         self._thread_started = False
         self._thread = threading.Thread(target=self._loop, daemon=True, name="paper-trading-runtime")
 
@@ -240,6 +245,22 @@ class PaperTradingRuntime:
 
     def is_scan_enabled(self) -> bool:
         return bool(self._scan_enabled)
+
+    def _build_iching_filter(self) -> IChingFilterLike | None:
+        if not bool(settings.iching_filter_enabled):
+            return None
+
+        api_key = _setting_value(settings.gemini_text_api_key).strip()
+        if not api_key:
+            raise ValueError("iching_filter_enabled=True but GEMINI_TEXT_API_KEY is empty")
+
+        from src.iching.filter import IChingFilter
+
+        llm_client = GeminiTextClient(
+            api_key=api_key,
+            model=_setting_value(settings.gemini_text_model),
+        )
+        return IChingFilter(llm_client=llm_client, bus=self._bus)
 
     def _loop(self) -> None:
         while not self._stop_event.is_set():
@@ -420,6 +441,57 @@ class PaperTradingRuntime:
             )
             if decision.action != "ENTER":
                 continue
+
+            if bool(settings.iching_filter_enabled):
+                if self._iching_filter is None:
+                    try:
+                        self._iching_filter = self._build_iching_filter()
+                    except Exception as exc:
+                        logger.warning("paper.runtime_iching_init_failed", error=str(exc))
+                        publish_paper_log_line(
+                            self._bus,
+                            source="paper-runtime",
+                            level="warning",
+                            message=f"I-Ching filter init failed: {exc}. skip {candidate.market_id}",
+                            state="ERROR",
+                            market_id=candidate.market_id,
+                        )
+                        continue
+
+                if self._iching_filter is None:
+                    publish_paper_log_line(
+                        self._bus,
+                        source="paper-runtime",
+                        level="warning",
+                        message=f"I-Ching filter unavailable. skip {candidate.market_id}",
+                        state="ERROR",
+                        market_id=candidate.market_id,
+                    )
+                    continue
+
+                try:
+                    iching_approved = await self._iching_filter.check_candidate(candidate.market_id)
+                except Exception as exc:
+                    logger.warning("paper.runtime_iching_failed", market_id=candidate.market_id, error=str(exc))
+                    publish_paper_log_line(
+                        self._bus,
+                        source="paper-runtime",
+                        level="warning",
+                        message=f"I-Ching filter error: {exc}. skip {candidate.market_id}",
+                        state="ERROR",
+                        market_id=candidate.market_id,
+                    )
+                    continue
+
+                if not iching_approved:
+                    publish_paper_log_line(
+                        self._bus,
+                        source="paper-runtime",
+                        level="info",
+                        message=f"I-Ching filter: skip {candidate.market_id} (verdict NO)",
+                        market_id=candidate.market_id,
+                    )
+                    continue
 
             try:
                 quote = await self._quote_resolver.resolve(decision)

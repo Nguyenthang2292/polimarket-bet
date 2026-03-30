@@ -67,6 +67,9 @@ class _MockDynamoReader:
     def get_active_martingale_session(self) -> dict[str, object] | None:
         return {"step": 2, "max_steps": 5, "status": "ACTIVE", "strategy": "CLASSIC"}
 
+    def get_account_balance_allowance(self) -> dict[str, object] | None:
+        return {"account_balance": 1000.0, "account_allowance": 1000.0}
+
 
 class _MockAWSReader:
     def get_queue_depths(self) -> dict[str, int]:
@@ -105,6 +108,13 @@ def _build_models() -> tuple[DynamoReaderLike, AWSReaderLike]:
     dynamo = DynamoReader(
         table_prefix=settings.dynamodb_table_prefix,
         region=settings.aws_region,
+        polymarket_host=settings.polymarket_host,
+        polymarket_api_key=settings.polymarket_api_key,
+        polymarket_api_secret=settings.polymarket_api_secret,
+        polymarket_api_passphrase=settings.polymarket_api_passphrase,
+        polymarket_funder_address=settings.polymarket_funder_address,
+        polymarket_private_key=settings.polymarket_private_key,
+        polymarket_signature_type=settings.polymarket_signature_type,
     )
     aws = AWSReader(
         queue_urls={
@@ -133,8 +143,7 @@ def main() -> None:
     log_capture.install()
 
     from src.gui.models.control_proxy import ControlProxy
-    from src.gui.panels import aws as aws_panel
-    from src.gui.panels import control, paper, pipeline, positions
+    from src.gui.panels import control, paper, pipeline
     from src.paper_trading.replay import MartingaleReplayEngine
     from src.paper_trading.repository import PaperRepository
     from src.paper_trading.resolver import PaperMarketResolver
@@ -194,9 +203,7 @@ def main() -> None:
         log_capture=log_capture,
         scan_controller=scan_controller,
     )
-    PANEL_REGISTRY["aws"] = aws_panel.AWSPanel(bus=bus)
     PANEL_REGISTRY["pipeline"] = pipeline.PipelinePanel(bus=bus)
-    PANEL_REGISTRY["positions"] = positions.PositionsPanel(bus=bus)
     PANEL_REGISTRY["paper"] = paper.PaperPanel(
         bus=bus,
         repository=paper_repo,

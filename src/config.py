@@ -73,6 +73,7 @@ class Settings(BaseSettings):
     paper_scan_market_limit: int = 5
     paper_snapshot_interval_sec: int = 300
     paper_data_ttl_days: int = 90
+    iching_filter_enabled: bool = False
 
     # DynamoDB
     dynamodb_table_prefix: str = "polymarket-bot"

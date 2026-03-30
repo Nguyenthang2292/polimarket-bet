@@ -29,6 +29,14 @@ MAX_LOG_LINES = 500
 VISIBLE_LOG_LINES = 200
 LIVE_SIGNAL_LIMIT = 20
 CLOSED_POSITION_LIMIT = 200
+# AWS section constants (moved from aws.py)
+QUEUE_NAMES = [
+    "market_candidates",
+    "enriched_signals",
+    "trade_decisions",
+    "execution_results",
+]
+METRIC_NAMES = ["DecisionCount", "GrokError", "OrderFill", "DailyPnL"]
 LOG_FILTER_ACTIVE_COLORS: dict[str, dict[str, tuple[int, int, int, int]]] = {
     "debug": {
         "button": (124, 154, 195, 255),
@@ -129,6 +137,10 @@ class ControlPanel(BasePanel):
             self._build_live_monitoring_section()
             dpg.add_spacer(height=12)
             self._build_logs_section()
+            dpg.add_spacer(height=12)
+            self._build_aws_section()
+            dpg.add_spacer(height=12)
+            self._build_iching_section()
 
         self._bind_subscriptions()
         self._refresh_kill_switch(None)
@@ -162,7 +174,7 @@ class ControlPanel(BasePanel):
 
     def _build_summary_box(self) -> None:
         # Keep the config summary compact so the live/log sections start higher.
-        with dpg.child_window(width=360, height=250, border=True, no_scrollbar=True):
+        with dpg.child_window(width=360, height=340, border=True, no_scrollbar=True):
             dpg.add_text("CURRENT CONFIG", color=(76, 201, 240))
             dpg.add_separator()
             dpg.add_spacer(height=4)
@@ -174,8 +186,18 @@ class ControlPanel(BasePanel):
             self._summary_row("Dry Run", "sum_dry_run")
             self._summary_row("Martingale", "sum_martingale")
             self._summary_row("Paper Mode", "sum_paper")
+            self._summary_row("I-Ching Filter", "sum_iching_filter")
             dpg.add_separator()
             self._summary_row("Strategy", "sum_strategy")
+            dpg.add_separator()
+            dpg.add_text("Live Positions", color=(181, 228, 140))
+            self._summary_row("Open Positions", "pos_count")
+            self._summary_row("Daily PnL", "pos_pnl")
+            self._summary_row("Martingale Step", "pos_mart_step")
+            with dpg.group(horizontal=True):
+                dpg.add_text("Bankroll (USDC):")
+                dpg.add_spacer(width=8)
+                dpg.add_input_float(tag="pos_bankroll", default_value=0.0, width=100, step=0)
 
     def _build_kill_switch_section(self) -> None:
         dpg.add_text("Kill Switch", color=(247, 37, 133))
@@ -251,6 +273,12 @@ class ControlPanel(BasePanel):
             default_value=bool(settings.paper_mode),
             callback=self._on_paper_mode_toggle,
         )
+        dpg.add_checkbox(
+            label="I-Ching Filter",
+            tag="iching_filter_toggle",
+            default_value=bool(settings.iching_filter_enabled),
+            callback=self._on_iching_filter_toggle,
+        )
         self._attach_tooltip(
             "dry_run_toggle",
             [
@@ -270,6 +298,13 @@ class ControlPanel(BasePanel):
             [
                 "Trades against the paper ledger instead of live markets.",
                 "Results are stored in DynamoDB for later analysis.",
+            ],
+        )
+        self._attach_tooltip(
+            "iching_filter_toggle",
+            [
+                "Enable final I-Ching gate before order execution.",
+                "This toggle is in-memory only and resets from .env on restart.",
             ],
         )
 
@@ -473,6 +508,62 @@ class ControlPanel(BasePanel):
             height=300,
         )
 
+    def _build_aws_section(self) -> None:
+        dpg.add_separator()
+        dpg.add_spacer(height=8)
+        dpg.add_text("AWS STATUS", color=(76, 201, 240))
+        dpg.add_separator()
+        dpg.add_spacer(height=6)
+        with dpg.table(
+            header_row=False,
+            resizable=True,
+            policy=dpg.mvTable_SizingStretchProp,
+            borders_innerV=True,
+            borders_outerV=False,
+            borders_innerH=False,
+            borders_outerH=False,
+            row_background=False,
+            width=-1,
+        ):
+            dpg.add_table_column()
+            dpg.add_table_column()
+            dpg.add_table_column()
+
+            with dpg.table_row():
+                with dpg.child_window(border=True, height=170):
+                    dpg.add_text("SQS Queue Depths", color=(76, 201, 240))
+                    dpg.add_spacer(height=6)
+                    for name in QUEUE_NAMES:
+                        with dpg.group(horizontal=True):
+                            dpg.add_text(f"{name}:")
+                            dpg.add_text("-", tag=f"sqs_{name}")
+
+                with dpg.child_window(border=True, height=170):
+                    dpg.add_text("ECS Tasks", color=(76, 201, 240))
+                    dpg.add_spacer(height=6)
+                    dpg.add_text("-", tag="ecs_tasks_text", wrap=260)
+
+                with dpg.child_window(border=True, height=170):
+                    dpg.add_text("CloudWatch Metrics (last 1h)", color=(76, 201, 240))
+                    dpg.add_spacer(height=6)
+                    for metric in METRIC_NAMES:
+                        with dpg.group(horizontal=True):
+                            dpg.add_text(f"{metric}:")
+                            dpg.add_text("-", tag=f"cw_{metric}")
+
+    def _build_iching_section(self) -> None:
+        dpg.add_separator()
+        dpg.add_spacer(height=8)
+        dpg.add_text("I-CHING FILTER", color=(181, 228, 140))
+        dpg.add_separator()
+        dpg.add_spacer(height=6)
+        dpg.add_text("-", tag="iching_verdict_text")
+        dpg.add_spacer(height=4)
+        dpg.add_text("-", tag="iching_market_id")
+        dpg.add_text("-", tag="iching_nhat_nguyet")
+        dpg.add_text("-", tag="iching_the_ung")
+        dpg.add_text("-", tag="iching_dong_haos")
+
     def _bind_subscriptions(self) -> None:
         if self._subscriptions_bound:
             return
@@ -483,9 +574,11 @@ class ControlPanel(BasePanel):
         self._bus.subscribe("DATA_UPDATED", self._on_data_updated)
         self._bus.subscribe("DATA_UPDATED", self._sync_ctrl_logs)
         self._bus.subscribe("AWS_STATUS", self._sync_ctrl_logs)
+        self._bus.subscribe("AWS_STATUS", self._on_aws_status_full)
         self._bus.subscribe("LIVE_SIGNAL_EVENT", self._on_live_signal_event)
         self._bus.subscribe("LIVE_STATUS", self._on_live_status)
         self._bus.subscribe("PROGRAM_SCAN_STATUS", self._on_program_scan_status)
+        self._bus.subscribe("ICHING_RESULT", self._on_iching_result)
         self._subscriptions_bound = True
 
     def _attach_tooltip(self, parent: str, lines: list[str]) -> None:
@@ -558,6 +651,10 @@ class ControlPanel(BasePanel):
 
     def _on_paper_mode_toggle(self, _sender: Any, app_data: Any) -> None:
         self._proxy.set_paper_mode(bool(app_data))
+        self._refresh_summary(None)
+
+    def _on_iching_filter_toggle(self, _sender: Any, app_data: Any) -> None:
+        self._proxy.set_iching_filter_enabled(bool(app_data))
         self._refresh_summary(None)
 
     def _on_strategy_changed(self, _sender: Any, app_data: Any) -> None:
@@ -746,6 +843,7 @@ class ControlPanel(BasePanel):
         self._set_text_value("sum_dry_run", "ON" if bool(settings.dry_run) else "OFF")
         self._set_text_value("sum_martingale", "ON" if bool(settings.martingale_enabled) else "OFF")
         self._set_text_value("sum_paper", "ON" if bool(settings.paper_mode) else "OFF")
+        self._set_text_value("sum_iching_filter", "ON" if bool(settings.iching_filter_enabled) else "OFF")
         self._set_text_value("sum_strategy", self._current_strategy())
         self._apply_live_mode_state()
 
@@ -755,6 +853,41 @@ class ControlPanel(BasePanel):
     def _sync_ctrl_logs(self, payload: dict[str, Any] | None) -> None:
         self._drain_log_capture()
         self._append_log_payload(payload)
+
+    def _on_aws_status_full(self, payload: dict[str, Any] | None) -> None:
+        data = self._payload_dict(payload)
+        if not data:
+            return
+
+        # SQS depths
+        depths = data.get("depths", {})
+        for name in QUEUE_NAMES:
+            value = depths.get(name, -1)
+            text = str(value) if value >= 0 else "ERR"
+            color = (247, 37, 133) if value < 0 else (255, 214, 10) if value > 10 else (123, 237, 159)
+            self._set_text_value(f"sqs_{name}", text)
+            self._set_text_color(f"sqs_{name}", color)
+
+        # ECS tasks
+        tasks = data.get("tasks", [])
+        if isinstance(tasks, list) and tasks:
+            lines = "\n".join(f"  {task.get('name', '-')}: {task.get('status', '-')}" for task in tasks if isinstance(task, dict))
+            self._set_text_value("ecs_tasks_text", lines or "  No tasks found")
+        else:
+            self._set_text_value("ecs_tasks_text", "  No tasks found")
+
+        # CloudWatch metrics
+        metrics = data.get("metrics", {})
+        for metric in METRIC_NAMES:
+            value = metrics.get(metric)
+            self._set_text_value(f"cw_{metric}", f"{value:.2f}" if value is not None else "-")
+
+        # pos_pnl (Daily PnL from CloudWatch — previously in PositionsPanel._on_aws_status)
+        pnl = metrics.get("DailyPnL")
+        if pnl is not None:
+            color = (123, 237, 159) if pnl >= 0 else (247, 37, 133)
+            self._set_text_value("pos_pnl", f"{pnl:+.2f} USDC")
+            self._set_text_color("pos_pnl", color)
 
     def _on_log_filter_text(self, _sender: Any, app_data: Any) -> None:
         self._log_filter_text = str(app_data or "").strip().lower()
@@ -874,6 +1007,40 @@ class ControlPanel(BasePanel):
         self._render_current_live_signal()
         self._render_latest_signals()
 
+    def _on_iching_result(self, payload: dict[str, Any] | None) -> None:
+        data = self._payload_dict(payload)
+        if not data:
+            return
+
+        verdict = str(data.get("verdict", "?")).upper()
+        market_id = data.get("market_id", "-")
+        nhat_than = data.get("nhat_than", "-")
+        nguyet_lenh = data.get("nguyet_lenh", "-")
+        the_vi_tri = data.get("the_vi_tri")
+        ung_vi_tri = data.get("ung_vi_tri")
+        dong_haos_raw = data.get("dong_haos", [])
+        dong_haos = [str(item) for item in dong_haos_raw] if isinstance(dong_haos_raw, list) else []
+
+        if verdict == "YES":
+            verdict_text = "YES - NEN VAO LENH"
+            verdict_color = (123, 237, 159)
+        elif verdict == "NO":
+            verdict_text = "NO - KHONG VAO LENH"
+            verdict_color = (247, 37, 133)
+        else:
+            verdict_text = "?"
+            verdict_color = (255, 214, 10)
+
+        self._set_text_value("iching_verdict_text", verdict_text)
+        self._set_text_color("iching_verdict_text", verdict_color)
+        self._set_text_value("iching_market_id", f"Market: {market_id}")
+        self._set_text_value("iching_nhat_nguyet", f"Nhat Than: {nhat_than}   Nguyet Lenh: {nguyet_lenh}")
+        the_text = f"Hao {the_vi_tri}" if the_vi_tri else "-"
+        ung_text = f"Hao {ung_vi_tri}" if ung_vi_tri else "-"
+        self._set_text_value("iching_the_ung", f"The: {the_text}   Ung: {ung_text}")
+        dong_text = ", ".join(dong_haos) if dong_haos else "khong co"
+        self._set_text_value("iching_dong_haos", f"Hao dong: {dong_text}")
+
     def _on_data_updated(self, payload: dict[str, Any] | None) -> None:
         data = self._payload_dict(payload)
         if not data:
@@ -881,8 +1048,15 @@ class ControlPanel(BasePanel):
 
         session = self._extract_session_payload(data)
         if session is not None:
-            self._live_session = session
-            self._render_session_info(session)
+            self._live_session = self._merge_session_payload(session)
+            self._render_session_info(self._live_session)
+
+        account_balance = data.get("account_balance")
+        if isinstance(account_balance, dict):
+            merged = dict(self._live_session) if isinstance(self._live_session, dict) else {}
+            merged.update(account_balance)
+            self._live_session = merged
+            self._render_session_info(self._live_session)
 
         open_positions, closed_positions = self._extract_positions_payload(data)
         if open_positions is not None:
@@ -891,6 +1065,20 @@ class ControlPanel(BasePanel):
         if closed_positions is not None:
             self._live_closed_positions = closed_positions[-CLOSED_POSITION_LIMIT:]
             self._render_closed_positions(self._live_closed_positions)
+
+        # Positions summary (previously in PositionsPanel._on_data_updated)
+        positions_for_summary = self._live_open_positions
+        if open_positions is not None:
+            positions_for_summary = open_positions
+        self._set_text_value("pos_count", str(len(positions_for_summary)))
+
+        session_for_summary = self._live_session if isinstance(self._live_session, dict) else session
+        if isinstance(session_for_summary, dict):
+            step = session_for_summary.get("step", 0)
+            max_steps = session_for_summary.get("max_steps", "?")
+            self._set_text_value("pos_mart_step", f"{step}/{max_steps}")
+        else:
+            self._set_text_value("pos_mart_step", "-")
 
         replay_results = data.get("replay_results")
         if isinstance(replay_results, list):
@@ -954,12 +1142,27 @@ class ControlPanel(BasePanel):
             return
 
         lines: list[str] = []
+        account_balance = self._first_float(session, "account_balance")
+        account_allowance = self._first_float(session, "account_allowance")
         bankroll_value = self._first_float(session, "current_bankroll", "bankroll", "starting_bankroll")
         starting_bankroll = self._first_float(session, "starting_bankroll", "initial_bankroll", "bankroll")
-        allocated = self._first_float(session, "allocated_bankroll", "allocated", "stake_allocated")
-        available = self._first_float(session, "available_bankroll", "available", "remaining_bankroll")
-        if available is None and bankroll_value is not None and allocated is not None:
-            available = bankroll_value - allocated
+        allocated = self._first_float(
+            session,
+            "allocated_usdc",
+            "allocated_bankroll",
+            "allocated",
+            "stake_allocated",
+        )
+        available = self._first_float(
+            session,
+            "available_usdc",
+            "available_bankroll",
+            "available",
+            "remaining_bankroll",
+        )
+        effective_bankroll = account_balance if account_balance is not None else bankroll_value
+        if available is None and effective_bankroll is not None and allocated is not None:
+            available = effective_bankroll - allocated
 
         trades = self._first_int(session, "total_trades", "trades", "trade_count")
         wins = self._first_int(session, "wins", "win_count")
@@ -968,11 +1171,16 @@ class ControlPanel(BasePanel):
         total_pnl = self._first_float(session, "total_pnl", "pnl", "pnl_realized")
         max_dd = self._first_float(session, "max_drawdown", "drawdown")
 
-        bankroll_label = bankroll_value if bankroll_value is not None else starting_bankroll
+        bankroll_label = effective_bankroll if effective_bankroll is not None else starting_bankroll
         bankroll_text = f"${bankroll_label:,.2f}" if bankroll_label is not None else "-"
         allocated_text = f"${allocated:,.2f}" if allocated is not None else "-"
         available_text = f"${available:,.2f}" if available is not None else "-"
         lines.append(f"Bankroll: {bankroll_text} | Allocated: {allocated_text} | Available: {available_text}")
+
+        if account_balance is not None or account_allowance is not None:
+            balance_text = f"${account_balance:,.2f}" if account_balance is not None else "-"
+            allowance_text = f"${account_allowance:,.2f}" if account_allowance is not None else "-"
+            lines.append(f"Account Balance: {balance_text} | Allowance: {allowance_text}")
 
         if trades is not None or wins is not None or losses is not None or win_rate is not None:
             lines.append(
@@ -997,6 +1205,16 @@ class ControlPanel(BasePanel):
             lines.append(f"Session ID: {session_id}")
 
         self._set_text_value("live_session_info", "\n".join(lines))
+
+    def _merge_session_payload(self, incoming: dict[str, Any]) -> dict[str, Any]:
+        if not isinstance(self._live_session, dict):
+            return dict(incoming)
+
+        merged = dict(self._live_session)
+        for key, value in incoming.items():
+            if value is not None:
+                merged[key] = value
+        return merged
 
     def _render_open_positions(self, positions: list[dict[str, Any]]) -> None:
         self._clear_table("live_open_table")

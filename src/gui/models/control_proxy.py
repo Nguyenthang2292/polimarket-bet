@@ -74,3 +74,7 @@ class ControlProxy:
     def set_paper_mode(self, value: bool) -> None:
         settings.paper_mode = value
         self._persist()
+
+    def set_iching_filter_enabled(self, value: bool) -> None:
+        # Explicitly in-memory only: restart falls back to .env value.
+        settings.iching_filter_enabled = value

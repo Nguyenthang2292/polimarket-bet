@@ -7,12 +7,10 @@ import dearpygui.dearpygui as dpg
 
 from src.gui.event_bus import AppEventBus
 
-PANELS = ["control", "aws", "pipeline", "positions", "paper"]
+PANELS = ["control", "pipeline", "paper"]
 PANEL_LABELS = {
     "control": "CTRL",
-    "aws": "AWS",
     "pipeline": "PIPE",
-    "positions": "POS",
     "paper": "PAPER",
 }
 SIDEBAR_WIDTH = 72
