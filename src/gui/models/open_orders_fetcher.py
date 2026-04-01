@@ -100,13 +100,13 @@ class OpenOrdersFetcher:
         if not self.is_configured():
             return []
 
-        request_path = "/orders"
+        request_path = "/data/orders"
         headers = self._build_l2_headers(method="GET", request_path=request_path, body="")
         headers["Content-Type"] = "application/json"
         try:
             response = httpx.get(
                 f"{self._host}{request_path}",
-                params={"maker": self._maker_address, "status": "live"},
+                params={"status": "LIVE"},
                 headers=headers,
                 timeout=self._timeout,
             )

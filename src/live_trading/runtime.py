@@ -241,8 +241,12 @@ class LiveTradingRuntime:
                 logger.warning("live.dynamo_reader_failed", error=str(exc))
 
         profile = self._profile_loader(_setting_value(settings.risk_profile))
+        # When a live API counter (OpenOrdersFetcher) is configured, it is the
+        # authoritative source for open orders. Pass the DynamoDB count only as
+        # a fallback when no API counter is available, to avoid stale DynamoDB
+        # records (state=OPEN but already settled on-chain) causing false locks.
         lock_state = evaluate_signal_api_lock(
-            open_position_count=open_position_count,
+            open_position_count=open_position_count if self._open_position_counter is None else None,
             counter=self._open_position_counter,
         )
         if lock_state.locked:
