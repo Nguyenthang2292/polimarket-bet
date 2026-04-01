@@ -16,6 +16,7 @@ from urllib.parse import urljoin
 from src.iching._config import ICHING_URL, IMAGES_DIR
 from src.iching.core.data_models import IChingResult
 from src.iching.core.dom_parser import IChingDomParser
+from src.iching.utils.helpers import clean_images_folder
 
 _log = logging.getLogger(__name__)
 
@@ -85,6 +86,7 @@ class _AsyncPlaywrightContext(Protocol):
 
 async def _save_result_screenshot(page: _PageLike) -> Path:
     """Chụp toàn bộ trang kết quả và lưu vào IMAGES_DIR."""
+    clean_images_folder()
     IMAGES_DIR.mkdir(exist_ok=True, parents=True)
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     screenshot_path = IMAGES_DIR / f"iching_result_{timestamp}.png"

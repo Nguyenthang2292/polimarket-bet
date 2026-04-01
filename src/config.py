@@ -73,7 +73,8 @@ class Settings(BaseSettings):
     paper_scan_market_limit: int = 5
     paper_snapshot_interval_sec: int = 300
     paper_data_ttl_days: int = 90
-    iching_filter_enabled: bool = False
+    iching_filter_enabled: bool = True
+    signal_api_lock_enabled: bool = True
 
     # DynamoDB
     dynamodb_table_prefix: str = "polymarket-bot"
@@ -84,6 +85,9 @@ class Settings(BaseSettings):
     sqs_enriched_signals_url: str = ""
     sqs_trade_decisions_url: str = ""
     sqs_execution_results_url: str = ""
+
+    # Blockchain RPC
+    polygon_rpc_url: str = "https://polygon.drpc.org,https://polygon-bor-rpc.publicnode.com"
 
 
 settings = Settings()  # type: ignore[call-arg]

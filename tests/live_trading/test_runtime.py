@@ -1,0 +1,375 @@
+from __future__ import annotations
+
+import asyncio
+import threading
+import time
+from datetime import datetime, timezone
+from unittest.mock import AsyncMock, MagicMock
+
+from src.config import settings
+from src.db.models import RiskProfileConfig
+from src.events.schemas import EnrichedSignalEvent, ExecutionResultEvent, MarketCandidateEvent
+from src.execution.trade_executor import ExecutionQuote
+from src.gui.event_bus import AppEventBus
+
+
+def _candidate(market_id: str = "mkt-001") -> MarketCandidateEvent:
+    return MarketCandidateEvent(
+        market_id=market_id,
+        condition_id=f"cond-{market_id}",
+        token_yes=f"yes-{market_id}",
+        token_no=f"no-{market_id}",
+        sport="soccer",
+        spread=0.01,
+        liquidity=50_000.0,
+        volume=100_000.0,
+        resolve_time=datetime(2026, 12, 31, tzinfo=timezone.utc),
+        implied_prob_yes=0.55,
+    )
+
+
+def _candidate_with_probability(market_id: str, implied_prob_yes: float, *, liquidity: float = 50_000.0) -> MarketCandidateEvent:
+    return MarketCandidateEvent(
+        market_id=market_id,
+        condition_id=f"cond-{market_id}",
+        token_yes=f"yes-{market_id}",
+        token_no=f"no-{market_id}",
+        sport="soccer",
+        spread=0.01,
+        liquidity=liquidity,
+        volume=100_000.0,
+        resolve_time=datetime(2026, 12, 31, tzinfo=timezone.utc),
+        implied_prob_yes=implied_prob_yes,
+    )
+
+
+def _enriched(market_id: str = "mkt-001") -> EnrichedSignalEvent:
+    return EnrichedSignalEvent(
+        market_id=market_id,
+        grok_status="success",
+        agreement_ratio=0.82,
+        confidence_score=0.79,
+        source_quality=0.88,
+    )
+
+
+class _FakeMarketClient:
+    def __init__(self, markets: list[MarketCandidateEvent]) -> None:
+        self._markets = markets
+
+    async def fetch_sports_markets(self) -> list[MarketCandidateEvent]:
+        return list(self._markets)
+
+
+class _FakeEnrichmentService:
+    def __init__(self, *, signal: EnrichedSignalEvent | None = None) -> None:
+        self._signal = signal
+
+    async def enrich_only(self, event: MarketCandidateEvent) -> EnrichedSignalEvent:
+        return self._signal or _enriched(event.market_id)
+
+
+class _FakeQuoteResolver:
+    async def resolve(self, _decision) -> ExecutionQuote:
+        return ExecutionQuote(token_id="token-yes", price=0.60)
+
+
+class _FakeDynamoReader:
+    def __init__(self, balance: float = 500.0, positions: int = 0) -> None:
+        self._balance = balance
+        self._positions = positions
+
+    def get_open_positions(self) -> list[dict]:
+        return [{"market_id": f"existing-{i}"} for i in range(self._positions)]
+
+    def get_account_balance_allowance(self) -> dict:
+        return {"account_balance": self._balance}
+
+
+class _FakeIChingFilter:
+    def __init__(self, approved: bool) -> None:
+        self._approved = approved
+        self.calls: list[str] = []
+
+    async def check_candidate(self, market_id: str) -> bool:
+        self.calls.append(market_id)
+        return self._approved
+
+
+def _profile() -> RiskProfileConfig:
+    return RiskProfileConfig(
+        name="aggressive",
+        max_loss_day_pct=10.0,
+        max_stake_trade_pct=7.0,
+        max_open_positions=15,
+        kelly_fraction=0.75,
+        kelly_cap_pct=10.0,
+        martingale_strategy="CLASSIC",
+        martingale_max_steps=8,
+        martingale_max_exposure_pct=20.0,
+    )
+
+
+def test_run_cycle_places_order_when_decision_is_enter(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "paper_mode", False)
+    monkeypatch.setattr(settings, "iching_filter_enabled", False)
+
+    from src.live_trading.runtime import LiveTradingRuntime
+
+    bus = AppEventBus()
+    live_events: list[dict] = []
+    live_statuses: list[dict] = []
+    bus.subscribe("LIVE_SIGNAL_EVENT", lambda payload: live_events.append(payload))
+    bus.subscribe("LIVE_STATUS", lambda payload: live_statuses.append(payload))
+
+    trade_executor = MagicMock()
+    trade_executor.execute_enter = AsyncMock(
+        return_value=ExecutionResultEvent(
+            market_id="mkt-001",
+            success=True,
+            order_id="ord-001",
+            fill_price=0.60,
+            fill_size=10.0,
+        )
+    )
+
+    runtime = LiveTradingRuntime(
+        bus=bus,
+        dynamo_reader=_FakeDynamoReader(balance=500.0),
+        market_client=_FakeMarketClient([_candidate("mkt-001")]),
+        enrichment_service=_FakeEnrichmentService(),
+        trade_executor=trade_executor,
+        quote_resolver=_FakeQuoteResolver(),
+        profile_loader=lambda _name: _profile(),
+        market_limit=5,
+    )
+
+    asyncio.run(runtime.run_cycle())
+    bus.drain()
+
+    trade_executor.execute_enter.assert_called_once()
+    assert any(event.get("phase") == "EXECUTED" for event in live_events)
+    assert any(event.get("success") is True for event in live_events)
+    assert any(event.get("confidence_score") == 0.79 for event in live_events)
+    assert any(event.get("agreement_ratio") == 0.82 for event in live_events)
+    assert any(event.get("source_quality") == 0.88 for event in live_events)
+    assert any(event.get("scan_state") == "SCANNING" for event in live_statuses)
+    assert any(event.get("scan_state") == "IDLE" for event in live_statuses)
+
+
+def test_run_cycle_skips_when_signal_fails(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "paper_mode", False)
+    monkeypatch.setattr(settings, "iching_filter_enabled", False)
+
+    from src.live_trading.runtime import LiveTradingRuntime
+
+    bus = AppEventBus()
+    live_events: list[dict] = []
+    bus.subscribe("LIVE_SIGNAL_EVENT", lambda payload: live_events.append(payload))
+
+    trade_executor = MagicMock()
+    trade_executor.execute_enter = AsyncMock()
+
+    runtime = LiveTradingRuntime(
+        bus=bus,
+        dynamo_reader=_FakeDynamoReader(),
+        market_client=_FakeMarketClient([_candidate()]),
+        enrichment_service=_FakeEnrichmentService(
+            signal=EnrichedSignalEvent(
+                market_id="mkt-001",
+                grok_status="error",
+                agreement_ratio=None,
+                confidence_score=None,
+                source_quality=None,
+            )
+        ),
+        trade_executor=trade_executor,
+        quote_resolver=_FakeQuoteResolver(),
+        profile_loader=lambda _name: _profile(),
+        market_limit=5,
+    )
+
+    asyncio.run(runtime.run_cycle())
+    bus.drain()
+
+    trade_executor.execute_enter.assert_not_called()
+    assert any(event.get("phase") == "SKIP" for event in live_events)
+    assert any("grok signal unavailable" in " ".join(event.get("reasons", [])) for event in live_events)
+
+
+def test_run_cycle_skips_enrichment_when_signal_api_lock_is_active(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "paper_mode", False)
+    monkeypatch.setattr(settings, "iching_filter_enabled", False)
+    monkeypatch.setattr(settings, "signal_api_lock_enabled", True)
+
+    from src.live_trading.runtime import LiveTradingRuntime
+
+    bus = AppEventBus()
+    live_statuses: list[dict] = []
+    bus.subscribe("LIVE_STATUS", lambda payload: live_statuses.append(payload))
+
+    enrichment_service = MagicMock()
+    enrichment_service.enrich_only = AsyncMock(return_value=_enriched("mkt-001"))
+
+    trade_executor = MagicMock()
+    trade_executor.execute_enter = AsyncMock()
+
+    runtime = LiveTradingRuntime(
+        bus=bus,
+        dynamo_reader=_FakeDynamoReader(balance=500.0, positions=1),
+        market_client=_FakeMarketClient([_candidate("mkt-001")]),
+        enrichment_service=enrichment_service,
+        trade_executor=trade_executor,
+        quote_resolver=_FakeQuoteResolver(),
+        profile_loader=lambda _name: _profile(),
+        market_limit=5,
+    )
+
+    asyncio.run(runtime.run_cycle())
+    bus.drain()
+
+    enrichment_service.enrich_only.assert_not_called()
+    trade_executor.execute_enter.assert_not_called()
+    assert any(payload.get("grok_status") == "LOCKED" for payload in live_statuses)
+    assert any(payload.get("gemini_status") == "LOCKED" for payload in live_statuses)
+
+
+def test_run_cycle_skips_untradable_candidate_window_before_enrichment(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "paper_mode", False)
+    monkeypatch.setattr(settings, "iching_filter_enabled", False)
+
+    from src.live_trading.runtime import LiveTradingRuntime
+
+    bus = AppEventBus()
+    live_events: list[dict] = []
+    bus.subscribe("LIVE_SIGNAL_EVENT", lambda payload: live_events.append(payload))
+
+    enrichment_service = MagicMock()
+    enrichment_service.enrich_only = AsyncMock(return_value=_enriched("tradable"))
+
+    trade_executor = MagicMock()
+    trade_executor.execute_enter = AsyncMock(
+        return_value=ExecutionResultEvent(
+            market_id="tradable",
+            success=True,
+            order_id="ord-tradable",
+        )
+    )
+
+    runtime = LiveTradingRuntime(
+        bus=bus,
+        dynamo_reader=_FakeDynamoReader(),
+        market_client=_FakeMarketClient(
+            [
+                _candidate_with_probability("untradable", 0.01, liquidity=200_000.0),
+                _candidate_with_probability("tradable", 0.55, liquidity=100_000.0),
+            ]
+        ),
+        enrichment_service=enrichment_service,
+        trade_executor=trade_executor,
+        quote_resolver=_FakeQuoteResolver(),
+        profile_loader=lambda _name: _profile(),
+        market_limit=1,
+    )
+
+    asyncio.run(runtime.run_cycle())
+    bus.drain()
+
+    enrichment_service.enrich_only.assert_called_once()
+    enriched_candidate = enrichment_service.enrich_only.await_args.args[0]
+    assert enriched_candidate.market_id == "tradable"
+    trade_executor.execute_enter.assert_called_once()
+    assert any(event.get("market_id") == "tradable" for event in live_events)
+
+
+def test_start_stop_lifecycle(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "paper_mode", False)
+
+    from src.live_trading.runtime import LiveTradingRuntime
+
+    runtime = LiveTradingRuntime(
+        bus=AppEventBus(),
+        dynamo_reader=_FakeDynamoReader(),
+        market_client=_FakeMarketClient([]),
+        enrichment_service=_FakeEnrichmentService(),
+        trade_executor=MagicMock(),
+        quote_resolver=_FakeQuoteResolver(),
+        market_limit=1,
+        poll_seconds=0.05,
+    )
+
+    assert not runtime.is_scan_enabled()
+    runtime.start()
+    runtime.set_scan_enabled(True)
+    assert runtime.is_scan_enabled()
+    runtime.stop()
+    assert not runtime.is_scan_enabled()
+
+
+def test_live_status_events_published(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "paper_mode", False)
+    monkeypatch.setattr(settings, "iching_filter_enabled", False)
+
+    from src.live_trading.runtime import LiveTradingRuntime
+
+    bus = AppEventBus()
+    live_statuses: list[dict] = []
+    bus.subscribe("LIVE_STATUS", lambda payload: live_statuses.append(payload))
+
+    runtime = LiveTradingRuntime(
+        bus=bus,
+        dynamo_reader=_FakeDynamoReader(),
+        market_client=_FakeMarketClient([]),
+        enrichment_service=_FakeEnrichmentService(),
+        trade_executor=MagicMock(),
+        quote_resolver=_FakeQuoteResolver(),
+        market_limit=1,
+        poll_seconds=0.05,
+    )
+
+    try:
+        runtime.start()
+        runtime.set_scan_enabled(True)
+        time.sleep(0.2)
+    finally:
+        runtime.stop()
+
+    bus.drain()
+    assert any(payload.get("engine_state") == "RUNNING" for payload in live_statuses)
+    assert any(payload.get("scan_state") == "SCANNING" for payload in live_statuses)
+    assert any(payload.get("scan_state") == "IDLE" for payload in live_statuses)
+
+
+def test_run_cycle_blocks_enter_when_iching_filter_rejects(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "paper_mode", False)
+    monkeypatch.setattr(settings, "iching_filter_enabled", True)
+
+    from src.live_trading.runtime import LiveTradingRuntime
+
+    bus = AppEventBus()
+    live_events: list[dict] = []
+    bus.subscribe("LIVE_SIGNAL_EVENT", lambda payload: live_events.append(payload))
+
+    trade_executor = MagicMock()
+    trade_executor.execute_enter = AsyncMock()
+    iching_filter = _FakeIChingFilter(approved=False)
+
+    runtime = LiveTradingRuntime(
+        bus=bus,
+        iching_filter=iching_filter,
+        dynamo_reader=_FakeDynamoReader(balance=500.0),
+        market_client=_FakeMarketClient([_candidate("mkt-001")]),
+        enrichment_service=_FakeEnrichmentService(),
+        trade_executor=trade_executor,
+        quote_resolver=_FakeQuoteResolver(),
+        profile_loader=lambda _name: _profile(),
+        market_limit=5,
+    )
+
+    asyncio.run(runtime.run_cycle())
+    bus.drain()
+
+    assert iching_filter.calls == ["mkt-001"]
+    trade_executor.execute_enter.assert_not_called()
+    assert any(event.get("phase") == "BLOCKED" for event in live_events)
+    assert any(event.get("error_message") == "blocked by I-Ching filter" for event in live_events)

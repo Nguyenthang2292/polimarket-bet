@@ -25,6 +25,17 @@ class FakeSDKClient:
         }
 
 
+class FakeSignedOrder:
+    def dict(self) -> dict:
+        return {
+            "signature": "0xobjsig",
+            "feeRateBps": "7",
+            "tokenId": "123",
+            "price": "0.5",
+            "size": "10",
+        }
+
+
 def make_builder(monkeypatch: pytest.MonkeyPatch) -> tuple[SignedOrderBuilder, FakeSDKClient]:
     created = {}
 
@@ -64,8 +75,44 @@ def test_build_limit_order_success(monkeypatch: pytest.MonkeyPatch) -> None:
 
     assert signed["signature"] == "0xsig"
     assert signed["feeRateBps"] == 12
-    assert sdk_client.last_options == {"tick_size": "0.01", "neg_risk": True}
+    assert sdk_client.last_options.tick_size == "0.01"
+    assert sdk_client.last_options.neg_risk is True
     assert float(sdk_client.last_order_args.price) == pytest.approx(0.65)
+
+
+def test_build_limit_order_passes_sdk_options_object(monkeypatch: pytest.MonkeyPatch) -> None:
+    builder, sdk_client = make_builder(monkeypatch)
+
+    builder.build_limit_order(
+        LimitOrderRequest(
+            token_id="123",
+            side="BUY",
+            price=0.50,
+            size=10.0,
+            tick_size="0.01",
+            neg_risk=False,
+        ),
+    )
+
+    assert hasattr(sdk_client.last_options, "tick_size")
+    assert hasattr(sdk_client.last_options, "neg_risk")
+
+
+def test_build_limit_order_normalizes_sdk_signed_order_object(monkeypatch: pytest.MonkeyPatch) -> None:
+    builder, sdk_client = make_builder(monkeypatch)
+    sdk_client.create_order = MagicMock(return_value=FakeSignedOrder())
+
+    signed = builder.build_limit_order(
+        LimitOrderRequest(
+            token_id="123",
+            side="BUY",
+            price=0.5,
+            size=10.0,
+        ),
+    )
+
+    assert signed["signature"] == "0xobjsig"
+    assert signed["feeRateBps"] == "7"
 
 
 def test_build_limit_order_invalid_side(monkeypatch: pytest.MonkeyPatch) -> None:

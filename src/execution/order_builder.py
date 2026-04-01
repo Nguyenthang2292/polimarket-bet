@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from decimal import Decimal, ROUND_DOWN
 
 from py_clob_client.client import ClobClient
-from py_clob_client.clob_types import ApiCreds, OrderArgs
+from py_clob_client.clob_types import ApiCreds, OrderArgs, PartialCreateOrderOptions
 from py_clob_client.order_builder.constants import BUY, SELL
 import structlog
 
@@ -70,13 +70,15 @@ class SignedOrderBuilder:
                     price=normalized_price,
                     size=request.size,
                 ),
-                options={
-                    "tick_size": request.tick_size,
-                    "neg_risk": request.neg_risk,
-                },
+                options=PartialCreateOrderOptions(
+                    tick_size=request.tick_size,
+                    neg_risk=request.neg_risk,
+                ),
             )
         except Exception as exc:  # pragma: no cover - upstream SDK exceptions vary
             raise OrderBuilderError(f"Failed to build signed order: {exc}") from exc
+
+        signed_order = self._normalize_signed_order(signed_order)
 
         if "signature" not in signed_order:
             raise OrderBuilderError("SDK returned unsigned order payload.")
@@ -100,3 +102,18 @@ class SignedOrderBuilder:
         value = Decimal(str(price))
         normalized = value.quantize(tick, rounding=ROUND_DOWN)
         return float(normalized)
+
+    @staticmethod
+    def _normalize_signed_order(signed_order: object) -> dict:
+        if isinstance(signed_order, dict):
+            return signed_order
+
+        dict_method = getattr(signed_order, "dict", None)
+        if callable(dict_method):
+            payload = dict_method()
+            if isinstance(payload, dict):
+                return payload
+
+        raise OrderBuilderError(
+            f"Unsupported SDK signed order payload type: {type(signed_order).__name__}",
+        )

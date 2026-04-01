@@ -1,0 +1,129 @@
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+from src.gui.models.open_orders_fetcher import OpenOrdersFetcher
+
+
+class _DummyResponse:
+    def __init__(self, *, status_code: int, payload=None, text: str = "") -> None:
+        self.status_code = status_code
+        self._payload = payload
+        self.text = text
+
+    def json(self):
+        if isinstance(self._payload, Exception):
+            raise self._payload
+        return self._payload
+
+
+def test_fetch_open_orders_maps_market_question(monkeypatch) -> None:
+    fetcher = OpenOrdersFetcher(
+        host="https://clob.polymarket.com",
+        api_key="key",
+        api_secret="secret",
+        api_passphrase="pass",
+        maker_address="0xmaker",
+        funder_address="0xfunder",
+    )
+
+    calls: list[tuple[str, dict | None]] = []
+
+    def _fake_get(url: str, **kwargs):
+        calls.append((url, kwargs.get("params")))
+        if url.endswith("/orders"):
+            return _DummyResponse(
+                status_code=200,
+                payload=[
+                    {
+                        "id": "ord-1",
+                        "asset_id": "asset-1",
+                        "price": "0.12",
+                        "original_size": "5.0",
+                        "size_matched": "0.0",
+                        "created_at": "2026-04-01T08:23:05Z",
+                        "outcome": "Yes",
+                    }
+                ],
+            )
+        return _DummyResponse(status_code=200, payload=[{"question": "Will Team A win?"}])
+
+    monkeypatch.setattr("src.gui.models.open_orders_fetcher.httpx.get", _fake_get)
+
+    orders = fetcher.fetch_open_orders()
+    assert len(orders) == 1
+    assert orders[0]["id"] == "ord-1"
+    assert orders[0]["question"] == "Will Team A win?"
+    assert calls[0][0].endswith("/orders")
+    assert calls[0][1] == {"maker": "0xmaker", "status": "live"}
+
+
+def test_fetch_open_order_count_does_not_call_gamma(monkeypatch) -> None:
+    fetcher = OpenOrdersFetcher(
+        host="https://clob.polymarket.com",
+        api_key="key",
+        api_secret="secret",
+        api_passphrase="pass",
+        maker_address="0xmaker",
+        funder_address="0xfunder",
+    )
+
+    calls: list[str] = []
+
+    def _fake_get(url: str, **kwargs):
+        calls.append(url)
+        if url.endswith("/orders"):
+            return _DummyResponse(
+                status_code=200,
+                payload=[
+                    {"id": "ord-1", "asset_id": "asset-1"},
+                    {"id": "ord-2", "asset_id": "asset-2"},
+                ],
+            )
+        raise AssertionError("unexpected gamma lookup during count")
+
+    monkeypatch.setattr("src.gui.models.open_orders_fetcher.httpx.get", _fake_get)
+
+    assert fetcher.fetch_open_order_count() == 2
+    assert calls == ["https://clob.polymarket.com/orders"]
+
+
+def test_cancel_order_success_and_error(monkeypatch) -> None:
+    fetcher = OpenOrdersFetcher(
+        host="https://clob.polymarket.com",
+        api_key="key",
+        api_secret="secret",
+        api_passphrase="pass",
+        maker_address="0xmaker",
+        funder_address="0xfunder",
+    )
+
+    monkeypatch.setattr(
+        "src.gui.models.open_orders_fetcher.httpx.delete",
+        lambda *args, **kwargs: _DummyResponse(status_code=200),
+    )
+    assert fetcher.cancel_order("ord-1") is True
+
+    monkeypatch.setattr(
+        "src.gui.models.open_orders_fetcher.httpx.delete",
+        lambda *args, **kwargs: _DummyResponse(status_code=500, text="internal error"),
+    )
+    assert fetcher.cancel_order("ord-1") is False
+
+
+def test_from_runtime_settings_builds_fetcher(monkeypatch) -> None:
+    runtime_settings = SimpleNamespace(
+        polymarket_host="https://clob.polymarket.com",
+        polymarket_api_key="key",
+        polymarket_api_secret="secret",
+        polymarket_api_passphrase="pass",
+        polymarket_funder_address="0xmaker",
+        polymarket_private_key="0x59c6995e998f97a5a0044966f0945382db6d7f8f4abf0a0f6a1c9f5a04b9b9f2",
+    )
+
+    fetcher = OpenOrdersFetcher.from_runtime_settings(runtime_settings)
+    assert fetcher is not None
+    assert fetcher.is_configured() is True
+
+    runtime_settings.polymarket_api_key = ""
+    assert OpenOrdersFetcher.from_runtime_settings(runtime_settings) is None

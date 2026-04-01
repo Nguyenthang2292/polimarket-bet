@@ -23,6 +23,7 @@ from src.paper_trading.executor import PaperTradeExecutor
 from src.paper_trading.repository import PaperRepository
 from src.paper_trading.session import PaperSessionManager
 from src.pipeline.decision_engine import DecisionEngine
+from src.utils.signal_api_lock import evaluate_signal_api_lock
 
 logger = structlog.get_logger()
 
@@ -364,6 +365,25 @@ class PaperTradingRuntime:
         open_positions = self._repository.list_open_positions(session_id=session.session_id)
         open_market_ids = {position.market_id for position in open_positions}
         available_slots = max(profile.max_open_positions - len(open_positions), 0)
+        lock_state = evaluate_signal_api_lock(open_position_count=len(open_positions))
+
+        if lock_state.locked:
+            publish_paper_status(
+                self._bus,
+                source="paper-runtime",
+                scope="scan",
+                state="IDLE",
+                reason=lock_state.reason,
+                open_positions=lock_state.open_positions,
+            )
+            publish_paper_log_line(
+                self._bus,
+                source="paper-runtime",
+                message=f"paper scan idle: {lock_state.reason}",
+                state="IDLE",
+                open_positions=lock_state.open_positions,
+            )
+            return
 
         scan_limit = min(self._market_limit, available_slots)
         candidates = sorted(
@@ -529,6 +549,15 @@ class PaperTradingRuntime:
                     ),
                     market_id=candidate.market_id,
                 )
+                if lock_state.enabled:
+                    publish_paper_log_line(
+                        self._bus,
+                        source="paper-runtime",
+                        message=f"paper signal api lock armed after {candidate.market_id}",
+                        state="IDLE",
+                        market_id=candidate.market_id,
+                    )
+                    break
             else:
                 logger.warning(
                     "paper.runtime_trade_rejected",

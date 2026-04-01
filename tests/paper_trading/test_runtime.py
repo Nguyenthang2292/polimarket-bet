@@ -178,6 +178,52 @@ def test_runtime_cycle_uses_iching_filter_and_skips_no(monkeypatch) -> None:
 
 
 @mock_aws
+def test_runtime_cycle_stops_api_calls_after_first_open_position_when_lock_enabled(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "paper_mode", True)
+    monkeypatch.setattr(settings, "signal_api_lock_enabled", True)
+
+    ensure_tables_exist(prefix="test-bot")
+    repository = PaperRepository(prefix="test-bot")
+    session_manager = PaperSessionManager(repository=repository)
+    session_manager.load_or_create()
+
+    class _CountingEnrichmentService:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def process(self, event: MarketCandidateEvent) -> EnrichedSignalEvent:
+            self.calls += 1
+            return EnrichedSignalEvent(
+                market_id=event.market_id,
+                grok_status="success",
+                agreement_ratio=0.82,
+                confidence_score=0.79,
+                source_quality=0.88,
+            )
+
+    enrichment = _CountingEnrichmentService()
+
+    runtime = PaperTradingRuntime(
+        bus=AppEventBus(),
+        repository=repository,
+        session_manager=session_manager,
+        market_client=_FakeMarketClient([_candidate("mkt-1"), _candidate("mkt-2")]),
+        enrichment_service=enrichment,
+        quote_resolver=_FakeQuoteResolver(),
+        profile_loader=lambda _name: _profile(),
+        market_limit=5,
+    )
+
+    asyncio.run(runtime.run_cycle())
+    asyncio.run(runtime.run_cycle())
+
+    assert enrichment.calls == 1
+    open_positions = repository.list_open_positions()
+    assert len(open_positions) == 1
+    assert open_positions[0].market_id == "mkt-1"
+
+
+@mock_aws
 def test_runtime_cycle_fail_closed_when_iching_raises(monkeypatch) -> None:
     class _RaisingFilter:
         async def check_candidate(self, market_id: str) -> bool:

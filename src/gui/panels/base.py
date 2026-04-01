@@ -185,6 +185,7 @@ class BasePanel(ABC):
             "STOPPED": (247, 37, 133),
             "ERROR": (247, 37, 133),
             "SCANNING": (255, 214, 10),
+            "LOCKED": (255, 214, 10),
             "ENRICHING": (76, 201, 240),
             "DECIDING": (255, 159, 67),
             "EXECUTING": (123, 237, 159),

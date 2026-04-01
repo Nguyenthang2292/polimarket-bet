@@ -1,18 +1,21 @@
 from __future__ import annotations
 
 import os
+import threading
 
 from src.config import settings
+from src.events.schemas import utc_now
 from src.gui.app import App, PANEL_REGISTRY
 from src.gui.event_bus import AppEventBus
 from src.gui.poller import AWSReaderLike, BackgroundPoller, DynamoReaderLike
+from src.live_trading.runtime import LiveTradingRuntime
 from src.paper_trading.event_helpers import publish_paper_log_line as _publish_paper_log_line
 from src.paper_trading.event_helpers import publish_paper_status as _publish_paper_status
 
 MOCK_MODE = os.getenv("POLYMARKET_GUI_MOCK", "0") == "1"
 
 
-class _ProgramScanController:
+class _PaperProgramScanController:
     def __init__(self, *, bus: AppEventBus, runtime: object, resolver: object) -> None:
         self._bus = bus
         self._runtime = runtime
@@ -25,6 +28,24 @@ class _ProgramScanController:
 
     def start_scan(self) -> None:
         self._start_threads()
+        if not settings.paper_mode:
+            self._set_scan_enabled(False)
+            _publish_paper_status(
+                self._bus,
+                source="scan-controller",
+                scope="engine",
+                state="STOPPED",
+                reason="program scan blocked: paper mode disabled",
+            )
+            _publish_paper_log_line(
+                self._bus,
+                source="scan-controller",
+                level="warning",
+                message="program scan ignored because Paper Mode is OFF; enable Paper Mode then press START",
+                state="STOPPED",
+            )
+            self._publish_status(reason="program scan blocked: paper mode disabled")
+            return
         self._set_scan_enabled(True)
         self._publish_status(reason="program scan started from control panel")
 
@@ -35,7 +56,7 @@ class _ProgramScanController:
     def is_scan_enabled(self) -> bool:
         runtime_enabled = getattr(self._runtime, "is_scan_enabled", lambda: False)()
         resolver_enabled = getattr(self._resolver, "is_scan_enabled", lambda: False)()
-        return bool(runtime_enabled or resolver_enabled)
+        return bool(settings.paper_mode and (runtime_enabled or resolver_enabled))
 
     def _start_threads(self) -> None:
         getattr(self._runtime, "start")()
@@ -48,7 +69,7 @@ class _ProgramScanController:
     def _publish_status(self, *, reason: str) -> None:
         enabled = self.is_scan_enabled()
         self._bus.publish(
-            "PROGRAM_SCAN_STATUS",
+            "PAPER_PROGRAM_SCAN_STATUS",
             {
                 "enabled": enabled,
                 "state": "RUNNING" if enabled else "STOPPED",
@@ -57,11 +78,195 @@ class _ProgramScanController:
         )
 
 
+class _LiveProgramScanController:
+    def __init__(self, *, bus: AppEventBus, backend: object | None = None) -> None:
+        self._bus = bus
+        self._backend = backend
+
+    def bootstrap(self) -> None:
+        self._publish_status(reason="live program scan idle on startup")
+
+    def start_scan(self) -> None:
+        if settings.paper_mode:
+            self._set_scan_enabled(False)
+            self._publish_status(reason="live program scan blocked: paper mode enabled")
+            return
+        if not self.is_scan_available():
+            self._publish_status(reason="live program scan unavailable: no live worker backend")
+            return
+        self._start_backend()
+        self._set_scan_enabled(True)
+        self._publish_status(reason="live program scan started from control panel")
+
+    def stop_scan(self) -> None:
+        self._set_scan_enabled(False)
+        self._publish_status(reason="live program scan stopped from control panel")
+
+    def is_scan_enabled(self) -> bool:
+        if not self.is_scan_available():
+            return False
+        return bool(getattr(self._backend, "is_scan_enabled")())
+
+    def is_scan_available(self) -> bool:
+        backend = self._backend
+        if backend is None:
+            return False
+        return all(
+            callable(getattr(backend, attr, None))
+            for attr in ("start", "set_scan_enabled", "is_scan_enabled")
+        )
+
+    def _start_backend(self) -> None:
+        if self.is_scan_available():
+            getattr(self._backend, "start")()
+
+    def _set_scan_enabled(self, enabled: bool) -> None:
+        if self.is_scan_available():
+            getattr(self._backend, "set_scan_enabled")(enabled)
+
+    def _publish_status(self, *, reason: str) -> None:
+        available = self.is_scan_available() and not settings.paper_mode
+        enabled = self.is_scan_enabled()
+        state = "RUNNING" if enabled else "STOPPED"
+        if not available:
+            state = "UNAVAILABLE" if not settings.paper_mode else "STOPPED"
+        self._bus.publish(
+            "LIVE_PROGRAM_SCAN_STATUS",
+            {
+                "enabled": enabled,
+                "state": state,
+                "reason": reason,
+                "available": available,
+            },
+        )
+
+    def shutdown(self) -> None:
+        backend = self._backend
+        if backend is not None and callable(getattr(backend, "stop", None)):
+            getattr(backend, "stop")()
+        self._publish_status(reason="live program scan shutdown")
+
+
+class _LiveIngestionScanBackend:
+    def __init__(
+        self,
+        *,
+        bus: AppEventBus,
+        publisher: object,
+        client: object | None = None,
+        cycle_seconds: float,
+    ) -> None:
+        self._bus = bus
+        self._publisher = publisher
+        self._client = client
+        self._cycle_seconds = max(float(cycle_seconds), 0.1)
+        self._scan_enabled = False
+        self._stop_event = threading.Event()
+        self._wake_event = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def start(self) -> None:
+        thread = self._thread
+        if thread is not None and thread.is_alive():
+            return
+        self._stop_event.clear()
+        self._wake_event.clear()
+        self._thread = threading.Thread(
+            target=self._loop,
+            daemon=True,
+            name="live-ingestion-scan-backend",
+        )
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._scan_enabled = False
+        self._stop_event.set()
+        self._wake_event.set()
+        thread = self._thread
+        if thread is not None:
+            thread.join(timeout=5)
+        self._publish_live_status(engine_state="STOPPED", scan_state="STOPPED")
+
+    def set_scan_enabled(self, enabled: bool) -> None:
+        self._scan_enabled = bool(enabled)
+        scan_state = "IDLE" if self._scan_enabled else "STOPPED"
+        self._publish_live_status(engine_state="RUNNING", scan_state=scan_state)
+        self._wake_event.set()
+
+    def is_scan_enabled(self) -> bool:
+        return bool(self._scan_enabled)
+
+    def _loop(self) -> None:
+        self._publish_live_status(engine_state="RUNNING", scan_state="STOPPED")
+        while not self._stop_event.is_set():
+            if not self._scan_enabled:
+                self._wake_event.wait(timeout=0.25)
+                self._wake_event.clear()
+                continue
+            try:
+                from src.ingestion.worker import run_ingestion_cycle
+
+                import asyncio
+
+                asyncio.run(
+                    run_ingestion_cycle(
+                        publisher=self._publisher,
+                        client=self._client,
+                        event_bus=self._bus,
+                    )
+                )
+            except Exception:
+                self._publish_live_status(
+                    engine_state="RUNNING",
+                    scan_state="ERROR",
+                    grok_status="ERROR",
+                    gemini_status="ERROR",
+                )
+            self._wake_event.wait(timeout=self._cycle_seconds)
+            self._wake_event.clear()
+
+    def _publish_live_status(
+        self,
+        *,
+        engine_state: str,
+        scan_state: str,
+        grok_status: str = "IDLE",
+        gemini_status: str = "IDLE",
+    ) -> None:
+        self._bus.publish(
+            "LIVE_STATUS",
+            {
+                "engine_state": engine_state,
+                "scan_state": scan_state,
+                "grok_status": grok_status,
+                "gemini_status": gemini_status,
+                "source": "ingestion.worker",
+                "timestamp": utc_now().isoformat(),
+            },
+        )
+
+
 class _MockDynamoReader:
     def get_open_positions(self) -> list[dict[str, object]]:
         return [
-            {"market_id": "MKT-001", "side": "YES", "entry_price": 0.55, "size": 12.5, "pnl_unrealized": 2.4, "state": "OPEN", "opened_at": "2026-03-15T12:00:00+00:00"},
-            {"market_id": "MKT-003", "side": "NO", "entry_price": 0.48, "size": 25.0, "pnl_unrealized": 0.1, "state": "OPEN", "opened_at": "2026-03-15T13:45:00+00:00"},
+            {
+                "market_id": "MKT-001",
+                "side": "YES",
+                "entry_price": 0.55,
+                "size": 12.5,
+                "pnl_unrealized": 2.4,
+                "state": "OPEN",
+                "opened_at": "2026-03-15T12:00:00+00:00",
+            },
+            {
+                "market_id": "MKT-003",
+                "side": "NO",
+                "entry_price": 0.48,
+                "size": 25.0,
+                "pnl_unrealized": 0.1,
+                "state": "OPEN",
+                "opened_at": "2026-03-15T13:45:00+00:00",
+            },
         ]
 
     def get_active_martingale_session(self) -> dict[str, object] | None:
@@ -101,7 +306,6 @@ def _build_models() -> tuple[DynamoReaderLike, AWSReaderLike]:
     if MOCK_MODE:
         return _MockDynamoReader(), _MockAWSReader()
 
-    from src.config import settings
     from src.gui.models.aws_reader import AWSReader
     from src.gui.models.dynamo_reader import DynamoReader
 
@@ -115,6 +319,7 @@ def _build_models() -> tuple[DynamoReaderLike, AWSReaderLike]:
         polymarket_funder_address=settings.polymarket_funder_address,
         polymarket_private_key=settings.polymarket_private_key,
         polymarket_signature_type=settings.polymarket_signature_type,
+        polygon_rpc_url=settings.polygon_rpc_url,
     )
     aws = AWSReader(
         queue_urls={
@@ -143,6 +348,7 @@ def main() -> None:
     log_capture.install()
 
     from src.gui.models.control_proxy import ControlProxy
+    from src.gui.models.open_orders_fetcher import OpenOrdersFetcher
     from src.gui.panels import control, paper, pipeline
     from src.paper_trading.replay import MartingaleReplayEngine
     from src.paper_trading.repository import PaperRepository
@@ -170,7 +376,37 @@ def main() -> None:
         event_bus=bus,
         interval_sec=settings.paper_snapshot_interval_sec,
     )
-    scan_controller = _ProgramScanController(bus=bus, runtime=paper_runtime, resolver=paper_resolver)
+    paper_scan_controller = _PaperProgramScanController(
+        bus=bus,
+        runtime=paper_runtime,
+        resolver=paper_resolver,
+    )
+    live_scan_backend = None
+    open_orders_fetcher = None
+    live_open_position_counter = None
+    if not MOCK_MODE:
+        open_orders_fetcher = OpenOrdersFetcher.from_runtime_settings(settings)
+        if open_orders_fetcher is not None:
+            live_open_position_counter = open_orders_fetcher.fetch_open_order_count
+    iching_filter_instance = None
+    if not MOCK_MODE:
+        api_key = str(settings.gemini_text_api_key).strip()
+        if api_key:
+            from src.enrichment.gemini_text_client import GeminiTextClient
+            from src.iching.filter import IChingFilter
+
+            gemini_client = GeminiTextClient(api_key=api_key, model=str(settings.gemini_text_model))
+            iching_filter_instance = IChingFilter(llm_client=gemini_client, bus=bus)
+    if not MOCK_MODE:
+        live_scan_backend = LiveTradingRuntime(
+            bus=bus,
+            iching_filter=iching_filter_instance,
+            dynamo_reader=dynamo,
+            open_position_counter=live_open_position_counter,
+            poll_seconds=settings.paper_scan_interval_sec,
+            market_limit=settings.paper_scan_market_limit,
+        )
+    live_scan_controller = _LiveProgramScanController(bus=bus, backend=live_scan_backend)
     _publish_paper_status(
         bus,
         source="main",
@@ -186,7 +422,8 @@ def main() -> None:
         state="STOPPED",
         interval_sec=settings.paper_snapshot_interval_sec,
     )
-    scan_controller.bootstrap()
+    paper_scan_controller.bootstrap()
+    live_scan_controller.bootstrap()
 
     poller = BackgroundPoller(
         bus=bus,
@@ -201,7 +438,8 @@ def main() -> None:
         bus=bus,
         proxy=control_proxy,
         log_capture=log_capture,
-        scan_controller=scan_controller,
+        live_scan_controller=live_scan_controller,
+        open_orders_fetcher=open_orders_fetcher,
     )
     PANEL_REGISTRY["pipeline"] = pipeline.PipelinePanel(bus=bus)
     PANEL_REGISTRY["paper"] = paper.PaperPanel(
@@ -209,6 +447,7 @@ def main() -> None:
         repository=paper_repo,
         session_manager=paper_session_manager,
         replay_engine=paper_replay_engine,
+        scan_controller=paper_scan_controller,
         enabled=settings.paper_mode,
     )
 
@@ -235,6 +474,7 @@ def main() -> None:
         paper_runtime.stop()
         if paper_resolver is not None:
             paper_resolver.stop()
+        live_scan_controller.shutdown()
         log_capture.uninstall()
 
 

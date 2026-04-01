@@ -29,6 +29,7 @@ MAX_LOG_LINES = 500
 VISIBLE_LOG_LINES = 200
 LIVE_SIGNAL_LIMIT = 20
 CLOSED_POSITION_LIMIT = 200
+_ALLOWED_LIVE_SIGNAL_SOURCES = {"execution.worker", "live_trading.runtime"}
 # AWS section constants (moved from aws.py)
 QUEUE_NAMES = [
     "market_candidates",
@@ -86,12 +87,17 @@ class ControlPanel(BasePanel):
         bus: AppEventBus,
         proxy: ControlProxy,
         log_capture: Any | None = None,
+        live_scan_controller: Any | None = None,
+        open_orders_fetcher: Any | None = None,
         scan_controller: Any | None = None,
     ) -> None:
         super().__init__(bus, tag="panel_control")
         self._proxy = proxy
         self._log_capture = log_capture
-        self._scan_controller = scan_controller
+        self._live_scan_controller = live_scan_controller if live_scan_controller is not None else scan_controller
+        self._open_orders_fetcher = open_orders_fetcher
+        self._open_orders_popup: Any | None = None
+        self._signal_detail_popup: Any | None = None
         self._kill_switch_active = False
         self._subscriptions_bound = False
         self._active_risk_theme: Any | None = None
@@ -109,6 +115,7 @@ class ControlPanel(BasePanel):
         }
         self._current_live_signal: dict[str, Any] | None = None
         self._latest_live_signals: list[dict[str, Any]] = []
+        self._pending_iching_results: dict[str, dict] = {}
         self._live_session: dict[str, Any] | None = None
         self._live_open_positions: list[dict[str, Any]] = []
         self._live_closed_positions: list[dict[str, Any]] = []
@@ -255,30 +262,36 @@ class ControlPanel(BasePanel):
                 self._attach_tooltip(button_tag, [self._risk_profile_tooltip(profile)])
 
     def _build_toggle_section(self) -> None:
-        dpg.add_checkbox(
-            label="Dry Run",
-            tag="dry_run_toggle",
-            default_value=bool(settings.dry_run),
-            callback=self._on_dry_run_toggle,
-        )
-        dpg.add_checkbox(
-            label="Martingale Enabled",
-            tag="martingale_toggle",
-            default_value=bool(settings.martingale_enabled),
-            callback=self._on_martingale_toggle,
-        )
-        dpg.add_checkbox(
-            label="Paper Mode",
-            tag="paper_mode_toggle",
-            default_value=bool(settings.paper_mode),
-            callback=self._on_paper_mode_toggle,
-        )
-        dpg.add_checkbox(
-            label="I-Ching Filter",
-            tag="iching_filter_toggle",
-            default_value=bool(settings.iching_filter_enabled),
-            callback=self._on_iching_filter_toggle,
-        )
+        with dpg.group(horizontal=True):
+            with dpg.group():
+                dpg.add_checkbox(
+                    label="Martingale Enabled",
+                    tag="martingale_toggle",
+                    default_value=bool(settings.martingale_enabled),
+                    callback=self._on_martingale_toggle,
+                )
+                dpg.add_checkbox(
+                    label="I-Ching Filter",
+                    tag="iching_filter_toggle",
+                    default_value=bool(settings.iching_filter_enabled),
+                    callback=self._on_iching_filter_toggle,
+                )
+
+            dpg.add_spacer(width=28)
+
+            with dpg.group():
+                dpg.add_checkbox(
+                    label="Dry Run",
+                    tag="dry_run_toggle",
+                    default_value=bool(settings.dry_run),
+                    callback=self._on_dry_run_toggle,
+                )
+                dpg.add_checkbox(
+                    label="Paper Mode",
+                    tag="paper_mode_toggle",
+                    default_value=bool(settings.paper_mode),
+                    callback=self._on_paper_mode_toggle,
+                )
         self._attach_tooltip(
             "dry_run_toggle",
             [
@@ -359,23 +372,21 @@ class ControlPanel(BasePanel):
         dpg.add_text("Current Signal", color=(255, 214, 10))
         with dpg.child_window(tag="live_signal_card", border=True, width=-1, height=180):
             with dpg.group(horizontal=True):
-                with dpg.group():
-                    dpg.add_text("Market")
-                    dpg.add_text("-", tag="live_signal_market")
-                    dpg.add_text("Phase")
-                    dpg.add_text("-", tag="live_signal_phase")
-                    dpg.add_text("Profile")
-                    dpg.add_text("-", tag="live_signal_profile")
-                dpg.add_spacer(width=18)
-                with dpg.group():
-                    dpg.add_text("Action")
-                    dpg.add_text("-", tag="live_signal_action")
-                    dpg.add_text("Confidence")
-                    dpg.add_text("-", tag="live_signal_confidence")
-                    dpg.add_text("Agreement")
-                    dpg.add_text("-", tag="live_signal_agreement")
-                    dpg.add_text("Source Q")
-                    dpg.add_text("-", tag="live_signal_source_quality")
+                signal_fields = [
+                    ("Market", "live_signal_market"),
+                    ("Action", "live_signal_action"),
+                    ("Phase", "live_signal_phase"),
+                    ("Confidence", "live_signal_confidence"),
+                    ("Profile", "live_signal_profile"),
+                    ("Agreement", "live_signal_agreement"),
+                    ("Source Q", "live_signal_source_quality"),
+                ]
+                for idx, (label, tag) in enumerate(signal_fields):
+                    with dpg.group():
+                        dpg.add_text(label)
+                        dpg.add_text("-", tag=tag)
+                    if idx < len(signal_fields) - 1:
+                        dpg.add_spacer(width=14)
             dpg.add_spacer(height=6)
             dpg.add_text("Summary")
             dpg.add_text("-", tag="live_signal_summary", wrap=-1)
@@ -420,7 +431,15 @@ class ControlPanel(BasePanel):
                     dpg.add_table_column(label=label)
 
         dpg.add_spacer(height=8)
-        dpg.add_text("Session Info", color=(255, 214, 10))
+        with dpg.group(horizontal=True):
+            dpg.add_text("Session Info", color=(255, 214, 10))
+            dpg.add_spacer(width=12)
+            dpg.add_button(
+                label="Open Orders",
+                tag="live_btn_open_orders",
+                callback=self._on_open_orders_clicked,
+                width=120,
+            )
         dpg.add_text("-", tag="live_session_info", wrap=-1)
 
         dpg.add_spacer(height=8)
@@ -577,7 +596,7 @@ class ControlPanel(BasePanel):
         self._bus.subscribe("AWS_STATUS", self._on_aws_status_full)
         self._bus.subscribe("LIVE_SIGNAL_EVENT", self._on_live_signal_event)
         self._bus.subscribe("LIVE_STATUS", self._on_live_status)
-        self._bus.subscribe("PROGRAM_SCAN_STATUS", self._on_program_scan_status)
+        self._bus.subscribe("LIVE_PROGRAM_SCAN_STATUS", self._on_program_scan_status)
         self._bus.subscribe("ICHING_RESULT", self._on_iching_result)
         self._subscriptions_bound = True
 
@@ -652,10 +671,31 @@ class ControlPanel(BasePanel):
     def _on_paper_mode_toggle(self, _sender: Any, app_data: Any) -> None:
         self._proxy.set_paper_mode(bool(app_data))
         self._refresh_summary(None)
+        self._apply_live_mode_state()
+        self._refresh_program_scan_controls()
 
     def _on_iching_filter_toggle(self, _sender: Any, app_data: Any) -> None:
         self._proxy.set_iching_filter_enabled(bool(app_data))
         self._refresh_summary(None)
+
+    def _on_open_orders_clicked(self, *_args: Any) -> None:
+        popup = self._ensure_open_orders_popup()
+        if popup is None:
+            self._append_log_record(
+                {
+                    "level": "warning",
+                    "message": "Open orders popup unavailable: missing Polymarket credentials.",
+                    "scope": "control",
+                }
+            )
+            return
+        popup.show()
+
+    def _on_signal_row_clicked(self, _sender: Any, _app_data: Any, user_data: Any = None) -> None:
+        if not isinstance(user_data, dict):
+            return
+        popup = self._ensure_signal_detail_popup()
+        popup.show(dict(user_data))
 
     def _on_strategy_changed(self, _sender: Any, app_data: Any) -> None:
         self._proxy.set_martingale_strategy(str(app_data))
@@ -999,8 +1039,14 @@ class ControlPanel(BasePanel):
         data = self._payload_dict(payload)
         if not data:
             return
+        source = str(data.get("source") or "").strip().lower()
+        if source not in _ALLOWED_LIVE_SIGNAL_SOURCES:
+            return
 
         signal = self._normalize_signal_record(data)
+        market_key = str(signal.get("market_id") or "")
+        if market_key in self._pending_iching_results:
+            signal.update(self._pending_iching_results[market_key])
         self._current_live_signal = signal
         self._latest_live_signals.append(signal)
         self._latest_live_signals = self._latest_live_signals[-LIVE_SIGNAL_LIMIT:]
@@ -1040,6 +1086,29 @@ class ControlPanel(BasePanel):
         self._set_text_value("iching_the_ung", f"The: {the_text}   Ung: {ung_text}")
         dong_text = ", ".join(dong_haos) if dong_haos else "khong co"
         self._set_text_value("iching_dong_haos", f"Hao dong: {dong_text}")
+
+        market_key = str(market_id)
+        iching_fields = {
+            "iching_verdict": verdict,
+            "iching_nhat_than": nhat_than,
+            "iching_nguyet_lenh": nguyet_lenh,
+            "iching_the_vi_tri": the_vi_tri,
+            "iching_ung_vi_tri": ung_vi_tri,
+            "iching_dong_haos": list(dong_haos),
+        }
+
+        # Cache for signals that arrive after the I-Ching result (common case).
+        self._pending_iching_results[market_key] = iching_fields
+        if len(self._pending_iching_results) > LIVE_SIGNAL_LIMIT:
+            oldest_key = next(iter(self._pending_iching_results))
+            del self._pending_iching_results[oldest_key]
+
+        for signal in self._latest_live_signals:
+            if str(signal.get("market_id") or "") == market_key:
+                signal.update(iching_fields)
+
+        if self._current_live_signal is not None and str(self._current_live_signal.get("market_id") or "") == market_key:
+            self._current_live_signal.update(iching_fields)
 
     def _on_data_updated(self, payload: dict[str, Any] | None) -> None:
         data = self._payload_dict(payload)
@@ -1127,7 +1196,12 @@ class ControlPanel(BasePanel):
             return
         for signal in signals:
             with dpg.table_row(parent="live_latest_signals_table"):
-                dpg.add_text(signal.get("display_time", "-"))
+                dpg.add_selectable(
+                    label=str(signal.get("display_time", "-")),
+                    callback=self._on_signal_row_clicked,
+                    user_data=signal,
+                    span_columns=False,
+                )
                 dpg.add_text(str(signal.get("market_id", "-")))
                 dpg.add_text(str(signal.get("phase", "-")))
                 dpg.add_text(str(signal.get("action", "-")))
@@ -1142,8 +1216,14 @@ class ControlPanel(BasePanel):
             return
 
         lines: list[str] = []
+
+        # ── Balance fields ──
+        wallet_balance = self._first_float(session, "wallet_balance")
+        clob_balance = self._first_float(session, "clob_balance")
         account_balance = self._first_float(session, "account_balance")
         account_allowance = self._first_float(session, "account_allowance")
+
+        # ── Session bankroll fields (from martingale session) ──
         bankroll_value = self._first_float(session, "current_bankroll", "bankroll", "starting_bankroll")
         starting_bankroll = self._first_float(session, "starting_bankroll", "initial_bankroll", "bankroll")
         allocated = self._first_float(
@@ -1153,16 +1233,35 @@ class ControlPanel(BasePanel):
             "allocated",
             "stake_allocated",
         )
-        available = self._first_float(
-            session,
-            "available_usdc",
-            "available_bankroll",
-            "available",
-            "remaining_bankroll",
+        # Bankroll priority:
+        #   1. CLOB balance (actual deposited funds — most authoritative for live trading)
+        #   2. Session's current_bankroll / bankroll from DynamoDB
+        #   3. Session's starting_bankroll (configured plan)
+        #   4. account_balance fallback
+        clob_for_bankroll = clob_balance if (clob_balance is not None and clob_balance > 0) else None
+        effective_bankroll = (
+            clob_for_bankroll
+            if clob_for_bankroll is not None
+            else (bankroll_value if bankroll_value is not None else starting_bankroll)
         )
-        effective_bankroll = account_balance if account_balance is not None else bankroll_value
-        if available is None and effective_bankroll is not None and allocated is not None:
-            available = effective_bankroll - allocated
+        if effective_bankroll is None:
+            effective_bankroll = account_balance
+
+        # When CLOB balance is available, recalculate Available from it directly
+        # so Bankroll and Available are always consistent.
+        # Only fall back to the session's remaining_bankroll when CLOB is unknown.
+        if clob_for_bankroll is not None and allocated is not None:
+            available = clob_for_bankroll - allocated
+        else:
+            available = self._first_float(
+                session,
+                "available_usdc",
+                "available_bankroll",
+                "available",
+                "remaining_bankroll",
+            )
+            if available is None and effective_bankroll is not None and allocated is not None:
+                available = effective_bankroll - allocated
 
         trades = self._first_int(session, "total_trades", "trades", "trade_count")
         wins = self._first_int(session, "wins", "win_count")
@@ -1171,17 +1270,36 @@ class ControlPanel(BasePanel):
         total_pnl = self._first_float(session, "total_pnl", "pnl", "pnl_realized")
         max_dd = self._first_float(session, "max_drawdown", "drawdown")
 
-        bankroll_label = effective_bankroll if effective_bankroll is not None else starting_bankroll
-        bankroll_text = f"${bankroll_label:,.2f}" if bankroll_label is not None else "-"
+        # ── Line 1: Bankroll ──
+        bankroll_text = f"${effective_bankroll:,.2f}" if effective_bankroll is not None else "-"
         allocated_text = f"${allocated:,.2f}" if allocated is not None else "-"
         available_text = f"${available:,.2f}" if available is not None else "-"
         lines.append(f"Bankroll: {bankroll_text} | Allocated: {allocated_text} | Available: {available_text}")
 
-        if account_balance is not None or account_allowance is not None:
-            balance_text = f"${account_balance:,.2f}" if account_balance is not None else "-"
-            allowance_text = f"${account_allowance:,.2f}" if account_allowance is not None else "-"
-            lines.append(f"Account Balance: {balance_text} | Allowance: {allowance_text}")
+        # ── Line 2: Wallet & CLOB balances ──
+        wallet_text = f"${wallet_balance:,.2f}" if wallet_balance is not None else "-"
+        clob_text = f"${clob_balance:,.2f}" if clob_balance is not None else (
+            f"${account_balance:,.2f}" if account_balance is not None else "-"
+        )
+        allowance_text: str
+        if account_allowance is not None:
+            if account_allowance == float("inf"):
+                allowance_text = "Unlimited"
+            else:
+                allowance_text = f"${account_allowance:,.2f}"
+        else:
+            allowance_text = "-"
+        lines.append(f"Wallet: {wallet_text} | CLOB: {clob_text} | Allowance: {allowance_text}")
 
+        # ── Warning if wallet has no funds ──
+        has_no_funds = (
+            (wallet_balance is not None and wallet_balance == 0)
+            and (clob_balance is not None and clob_balance == 0)
+        )
+        if has_no_funds:
+            lines.append("[!] Wallet empty — deposit USDC (Polygon) to trade")
+
+        # ── Trades ──
         if trades is not None or wins is not None or losses is not None or win_rate is not None:
             lines.append(
                 "Trades: {trades} | Wins: {wins} | Losses: {losses} | Win Rate: {win_rate}".format(
@@ -1580,6 +1698,11 @@ class ControlPanel(BasePanel):
             "agreement_ratio": self._coerce_float(payload.get("agreement_ratio")),
             "source_quality": self._coerce_float(payload.get("source_quality")),
             "profile": str(payload.get("profile") or payload.get("risk_profile") or "-"),
+            "side": str(payload.get("side") or "-").upper(),
+            "stake_usdc": self._coerce_float(payload.get("stake_usdc")),
+            "order_id": str(payload.get("order_id") or ""),
+            "success": payload.get("success"),
+            "error_message": str(payload.get("error_message") or ""),
             "reasons": formatted_reasons,
             "summary": summary,
             "summary_short": self._truncate(summary, 90),
@@ -1613,54 +1736,68 @@ class ControlPanel(BasePanel):
                 dpg.add_text("")
 
     def _on_start_scan(self, *_args: object) -> None:
-        controller = self._scan_controller
+        controller = self._live_scan_controller
         if controller is None or not callable(getattr(controller, "start_scan", None)):
-            self._append_log_record({"level": "warning", "message": "Program scan controller unavailable.", "scope": "control"})
+            self._append_log_record({"level": "warning", "message": "Live program scan controller unavailable.", "scope": "control"})
             self._refresh_program_scan_controls()
             return
         try:
             controller.start_scan()
-            self._append_log_record({"level": "info", "message": "Program scan started from GUI.", "scope": "control"})
+            self._append_log_record({"level": "info", "message": "Live program scan started from GUI.", "scope": "control"})
         except Exception as exc:
-            self._append_log_record({"level": "warning", "message": f"Failed to start program scan: {exc}", "scope": "control"})
+            self._append_log_record({"level": "warning", "message": f"Failed to start live program scan: {exc}", "scope": "control"})
         self._refresh_program_scan_controls()
 
     def _on_stop_scan(self, *_args: object) -> None:
-        controller = self._scan_controller
+        controller = self._live_scan_controller
         if controller is None or not callable(getattr(controller, "stop_scan", None)):
-            self._append_log_record({"level": "warning", "message": "Program scan controller unavailable.", "scope": "control"})
+            self._append_log_record({"level": "warning", "message": "Live program scan controller unavailable.", "scope": "control"})
             self._refresh_program_scan_controls()
             return
         try:
             controller.stop_scan()
-            self._append_log_record({"level": "info", "message": "Program scan stopped from GUI.", "scope": "control"})
+            self._append_log_record({"level": "info", "message": "Live program scan stopped from GUI.", "scope": "control"})
         except Exception as exc:
-            self._append_log_record({"level": "warning", "message": f"Failed to stop program scan: {exc}", "scope": "control"})
+            self._append_log_record({"level": "warning", "message": f"Failed to stop live program scan: {exc}", "scope": "control"})
         self._refresh_program_scan_controls()
 
     def _refresh_program_scan_controls(self, payload: dict[str, Any] | None = None) -> None:
-        controller = self._scan_controller
+        controller = self._live_scan_controller
         enabled: bool | None = None
+        available: bool | None = None
         if isinstance(payload, dict) and "enabled" in payload:
             enabled = bool(payload.get("enabled"))
+        if isinstance(payload, dict) and "available" in payload:
+            available = bool(payload.get("available"))
         elif controller is not None and callable(getattr(controller, "is_scan_enabled", None)):
             try:
                 enabled = bool(controller.is_scan_enabled())
             except Exception:
                 enabled = None
+        if available is None:
+            if controller is not None and callable(getattr(controller, "is_scan_available", None)):
+                try:
+                    available = bool(controller.is_scan_available())
+                except Exception:
+                    available = False
+            else:
+                available = controller is not None and enabled is not None
 
-        available = controller is not None and enabled is not None
+        live_enabled = self._is_live_mode_enabled()
+        if not live_enabled:
+            enabled = False
+            available = False
         status = "RUNNING" if enabled else "STOPPED"
         if not available:
-            status = "UNAVAILABLE"
+            status = "STOPPED" if not live_enabled else "UNAVAILABLE"
 
         self._set_text_value("live_program_scan_status", status)
         self._set_text_color("live_program_scan_status", self._status_color(status))
 
         if dpg.does_item_exist("live_btn_start_scan"):
-            dpg.configure_item("live_btn_start_scan", enabled=available and not bool(enabled))
+            dpg.configure_item("live_btn_start_scan", enabled=live_enabled and bool(available) and not bool(enabled))
         if dpg.does_item_exist("live_btn_stop_scan"):
-            dpg.configure_item("live_btn_stop_scan", enabled=available and bool(enabled))
+            dpg.configure_item("live_btn_stop_scan", enabled=live_enabled and bool(available) and bool(enabled))
 
     def _apply_live_mode_state(self) -> None:
         live_enabled = self._is_live_mode_enabled()
@@ -1669,15 +1806,42 @@ class ControlPanel(BasePanel):
         notice = (
             ""
             if live_enabled
-            else "Live trading is inactive. Program Scan controls remain available; disable 'Paper Mode' in Config to use live trading."
+            else "Live trading is inactive while Paper Mode is ON. Use START/STOP in PAPER tab for paper scan."
         )
         if dpg.does_item_exist("live_mode_notice"):
             dpg.set_value("live_mode_notice", notice)
 
         # Interactive controls only active during live mode
-        for tag in ("live_replay_from", "live_replay_to", "live_btn_run_replay"):
+        for tag in ("live_replay_from", "live_replay_to", "live_btn_run_replay", "live_btn_start_scan", "live_btn_stop_scan"):
             if dpg.does_item_exist(tag):
                 dpg.configure_item(tag, enabled=live_enabled)
+        if dpg.does_item_exist("live_btn_open_orders"):
+            dpg.configure_item("live_btn_open_orders", enabled=live_enabled)
+        self._refresh_program_scan_controls()
+
+    def _ensure_open_orders_popup(self) -> Any | None:
+        if self._open_orders_popup is not None:
+            return self._open_orders_popup
+        if self._open_orders_fetcher is None:
+            try:
+                from src.gui.models.open_orders_fetcher import OpenOrdersFetcher
+
+                self._open_orders_fetcher = OpenOrdersFetcher.from_runtime_settings(settings)
+            except Exception:
+                self._open_orders_fetcher = None
+        if self._open_orders_fetcher is None:
+            return None
+        from src.gui.panels.open_orders_popup import OpenOrdersPopup
+
+        self._open_orders_popup = OpenOrdersPopup(self._open_orders_fetcher)
+        return self._open_orders_popup
+
+    def _ensure_signal_detail_popup(self) -> Any:
+        if self._signal_detail_popup is None:
+            from src.gui.panels.signal_detail_popup import SignalDetailPopup
+
+            self._signal_detail_popup = SignalDetailPopup()
+        return self._signal_detail_popup
 
     @staticmethod
     def _first_float(data: dict[str, Any], *keys: str) -> float | None:

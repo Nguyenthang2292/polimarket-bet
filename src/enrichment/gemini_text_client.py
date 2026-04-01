@@ -12,9 +12,9 @@ _AUTO_MODEL_VALUES = {"", "auto", "latest"}
 
 # Fallback models dùng khi auto-discovery (models.list) thất bại (timeout, firewall, v.v.)
 _FALLBACK_MODELS = [
-    "gemini-2.0-flash",
-    "gemini-1.5-flash",
-    "gemini-1.5-pro",
+    "gemini-2.5-flash",
+    "gemini-2.5-flash-lite",
+    "gemini-flash-latest",
 ]
 
 

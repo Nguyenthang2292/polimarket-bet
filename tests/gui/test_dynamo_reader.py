@@ -119,7 +119,9 @@ def test_get_account_balance_allowance_success(monkeypatch: pytest.MonkeyPatch) 
         captured["params"] = params
         captured["headers"] = headers
         captured["timeout"] = timeout
-        return _DummyResponse(200, {"balance": "123.45", "allowance": "120.00"})
+        # Polymarket CLOB API returns balance/allowance in micro-USDC (6 decimals).
+        # 123.45 USDC = 123_450_000 micro-USDC; 120.00 USDC = 120_000_000 micro-USDC.
+        return _DummyResponse(200, {"balance": "123450000", "allowance": "120000000"})
 
     monkeypatch.setattr("src.gui.models.dynamo_reader.httpx.get", _fake_get)
 
@@ -187,7 +189,8 @@ def test_get_account_balance_allowance_prefers_signer_address(monkeypatch: pytes
 
     def _fake_get(url: str, *, params: dict[str, str], headers: dict[str, str], timeout: float):  # type: ignore[override]
         captured_headers.update(headers)
-        return _DummyResponse(200, {"balance": "1.0", "allowance": "1.0"})
+        # Polymarket CLOB API returns in micro-USDC; 1.0 USDC = 1_000_000 micro-USDC.
+        return _DummyResponse(200, {"balance": "1000000", "allowance": "1000000"})
 
     monkeypatch.setattr("src.gui.models.dynamo_reader.httpx.get", _fake_get)
 
@@ -206,5 +209,81 @@ def test_get_account_balance_allowance_prefers_signer_address(monkeypatch: pytes
         polymarket_signature_type=2,
     )
 
-    assert reader.get_account_balance_allowance() == {"account_balance": 1.0, "account_allowance": 1.0}
+    result = reader.get_account_balance_allowance()
+    assert result is not None
+    assert abs(result["account_balance"] - 1.0) < 1e-9
+    assert abs(result["account_allowance"] - 1.0) < 1e-9
     assert captured_headers.get("POLY_ADDRESS") == expected_address
+
+
+def test_get_onchain_usdc_balance_returns_zero_on_non_200(monkeypatch: pytest.MonkeyPatch) -> None:
+    class _DummyResponse:
+        status_code = 401
+        text = "Unauthorized"
+
+        def json(self) -> dict[str, str]:
+            raise ValueError("not json")
+
+    call_count = {"value": 0}
+
+    def _fake_post(url: str, *, json: dict[str, object], timeout: float):  # type: ignore[override]
+        call_count["value"] += 1
+        return _DummyResponse()
+
+    monkeypatch.setattr("src.gui.models.dynamo_reader.httpx.post", _fake_post)
+
+    reader = DynamoReader(
+        table_prefix=TABLE_PREFIX,
+        region="ap-southeast-1",
+        polygon_rpc_url="https://polygon-rpc.com",
+    )
+    reader._last_onchain_query_ts = 0.0
+
+    assert reader._get_onchain_usdc_balance("0xabc123") == 0.0
+    assert call_count["value"] == 2
+
+
+def test_get_onchain_usdc_balance_falls_back_and_promotes_healthy_rpc(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class _DummyResponse:
+        status_code = 200
+
+        @staticmethod
+        def json() -> dict[str, str]:
+            return {"result": "0xf4240"}  # 1,000,000 raw = 1.0 USDC
+
+    call_order: list[str] = []
+
+    def _fake_post(url: str, *, json: dict[str, object], timeout: float):  # type: ignore[override]
+        call_order.append(url)
+        if url == "https://rpc.bad":
+            raise OSError("[Errno 11001] getaddrinfo failed")
+        return _DummyResponse()
+
+    monkeypatch.setattr("src.gui.models.dynamo_reader.httpx.post", _fake_post)
+
+    reader = DynamoReader(
+        table_prefix=TABLE_PREFIX,
+        region="ap-southeast-1",
+        polygon_rpc_url="https://rpc.bad,https://rpc.good",
+    )
+    reader._last_onchain_query_ts = 0.0
+
+    assert reader._get_onchain_usdc_balance("0xabc123") == 2.0
+    assert call_order == [
+        "https://rpc.bad",
+        "https://rpc.good",
+        "https://rpc.good",
+    ]
+
+
+def test_get_onchain_usdc_balance_skipped_when_rpc_url_empty() -> None:
+    reader = DynamoReader(
+        table_prefix=TABLE_PREFIX,
+        region="ap-southeast-1",
+        polygon_rpc_url="",
+    )
+    reader._last_onchain_query_ts = 0.0
+
+    assert reader._get_onchain_usdc_balance("0xabc123") is None

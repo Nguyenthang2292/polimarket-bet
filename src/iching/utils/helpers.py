@@ -82,8 +82,8 @@ def clean_images_folder() -> int:
     # Create folder if it doesn't exist (with parents=True to create intermediate directories)
     images_dir.mkdir(exist_ok=True, parents=True)
 
-    # Common image file extensions
-    image_extensions = {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".svg", ".webp", ".ico", ".tiff", ".tif"}
+    # Image and associated data file extensions
+    image_extensions = {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".svg", ".webp", ".ico", ".tiff", ".tif", ".json"}
 
     # Count files before deletion
     deleted_count = 0

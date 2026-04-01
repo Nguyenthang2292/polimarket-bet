@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Any
+from typing import Any, Callable
 
 import structlog
 
@@ -9,6 +9,7 @@ from src.config import settings
 from src.ingestion.polymarket_client import PolymarketAPIError, PolymarketClient
 from src.events.schemas import utc_now
 from src.messaging.sqs import SQSPublisher
+from src.utils.signal_api_lock import build_default_open_position_counter, evaluate_signal_api_lock
 
 logger = structlog.get_logger()
 
@@ -45,8 +46,25 @@ async def run_ingestion_cycle(
     client: PolymarketClient | None = None,
     *,
     event_bus: Any | None = None,
+    open_position_counter: Callable[[], int] | None = None,
 ) -> int:
     ingestion_client = client or PolymarketClient()
+    lock_state = evaluate_signal_api_lock(counter=open_position_counter)
+    if lock_state.locked:
+        logger.info(
+            "ingestion.signal_api_lock_active",
+            open_positions=lock_state.open_positions,
+            reason=lock_state.reason,
+        )
+        _publish_live_status(
+            event_bus,
+            engine_state="RUNNING",
+            scan_state="IDLE",
+            grok_status="LOCKED",
+            gemini_status="LOCKED",
+        )
+        return 0
+
     _publish_live_status(
         event_bus,
         engine_state="RUNNING",
@@ -89,9 +107,16 @@ async def run_forever(
     cycle_seconds: int = DEFAULT_CYCLE_SECONDS,
     *,
     event_bus: Any | None = None,
+    open_position_counter: Callable[[], int] | None = None,
 ) -> None:
+    counter = open_position_counter or build_default_open_position_counter()
     while True:
-        await run_ingestion_cycle(publisher=publisher, client=client, event_bus=event_bus)
+        await run_ingestion_cycle(
+            publisher=publisher,
+            client=client,
+            event_bus=event_bus,
+            open_position_counter=counter,
+        )
         await asyncio.sleep(cycle_seconds)
 
 

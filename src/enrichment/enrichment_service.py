@@ -95,6 +95,56 @@ class EnrichmentService:
                 telemetry_gemini = _PaperApiTelemetryClient("gemini", gemini_client, self._event_bus)
                 setattr(self.extractor, "gemini_client", telemetry_gemini)
 
+    async def enrich_only(self, event: MarketCandidateEvent) -> EnrichedSignalEvent:
+        """Enrich market candidate mà KHÔNG publish lên SQS.
+
+        Dùng cho in-process pipeline (GUI livetrade) để tránh round-trip
+        qua SQS queue. Toàn bộ logic giống process() nhưng không gọi
+        self.publisher.publish().
+        """
+        token = _paper_market_id.set(event.market_id)
+        try:
+            model = await self.grok_client.get_latest_model()
+            messages, tools = MarketPromptBuilder.build_search_prompt(
+                event=event,
+                max_search_results=self.grok_search_max_results,
+            )
+            raw_analysis = await self.grok_client.chat_complete_with_tools(
+                model=model,
+                messages=messages,
+                tools=tools,
+            )
+
+            try:
+                signal = await self.extractor.extract(raw_analysis=raw_analysis, model=model)
+                enriched = EnrichedSignalEvent(
+                    market_id=event.market_id,
+                    grok_status="success",
+                    agreement_ratio=signal.agreement_ratio,
+                    confidence_score=signal.confidence_score,
+                    source_quality=signal.source_quality,
+                    raw_payload_ref=raw_analysis,
+                    grok_model=model,
+                    raw_analysis=raw_analysis,
+                )
+            except ExtractionFailedError:
+                enriched = EnrichedSignalEvent(
+                    market_id=event.market_id,
+                    grok_status="error",
+                    agreement_ratio=None,
+                    confidence_score=None,
+                    source_quality=None,
+                    raw_payload_ref=raw_analysis,
+                    grok_model=model,
+                    raw_analysis=raw_analysis,
+                )
+
+            self._persist(enriched)
+            # NOTE: Không publish SQS — caller xử lý tiếp
+            return enriched
+        finally:
+            _paper_market_id.reset(token)
+
     async def process(self, event: MarketCandidateEvent) -> EnrichedSignalEvent:
         token = _paper_market_id.set(event.market_id)
         self._publish_paper_log_line(

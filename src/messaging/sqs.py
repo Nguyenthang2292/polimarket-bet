@@ -4,13 +4,16 @@ import boto3
 from pydantic import BaseModel
 import structlog
 
+from src.config import settings
+
 logger = structlog.get_logger()
 
 
 class SQSPublisher:
-    def __init__(self, queue_url: str, client=None):
+    def __init__(self, queue_url: str, client=None, region_name: str | None = None):
         self.queue_url = queue_url
-        self.client = client or boto3.client("sqs")
+        resolved_region = region_name or settings.aws_region
+        self.client = client or boto3.client("sqs", region_name=resolved_region)
 
     def publish(self, event: BaseModel) -> str:
         body = event.model_dump_json()
@@ -29,9 +32,17 @@ class SQSPublisher:
 
 
 class SQSConsumer:
-    def __init__(self, queue_url: str, client=None, max_messages: int = 10, wait_seconds: int = 20):
+    def __init__(
+        self,
+        queue_url: str,
+        client=None,
+        max_messages: int = 10,
+        wait_seconds: int = 20,
+        region_name: str | None = None,
+    ):
         self.queue_url = queue_url
-        self.client = client or boto3.client("sqs")
+        resolved_region = region_name or settings.aws_region
+        self.client = client or boto3.client("sqs", region_name=resolved_region)
         self.max_messages = max_messages
         self.wait_seconds = wait_seconds
 

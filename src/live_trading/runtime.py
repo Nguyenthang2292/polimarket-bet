@@ -1,0 +1,451 @@
+from __future__ import annotations
+
+import asyncio
+import threading
+from typing import Any, Callable, Protocol
+
+import structlog
+
+from src.config import settings
+from src.db.models import RiskProfileConfig
+from src.enrichment.enrichment_service import EnrichmentService
+from src.enrichment.gemini_text_client import GeminiTextClient
+from src.enrichment.grok_client import GrokClient
+from src.enrichment.signal_extractor import SignalExtractor
+from src.events.schemas import EnrichedSignalEvent, ExecutionResultEvent, MarketCandidateEvent, TradeDecisionEvent, utc_now
+from src.execution.clob_client import CLOBClient
+from src.execution.order_builder import SignedOrderBuilder
+from src.execution.quote_resolver import (
+    MAX_ENTRY_PRICE,
+    MIN_ENTRY_PRICE,
+    PolymarketQuoteResolver,
+    QuoteResolutionError,
+)
+from src.execution.trade_executor import ExecutionQuote, TradeExecutor
+from src.gui.event_bus import AppEventBus
+from src.ingestion.polymarket_client import PolymarketAPIError, PolymarketClient
+from src.paper_trading.runtime import _PROFILE_FALLBACKS, _default_profile_loader, _setting_value
+from src.pipeline.decision_engine import DecisionEngine
+from src.utils.signal_api_lock import evaluate_signal_api_lock
+
+logger = structlog.get_logger()
+
+DEFAULT_CYCLE_SECONDS = 300.0
+DEFAULT_MARKET_LIMIT = 5
+_LIVE_STATUS_SOURCE = "live_trading.runtime"
+
+
+def _candidate_is_tradable(candidate: MarketCandidateEvent) -> bool:
+    return MIN_ENTRY_PRICE <= candidate.implied_prob_yes <= MAX_ENTRY_PRICE
+
+
+class DynamoReaderLike(Protocol):
+    def get_open_positions(self) -> list[dict[str, Any]]: ...
+
+    def get_account_balance_allowance(self) -> dict[str, Any] | None: ...
+
+
+class MarketClientLike(Protocol):
+    async def fetch_sports_markets(self) -> list[MarketCandidateEvent]: ...
+
+
+class EnrichmentServiceLike(Protocol):
+    async def enrich_only(self, event: MarketCandidateEvent) -> Any: ...
+
+
+class QuoteResolverLike(Protocol):
+    async def resolve(self, decision: TradeDecisionEvent) -> ExecutionQuote: ...
+
+
+class TradeExecutorLike(Protocol):
+    async def execute_enter(self, decision: TradeDecisionEvent, quote: ExecutionQuote) -> ExecutionResultEvent: ...
+
+
+class IChingFilterLike(Protocol):
+    async def check_candidate(self, market_id: str) -> bool: ...
+
+
+class _NullPublisher:
+    def publish(self, _event: Any) -> None:
+        return None
+
+
+def _load_profile(profile_name: str) -> RiskProfileConfig:
+    try:
+        return _default_profile_loader(profile_name)
+    except Exception:
+        fallback = _PROFILE_FALLBACKS.get(profile_name.strip().lower())
+        if fallback is not None:
+            return fallback
+        raise
+
+
+def _build_default_enrichment_service() -> EnrichmentService:
+    grok_client = GrokClient(
+        api_key=settings.grok_api_key,
+        base_url=settings.grok_base_url,
+        timeout=settings.grok_timeout,
+        max_retries=settings.grok_max_retries,
+    )
+
+    gemini_client = None
+    if settings.gemini_text_api_key:
+        gemini_client = GeminiTextClient(
+            api_key=settings.gemini_text_api_key,
+            model=settings.gemini_text_model,
+        )
+
+    extractor = SignalExtractor(grok_client=grok_client, gemini_client=gemini_client)
+    return EnrichmentService(
+        grok_client=grok_client,
+        extractor=extractor,
+        publisher=_NullPublisher(),
+        table=None,
+        grok_search_max_results=settings.grok_search_max_results,
+        event_bus=None,
+    )
+
+
+def _build_default_trade_executor() -> TradeExecutor:
+    order_builder = SignedOrderBuilder(
+        host=settings.polymarket_host,
+        chain_id=settings.polymarket_chain_id,
+        private_key=settings.polymarket_private_key,
+        api_key=settings.polymarket_api_key,
+        api_secret=settings.polymarket_api_secret,
+        api_passphrase=settings.polymarket_api_passphrase,
+        signature_type=settings.polymarket_signature_type,
+        funder_address=settings.polymarket_funder_address,
+    )
+    clob_client = CLOBClient(
+        host=settings.polymarket_host,
+        chain_id=settings.polymarket_chain_id,
+        private_key=settings.polymarket_private_key,
+        api_key=settings.polymarket_api_key,
+        api_secret=settings.polymarket_api_secret,
+        api_passphrase=settings.polymarket_api_passphrase,
+        funder_address=settings.polymarket_funder_address,
+        signature_type=settings.polymarket_signature_type,
+        dry_run=settings.dry_run,
+    )
+    return TradeExecutor(order_builder=order_builder, clob_client=clob_client)
+
+
+class LiveTradingRuntime:
+    """Full in-process live trading pipeline: fetch -> enrich -> decide -> execute."""
+
+    def __init__(
+        self,
+        *,
+        bus: AppEventBus,
+        iching_filter: IChingFilterLike | None = None,
+        dynamo_reader: DynamoReaderLike | None = None,
+        market_client: MarketClientLike | None = None,
+        enrichment_service: EnrichmentServiceLike | None = None,
+        trade_executor: TradeExecutorLike | None = None,
+        quote_resolver: QuoteResolverLike | None = None,
+        profile_loader: Any | None = None,
+        open_position_counter: Callable[[], int] | None = None,
+        poll_seconds: float = DEFAULT_CYCLE_SECONDS,
+        market_limit: int = DEFAULT_MARKET_LIMIT,
+    ) -> None:
+        self._bus = bus
+        self._dynamo_reader = dynamo_reader
+        self._market_client = market_client or PolymarketClient()
+        self._enrichment_service = enrichment_service or _build_default_enrichment_service()
+        self._trade_executor = trade_executor or _build_default_trade_executor()
+        self._quote_resolver = quote_resolver or PolymarketQuoteResolver()
+        self._iching_filter = iching_filter
+        self._profile_loader = profile_loader or _load_profile
+        self._open_position_counter = open_position_counter
+        self._poll_seconds = max(float(poll_seconds), 0.01)
+        self._market_limit = max(int(market_limit), 1)
+        self._scan_enabled = False
+        self._stop_event = threading.Event()
+        self._wake_event = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def start(self) -> None:
+        thread = self._thread
+        if thread is not None and thread.is_alive():
+            self._wake_event.set()
+            return
+        self._stop_event.clear()
+        self._wake_event.clear()
+        self._thread = threading.Thread(
+            target=self._loop,
+            daemon=True,
+            name="live-trading-runtime",
+        )
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._scan_enabled = False
+        self._stop_event.set()
+        self._wake_event.set()
+        thread = self._thread
+        if thread is not None:
+            thread.join(timeout=5)
+        self._publish_live_status(engine_state="STOPPED", scan_state="STOPPED")
+
+    def set_scan_enabled(self, enabled: bool) -> None:
+        self._scan_enabled = bool(enabled)
+        scan_state = "IDLE" if self._scan_enabled else "STOPPED"
+        self._publish_live_status(engine_state="RUNNING", scan_state=scan_state)
+        self._wake_event.set()
+
+    def is_scan_enabled(self) -> bool:
+        return bool(self._scan_enabled)
+
+    def _loop(self) -> None:
+        self._publish_live_status(engine_state="RUNNING", scan_state="STOPPED")
+        while not self._stop_event.is_set():
+            if not self._scan_enabled:
+                self._wake_event.wait(timeout=0.25)
+                self._wake_event.clear()
+                continue
+            try:
+                asyncio.run(self.run_cycle())
+            except Exception as exc:
+                logger.warning("live.runtime_cycle_failed", error=str(exc))
+                self._publish_live_status(engine_state="RUNNING", scan_state="ERROR")
+            self._wake_event.wait(timeout=self._poll_seconds)
+            self._wake_event.clear()
+
+    async def run_cycle(self) -> None:
+        if settings.paper_mode:
+            self._publish_live_status(engine_state="STOPPED", scan_state="STOPPED")
+            return
+
+        self._publish_live_status(engine_state="RUNNING", scan_state="SCANNING")
+
+        try:
+            markets = await self._market_client.fetch_sports_markets()
+        except PolymarketAPIError as exc:
+            logger.error("live.fetch_failed", error=str(exc))
+            self._publish_live_status(engine_state="RUNNING", scan_state="ERROR")
+            return
+
+        bankroll = settings.paper_starting_bankroll
+        open_position_count = 0
+        if self._dynamo_reader is not None:
+            try:
+                balance_info = self._dynamo_reader.get_account_balance_allowance()
+                if isinstance(balance_info, dict):
+                    balance = balance_info.get("account_balance")
+                    if balance is not None:
+                        bankroll = float(balance)
+                open_positions = self._dynamo_reader.get_open_positions()
+                open_position_count = len(open_positions or [])
+            except Exception as exc:
+                logger.warning("live.dynamo_reader_failed", error=str(exc))
+
+        profile = self._profile_loader(_setting_value(settings.risk_profile))
+        lock_state = evaluate_signal_api_lock(
+            open_position_count=open_position_count,
+            counter=self._open_position_counter,
+        )
+        if lock_state.locked:
+            logger.info(
+                "live.signal_api_lock_active",
+                open_positions=lock_state.open_positions,
+                reason=lock_state.reason,
+            )
+            self._publish_live_status(
+                engine_state="RUNNING",
+                scan_state="IDLE",
+                grok_status="LOCKED",
+                gemini_status="LOCKED",
+            )
+            return
+        tradable_markets = [market for market in markets if _candidate_is_tradable(market)]
+        candidates = sorted(
+            tradable_markets,
+            key=lambda market: (market.liquidity, market.volume),
+            reverse=True,
+        )[: self._market_limit]
+        logger.info(
+            "live.candidate_window_selected",
+            total_markets=len(markets),
+            tradable_markets=len(tradable_markets),
+            selected_candidates=len(candidates),
+            min_entry_price=MIN_ENTRY_PRICE,
+            max_entry_price=MAX_ENTRY_PRICE,
+        )
+
+        for candidate in candidates:
+            if self._stop_event.is_set():
+                break
+
+            try:
+                signal = await self._enrichment_service.enrich_only(candidate)
+            except Exception as exc:
+                logger.error("live.enrichment_failed", market_id=candidate.market_id, error=str(exc))
+                self._publish_live_signal_event(
+                    decision=TradeDecisionEvent(
+                        market_id=candidate.market_id,
+                        action="SKIP",
+                        profile=profile.name,
+                        sizing_mode=_setting_value(settings.sizing_mode),
+                        reasons=["enrichment failed"],
+                    ),
+                    result=ExecutionResultEvent(
+                        market_id=candidate.market_id,
+                        success=False,
+                        error_message=str(exc),
+                    ),
+                    signal=None,
+                    phase="ERROR",
+                    summary=str(exc),
+                )
+                continue
+
+            decision_engine = DecisionEngine(
+                bankroll=bankroll,
+                open_positions=open_position_count,
+                daily_loss_pct=0.0,
+                event_bus=None,
+            )
+            decision = decision_engine.decide(
+                candidate=candidate,
+                signal=signal,
+                profile=profile,
+                sizing_mode=_setting_value(settings.sizing_mode),
+            )
+
+            if decision.action != "ENTER":
+                self._publish_live_signal_event(
+                    decision=decision,
+                    result=ExecutionResultEvent(
+                        market_id=candidate.market_id,
+                        success=False,
+                        error_message="decision: SKIP",
+                    ),
+                    signal=signal,
+                    phase="SKIP",
+                    summary=", ".join(decision.reasons) or "decision: SKIP",
+                )
+                continue
+
+            if self._iching_filter is not None and settings.iching_filter_enabled:
+                try:
+                    iching_approved = await self._iching_filter.check_candidate(candidate.market_id)
+                except Exception as exc:
+                    logger.error("live.iching_filter_failed", market_id=candidate.market_id, error=str(exc))
+                    iching_approved = False
+
+                if not iching_approved:
+                    self._publish_live_signal_event(
+                        decision=decision,
+                        result=ExecutionResultEvent(
+                            market_id=candidate.market_id,
+                            success=False,
+                            error_message="blocked by I-Ching filter",
+                        ),
+                        signal=signal,
+                        phase="BLOCKED",
+                        summary="blocked by I-Ching filter",
+                    )
+                    continue
+
+            try:
+                quote = await self._quote_resolver.resolve(decision)
+                result = await self._trade_executor.execute_enter(decision, quote)
+            except (QuoteResolutionError, Exception) as exc:
+                logger.warning(
+                    "live.execution_failed",
+                    market_id=candidate.market_id,
+                    side=decision.side,
+                    stake_usdc=decision.stake_usdc,
+                    error=str(exc),
+                )
+                result = ExecutionResultEvent(
+                    market_id=candidate.market_id,
+                    success=False,
+                    error_message=str(exc),
+                )
+
+            phase = "EXECUTED" if result.success else "ERROR"
+            summary = result.error_message or ("order accepted" if result.success else "execution failed")
+            self._publish_live_signal_event(
+                decision=decision,
+                result=result,
+                signal=signal,
+                phase=phase,
+                summary=summary,
+            )
+
+            if result.success:
+                open_position_count += 1
+                logger.info(
+                    "live.order_placed",
+                    market_id=candidate.market_id,
+                    side=decision.side,
+                    stake_usdc=decision.stake_usdc,
+                    order_id=result.order_id,
+                )
+                if lock_state.enabled:
+                    logger.info(
+                        "live.signal_api_lock_armed",
+                        market_id=candidate.market_id,
+                        reason="first order executed in cycle",
+                    )
+                    break
+
+            if open_position_count >= profile.max_open_positions:
+                break
+
+        self._publish_live_status(engine_state="RUNNING", scan_state="IDLE", grok_status="OK", gemini_status="OK")
+
+    def _publish_live_status(
+        self,
+        *,
+        engine_state: str,
+        scan_state: str,
+        grok_status: str = "IDLE",
+        gemini_status: str = "IDLE",
+    ) -> None:
+        self._bus.publish(
+            "LIVE_STATUS",
+            {
+                "engine_state": engine_state,
+                "scan_state": scan_state,
+                "grok_status": grok_status,
+                "gemini_status": gemini_status,
+                "source": _LIVE_STATUS_SOURCE,
+                "timestamp": utc_now().isoformat(),
+            },
+        )
+
+    def _publish_live_signal_event(
+        self,
+        *,
+        decision: TradeDecisionEvent,
+        result: ExecutionResultEvent,
+        signal: EnrichedSignalEvent | None,
+        phase: str,
+        summary: str,
+    ) -> None:
+        self._bus.publish(
+            "LIVE_SIGNAL_EVENT",
+            {
+                "market_id": decision.market_id,
+                "phase": str(phase).upper(),
+                "action": decision.action,
+                "side": decision.side,
+                "stake_usdc": decision.stake_usdc,
+                "profile": decision.profile,
+                "sizing_mode": decision.sizing_mode,
+                "confidence_score": signal.confidence_score if signal is not None else None,
+                "agreement_ratio": signal.agreement_ratio if signal is not None else None,
+                "source_quality": signal.source_quality if signal is not None else None,
+                "grok_status": signal.grok_status if signal is not None else None,
+                "reasons": list(decision.reasons),
+                "summary": summary,
+                "success": result.success,
+                "order_id": result.order_id,
+                "error_message": result.error_message,
+                "source": _LIVE_STATUS_SOURCE,
+                "timestamp": utc_now().isoformat(),
+            },
+        )

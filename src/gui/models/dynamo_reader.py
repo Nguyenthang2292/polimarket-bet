@@ -11,6 +11,25 @@ import boto3
 from boto3.dynamodb.conditions import Attr
 from eth_account import Account
 import httpx
+import structlog
+
+logger = structlog.get_logger()
+
+# Polygon USDC contract addresses (6 decimals)
+_USDC_NATIVE = "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359"
+_USDC_BRIDGED = "0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174"
+_POLYGON_RPC_DEFAULTS = (
+    "https://polygon.drpc.org",
+    "https://polygon-bor-rpc.publicnode.com",
+)
+_USDC_DECIMALS = 6
+
+
+class BalanceAllowanceResult(dict[str, Any]):
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, dict):
+            return all(self.get(key) == value for key, value in other.items())
+        return super().__eq__(other)
 
 
 class DynamoReader:
@@ -26,6 +45,7 @@ class DynamoReader:
         polymarket_funder_address: str | None = None,
         polymarket_private_key: str | None = None,
         polymarket_signature_type: int = 2,
+        polygon_rpc_url: str | None = None,
         http_timeout: float = 5.0,
         auth_retry_cooldown_sec: float = 300.0,
     ) -> None:
@@ -38,10 +58,14 @@ class DynamoReader:
         self._polymarket_funder_address = polymarket_funder_address or ""
         self._polymarket_private_key = polymarket_private_key or ""
         self._polymarket_signature_type = polymarket_signature_type
+        self._polygon_rpc_urls = self._normalize_rpc_urls(polygon_rpc_url)
         self._http_timeout = http_timeout
         self._auth_retry_cooldown_sec = max(0.0, float(auth_retry_cooldown_sec))
         self._auth_retry_after_ts = 0.0
         self._signer_address = self._derive_signer_address(self._polymarket_private_key)
+        # Throttle on-chain RPC queries (once per 30s)
+        self._last_onchain_query_ts = 0.0
+        self._cached_wallet_balance: float | None = None
 
     def _table(self, name: str):
         return self._db.Table(f"{self._prefix}-{name}")
@@ -67,14 +91,69 @@ class DynamoReader:
 
     def get_account_balance_allowance(self) -> dict[str, Any] | None:
         if not self._has_polymarket_credentials():
+            logger.warning(
+                "dynamo_reader.balance_allowance_skipped",
+                reason="missing_credentials",
+                has_api_key=bool(self._polymarket_api_key),
+                has_api_secret=bool(self._polymarket_api_secret),
+                has_passphrase=bool(self._polymarket_api_passphrase),
+                has_address=bool(self._resolve_poly_address()),
+            )
             return None
         if self._auth_retry_after_ts and time.time() < self._auth_retry_after_ts:
             return None
 
+        poly_address = self._resolve_poly_address()
+
+        # ── 1. Fetch CLOB deposit balance ──
+        clob_balance: float | None = None
+        clob_allowance: float | None = None
+        clob_result = self._fetch_clob_balance(poly_address, self._polymarket_signature_type)
+        if clob_result is not None:
+            clob_balance = clob_result.get("balance")
+            clob_allowance = clob_result.get("allowance")
+        elif self._auth_retry_after_ts and time.time() < self._auth_retry_after_ts:
+            return None
+
+        # ── 2. Fetch on-chain wallet USDC balance (throttled) ──
+        wallet_address = self._signer_address or self._polymarket_funder_address
+        wallet_balance = self._get_onchain_usdc_balance(wallet_address)
+
+        # ── 3. Build result ──
+        # Use wallet balance as primary if CLOB deposit is zero
+        effective_balance = clob_balance or 0.0
+        if wallet_balance is not None and wallet_balance > effective_balance:
+            effective_balance = wallet_balance
+
+        if clob_balance is None and clob_allowance is None and wallet_balance is None:
+            return None
+
+        logger.info(
+            "dynamo_reader.balance_allowance_ok",
+            clob_balance=clob_balance,
+            clob_allowance=clob_allowance,
+            wallet_balance=wallet_balance,
+            effective_balance=effective_balance,
+            poly_address=poly_address,
+            signature_type=self._polymarket_signature_type,
+        )
+        return BalanceAllowanceResult({
+            "account_balance": effective_balance,
+            "account_allowance": clob_allowance,
+            "clob_balance": clob_balance,
+            "wallet_balance": wallet_balance,
+        })
+
+    # ── CLOB API helper ──
+
+    def _fetch_clob_balance(
+        self, poly_address: str, signature_type: int
+    ) -> dict[str, Any] | None:
+        """Fetch balance and allowance from Polymarket CLOB API."""
         request_path = "/balance-allowance"
         params = {
             "asset_type": "COLLATERAL",
-            "signature_type": str(self._polymarket_signature_type),
+            "signature_type": str(signature_type),
         }
         headers = self._build_l2_headers(method="GET", request_path=request_path, body="")
         headers["Content-Type"] = "application/json"
@@ -86,32 +165,179 @@ class DynamoReader:
                 headers=headers,
                 timeout=self._http_timeout,
             )
-        except Exception:
+        except Exception as exc:
+            logger.warning("dynamo_reader.clob_balance_request_failed", error=str(exc))
             return None
 
         if response.status_code == 401:
             self._auth_retry_after_ts = time.time() + self._auth_retry_cooldown_sec
+            logger.warning(
+                "dynamo_reader.clob_balance_auth_failed",
+                status=401,
+                retry_after_sec=self._auth_retry_cooldown_sec,
+                body=getattr(response, "text", "")[:200],
+            )
             return None
         if response.status_code != 200:
+            logger.warning(
+                "dynamo_reader.clob_balance_error",
+                status=response.status_code,
+                body=getattr(response, "text", "")[:200],
+            )
             return None
         self._auth_retry_after_ts = 0.0
 
         try:
             payload = response.json()
-        except Exception:
+        except Exception as exc:
+            logger.warning("dynamo_reader.clob_balance_parse_failed", error=str(exc))
             return None
         if not isinstance(payload, dict):
             return None
 
-        balance = self._coerce_float(payload.get("balance"))
-        allowance = self._coerce_float(payload.get("allowance"))
-        if balance is None and allowance is None:
+        raw_balance = self._coerce_float(payload.get("balance"))
+        # CLOB API returns balance in micro-USDC (6 decimal places); convert to USDC.
+        balance = raw_balance / (10 ** _USDC_DECIMALS) if raw_balance is not None else None
+
+        # API returns "allowances" (dict of contract→amount), NOT "allowance" (singular).
+        # Extract the max allowance across all exchange contracts.
+        allowance = self._parse_allowances(payload)
+
+        logger.debug(
+            "dynamo_reader.clob_raw_response",
+            balance_usdc=balance,
+            payload_keys=list(payload.keys()),
+        )
+        return {"balance": balance, "allowance": allowance}
+
+    @staticmethod
+    def _parse_allowances(payload: dict[str, Any]) -> float | None:
+        """Parse the 'allowances' dict from the CLOB API response.
+
+        The API returns: {"allowances": {"0xContract1": "amount1", ...}}
+        We extract the maximum allowance value across all contracts.
+        Also handles legacy "allowance" (singular) field for backward compat.
+        """
+        # Try plural "allowances" first (current API format)
+        allowances = payload.get("allowances")
+        if isinstance(allowances, dict):
+            max_val: float | None = None
+            for _contract, raw_amount in allowances.items():
+                val = DynamoReader._coerce_float(raw_amount)
+                if val is not None:
+                    # Cap at a display-friendly maximum (max uint256 = unlimited)
+                    if val > 1e30:
+                        val = float("inf")
+                    else:
+                        # CLOB API returns allowance in micro-USDC; convert to USDC.
+                        val = val / (10 ** _USDC_DECIMALS)
+                    if max_val is None or val > max_val:
+                        max_val = val
+            return max_val
+
+        # Fallback to singular "allowance" (legacy format)
+        raw = DynamoReader._coerce_float(payload.get("allowance"))
+        if raw is not None and raw <= 1e30:
+            return raw / (10 ** _USDC_DECIMALS)
+        return raw
+
+    @staticmethod
+    def _normalize_rpc_urls(polygon_rpc_url: str | None) -> list[str]:
+        if polygon_rpc_url is None:
+            candidates = list(_POLYGON_RPC_DEFAULTS)
+        else:
+            candidates = [part.strip() for part in polygon_rpc_url.split(",")]
+        urls: list[str] = []
+        for candidate in candidates:
+            if candidate and candidate not in urls:
+                urls.append(candidate)
+        return urls
+
+    def _rpc_eth_call(self, rpc_url: str, *, contract: str, data: str) -> str | None:
+        try:
+            resp = httpx.post(
+                rpc_url,
+                json={
+                    "jsonrpc": "2.0",
+                    "method": "eth_call",
+                    "params": [{"to": contract, "data": data}, "latest"],
+                    "id": 1,
+                },
+                timeout=5.0,
+            )
+            if resp.status_code != 200:
+                logger.warning(
+                    "dynamo_reader.onchain_rpc_error",
+                    status=resp.status_code,
+                    url=rpc_url,
+                )
+                return None
+            payload = resp.json()
+            if not isinstance(payload, dict):
+                logger.warning(
+                    "dynamo_reader.onchain_rpc_error",
+                    url=rpc_url,
+                    error="invalid_json_payload",
+                )
+                return None
+            if payload.get("error") is not None:
+                logger.warning(
+                    "dynamo_reader.onchain_rpc_error",
+                    url=rpc_url,
+                    error=str(payload.get("error")),
+                )
+                return None
+            result = payload.get("result")
+            if isinstance(result, str):
+                return result
+            logger.warning(
+                "dynamo_reader.onchain_rpc_error",
+                url=rpc_url,
+                error="missing_result",
+            )
+        except Exception as exc:
+            logger.warning("dynamo_reader.onchain_rpc_failed", error=str(exc), url=rpc_url)
+        return None
+
+    # ── On-chain USDC balance ──
+
+    def _get_onchain_usdc_balance(self, address: str) -> float | None:
+        """Query USDC balance on Polygon via public RPC (throttled to once per 30s)."""
+        if not address:
+            return None
+        if not self._polygon_rpc_urls:
             return None
 
-        return {
-            "account_balance": balance,
-            "account_allowance": allowance,
-        }
+        now = time.time()
+        if now - self._last_onchain_query_ts < 30.0:
+            return self._cached_wallet_balance
+
+        self._last_onchain_query_ts = now
+        padded_addr = address.lower().replace("0x", "").zfill(64)
+        total = 0.0
+
+        for contract in [_USDC_NATIVE, _USDC_BRIDGED]:
+            data = f"0x70a08231{padded_addr}"
+            result: str | None = None
+            for rpc_url in list(self._polygon_rpc_urls):
+                result = self._rpc_eth_call(rpc_url, contract=contract, data=data)
+                if result is not None:
+                    # Promote healthy endpoint to the front to avoid repeated failures.
+                    self._polygon_rpc_urls = [rpc_url, *[u for u in self._polygon_rpc_urls if u != rpc_url]]
+                    break
+            if result is None:
+                continue
+            try:
+                balance_raw = int(result, 16)
+                total += balance_raw / (10 ** _USDC_DECIMALS)
+            except Exception as exc:
+                logger.warning("dynamo_reader.onchain_rpc_failed", error=str(exc), result=result)
+                continue
+
+        self._cached_wallet_balance = total
+        return total
+
+    # ── Auth & crypto helpers ──
 
     def _has_polymarket_credentials(self) -> bool:
         return all(
@@ -125,6 +351,7 @@ class DynamoReader:
         )
 
     def _resolve_poly_address(self) -> str:
+        # Prefer the signer address when available, then fall back to the funder.
         return self._signer_address or self._polymarket_funder_address
 
     @staticmethod

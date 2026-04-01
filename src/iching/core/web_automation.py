@@ -30,6 +30,7 @@ from src.iching._config import (
 )
 from src.iching.core.data_models import IChingResult
 from src.iching.core.result_extractor import IChingResultExtractor
+from src.iching.utils.helpers import clean_images_folder
 
 try:
     from webdriver_manager.chrome import ChromeDriverManager as _ChromeDriverManager
@@ -173,6 +174,9 @@ def save_result_screenshot(
     iching_result = None
 
     try:
+        # Xóa các file cũ trước khi lưu ảnh mới
+        clean_images_folder()
+
         # Tạo thư mục images nếu chưa có (sử dụng project-configured path)
         images_dir = IMAGES_DIR
         images_dir.mkdir(exist_ok=True, parents=True)

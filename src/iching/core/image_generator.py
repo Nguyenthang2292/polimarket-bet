@@ -22,7 +22,7 @@ from src.iching._config import (
     RECTANGLE_START_X,
     START_Y,
 )
-from src.iching.utils.helpers import get_font
+from src.iching.utils.helpers import clean_images_folder, get_font
 
 _log = logging.getLogger(__name__)
 
@@ -183,6 +183,9 @@ def create_hexagram_image(grouped_string: List[str], filename: str = "hexagram.p
                 fill="gray",
             )
             _log.warning(f"Nhóm không hợp lệ: {group}")
+
+    # Xóa các file cũ trước khi lưu ảnh mới
+    clean_images_folder()
 
     # Sử dụng project-configured output directory
     output_dir = IMAGES_DIR

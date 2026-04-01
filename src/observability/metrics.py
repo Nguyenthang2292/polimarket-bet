@@ -6,14 +6,25 @@ from typing import Any
 import boto3  # type: ignore[import-untyped]
 import structlog  # type: ignore[import-not-found]
 
+from src.config import settings
+
 
 logger = structlog.get_logger()
 
 
 class MetricsPublisher:
-    def __init__(self, namespace: str = "PolymarketBot", client: Any = None) -> None:
+    def __init__(
+        self,
+        namespace: str = "PolymarketBot",
+        client: Any = None,
+        region_name: str | None = None,
+    ) -> None:
         self.namespace = namespace
-        self.client: Any = client or boto3.client("cloudwatch")  # pyright: ignore[reportUnknownMemberType]
+        resolved_region = region_name or settings.aws_region
+        self.client: Any = client or boto3.client(  # pyright: ignore[reportUnknownMemberType]
+            "cloudwatch",
+            region_name=resolved_region,
+        )
 
     def _put(
         self,

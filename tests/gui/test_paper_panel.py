@@ -103,6 +103,8 @@ def _make_panel(enabled: bool = True):
     module = _load_module()
     fake_dpg = FakeDPG()
     module.dpg = fake_dpg
+    base_module = importlib.import_module("src.gui.panels.base")
+    base_module.dpg = fake_dpg
     module.settings.paper_mode = enabled
     panel = module.PaperPanel(
         module.AppEventBus(),

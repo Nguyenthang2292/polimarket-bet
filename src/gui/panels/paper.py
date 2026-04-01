@@ -25,12 +25,14 @@ class PaperPanel(BasePanel):
         repository: PaperRepository | None = None,
         session_manager: PaperSessionManager | None = None,
         replay_engine: MartingaleReplayEngine | None = None,
+        scan_controller: Any | None = None,
         enabled: bool = True,
     ) -> None:
         super().__init__(bus, tag="panel_paper")
         self._repository = repository
         self._session_manager = session_manager
         self._replay_engine = replay_engine
+        self._scan_controller = scan_controller
         self._session_payload: dict[str, Any] | None = None
         self._enabled = enabled
         self._cached_closed_positions: list[dict[str, Any]] = []
@@ -56,6 +58,14 @@ class PaperPanel(BasePanel):
             with dpg.group(horizontal=True):
                 dpg.add_button(label="New Session", callback=self._on_new_session, width=140, tag="paper_btn_new_session")
                 dpg.add_button(label="Export CSV", callback=self._on_export_csv, width=140, tag="paper_btn_export_csv")
+            dpg.add_spacer(height=6)
+            with dpg.group(horizontal=True):
+                dpg.add_text("Paper Scan:", color=(255, 214, 10))
+                dpg.add_button(label="START", callback=self._on_start_scan, width=90, tag="paper_btn_start_scan")
+                dpg.add_button(label="STOP", callback=self._on_stop_scan, width=90, tag="paper_btn_stop_scan")
+                dpg.add_spacer(width=10)
+                dpg.add_text("Status:", color=(76, 201, 240))
+                dpg.add_text("STOPPED", tag="paper_program_scan_status")
 
             dpg.add_spacer(height=8)
 
@@ -76,22 +86,21 @@ class PaperPanel(BasePanel):
             dpg.add_text("Current Signal", color=(255, 214, 10))
             with dpg.child_window(tag="paper_signal_card", border=True, width=-1, height=180):
                 with dpg.group(horizontal=True):
-                    with dpg.group():
-                        dpg.add_text("Market")
-                        dpg.add_text("-", tag="paper_signal_market")
-                        dpg.add_text("Phase")
-                        dpg.add_text("-", tag="paper_signal_phase")
-                        dpg.add_text("Profile")
-                        dpg.add_text("-", tag="paper_signal_profile")
-                    with dpg.group():
-                        dpg.add_text("Action")
-                        dpg.add_text("-", tag="paper_signal_action")
-                        dpg.add_text("Confidence")
-                        dpg.add_text("-", tag="paper_signal_confidence")
-                        dpg.add_text("Agreement")
-                        dpg.add_text("-", tag="paper_signal_agreement")
-                        dpg.add_text("Source Q")
-                        dpg.add_text("-", tag="paper_signal_source_quality")
+                    signal_fields = [
+                        ("Market", "paper_signal_market"),
+                        ("Action", "paper_signal_action"),
+                        ("Phase", "paper_signal_phase"),
+                        ("Confidence", "paper_signal_confidence"),
+                        ("Profile", "paper_signal_profile"),
+                        ("Agreement", "paper_signal_agreement"),
+                        ("Source Q", "paper_signal_source_quality"),
+                    ]
+                    for idx, (label, tag) in enumerate(signal_fields):
+                        with dpg.group():
+                            dpg.add_text(label)
+                            dpg.add_text("-", tag=tag)
+                        if idx < len(signal_fields) - 1:
+                            dpg.add_spacer(width=14)
                 dpg.add_text("Summary")
                 dpg.add_text("-", tag="paper_signal_summary", wrap=-1)
                 dpg.add_text("Reasons")
@@ -217,14 +226,17 @@ class PaperPanel(BasePanel):
         self._bus.subscribe("LOG_LINE", self._on_log_line)
         self._bus.subscribe("PAPER_DATA_UPDATED", self._on_paper_data_updated)
         self._bus.subscribe("PAPER_RESOLVED", self._on_paper_resolved)
+        self._bus.subscribe("PAPER_PROGRAM_SCAN_STATUS", self._on_program_scan_status)
         self._apply_mode_state()
         self._render_monitoring_state()
+        self._refresh_program_scan_controls()
         self._refresh_from_repository()
 
     def show(self) -> None:
         super().show()
         self._apply_mode_state()
         self._render_monitoring_state()
+        self._refresh_program_scan_controls()
         self._refresh_from_repository()
 
     @staticmethod
@@ -237,7 +249,15 @@ class PaperPanel(BasePanel):
         if dpg.does_item_exist("paper_mode_notice"):
             dpg.set_value("paper_mode_notice", notice)
 
-        for tag in ["paper_btn_new_session", "paper_btn_export_csv", "paper_btn_run_replay", "paper_replay_from", "paper_replay_to"]:
+        for tag in [
+            "paper_btn_new_session",
+            "paper_btn_export_csv",
+            "paper_btn_run_replay",
+            "paper_replay_from",
+            "paper_replay_to",
+            "paper_btn_start_scan",
+            "paper_btn_stop_scan",
+        ]:
             if dpg.does_item_exist(tag):
                 dpg.configure_item(tag, enabled=enabled)
 
@@ -248,6 +268,7 @@ class PaperPanel(BasePanel):
                 self._api_status[provider]["status"] = "IDLE"
                 self._api_status[provider]["message"] = None
                 self._api_status[provider]["updated_at"] = None
+        self._refresh_program_scan_controls()
 
     def _render_monitoring_state(self) -> None:
         self._render_engine_state()
@@ -255,6 +276,61 @@ class PaperPanel(BasePanel):
         self._render_current_signal()
         self._render_latest_signals()
         self._render_paper_logs()
+
+    def _on_start_scan(self, *_args: object) -> None:
+        controller = self._scan_controller
+        if controller is None or not callable(getattr(controller, "start_scan", None)):
+            self._append_paper_log({"level": "warning", "message": "Paper scan controller unavailable", "paper_mode": True})
+            self._refresh_program_scan_controls()
+            return
+        try:
+            controller.start_scan()
+            self._append_paper_log({"level": "info", "message": "Paper program scan started from GUI", "paper_mode": True})
+        except Exception as exc:
+            self._append_paper_log({"level": "warning", "message": f"Paper scan start failed: {exc}", "paper_mode": True})
+        self._refresh_program_scan_controls()
+
+    def _on_stop_scan(self, *_args: object) -> None:
+        controller = self._scan_controller
+        if controller is None or not callable(getattr(controller, "stop_scan", None)):
+            self._append_paper_log({"level": "warning", "message": "Paper scan controller unavailable", "paper_mode": True})
+            self._refresh_program_scan_controls()
+            return
+        try:
+            controller.stop_scan()
+            self._append_paper_log({"level": "info", "message": "Paper program scan stopped from GUI", "paper_mode": True})
+        except Exception as exc:
+            self._append_paper_log({"level": "warning", "message": f"Paper scan stop failed: {exc}", "paper_mode": True})
+        self._refresh_program_scan_controls()
+
+    def _on_program_scan_status(self, payload: dict[str, Any] | None) -> None:
+        self._refresh_program_scan_controls(payload)
+
+    def _refresh_program_scan_controls(self, payload: dict[str, Any] | None = None) -> None:
+        controller = self._scan_controller
+        enabled: bool | None = None
+        if isinstance(payload, dict) and "enabled" in payload:
+            enabled = bool(payload.get("enabled"))
+        elif controller is not None and callable(getattr(controller, "is_scan_enabled", None)):
+            try:
+                enabled = bool(controller.is_scan_enabled())
+            except Exception:
+                enabled = None
+
+        mode_enabled = self._is_mode_enabled()
+        available = mode_enabled and controller is not None and enabled is not None
+        status = "RUNNING" if enabled else "STOPPED"
+        if not available:
+            status = "STOPPED" if mode_enabled else "DISABLED"
+
+        self._set_text_value("paper_program_scan_status", status)
+        self._set_text_color("paper_program_scan_status", self._status_color(status))
+
+        if dpg.does_item_exist("paper_btn_start_scan"):
+            dpg.configure_item("paper_btn_start_scan", enabled=available and not bool(enabled))
+        if dpg.does_item_exist("paper_btn_stop_scan"):
+            dpg.configure_item("paper_btn_stop_scan", enabled=available and bool(enabled))
+
     def _on_paper_status(self, payload: dict[str, Any] | None) -> None:
         data = self._payload_dict(payload)
         if not data:
@@ -710,4 +786,3 @@ class PaperPanel(BasePanel):
         if agreement is not None:
             parts.append(f"agreement={float(agreement):.1%}")
         return " | ".join(parts)
-

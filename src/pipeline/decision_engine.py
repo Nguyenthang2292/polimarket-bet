@@ -57,15 +57,6 @@ class DecisionEngine:
                 score=score,
                 summary="grok signal unavailable or failed",
             )
-            self._publish_live_signal_event(
-                candidate=candidate,
-                signal=signal,
-                profile=profile,
-                sizing_mode=sizing_mode,
-                decision=decision,
-                reasons=reasons,
-                summary="grok signal unavailable or failed",
-            )
             self._publish_paper_log_line(
                 level="warning",
                 message=f"paper decision skipped for {candidate.market_id}: grok signal unavailable or failed",
@@ -96,15 +87,6 @@ class DecisionEngine:
                 score=score,
                 summary="agreement ratio below gate",
             )
-            self._publish_live_signal_event(
-                candidate=candidate,
-                signal=signal,
-                profile=profile,
-                sizing_mode=sizing_mode,
-                decision=decision,
-                reasons=reasons,
-                summary="agreement ratio below gate",
-            )
             self._publish_paper_log_line(
                 level="warning",
                 message=f"paper decision skipped for {candidate.market_id}: agreement ratio below gate",
@@ -130,15 +112,6 @@ class DecisionEngine:
                 decision=decision,
                 reasons=reasons,
                 score=score,
-                summary=risk_result.rejection_reason,
-            )
-            self._publish_live_signal_event(
-                candidate=candidate,
-                signal=signal,
-                profile=profile,
-                sizing_mode=sizing_mode,
-                decision=decision,
-                reasons=reasons,
                 summary=risk_result.rejection_reason,
             )
             self._publish_paper_log_line(
@@ -203,15 +176,6 @@ class DecisionEngine:
                 score=score,
                 summary="computed stake is zero - negative edge",
             )
-            self._publish_live_signal_event(
-                candidate=candidate,
-                signal=signal,
-                profile=profile,
-                sizing_mode=sizing_mode,
-                decision=decision,
-                reasons=reasons,
-                summary="computed stake is zero - negative edge",
-            )
             self._publish_paper_log_line(
                 level="warning",
                 message=f"paper decision skipped for {candidate.market_id}: computed stake is zero - negative edge",
@@ -237,15 +201,6 @@ class DecisionEngine:
             decision=decision,
             reasons=reasons,
             score=score,
-            summary="trade entry approved",
-        )
-        self._publish_live_signal_event(
-            candidate=candidate,
-            signal=signal,
-            profile=profile,
-            sizing_mode=sizing_mode,
-            decision=decision,
-            reasons=reasons,
             summary="trade entry approved",
         )
         self._publish_paper_log_line(
@@ -296,41 +251,6 @@ class DecisionEngine:
                 "edge_score": getattr(score, "edge_score", None),
                 "final_confidence": getattr(score, "final_confidence", None),
                 "passes_gate": getattr(score, "passes_gate", None),
-                "reasons": list(reasons),
-                "summary": summary,
-                "timestamp": utc_now().isoformat(),
-            },
-        )
-
-    def _publish_live_signal_event(
-        self,
-        *,
-        candidate: MarketCandidateEvent,
-        signal: EnrichedSignalEvent,
-        profile: RiskProfileConfig,
-        sizing_mode: str,
-        decision: TradeDecisionEvent,
-        reasons: list[str],
-        summary: str,
-    ) -> None:
-        if self._event_bus is None:
-            return
-
-        self._event_bus.publish(
-            "LIVE_SIGNAL_EVENT",
-            {
-                "market_id": candidate.market_id,
-                "phase": "DECIDED",
-                "action": decision.action,
-                "side": decision.side,
-                "stake_usdc": decision.stake_usdc,
-                "profile": profile.name,
-                "sizing_mode": sizing_mode,
-                "grok_status": signal.grok_status,
-                "grok_model": signal.grok_model,
-                "confidence_score": signal.confidence_score,
-                "agreement_ratio": signal.agreement_ratio,
-                "source_quality": signal.source_quality,
                 "reasons": list(reasons),
                 "summary": summary,
                 "timestamp": utc_now().isoformat(),
