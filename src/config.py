@@ -55,6 +55,10 @@ class Settings(BaseSettings):
     risk_profile: RiskProfile = RiskProfile.AGGRESSIVE
     sizing_mode: SizingMode = SizingMode.PERCENT
     confidence_threshold: float = 0.60
+    sports_max_horizon_hours: int = 24
+    live_orders_refresh_sec: int = 5
+    maker_repost_timeout_sec: int = 60
+    maker_reprice_ticks: int = 2
 
     # Martingale
     martingale_strategy: str = "CLASSIC"
@@ -75,6 +79,7 @@ class Settings(BaseSettings):
     paper_data_ttl_days: int = 90
     iching_filter_enabled: bool = True
     signal_api_lock_enabled: bool = True
+    position_sync_interval_sec: int = 60
 
     # DynamoDB
     dynamodb_table_prefix: str = "polymarket-bot"

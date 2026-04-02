@@ -31,7 +31,7 @@ def test_fetch_open_orders_maps_market_question(monkeypatch) -> None:
 
     def _fake_get(url: str, **kwargs):
         calls.append((url, kwargs.get("params")))
-        if url.endswith("/orders"):
+        if url.endswith("/data/orders"):
             return _DummyResponse(
                 status_code=200,
                 payload=[
@@ -54,8 +54,8 @@ def test_fetch_open_orders_maps_market_question(monkeypatch) -> None:
     assert len(orders) == 1
     assert orders[0]["id"] == "ord-1"
     assert orders[0]["question"] == "Will Team A win?"
-    assert calls[0][0].endswith("/orders")
-    assert calls[0][1] == {"maker": "0xmaker", "status": "live"}
+    assert calls[0][0].endswith("/data/orders")
+    assert calls[0][1] == {"status": "LIVE"}
 
 
 def test_fetch_open_order_count_does_not_call_gamma(monkeypatch) -> None:
@@ -72,7 +72,7 @@ def test_fetch_open_order_count_does_not_call_gamma(monkeypatch) -> None:
 
     def _fake_get(url: str, **kwargs):
         calls.append(url)
-        if url.endswith("/orders"):
+        if url.endswith("/data/orders"):
             return _DummyResponse(
                 status_code=200,
                 payload=[
@@ -85,7 +85,7 @@ def test_fetch_open_order_count_does_not_call_gamma(monkeypatch) -> None:
     monkeypatch.setattr("src.gui.models.open_orders_fetcher.httpx.get", _fake_get)
 
     assert fetcher.fetch_open_order_count() == 2
-    assert calls == ["https://clob.polymarket.com/orders"]
+    assert calls == ["https://clob.polymarket.com/data/orders"]
 
 
 def test_cancel_order_success_and_error(monkeypatch) -> None:
@@ -98,11 +98,21 @@ def test_cancel_order_success_and_error(monkeypatch) -> None:
         funder_address="0xfunder",
     )
 
+    captured: dict[str, object] = {}
+
+    def _fake_delete(url: str, **kwargs):
+        captured["url"] = url
+        captured["body"] = kwargs.get("content")
+        captured["headers"] = kwargs.get("headers")
+        return _DummyResponse(status_code=200)
+
     monkeypatch.setattr(
         "src.gui.models.open_orders_fetcher.httpx.delete",
-        lambda *args, **kwargs: _DummyResponse(status_code=200),
+        _fake_delete,
     )
     assert fetcher.cancel_order("ord-1") is True
+    assert captured["url"] == "https://clob.polymarket.com/order"
+    assert captured["body"] == '{"orderID":"ord-1"}'
 
     monkeypatch.setattr(
         "src.gui.models.open_orders_fetcher.httpx.delete",
@@ -127,3 +137,24 @@ def test_from_runtime_settings_builds_fetcher(monkeypatch) -> None:
 
     runtime_settings.polymarket_api_key = ""
     assert OpenOrdersFetcher.from_runtime_settings(runtime_settings) is None
+
+
+def test_is_order_live_returns_expected_values(monkeypatch) -> None:
+    fetcher = OpenOrdersFetcher(
+        host="https://clob.polymarket.com",
+        api_key="key",
+        api_secret="secret",
+        api_passphrase="pass",
+        maker_address="0xmaker",
+        funder_address="0xfunder",
+    )
+
+    monkeypatch.setattr(
+        "src.gui.models.open_orders_fetcher.httpx.get",
+        lambda *args, **kwargs: _DummyResponse(
+            status_code=200,
+            payload={"data": [{"id": "ord-1"}]},
+        ),
+    )
+    assert fetcher.is_order_live("ord-1") is True
+    assert fetcher.is_order_live("ord-2") is False

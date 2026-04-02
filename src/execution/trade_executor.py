@@ -5,6 +5,7 @@ from dataclasses import dataclass
 import structlog
 
 from src.events.schemas import ExecutionResultEvent, TradeDecisionEvent
+from src.execution.maker_execution_manager import MakerExecutionManager
 from src.execution.clob_client import CLOBClient, CLOBError
 from src.execution.order_builder import LimitOrderRequest, OrderBuilderError, SignedOrderBuilder
 
@@ -17,14 +18,24 @@ class ExecutionQuote:
     price: float
     tick_size: str = "0.01"
     neg_risk: bool = False
+    best_bid: float | None = None
+    best_ask: float | None = None
+    midpoint: float | None = None
+    price_source: str = "unknown"
 
 
 class TradeExecutor:
     """Execute ENTER decisions by signing and posting CLOB orders."""
 
-    def __init__(self, order_builder: SignedOrderBuilder, clob_client: CLOBClient):
+    def __init__(
+        self,
+        order_builder: SignedOrderBuilder,
+        clob_client: CLOBClient,
+        maker_execution_manager: MakerExecutionManager | None = None,
+    ):
         self.order_builder = order_builder
         self.clob_client = clob_client
+        self.maker_execution_manager = maker_execution_manager
 
     async def execute_enter(self, decision: TradeDecisionEvent, quote: ExecutionQuote) -> ExecutionResultEvent:
         if decision.action != "ENTER":
@@ -49,8 +60,16 @@ class TradeExecutor:
             )
 
         size = decision.stake_usdc / quote.price
-        order_side = "BUY"
+        if self.maker_execution_manager is not None:
+            return await self.maker_execution_manager.execute_enter(
+                decision=decision,
+                quote=quote,
+                size=size,
+                order_builder=self.order_builder,
+                clob_client=self.clob_client,
+            )
 
+        order_side = "BUY"
         try:
             signed_order = self.order_builder.build_limit_order(
                 LimitOrderRequest(
@@ -78,6 +97,7 @@ class TradeExecutor:
         return ExecutionResultEvent(
             market_id=decision.market_id,
             order_id=result.order_id,
+            order_status=result.status,
             success=result.success,
             fill_price=result.fill_price,
             fill_size=result.fill_size,

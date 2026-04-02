@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 import json
 import re
 from typing import Any
@@ -360,3 +360,31 @@ class PolymarketClient:
         if " " in normalized:
             return normalized in text
         return normalized in tokens
+
+
+def filter_markets_by_horizon(
+    markets: list[MarketCandidateEvent],
+    *,
+    max_horizon_hours: int,
+    now: datetime | None = None,
+) -> tuple[list[MarketCandidateEvent], int]:
+    """Keep only markets resolving within the configured short horizon window."""
+
+    horizon_hours = max(int(max_horizon_hours), 1)
+    current_time = now or datetime.now(timezone.utc)
+    if current_time.tzinfo is None:
+        current_time = current_time.replace(tzinfo=timezone.utc)
+    deadline = current_time + timedelta(hours=horizon_hours)
+
+    kept: list[MarketCandidateEvent] = []
+    filtered_out = 0
+    for market in markets:
+        resolve_time = market.resolve_time
+        if resolve_time.tzinfo is None:
+            resolve_time = resolve_time.replace(tzinfo=timezone.utc)
+
+        if resolve_time < current_time or resolve_time > deadline:
+            filtered_out += 1
+            continue
+        kept.append(market)
+    return kept, filtered_out

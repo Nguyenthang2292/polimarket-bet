@@ -13,6 +13,10 @@ DEFAULTS: dict[str, Any] = {
     "martingale_enabled": False,
     "paper_mode": False,
     "martingale_strategy": "CLASSIC",
+    "sports_max_horizon_hours": 24,
+    "live_orders_refresh_sec": 5,
+    "maker_repost_timeout_sec": 60,
+    "maker_reprice_ticks": 2,
 }
 
 
@@ -34,7 +38,7 @@ class ControlConfigStore:
         return {key: data.get(key, default) for key, default in DEFAULTS.items()}
 
     def save(self, data: dict[str, Any]) -> None:
-        """Write only the 5 control keys to YAML."""
+        """Write only known control keys to YAML."""
         payload = {key: data.get(key, DEFAULTS[key]) for key in DEFAULTS}
         with self._path.open("w", encoding="utf-8") as handle:
             yaml.safe_dump(

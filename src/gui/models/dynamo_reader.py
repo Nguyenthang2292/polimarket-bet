@@ -253,7 +253,7 @@ class DynamoReader:
                 urls.append(candidate)
         return urls
 
-    def _rpc_eth_call(self, rpc_url: str, *, contract: str, data: str) -> str | None:
+    def _rpc_eth_call(self, rpc_url: str, *, contract: str, data: str) -> tuple[str | None, str | None]:
         try:
             resp = httpx.post(
                 rpc_url,
@@ -266,38 +266,18 @@ class DynamoReader:
                 timeout=5.0,
             )
             if resp.status_code != 200:
-                logger.warning(
-                    "dynamo_reader.onchain_rpc_error",
-                    status=resp.status_code,
-                    url=rpc_url,
-                )
-                return None
+                return None, f"http_status={resp.status_code}"
             payload = resp.json()
             if not isinstance(payload, dict):
-                logger.warning(
-                    "dynamo_reader.onchain_rpc_error",
-                    url=rpc_url,
-                    error="invalid_json_payload",
-                )
-                return None
+                return None, "invalid_json_payload"
             if payload.get("error") is not None:
-                logger.warning(
-                    "dynamo_reader.onchain_rpc_error",
-                    url=rpc_url,
-                    error=str(payload.get("error")),
-                )
-                return None
+                return None, str(payload.get("error"))
             result = payload.get("result")
             if isinstance(result, str):
-                return result
-            logger.warning(
-                "dynamo_reader.onchain_rpc_error",
-                url=rpc_url,
-                error="missing_result",
-            )
+                return result, None
+            return None, "missing_result"
         except Exception as exc:
-            logger.warning("dynamo_reader.onchain_rpc_failed", error=str(exc), url=rpc_url)
-        return None
+            return None, str(exc)
 
     # ── On-chain USDC balance ──
 
@@ -319,13 +299,23 @@ class DynamoReader:
         for contract in [_USDC_NATIVE, _USDC_BRIDGED]:
             data = f"0x70a08231{padded_addr}"
             result: str | None = None
+            rpc_errors: list[str] = []
             for rpc_url in list(self._polygon_rpc_urls):
-                result = self._rpc_eth_call(rpc_url, contract=contract, data=data)
+                result, error = self._rpc_eth_call(rpc_url, contract=contract, data=data)
                 if result is not None:
                     # Promote healthy endpoint to the front to avoid repeated failures.
                     self._polygon_rpc_urls = [rpc_url, *[u for u in self._polygon_rpc_urls if u != rpc_url]]
                     break
+                if error:
+                    rpc_errors.append(f"{rpc_url}: {error}")
             if result is None:
+                if rpc_errors:
+                    logger.warning(
+                        "dynamo_reader.onchain_rpc_error",
+                        address=address,
+                        contract=contract,
+                        errors=rpc_errors,
+                    )
                 continue
             try:
                 balance_raw = int(result, 16)

@@ -46,7 +46,11 @@ async def test_resolve_yes_token_and_midpoint() -> None:
     quote = await resolver.resolve(make_decision("YES"))
 
     assert quote.token_id == "0xYES"
-    assert quote.price == pytest.approx(0.61)
+    assert quote.price == pytest.approx(0.63)
+    assert quote.best_bid == pytest.approx(0.63)
+    assert quote.best_ask == pytest.approx(0.65)
+    assert quote.midpoint == pytest.approx(0.61)
+    assert quote.price_source == "best_bid"
     assert route.calls[0].request.url.params.get("token_id") == "0xYES"
 
 
@@ -64,24 +68,47 @@ async def test_resolve_no_token_and_midpoint() -> None:
     quote = await resolver.resolve(make_decision("NO"))
 
     assert quote.token_id == "0xNO"
-    assert quote.price == pytest.approx(0.41)
+    assert quote.price == pytest.approx(0.35)
+    assert quote.best_bid == pytest.approx(0.35)
+    assert quote.best_ask == pytest.approx(0.37)
+    assert quote.midpoint == pytest.approx(0.41)
+    assert quote.price_source == "best_bid"
     assert route.calls[0].request.url.params.get("token_id") == "0xNO"
 
 
 @respx.mock
 @pytest.mark.asyncio
-async def test_resolve_fallback_when_midpoint_unavailable() -> None:
+async def test_resolve_raises_when_best_bid_missing_even_if_best_ask_exists() -> None:
+    market_payload = dict(SAMPLE_MARKET)
+    market_payload.pop("bestBid")
     respx.get(f"{GAMMA_BASE}/markets/mkt-001").mock(
-        return_value=httpx.Response(200, json=SAMPLE_MARKET),
+        return_value=httpx.Response(200, json=market_payload),
     )
     respx.get(f"{CLOB_BASE}/midpoint").mock(
         return_value=httpx.Response(503, json={"error": "down"}),
     )
 
     resolver = PolymarketQuoteResolver()
-    quote = await resolver.resolve(make_decision("YES"))
+    with pytest.raises(QuoteResolutionError, match="maker-safe executable price"):
+        await resolver.resolve(make_decision("YES"))
 
-    assert quote.price == pytest.approx(0.65)
+
+@respx.mock
+@pytest.mark.asyncio
+async def test_resolve_raises_when_top_of_book_missing_even_if_midpoint_exists() -> None:
+    market_payload = dict(SAMPLE_MARKET)
+    market_payload.pop("bestBid")
+    market_payload.pop("bestAsk")
+    respx.get(f"{GAMMA_BASE}/markets/mkt-001").mock(
+        return_value=httpx.Response(200, json=market_payload),
+    )
+    respx.get(f"{CLOB_BASE}/midpoint").mock(
+        return_value=httpx.Response(200, json={"mid": "0.61"}),
+    )
+
+    resolver = PolymarketQuoteResolver()
+    with pytest.raises(QuoteResolutionError, match="maker-safe executable price"):
+        await resolver.resolve(make_decision("YES"))
 
 
 @respx.mock

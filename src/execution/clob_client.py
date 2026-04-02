@@ -126,17 +126,48 @@ class CLOBClient:
         except Exception as exc:
             raise CLOBError(f"CLOB order failed: {exc}") from exc
 
+        if not isinstance(payload, dict):
+            raise CLOBError(f"CLOB order response is invalid: {payload!r}")
+
         order_id = payload.get("orderID") or payload.get("id")
         if not order_id:
             raise CLOBError(f"CLOB order response missing order ID: {payload}")
 
+        status = _normalize_status(payload.get("status"))
+        error_message = _extract_error_message(payload)
+        success = _is_success_status(status)
+        if not success and not error_message:
+            error_message = f"order returned non-live status: {status or 'UNKNOWN'}"
+
         return OrderResult(
             order_id=str(order_id),
-            success=True,
-            status=payload.get("status"),
+            success=success,
+            status=status,
             fill_price=_optional_float(payload.get("fillPrice")),
             fill_size=_optional_float(payload.get("fillSize")),
+            error=error_message,
         )
+
+    async def post_heartbeat(self, heartbeat_id: str | None = None) -> str | None:
+        if self.dry_run:
+            return None
+
+        sdk_client = self._sdk_client()
+        try:
+            payload = await asyncio.to_thread(sdk_client.post_heartbeat, heartbeat_id or "")
+        except Exception as exc:
+            raise CLOBError(f"CLOB heartbeat failed: {exc}") from exc
+
+        if payload is None:
+            return None
+        if not isinstance(payload, dict):
+            raise CLOBError(f"CLOB heartbeat response is invalid: {payload!r}")
+
+        raw_heartbeat_id = payload.get("heartbeat_id") or payload.get("heartbeatId") or payload.get("id")
+        if raw_heartbeat_id is None:
+            return None
+        heartbeat_value = str(raw_heartbeat_id).strip()
+        return heartbeat_value or None
 
 
 @dataclass(frozen=True)
@@ -163,3 +194,30 @@ def _optional_float(value: object) -> float | None:
             return None
 
     return None
+
+
+_SUCCESS_STATUSES = {"LIVE", "MATCHED", "MINED", "DELAYED", "UNMATCHED"}
+
+
+def _normalize_status(value: object) -> str | None:
+    if value is None:
+        return None
+    status = str(value).strip().upper()
+    return status or None
+
+
+def _extract_error_message(payload: dict[str, Any]) -> str | None:
+    for key in ("error", "errorMsg", "error_message", "message", "detail"):
+        value = payload.get(key)
+        if value is None:
+            continue
+        text = str(value).strip()
+        if text:
+            return text
+    return None
+
+
+def _is_success_status(status: str | None) -> bool:
+    if status is None:
+        return True
+    return status in _SUCCESS_STATUSES
