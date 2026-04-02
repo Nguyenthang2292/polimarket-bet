@@ -4,6 +4,7 @@ import base64
 import binascii
 import hashlib
 import hmac
+import json
 import time
 from typing import Any
 
@@ -39,6 +40,7 @@ class OpenOrdersFetcher:
         self._funder_address = (funder_address or "").strip()
         self._timeout = max(float(timeout), 0.1)
         self._question_cache: dict[str, str] = {}
+        self._last_fetch_failed = False
 
     @classmethod
     def from_runtime_settings(cls, settings_obj: Any) -> OpenOrdersFetcher | None:
@@ -97,7 +99,9 @@ class OpenOrdersFetcher:
         return normalized
 
     def _fetch_live_orders(self) -> list[Any]:
+        self._last_fetch_failed = False
         if not self.is_configured():
+            self._last_fetch_failed = True
             return []
 
         request_path = "/data/orders"
@@ -111,10 +115,12 @@ class OpenOrdersFetcher:
                 timeout=self._timeout,
             )
         except Exception as exc:
+            self._last_fetch_failed = True
             logger.warning("open_orders.fetch_failed", error=str(exc))
             return []
 
         if response.status_code != 200:
+            self._last_fetch_failed = True
             logger.warning(
                 "open_orders.fetch_error",
                 status=response.status_code,
@@ -125,23 +131,49 @@ class OpenOrdersFetcher:
         try:
             payload = response.json()
         except Exception as exc:
+            self._last_fetch_failed = True
             logger.warning("open_orders.parse_failed", error=str(exc))
             return []
 
         return self._extract_orders(payload)
+
+    @property
+    def last_fetch_failed(self) -> bool:
+        return bool(self._last_fetch_failed)
+
+    def is_order_live(self, order_id: str) -> bool | None:
+        candidate = str(order_id or "").strip()
+        if not candidate:
+            return None
+        try:
+            orders = self._fetch_live_orders()
+        except Exception as exc:
+            logger.warning("open_orders.live_check_failed", order_id=candidate, error=str(exc))
+            return None
+        if self._last_fetch_failed:
+            return None
+        for order in orders:
+            if not isinstance(order, dict):
+                continue
+            current = str(order.get("id") or order.get("order_id") or "").strip()
+            if current == candidate:
+                return True
+        return False
 
     def cancel_order(self, order_id: str) -> bool:
         order_value = str(order_id or "").strip()
         if not order_value or not self.is_configured():
             return False
 
-        request_path = f"/order/{order_value}"
-        headers = self._build_l2_headers(method="DELETE", request_path=request_path, body="")
+        request_path = "/order"
+        body = json.dumps({"orderID": order_value}, separators=(",", ":"), ensure_ascii=False)
+        headers = self._build_l2_headers(method="DELETE", request_path=request_path, body=body)
         headers["Content-Type"] = "application/json"
         try:
             response = httpx.delete(
                 f"{self._host}{request_path}",
                 headers=headers,
+                content=body,
                 timeout=self._timeout,
             )
         except Exception as exc:

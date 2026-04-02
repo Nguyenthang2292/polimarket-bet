@@ -76,6 +76,49 @@ def test_post_signed_order_uses_sdk_client(monkeypatch: pytest.MonkeyPatch) -> N
     assert captured["post_only"] is False
 
 
+def test_post_signed_order_maps_rejected_status_to_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    class FakeSDKClient:
+        def __init__(self, **_kwargs):
+            pass
+
+        def post_order(self, order, order_type, post_only):
+            _ = (order, order_type, post_only)
+            return {
+                "orderID": "ord-002",
+                "status": "REJECTED",
+                "errorMsg": "post-only would cross",
+            }
+
+    monkeypatch.setattr("src.execution.clob_client.SDKClobClient", FakeSDKClient)
+
+    client = make_client(dry_run=False)
+    result = asyncio.run(client.post_signed_order({"signature": "0xsig", "feeRateBps": 0}))
+
+    assert result.success is False
+    assert result.status == "REJECTED"
+    assert "post-only would cross" in (result.error or "")
+
+
+def test_post_heartbeat_uses_sdk_client(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured: dict[str, object] = {}
+
+    class FakeSDKClient:
+        def __init__(self, **_kwargs):
+            pass
+
+        def post_heartbeat(self, heartbeat_id):
+            captured["heartbeat_id"] = heartbeat_id
+            return {"heartbeat_id": "hb-456"}
+
+    monkeypatch.setattr("src.execution.clob_client.SDKClobClient", FakeSDKClient)
+
+    client = make_client(dry_run=False)
+    next_heartbeat_id = asyncio.run(client.post_heartbeat(""))
+
+    assert captured["heartbeat_id"] == ""
+    assert next_heartbeat_id == "hb-456"
+
+
 def test_post_signed_order_rejects_missing_signature() -> None:
     client = make_client(dry_run=False)
 

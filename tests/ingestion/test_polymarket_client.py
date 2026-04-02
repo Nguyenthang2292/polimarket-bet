@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 from typing import Any, cast
 
 import httpx
 import pytest
 import respx
 
-from src.ingestion.polymarket_client import PolymarketAPIError, PolymarketClient
+from src.ingestion.polymarket_client import PolymarketAPIError, PolymarketClient, filter_markets_by_horizon
 
 GAMMA_BASE = "https://gamma-api.polymarket.com"
 SAMPLE_SPORTS = [
@@ -218,3 +219,35 @@ async def test_fetch_sports_markets_keeps_non_sports_out_when_tags_missing() -> 
     markets = await client.fetch_sports_markets()
 
     assert markets == []
+
+
+def test_filter_markets_by_horizon_keeps_short_events_only() -> None:
+    now = datetime.now(timezone.utc)
+    short_market = _to_candidate(resolve_time=now + timedelta(hours=6))
+    long_market = _to_candidate(resolve_time=now + timedelta(hours=72), market_id="mkt-long")
+
+    kept, filtered = filter_markets_by_horizon(
+        [short_market, long_market],
+        max_horizon_hours=24,
+        now=now,
+    )
+
+    assert [item.market_id for item in kept] == ["mkt-001"]
+    assert filtered == 1
+
+
+def _to_candidate(*, resolve_time: datetime, market_id: str = "mkt-001"):
+    from src.events.schemas import MarketCandidateEvent
+
+    return MarketCandidateEvent(
+        market_id=market_id,
+        condition_id=f"cond-{market_id}",
+        token_yes=f"yes-{market_id}",
+        token_no=f"no-{market_id}",
+        sport="soccer",
+        spread=0.01,
+        liquidity=1000.0,
+        volume=1000.0,
+        resolve_time=resolve_time,
+        implied_prob_yes=0.55,
+    )

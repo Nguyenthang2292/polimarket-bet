@@ -350,6 +350,13 @@ def main() -> None:
     from src.gui.models.control_proxy import ControlProxy
     from src.gui.models.open_orders_fetcher import OpenOrdersFetcher
     from src.gui.panels import control, paper, pipeline
+    from src.execution.clob_client import CLOBClient
+    from src.execution.order_heartbeat_service import OrderHeartbeatService
+    from src.execution.position_sync_service import PositionSyncService
+    from src.execution.trades_reader import TradesReader
+    from src.martingale.engine import MartingaleEngine
+    from src.martingale.repository import MartingaleRepository
+    from src.martingale.session_manager import MartingaleSessionManager
     from src.paper_trading.replay import MartingaleReplayEngine
     from src.paper_trading.repository import PaperRepository
     from src.paper_trading.resolver import PaperMarketResolver
@@ -384,10 +391,47 @@ def main() -> None:
     live_scan_backend = None
     open_orders_fetcher = None
     live_open_position_counter = None
+    position_sync_service = None
+    heartbeat_service = None
     if not MOCK_MODE:
         open_orders_fetcher = OpenOrdersFetcher.from_runtime_settings(settings)
         if open_orders_fetcher is not None:
             live_open_position_counter = open_orders_fetcher.fetch_open_order_count
+            if not settings.paper_mode:
+                trades_reader = TradesReader.from_open_orders_fetcher(open_orders_fetcher)
+                martingale_manager = None
+                if settings.martingale_enabled:
+                    martingale_repo = MartingaleRepository(prefix=settings.dynamodb_table_prefix)
+                    martingale_engine = MartingaleEngine()
+                    martingale_manager = MartingaleSessionManager(
+                        repo=martingale_repo,
+                        engine=martingale_engine,
+                        profile=str(settings.risk_profile),
+                        source="live",
+                    )
+                position_sync_service = PositionSyncService(
+                    open_orders_fetcher=open_orders_fetcher,
+                    trades_reader=trades_reader,
+                    dynamo_reader=dynamo,
+                    martingale_manager=martingale_manager,
+                    poll_seconds=settings.position_sync_interval_sec,
+                )
+                if not settings.dry_run:
+                    heartbeat_client = CLOBClient(
+                        host=settings.polymarket_host,
+                        chain_id=settings.polymarket_chain_id,
+                        private_key=settings.polymarket_private_key,
+                        api_key=settings.polymarket_api_key,
+                        api_secret=settings.polymarket_api_secret,
+                        api_passphrase=settings.polymarket_api_passphrase,
+                        funder_address=settings.polymarket_funder_address,
+                        signature_type=settings.polymarket_signature_type,
+                        dry_run=settings.dry_run,
+                    )
+                    heartbeat_service = OrderHeartbeatService(
+                        clob_client=heartbeat_client,
+                        interval_sec=5.0,
+                    )
     iching_filter_instance = None
     if not MOCK_MODE:
         api_key = str(settings.gemini_text_api_key).strip()
@@ -423,6 +467,10 @@ def main() -> None:
         interval_sec=settings.paper_snapshot_interval_sec,
     )
     paper_scan_controller.bootstrap()
+    if position_sync_service is not None:
+        position_sync_service.start()
+    if heartbeat_service is not None:
+        heartbeat_service.start()
     live_scan_controller.bootstrap()
 
     poller = BackgroundPoller(
@@ -432,6 +480,8 @@ def main() -> None:
         control=control_proxy,
         paper_repo=paper_repo,
         paper_mode=settings.paper_mode,
+        open_orders_fetcher=open_orders_fetcher,
+        interval=float(settings.live_orders_refresh_sec),
     )
 
     PANEL_REGISTRY["control"] = control.ControlPanel(
@@ -475,6 +525,10 @@ def main() -> None:
         if paper_resolver is not None:
             paper_resolver.stop()
         live_scan_controller.shutdown()
+        if position_sync_service is not None:
+            position_sync_service.stop()
+        if heartbeat_service is not None:
+            heartbeat_service.stop()
         log_capture.uninstall()
 
 

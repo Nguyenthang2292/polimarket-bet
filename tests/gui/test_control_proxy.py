@@ -13,6 +13,10 @@ def _settings_namespace() -> SimpleNamespace:
         martingale_enabled=False,
         paper_mode=False,
         martingale_strategy="CLASSIC",
+        sports_max_horizon_hours=24,
+        live_orders_refresh_sec=5,
+        maker_repost_timeout_sec=60,
+        maker_reprice_ticks=2,
         iching_filter_enabled=False,
     )
 
@@ -70,6 +74,10 @@ def test_loads_persisted_config_on_init() -> None:
         "martingale_enabled": True,
         "paper_mode": True,
         "martingale_strategy": "FIBONACCI",
+        "sports_max_horizon_hours": 12,
+        "live_orders_refresh_sec": 8,
+        "maker_repost_timeout_sec": 90,
+        "maker_reprice_ticks": 3,
     }
     settings_ns = _settings_namespace()
 
@@ -81,6 +89,10 @@ def test_loads_persisted_config_on_init() -> None:
     assert settings_ns.martingale_enabled is True
     assert settings_ns.paper_mode is True
     assert settings_ns.martingale_strategy == "FIBONACCI"
+    assert settings_ns.sports_max_horizon_hours == 12
+    assert settings_ns.live_orders_refresh_sec == 8
+    assert settings_ns.maker_repost_timeout_sec == 90
+    assert settings_ns.maker_reprice_ticks == 3
     store.load.assert_called_once()
 
 
@@ -101,6 +113,10 @@ def test_set_risk_profile() -> None:
             "martingale_enabled": False,
             "paper_mode": False,
             "martingale_strategy": "CLASSIC",
+            "sports_max_horizon_hours": 24,
+            "live_orders_refresh_sec": 5,
+            "maker_repost_timeout_sec": 60,
+            "maker_reprice_ticks": 2,
         }
     )
 
@@ -122,6 +138,10 @@ def test_set_dry_run() -> None:
             "martingale_enabled": False,
             "paper_mode": False,
             "martingale_strategy": "CLASSIC",
+            "sports_max_horizon_hours": 24,
+            "live_orders_refresh_sec": 5,
+            "maker_repost_timeout_sec": 60,
+            "maker_reprice_ticks": 2,
         }
     )
 
@@ -143,6 +163,10 @@ def test_set_martingale_enabled() -> None:
             "martingale_enabled": True,
             "paper_mode": False,
             "martingale_strategy": "CLASSIC",
+            "sports_max_horizon_hours": 24,
+            "live_orders_refresh_sec": 5,
+            "maker_repost_timeout_sec": 60,
+            "maker_reprice_ticks": 2,
         }
     )
 
@@ -164,6 +188,10 @@ def test_set_martingale_strategy() -> None:
             "martingale_enabled": False,
             "paper_mode": False,
             "martingale_strategy": "FIBONACCI",
+            "sports_max_horizon_hours": 24,
+            "live_orders_refresh_sec": 5,
+            "maker_repost_timeout_sec": 60,
+            "maker_reprice_ticks": 2,
         }
     )
 
@@ -185,6 +213,110 @@ def test_set_paper_mode() -> None:
             "martingale_enabled": False,
             "paper_mode": True,
             "martingale_strategy": "CLASSIC",
+            "sports_max_horizon_hours": 24,
+            "live_orders_refresh_sec": 5,
+            "maker_repost_timeout_sec": 60,
+            "maker_reprice_ticks": 2,
+        }
+    )
+
+
+def test_set_sports_max_horizon_hours() -> None:
+    store = MagicMock()
+    store.load.return_value = dict(DEFAULTS)
+    settings_ns = _settings_namespace()
+
+    with patch("src.gui.models.control_proxy.settings", settings_ns):
+        proxy = ControlProxy(config_store=store)
+        proxy.set_sports_max_horizon_hours(48)
+
+    assert settings_ns.sports_max_horizon_hours == 48
+    store.save.assert_called_once_with(
+        {
+            "risk_profile": "AGGRESSIVE",
+            "dry_run": True,
+            "martingale_enabled": False,
+            "paper_mode": False,
+            "martingale_strategy": "CLASSIC",
+            "sports_max_horizon_hours": 48,
+            "live_orders_refresh_sec": 5,
+            "maker_repost_timeout_sec": 60,
+            "maker_reprice_ticks": 2,
+        }
+    )
+
+
+def test_set_live_orders_refresh_sec_clamps_to_minimum() -> None:
+    store = MagicMock()
+    store.load.return_value = dict(DEFAULTS)
+    settings_ns = _settings_namespace()
+
+    with patch("src.gui.models.control_proxy.settings", settings_ns):
+        proxy = ControlProxy(config_store=store)
+        proxy.set_live_orders_refresh_sec(0)
+
+    assert settings_ns.live_orders_refresh_sec == 1
+    store.save.assert_called_once_with(
+        {
+            "risk_profile": "AGGRESSIVE",
+            "dry_run": True,
+            "martingale_enabled": False,
+            "paper_mode": False,
+            "martingale_strategy": "CLASSIC",
+            "sports_max_horizon_hours": 24,
+            "live_orders_refresh_sec": 1,
+            "maker_repost_timeout_sec": 60,
+            "maker_reprice_ticks": 2,
+        }
+    )
+
+
+def test_set_maker_repost_timeout_sec() -> None:
+    store = MagicMock()
+    store.load.return_value = dict(DEFAULTS)
+    settings_ns = _settings_namespace()
+
+    with patch("src.gui.models.control_proxy.settings", settings_ns):
+        proxy = ControlProxy(config_store=store)
+        proxy.set_maker_repost_timeout_sec(120)
+
+    assert settings_ns.maker_repost_timeout_sec == 120
+    store.save.assert_called_once_with(
+        {
+            "risk_profile": "AGGRESSIVE",
+            "dry_run": True,
+            "martingale_enabled": False,
+            "paper_mode": False,
+            "martingale_strategy": "CLASSIC",
+            "sports_max_horizon_hours": 24,
+            "live_orders_refresh_sec": 5,
+            "maker_repost_timeout_sec": 120,
+            "maker_reprice_ticks": 2,
+        }
+    )
+
+
+def test_set_maker_reprice_ticks() -> None:
+    store = MagicMock()
+    store.load.return_value = dict(DEFAULTS)
+    settings_ns = _settings_namespace()
+
+    with patch("src.gui.models.control_proxy.settings", settings_ns):
+        proxy = ControlProxy(config_store=store)
+        proxy.set_maker_reprice_ticks(4)
+
+    assert settings_ns.maker_reprice_ticks == 4
+    store.save.assert_called_once_with(
+        {
+            "risk_profile": "AGGRESSIVE",
+            "dry_run": True,
+            "martingale_enabled": False,
+            "paper_mode": False,
+            "martingale_strategy": "CLASSIC",
+            "sports_max_horizon_hours": 24,
+            "live_orders_refresh_sec": 5,
+            "maker_repost_timeout_sec": 60,
+            "maker_reprice_ticks": 4,
         }
     )
 

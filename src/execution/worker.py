@@ -107,8 +107,8 @@ class ExecutionWorker:
             self._publish_live_signal_event(
                 decision=decision,
                 result=result_event,
-                phase="EXECUTED" if result_event.success else "ERROR",
-                summary=result_event.error_message or ("order accepted" if result_event.success else "execution failed"),
+                phase=_resolve_live_phase(result_event),
+                summary=_resolve_live_summary(result_event),
             )
             self.consumer.delete(receipt_handle)
             processed += 1
@@ -142,11 +142,38 @@ class ExecutionWorker:
                 "summary": summary,
                 "success": result.success,
                 "order_id": result.order_id,
+                "order_status": result.order_status,
                 "error_message": result.error_message,
                 "source": "execution.worker",
                 "timestamp": utc_now().isoformat(),
             },
         )
+
+
+def _resolve_live_phase(result: ExecutionResultEvent) -> str:
+    if not result.success:
+        return "ERROR"
+    status = str(result.order_status or "").strip().upper()
+    if status == "LIVE":
+        return "EXECUTED"
+    if status in {"MATCHED", "MINED"}:
+        return "FILLED"
+    return "ACCEPTED"
+
+
+def _resolve_live_summary(result: ExecutionResultEvent) -> str:
+    if result.error_message:
+        return result.error_message
+    if not result.success:
+        return "execution failed"
+    status = str(result.order_status or "").strip().upper()
+    if not status:
+        return "order accepted"
+    if status == "LIVE":
+        return "order is LIVE on book"
+    if status in {"MATCHED", "MINED"}:
+        return "order matched immediately (not open)"
+    return f"order accepted with status={status}"
 
 
 async def run_forever(worker: ExecutionWorker, poll_seconds: float = DEFAULT_POLL_SECONDS) -> None:

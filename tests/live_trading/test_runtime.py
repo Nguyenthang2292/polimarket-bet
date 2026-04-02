@@ -3,8 +3,10 @@ from __future__ import annotations
 import asyncio
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock
+
+import pytest
 
 from src.config import settings
 from src.db.models import RiskProfileConfig
@@ -13,7 +15,15 @@ from src.execution.trade_executor import ExecutionQuote
 from src.gui.event_bus import AppEventBus
 
 
+@pytest.fixture(autouse=True)
+def _default_live_runtime_settings(monkeypatch):
+    monkeypatch.setattr(settings, "sports_max_horizon_hours", 24 * 365)
+    monkeypatch.setattr(settings, "maker_repost_timeout_sec", 60)
+    monkeypatch.setattr(settings, "maker_reprice_ticks", 2)
+
+
 def _candidate(market_id: str = "mkt-001") -> MarketCandidateEvent:
+    resolve_time = datetime.now(timezone.utc) + timedelta(hours=2)
     return MarketCandidateEvent(
         market_id=market_id,
         condition_id=f"cond-{market_id}",
@@ -23,12 +33,13 @@ def _candidate(market_id: str = "mkt-001") -> MarketCandidateEvent:
         spread=0.01,
         liquidity=50_000.0,
         volume=100_000.0,
-        resolve_time=datetime(2026, 12, 31, tzinfo=timezone.utc),
+        resolve_time=resolve_time,
         implied_prob_yes=0.55,
     )
 
 
 def _candidate_with_probability(market_id: str, implied_prob_yes: float, *, liquidity: float = 50_000.0) -> MarketCandidateEvent:
+    resolve_time = datetime.now(timezone.utc) + timedelta(hours=2)
     return MarketCandidateEvent(
         market_id=market_id,
         condition_id=f"cond-{market_id}",
@@ -38,7 +49,7 @@ def _candidate_with_probability(market_id: str, implied_prob_yes: float, *, liqu
         spread=0.01,
         liquidity=liquidity,
         volume=100_000.0,
-        resolve_time=datetime(2026, 12, 31, tzinfo=timezone.utc),
+        resolve_time=resolve_time,
         implied_prob_yes=implied_prob_yes,
     )
 
@@ -128,6 +139,7 @@ def test_run_cycle_places_order_when_decision_is_enter(monkeypatch) -> None:
             market_id="mkt-001",
             success=True,
             order_id="ord-001",
+            order_status="LIVE",
             fill_price=0.60,
             fill_size=10.0,
         )
@@ -373,3 +385,50 @@ def test_run_cycle_blocks_enter_when_iching_filter_rejects(monkeypatch) -> None:
     trade_executor.execute_enter.assert_not_called()
     assert any(event.get("phase") == "BLOCKED" for event in live_events)
     assert any(event.get("error_message") == "blocked by I-Ching filter" for event in live_events)
+
+
+def test_run_cycle_filters_out_long_horizon_markets(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "paper_mode", False)
+    monkeypatch.setattr(settings, "iching_filter_enabled", False)
+    monkeypatch.setattr(settings, "sports_max_horizon_hours", 24)
+
+    from src.live_trading.runtime import LiveTradingRuntime
+
+    bus = AppEventBus()
+    live_events: list[dict] = []
+    bus.subscribe("LIVE_SIGNAL_EVENT", lambda payload: live_events.append(payload))
+
+    near_market = _candidate("near")
+    far_market = _candidate("far")
+    far_market.resolve_time = datetime.now(timezone.utc) + timedelta(hours=72)
+
+    enrichment_service = MagicMock()
+    enrichment_service.enrich_only = AsyncMock(return_value=_enriched("near"))
+
+    trade_executor = MagicMock()
+    trade_executor.execute_enter = AsyncMock(
+        return_value=ExecutionResultEvent(
+            market_id="near",
+            success=True,
+            order_id="ord-near",
+        )
+    )
+
+    runtime = LiveTradingRuntime(
+        bus=bus,
+        dynamo_reader=_FakeDynamoReader(),
+        market_client=_FakeMarketClient([far_market, near_market]),
+        enrichment_service=enrichment_service,
+        trade_executor=trade_executor,
+        quote_resolver=_FakeQuoteResolver(),
+        profile_loader=lambda _name: _profile(),
+        market_limit=5,
+    )
+
+    asyncio.run(runtime.run_cycle())
+    bus.drain()
+
+    enrichment_service.enrich_only.assert_called_once()
+    assert enrichment_service.enrich_only.await_args.args[0].market_id == "near"
+    trade_executor.execute_enter.assert_called_once()
+    assert all(event.get("market_id") != "far" for event in live_events)

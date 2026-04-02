@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from decimal import Decimal
 from typing import Any
 
 import httpx
@@ -30,7 +29,8 @@ class ResolvedMarket:
     token_id: str
     tick_size: str
     neg_risk: bool
-    fallback_price: float | None
+    best_bid: float | None
+    best_ask: float | None
 
 
 class PolymarketQuoteResolver:
@@ -53,9 +53,13 @@ class PolymarketQuoteResolver:
             resolved_market = self._resolve_market_metadata(market, decision.side)
             midpoint = await self._fetch_midpoint(client, resolved_market.token_id)
 
-        price = midpoint if midpoint is not None else resolved_market.fallback_price
+        price, price_source = self._select_anchor_price(
+            best_bid=resolved_market.best_bid,
+            best_ask=resolved_market.best_ask,
+            midpoint=midpoint,
+        )
         if price is None:
-            raise QuoteResolutionError("Unable to determine executable quote price.")
+            raise QuoteResolutionError("Unable to determine maker-safe executable price (best bid missing).")
         if not (0.0 < price < 1.0):
             raise QuoteResolutionError(f"Resolved price out of range: {price}")
         if not (MIN_ENTRY_PRICE <= price <= MAX_ENTRY_PRICE):
@@ -69,6 +73,10 @@ class PolymarketQuoteResolver:
             price=price,
             tick_size=resolved_market.tick_size,
             neg_risk=resolved_market.neg_risk,
+            best_bid=resolved_market.best_bid,
+            best_ask=resolved_market.best_ask,
+            midpoint=midpoint,
+            price_source=price_source,
         )
 
     async def _fetch_market(self, client: httpx.AsyncClient, market_id: str) -> dict[str, Any]:
@@ -101,13 +109,14 @@ class PolymarketQuoteResolver:
         token_id = str(token_ids[0] if side == "YES" else token_ids[1])
         tick_size = str(market.get("minimum_tick_size") or market.get("minimumTickSize") or "0.01")
         neg_risk = bool(market.get("neg_risk", market.get("negRisk", False)))
-        fallback_price = PolymarketQuoteResolver._fallback_price(market, side)
+        best_bid, best_ask = PolymarketQuoteResolver._resolve_top_of_book(market, side)
 
         return ResolvedMarket(
             token_id=token_id,
             tick_size=tick_size,
             neg_risk=neg_risk,
-            fallback_price=fallback_price,
+            best_bid=best_bid,
+            best_ask=best_ask,
         )
 
     async def _fetch_midpoint(self, client: httpx.AsyncClient, token_id: str) -> float | None:
@@ -144,24 +153,36 @@ class PolymarketQuoteResolver:
         return None
 
     @staticmethod
-    def _fallback_price(market: dict[str, Any], side: str) -> float | None:
-        def parse_float(value: Any) -> float | None:
-            try:
-                if value is None:
-                    return None
-                return float(value)
-            except (TypeError, ValueError):
-                return None
-
-        best_bid = parse_float(market.get("bestBid"))
-        best_ask = parse_float(market.get("bestAsk"))
+    @staticmethod
+    def _resolve_top_of_book(market: dict[str, Any], side: str) -> tuple[float | None, float | None]:
+        yes_best_bid = PolymarketQuoteResolver._parse_float(market.get("bestBid"))
+        yes_best_ask = PolymarketQuoteResolver._parse_float(market.get("bestAsk"))
 
         if side == "YES":
-            return best_ask or best_bid
+            return yes_best_bid, yes_best_ask
 
-        # For NO side, Gamma may not expose NO-side top-of-book directly.
+        # For NO side, derive top-of-book from YES book using complement pricing.
+        no_best_bid = (1.0 - yes_best_ask) if yes_best_ask is not None else None
+        no_best_ask = (1.0 - yes_best_bid) if yes_best_bid is not None else None
+        return no_best_bid, no_best_ask
+
+    @staticmethod
+    def _select_anchor_price(
+        *,
+        best_bid: float | None,
+        best_ask: float | None,
+        midpoint: float | None,
+    ) -> tuple[float | None, str]:
         if best_bid is not None:
-            return 1.0 - best_bid
-        if best_ask is not None:
-            return 1.0 - best_ask
-        return None
+            return best_bid, "best_bid"
+        _ = (best_ask, midpoint)
+        return None, "unavailable"
+
+    @staticmethod
+    def _parse_float(value: Any) -> float | None:
+        try:
+            if value is None:
+                return None
+            return float(value)
+        except (TypeError, ValueError):
+            return None

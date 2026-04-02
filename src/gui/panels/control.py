@@ -181,7 +181,7 @@ class ControlPanel(BasePanel):
 
     def _build_summary_box(self) -> None:
         # Keep the config summary compact so the live/log sections start higher.
-        with dpg.child_window(width=360, height=340, border=True, no_scrollbar=True):
+        with dpg.child_window(width=360, height=390, border=True, no_scrollbar=True):
             dpg.add_text("CURRENT CONFIG", color=(76, 201, 240))
             dpg.add_separator()
             dpg.add_spacer(height=4)
@@ -196,6 +196,10 @@ class ControlPanel(BasePanel):
             self._summary_row("I-Ching Filter", "sum_iching_filter")
             dpg.add_separator()
             self._summary_row("Strategy", "sum_strategy")
+            self._summary_row("Sports Horizon", "sum_live_horizon")
+            self._summary_row("Orders Refresh", "sum_live_refresh")
+            self._summary_row("Repost Timeout", "sum_live_repost")
+            self._summary_row("Reprice Ticks", "sum_live_ticks")
             dpg.add_separator()
             dpg.add_text("Live Positions", color=(181, 228, 140))
             self._summary_row("Open Positions", "pos_count")
@@ -369,6 +373,53 @@ class ControlPanel(BasePanel):
             dpg.add_text("IDLE", tag="live_api_gemini_status")
 
         dpg.add_spacer(height=8)
+        dpg.add_text("Live Policy", color=(181, 228, 140))
+        with dpg.group(horizontal=True):
+            dpg.add_text("Horizon (h)")
+            dpg.add_input_int(
+                tag="live_cfg_horizon_hours",
+                width=80,
+                step=1,
+                min_value=1,
+                min_clamped=True,
+                default_value=int(settings.sports_max_horizon_hours),
+                callback=self._on_live_horizon_changed,
+            )
+            dpg.add_spacer(width=8)
+            dpg.add_text("Refresh (s)")
+            dpg.add_input_int(
+                tag="live_cfg_refresh_sec",
+                width=80,
+                step=1,
+                min_value=1,
+                min_clamped=True,
+                default_value=int(settings.live_orders_refresh_sec),
+                callback=self._on_live_refresh_changed,
+            )
+            dpg.add_spacer(width=8)
+            dpg.add_text("Repost (s)")
+            dpg.add_input_int(
+                tag="live_cfg_repost_timeout_sec",
+                width=80,
+                step=1,
+                min_value=5,
+                min_clamped=True,
+                default_value=int(settings.maker_repost_timeout_sec),
+                callback=self._on_live_repost_timeout_changed,
+            )
+            dpg.add_spacer(width=8)
+            dpg.add_text("Ticks")
+            dpg.add_input_int(
+                tag="live_cfg_reprice_ticks",
+                width=70,
+                step=1,
+                min_value=0,
+                min_clamped=True,
+                default_value=int(settings.maker_reprice_ticks),
+                callback=self._on_live_reprice_ticks_changed,
+            )
+
+        dpg.add_spacer(height=8)
         dpg.add_text("Current Signal", color=(255, 214, 10))
         with dpg.child_window(tag="live_signal_card", border=True, width=-1, height=180):
             with dpg.group(horizontal=True):
@@ -441,9 +492,10 @@ class ControlPanel(BasePanel):
                 width=120,
             )
         dpg.add_text("-", tag="live_session_info", wrap=-1)
+        dpg.add_text("-", tag="live_exposure_status", wrap=-1)
 
         dpg.add_spacer(height=8)
-        dpg.add_text("Open Positions", color=(123, 237, 159))
+        dpg.add_text("Open Exposure (Orders + Positions)", color=(123, 237, 159))
         with dpg.table(
             tag="live_open_table",
             header_row=True,
@@ -455,7 +507,7 @@ class ControlPanel(BasePanel):
             resizable=True,
             width=-1,
         ):
-            for label in ["Market", "Side", "Entry", "Stake", "Current", "Unreal PnL", "Age", "Expires"]:
+            for label in ["Type", "State", "Market", "Side", "Entry", "Stake", "Current", "Unreal PnL", "Age", "Expires"]:
                 dpg.add_table_column(label=label)
 
         dpg.add_spacer(height=8)
@@ -700,6 +752,31 @@ class ControlPanel(BasePanel):
     def _on_strategy_changed(self, _sender: Any, app_data: Any) -> None:
         self._proxy.set_martingale_strategy(str(app_data))
         self._refresh_summary(None)
+
+    def _on_live_horizon_changed(self, _sender: Any, app_data: Any) -> None:
+        self._proxy.set_sports_max_horizon_hours(int(app_data))
+        if dpg.does_item_exist("live_cfg_horizon_hours"):
+            dpg.set_value("live_cfg_horizon_hours", int(settings.sports_max_horizon_hours))
+        self._refresh_summary(None)
+
+    def _on_live_refresh_changed(self, _sender: Any, app_data: Any) -> None:
+        self._proxy.set_live_orders_refresh_sec(int(app_data))
+        if dpg.does_item_exist("live_cfg_refresh_sec"):
+            dpg.set_value("live_cfg_refresh_sec", int(settings.live_orders_refresh_sec))
+        self._refresh_summary(None)
+
+    def _on_live_repost_timeout_changed(self, _sender: Any, app_data: Any) -> None:
+        self._proxy.set_maker_repost_timeout_sec(int(app_data))
+        if dpg.does_item_exist("live_cfg_repost_timeout_sec"):
+            dpg.set_value("live_cfg_repost_timeout_sec", int(settings.maker_repost_timeout_sec))
+        self._refresh_summary(None)
+
+    def _on_live_reprice_ticks_changed(self, _sender: Any, app_data: Any) -> None:
+        self._proxy.set_maker_reprice_ticks(int(app_data))
+        if dpg.does_item_exist("live_cfg_reprice_ticks"):
+            dpg.set_value("live_cfg_reprice_ticks", int(settings.maker_reprice_ticks))
+        self._refresh_summary(None)
+
     def _on_kill_switch(self, *_args: object) -> None:
         with dpg.window(label="Confirm", modal=True, tag="ks_confirm_modal", width=360, height=120):
             dpg.add_text("Activate kill switch? This only affects this process.")
@@ -885,6 +962,10 @@ class ControlPanel(BasePanel):
         self._set_text_value("sum_paper", "ON" if bool(settings.paper_mode) else "OFF")
         self._set_text_value("sum_iching_filter", "ON" if bool(settings.iching_filter_enabled) else "OFF")
         self._set_text_value("sum_strategy", self._current_strategy())
+        self._set_text_value("sum_live_horizon", f"{int(settings.sports_max_horizon_hours)}h")
+        self._set_text_value("sum_live_refresh", f"{int(settings.live_orders_refresh_sec)}s")
+        self._set_text_value("sum_live_repost", f"{int(settings.maker_repost_timeout_sec)}s")
+        self._set_text_value("sum_live_ticks", str(int(settings.maker_reprice_ticks)))
         self._apply_live_mode_state()
 
     def _on_ctrl_log_line(self, payload: dict[str, Any] | None) -> None:
@@ -1127,17 +1208,26 @@ class ControlPanel(BasePanel):
             self._live_session = merged
             self._render_session_info(self._live_session)
 
+        live_exposure_rows: list[dict[str, Any]] | None = None
+        raw_live_rows = data.get("live_exposure_rows")
+        if isinstance(raw_live_rows, list):
+            live_exposure_rows = [row for row in raw_live_rows if isinstance(row, dict)]
+
         open_positions, closed_positions = self._extract_positions_payload(data)
-        if open_positions is not None:
+        if live_exposure_rows is not None:
+            self._live_open_positions = live_exposure_rows
+            self._render_open_positions(live_exposure_rows)
+        elif open_positions is not None:
             self._live_open_positions = open_positions
             self._render_open_positions(open_positions)
         if closed_positions is not None:
             self._live_closed_positions = closed_positions[-CLOSED_POSITION_LIMIT:]
             self._render_closed_positions(self._live_closed_positions)
+        self._render_live_exposure_status(data)
 
         # Positions summary (previously in PositionsPanel._on_data_updated)
         positions_for_summary = self._live_open_positions
-        if open_positions is not None:
+        if live_exposure_rows is None and open_positions is not None:
             positions_for_summary = open_positions
         self._set_text_value("pos_count", str(len(positions_for_summary)))
 
@@ -1324,6 +1414,30 @@ class ControlPanel(BasePanel):
 
         self._set_text_value("live_session_info", "\n".join(lines))
 
+    def _render_live_exposure_status(self, payload: dict[str, Any] | None) -> None:
+        if not dpg.does_item_exist("live_exposure_status"):
+            return
+        data = payload if isinstance(payload, dict) else {}
+        is_stale = bool(data.get("live_exposure_is_stale", False))
+        last_error = str(data.get("live_exposure_last_error") or "").strip()
+        last_success = str(data.get("live_exposure_last_success_at") or "").strip()
+
+        if is_stale:
+            text = "Open orders status: STALE snapshot"
+            if last_success:
+                text += f" | last success: {last_success}"
+            if last_error:
+                text += f" | error: {last_error}"
+            self._set_text_value("live_exposure_status", text)
+            self._set_text_color("live_exposure_status", (255, 214, 10))
+            return
+
+        text = "Open orders status: LIVE"
+        if last_success:
+            text += f" | last success: {last_success}"
+        self._set_text_value("live_exposure_status", text)
+        self._set_text_color("live_exposure_status", (123, 237, 159))
+
     def _merge_session_payload(self, incoming: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(self._live_session, dict):
             return dict(incoming)
@@ -1337,23 +1451,37 @@ class ControlPanel(BasePanel):
     def _render_open_positions(self, positions: list[dict[str, Any]]) -> None:
         self._clear_table("live_open_table")
         if not positions:
-            self._render_placeholder_row("live_open_table", 8, "No open positions")
+            self._render_placeholder_row("live_open_table", 10, "No open exposure")
             return
 
         now = datetime.now(timezone.utc)
         for position in positions:
+            row_type = str(position.get("row_type") or "OPEN_POSITION").upper()
+            state = str(position.get("state") or ("LIVE" if row_type == "OPEN_ORDER" else "OPEN")).upper()
+            market = str(position.get("market_id") or position.get("question") or position.get("asset_id") or "-")
+            side = str(position.get("side") or "-")
+            entry_price = position.get("entry_price", position.get("price"))
+            stake = position.get("stake_usdc", position.get("size"))
+            current_price = position.get("current_price", position.get("mark_price", position.get("price")))
+            row_opened_at = position.get("opened_at", position.get("created_at"))
+            row_resolve = position.get("resolve_time", position.get("expires_at", position.get("end_date")))
+            pnl = self._first_float(position, "unrealized_pnl", "pnl_unrealized", "pnl")
+
             with dpg.table_row(parent="live_open_table"):
-                dpg.add_text(str(position.get("market_id", "-")))
-                dpg.add_text(str(position.get("side", "-")))
-                dpg.add_text(self._format_price(position.get("entry_price")))
-                dpg.add_text(self._format_money(position.get("stake_usdc", position.get("size"))))
-                dpg.add_text(self._format_price(position.get("current_price", position.get("mark_price"))))
-                pnl = self._first_float(position, "unrealized_pnl", "pnl_unrealized", "pnl")
-                pnl_value = pnl if pnl is not None else 0.0
-                pnl_color = (123, 237, 159) if pnl_value >= 0 else (247, 37, 133)
-                dpg.add_text(f"{pnl_value:+.2f}", color=pnl_color)
-                dpg.add_text(self._compute_age(position.get("opened_at"), now))
-                expires_text, expires_color = self._compute_time_to_close(position.get("resolve_time", position.get("expires_at")), now)
+                dpg.add_text("OPEN ORDER" if row_type == "OPEN_ORDER" else "OPEN POSITION")
+                dpg.add_text(state)
+                dpg.add_text(market)
+                dpg.add_text(side)
+                dpg.add_text(self._format_price(entry_price))
+                dpg.add_text(self._format_money(stake))
+                dpg.add_text(self._format_price(current_price))
+                if pnl is None:
+                    dpg.add_text("-")
+                else:
+                    pnl_color = (123, 237, 159) if pnl >= 0 else (247, 37, 133)
+                    dpg.add_text(f"{pnl:+.2f}", color=pnl_color)
+                dpg.add_text(self._compute_age(row_opened_at, now))
+                expires_text, expires_color = self._compute_time_to_close(row_resolve, now)
                 if expires_color is None:
                     dpg.add_text(expires_text)
                 else:
@@ -1481,6 +1609,7 @@ class ControlPanel(BasePanel):
         self._render_session_info(self._live_session)
         self._render_open_positions(open_positions)
         self._render_closed_positions(self._live_closed_positions)
+        self._render_live_exposure_status(None)
 
     def _ensure_repository(self) -> PaperRepository | None:
         if self._paper_repository is not None:
@@ -1812,7 +1941,17 @@ class ControlPanel(BasePanel):
             dpg.set_value("live_mode_notice", notice)
 
         # Interactive controls only active during live mode
-        for tag in ("live_replay_from", "live_replay_to", "live_btn_run_replay", "live_btn_start_scan", "live_btn_stop_scan"):
+        for tag in (
+            "live_replay_from",
+            "live_replay_to",
+            "live_btn_run_replay",
+            "live_btn_start_scan",
+            "live_btn_stop_scan",
+            "live_cfg_horizon_hours",
+            "live_cfg_refresh_sec",
+            "live_cfg_repost_timeout_sec",
+            "live_cfg_reprice_ticks",
+        ):
             if dpg.does_item_exist(tag):
                 dpg.configure_item(tag, enabled=live_enabled)
         if dpg.does_item_exist("live_btn_open_orders"):

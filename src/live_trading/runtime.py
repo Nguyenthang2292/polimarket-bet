@@ -14,6 +14,7 @@ from src.enrichment.grok_client import GrokClient
 from src.enrichment.signal_extractor import SignalExtractor
 from src.events.schemas import EnrichedSignalEvent, ExecutionResultEvent, MarketCandidateEvent, TradeDecisionEvent, utc_now
 from src.execution.clob_client import CLOBClient
+from src.execution.maker_execution_manager import MakerExecutionManager
 from src.execution.order_builder import SignedOrderBuilder
 from src.execution.quote_resolver import (
     MAX_ENTRY_PRICE,
@@ -22,8 +23,9 @@ from src.execution.quote_resolver import (
     QuoteResolutionError,
 )
 from src.execution.trade_executor import ExecutionQuote, TradeExecutor
+from src.gui.models.open_orders_fetcher import OpenOrdersFetcher
 from src.gui.event_bus import AppEventBus
-from src.ingestion.polymarket_client import PolymarketAPIError, PolymarketClient
+from src.ingestion.polymarket_client import PolymarketAPIError, PolymarketClient, filter_markets_by_horizon
 from src.paper_trading.runtime import _PROFILE_FALLBACKS, _default_profile_loader, _setting_value
 from src.pipeline.decision_engine import DecisionEngine
 from src.utils.signal_api_lock import evaluate_signal_api_lock
@@ -128,7 +130,13 @@ def _build_default_trade_executor() -> TradeExecutor:
         signature_type=settings.polymarket_signature_type,
         dry_run=settings.dry_run,
     )
-    return TradeExecutor(order_builder=order_builder, clob_client=clob_client)
+    open_orders_fetcher = OpenOrdersFetcher.from_runtime_settings(settings)
+    maker_execution_manager = MakerExecutionManager(open_orders_fetcher=open_orders_fetcher)
+    return TradeExecutor(
+        order_builder=order_builder,
+        clob_client=clob_client,
+        maker_execution_manager=maker_execution_manager,
+    )
 
 
 class LiveTradingRuntime:
@@ -225,6 +233,20 @@ class LiveTradingRuntime:
             logger.error("live.fetch_failed", error=str(exc))
             self._publish_live_status(engine_state="RUNNING", scan_state="ERROR")
             return
+
+        horizon_hours = max(int(getattr(settings, "sports_max_horizon_hours", 24) or 24), 1)
+        horizon_markets, horizon_filtered = filter_markets_by_horizon(
+            markets,
+            max_horizon_hours=horizon_hours,
+        )
+        logger.info(
+            "live.horizon_filter_applied",
+            total_markets=len(markets),
+            kept_markets=len(horizon_markets),
+            filtered_markets=horizon_filtered,
+            horizon_hours=horizon_hours,
+        )
+        markets = horizon_markets
 
         bankroll = settings.paper_starting_bankroll
         open_position_count = 0
@@ -369,8 +391,8 @@ class LiveTradingRuntime:
                     error_message=str(exc),
                 )
 
-            phase = "EXECUTED" if result.success else "ERROR"
-            summary = result.error_message or ("order accepted" if result.success else "execution failed")
+            phase = _resolve_live_phase(result)
+            summary = _resolve_live_summary(result)
             self._publish_live_signal_event(
                 decision=decision,
                 result=result,
@@ -387,6 +409,7 @@ class LiveTradingRuntime:
                     side=decision.side,
                     stake_usdc=decision.stake_usdc,
                     order_id=result.order_id,
+                    order_status=result.order_status,
                 )
                 if lock_state.enabled:
                     logger.info(
@@ -448,8 +471,35 @@ class LiveTradingRuntime:
                 "summary": summary,
                 "success": result.success,
                 "order_id": result.order_id,
+                "order_status": result.order_status,
                 "error_message": result.error_message,
                 "source": _LIVE_STATUS_SOURCE,
                 "timestamp": utc_now().isoformat(),
             },
         )
+
+
+def _resolve_live_phase(result: ExecutionResultEvent) -> str:
+    if not result.success:
+        return "ERROR"
+    status = str(result.order_status or "").strip().upper()
+    if status == "LIVE":
+        return "EXECUTED"
+    if status in {"MATCHED", "MINED"}:
+        return "FILLED"
+    return "ACCEPTED"
+
+
+def _resolve_live_summary(result: ExecutionResultEvent) -> str:
+    if result.error_message:
+        return result.error_message
+    if not result.success:
+        return "execution failed"
+    status = str(result.order_status or "").strip().upper()
+    if not status:
+        return "order accepted"
+    if status == "LIVE":
+        return "order is LIVE on book"
+    if status in {"MATCHED", "MINED"}:
+        return "order matched immediately (not open)"
+    return f"order accepted with status={status}"

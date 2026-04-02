@@ -5,9 +5,12 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from src.execution.clob_client import CLOBClient, CLOBError, OrderResult
+from src.execution.maker_execution_manager import MakerExecutionConfig, MakerExecutionManager
 from src.execution.order_builder import LimitOrderRequest, OrderBuilderError, SignedOrderBuilder
+from src.execution.position_sync_service import PositionSyncService
 from src.execution.quote_resolver import PolymarketQuoteResolver, QuoteResolutionError
 from src.execution.trade_executor import ExecutionQuote, TradeExecutor
+from src.execution.trades_reader import TradesReader
 
 if TYPE_CHECKING:
 	from src.execution.worker import ExecutionWorker
@@ -17,12 +20,16 @@ __all__ = [
 	"CLOBError",
 	"ExecutionQuote",
 	"LimitOrderRequest",
+	"MakerExecutionConfig",
+	"MakerExecutionManager",
 	"OrderBuilderError",
 	"OrderResult",
+	"PositionSyncService",
 	"PolymarketQuoteResolver",
 	"QuoteResolutionError",
 	"SignedOrderBuilder",
 	"TradeExecutor",
+	"TradesReader",
 	"ExecutionWorker",
 	"build_default_worker",
 ]

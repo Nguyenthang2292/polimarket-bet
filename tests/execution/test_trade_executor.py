@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from src.events.schemas import TradeDecisionEvent
+from src.events.schemas import ExecutionResultEvent, TradeDecisionEvent
 from src.execution.clob_client import CLOBError, OrderResult
 from src.execution.trade_executor import ExecutionQuote, TradeExecutor
 
@@ -26,6 +26,16 @@ class StubCLOBClient:
     async def post_signed_order(self, signed_order: dict):
         if self.error:
             raise self.error
+        return self.result
+
+
+class StubMakerManager:
+    def __init__(self, result: ExecutionResultEvent | None = None) -> None:
+        self.result = result or ExecutionResultEvent(market_id="m1", success=True, order_id="maker-1")
+        self.calls = 0
+
+    async def execute_enter(self, **kwargs):
+        self.calls += 1
         return self.result
 
 
@@ -107,3 +117,22 @@ async def test_execute_enter_clob_failure() -> None:
 
     assert result.success is False
     assert "order failed" in (result.error_message or "")
+
+
+@pytest.mark.asyncio
+async def test_execute_enter_uses_maker_manager_when_available() -> None:
+    maker_manager = StubMakerManager()
+    executor = TradeExecutor(
+        order_builder=StubOrderBuilder(),
+        clob_client=StubCLOBClient(),
+        maker_execution_manager=maker_manager,  # type: ignore[arg-type]
+    )
+
+    result = await executor.execute_enter(
+        make_enter_decision(),
+        ExecutionQuote(token_id="0xYES", price=0.5),
+    )
+
+    assert maker_manager.calls == 1
+    assert result.success is True
+    assert result.order_id == "maker-1"

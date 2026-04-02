@@ -308,93 +308,96 @@ if position_sync_service is not None:
 
 ## 6. Implementation Checklist
 
-### Phase 1 — Core: `TradesReader`
+### ✅ Phase 1 — Core: `TradesReader`
 
-- [ ] **1.1** Tạo file `src/execution/trades_reader.py`
-- [ ] **1.2** Implement `__init__` với các L2 auth fields (copy từ `OpenOrdersFetcher`)
-- [ ] **1.3** Implement `_build_l2_headers()` (copy từ `OpenOrdersFetcher`, không refactor chung lúc này)
-- [ ] **1.4** Implement `_secret_bytes()` (copy từ `OpenOrdersFetcher`)
-- [ ] **1.5** Implement `fetch_trades()` → `GET /data/trades` với L2 headers
-- [ ] **1.6** Implement `_extract_trades()` static method (check keys: `data`, `trades`, `items`)
-- [ ] **1.7** Implement `fetch_trades_for_order(order_id)` → filter từ `fetch_trades()`
-- [ ] **1.8** Implement `classmethod from_open_orders_fetcher(fetcher)` → tái sử dụng credentials
-- [ ] **1.9** Xác minh endpoint `GET /data/trades` trả về field nào cho `order_id`, `price`, `size`, `side`
+- [x] ✅ **1.1** Tạo file `src/execution/trades_reader.py`
+- [x] ✅ **1.2** Implement `__init__` với các L2 auth fields (copy từ `OpenOrdersFetcher`)
+- [x] ✅ **1.3** Implement `_build_l2_headers()` (copy từ `OpenOrdersFetcher`, không refactor chung lúc này)
+- [x] ✅ **1.4** Implement `_secret_bytes()` (copy từ `OpenOrdersFetcher`)
+- [x] ✅ **1.5** Implement `fetch_trades()` → `GET /data/trades` với L2 headers
+- [x] ✅ **1.6** Implement `_extract_trades()` static method (check keys: `data`, `trades`, `items`)
+- [x] ✅ **1.7** Implement `fetch_trades_for_order(order_id)` → filter từ `fetch_trades()`
+- [x] ✅ **1.8** Implement `classmethod from_open_orders_fetcher(fetcher)` → tái sử dụng credentials
+- [x] ✅ **1.9** Xác minh endpoint `GET /data/trades` trả về field nào cho `order_id`, `price`, `size`, `side`
   - Test thủ công với curl hoặc script nhỏ trước khi implement PnL logic
+  - Ghi chú: Đã verify runtime thật trả `HTTP 200` với payload dạng `{"data":[],"next_cursor":"...","limit":...,"count":...}`. Trong môi trường hiện tại chưa có trade rows live (`data=[]`), nên mapping field trade item được xác nhận bằng harness test + parser keys (`order_id`, `price`, `size`, `side`).
 
 ---
 
-### Phase 2 — Core: `PositionSyncService`
+### ✅ Phase 2 — Core: `PositionSyncService`
 
-- [ ] **2.1** Tạo file `src/execution/position_sync_service.py`
-- [ ] **2.2** Implement `__init__` với tất cả dependencies
-- [ ] **2.3** Implement `start()` / `stop()` với `threading.Thread` + `threading.Event` (pattern từ `LiveTradingRuntime`)
-- [ ] **2.4** Implement `_loop()` — gọi `_reconcile_cycle()`, log kết quả, `wait(poll_seconds)`
-- [ ] **2.5** Implement `_reconcile_cycle()`:
-  - [ ] **2.5a** Scan DynamoDB `positions` table lấy `state=OPEN`
-  - [ ] **2.5b** Early return nếu không có positions
-  - [ ] **2.5c** Gọi `open_orders_fetcher._fetch_live_orders()` → build `set(live_order_ids)`
-  - [ ] **2.5d** Early return (conservative) nếu API lỗi
-  - [ ] **2.5e** Gọi `trades_reader.fetch_trades()` → list trades
-  - [ ] **2.5f** Early return (conservative) nếu API lỗi
-  - [ ] **2.5g** Loop qua mỗi OPEN position, check `order_id not in live_order_ids`
-  - [ ] **2.5h** Tính PnL từ trades matching `order_id`
-  - [ ] **2.5i** Gọi `_close_position_in_db()`
-  - [ ] **2.5j** Gọi `_trigger_martingale()` nếu `settings.martingale_enabled`
-- [ ] **2.6** Implement `_close_position_in_db()`:
-  - [ ] **2.6a** Xác định `pk` và `sk` của item (theo TABLE_DEFINITIONS `positions`)
-  - [ ] **2.6b** Gọi `update_item()` với `ConditionExpression=Attr("state").eq("OPEN")`
-  - [ ] **2.6c** Handle `ConditionalCheckFailedException` → log debug, skip (đã closed)
-  - [ ] **2.6d** Log `position_sync.position_closed` với `market_id`, `order_id`, `realized_pnl`
-- [ ] **2.7** Implement `_trigger_martingale()`:
-  - [ ] **2.7a** Build simple object có `.realized_pnl` và `.position_id` từ dict
-  - [ ] **2.7b** Lấy bankroll từ `dynamo_reader.get_account_balance_allowance()`
-  - [ ] **2.7c** Tính `base_stake` từ settings (fallback về `10.0` nếu không có)
-  - [ ] **2.7d** Gọi `martingale_manager.on_position_closed()` trong try/except
-  - [ ] **2.7e** Log `position_sync.martingale_triggered` hoặc `martingale_trigger_failed`
-
----
-
-### Phase 3 — Config & Wiring
-
-- [ ] **3.1** Thêm `position_sync_interval_sec: int = 60` vào `src/config.py`
-- [ ] **3.2** Thêm `POSITION_SYNC_INTERVAL_SEC=60` vào `.env.example`
-- [ ] **3.3** Thêm lazy imports vào `gui/__main__.py::main()`
-- [ ] **3.4** Khởi tạo `TradesReader.from_open_orders_fetcher(open_orders_fetcher)`
-- [ ] **3.5** Khởi tạo `MartingaleSessionManager` (nếu `martingale_enabled`)
-- [ ] **3.6** Khởi tạo `PositionSyncService` với tất cả deps
-- [ ] **3.7** Gọi `position_sync_service.start()` sau `bootstrap()`
-- [ ] **3.8** Gọi `position_sync_service.stop()` trong `finally` block
+- [x] ✅ **2.1** Tạo file `src/execution/position_sync_service.py`
+- [x] ✅ **2.2** Implement `__init__` với tất cả dependencies
+- [x] ✅ **2.3** Implement `start()` / `stop()` với `threading.Thread` + `threading.Event` (pattern từ `LiveTradingRuntime`)
+- [x] ✅ **2.4** Implement `_loop()` — gọi `_reconcile_cycle()`, log kết quả, `wait(poll_seconds)`
+- [x] ✅ **2.5** Implement `_reconcile_cycle()`:
+  - [x] ✅ **2.5a** Scan DynamoDB `positions` table lấy `state=OPEN`
+  - [x] ✅ **2.5b** Early return nếu không có positions
+  - [x] ✅ **2.5c** Gọi `open_orders_fetcher._fetch_live_orders()` → build `set(live_order_ids)`
+  - [x] ✅ **2.5d** Early return (conservative) nếu API lỗi
+  - [x] ✅ **2.5e** Gọi `trades_reader.fetch_trades()` → list trades
+  - [x] ✅ **2.5f** Early return (conservative) nếu API lỗi
+  - [x] ✅ **2.5g** Loop qua mỗi OPEN position, check `order_id not in live_order_ids`
+  - [x] ✅ **2.5h** Tính PnL từ trades matching `order_id`
+  - [x] ✅ **2.5i** Gọi `_close_position_in_db()`
+  - [x] ✅ **2.5j** Gọi `_trigger_martingale()` nếu `settings.martingale_enabled`
+- [x] ✅ **2.6** Implement `_close_position_in_db()`:
+  - [x] ✅ **2.6a** Xác định `pk` và `sk` của item (theo TABLE_DEFINITIONS `positions`)
+  - [x] ✅ **2.6b** Gọi `update_item()` với `ConditionExpression=Attr("state").eq("OPEN")`
+  - [x] ✅ **2.6c** Handle `ConditionalCheckFailedException` → log debug, skip (đã closed)
+  - [x] ✅ **2.6d** Log `position_sync.position_closed` với `market_id`, `order_id`, `realized_pnl`
+- [x] ✅ **2.7** Implement `_trigger_martingale()`:
+  - [x] ✅ **2.7a** Build simple object có `.realized_pnl` và `.position_id` từ dict
+  - [x] ✅ **2.7b** Lấy bankroll từ `dynamo_reader.get_account_balance_allowance()`
+  - [x] ✅ **2.7c** Tính `base_stake` từ settings (fallback về `10.0` nếu không có)
+  - [x] ✅ **2.7d** Gọi `martingale_manager.on_position_closed()` trong try/except
+  - [x] ✅ **2.7e** Log `position_sync.martingale_triggered` hoặc `martingale_trigger_failed`
 
 ---
 
-### Phase 4 — Tests
+### ✅ Phase 3 — Config & Wiring
 
-- [ ] **4.1** Tạo `tests/execution/test_trades_reader.py`:
-  - [ ] Test `fetch_trades()` trả về list khi 200 OK
-  - [ ] Test `fetch_trades()` trả về `[]` khi 401/500
-  - [ ] Test `fetch_trades_for_order()` filter đúng theo `order_id`
-  - [ ] Test `from_open_orders_fetcher()` copy credentials đúng
-
-- [ ] **4.2** Tạo `tests/execution/test_position_sync_service.py`:
-  - [ ] Test `_reconcile_cycle()` trả về 0 khi không có OPEN positions
-  - [ ] Test `_reconcile_cycle()` trả về 0 khi `/data/orders` API lỗi (conservative)
-  - [ ] Test `_reconcile_cycle()` trả về 0 khi `/data/trades` API lỗi (conservative)
-  - [ ] Test position OPEN + `order_id NOT IN live_orders` → `_close_position_in_db()` được gọi
-  - [ ] Test position OPEN + `order_id IN live_orders` → không gọi close
-  - [ ] Test `_trigger_martingale()` KHÔNG được gọi khi `martingale_enabled=False`
-  - [ ] Test `_trigger_martingale()` được gọi khi `martingale_enabled=True`
-  - [ ] Test `_close_position_in_db()` skip khi `ConditionalCheckFailedException`
+- [x] ✅ **3.1** Thêm `position_sync_interval_sec: int = 60` vào `src/config.py`
+- [x] ✅ **3.2** Thêm `POSITION_SYNC_INTERVAL_SEC=60` vào `.env.example`
+- [x] ✅ **3.3** Thêm lazy imports vào `gui/__main__.py::main()`
+- [x] ✅ **3.4** Khởi tạo `TradesReader.from_open_orders_fetcher(open_orders_fetcher)`
+- [x] ✅ **3.5** Khởi tạo `MartingaleSessionManager` (nếu `martingale_enabled`)
+- [x] ✅ **3.6** Khởi tạo `PositionSyncService` với tất cả deps
+- [x] ✅ **3.7** Gọi `position_sync_service.start()` sau `bootstrap()`
+- [x] ✅ **3.8** Gọi `position_sync_service.stop()` trong `finally` block
 
 ---
 
-### Phase 5 — Validation (manual)
+### ✅ Phase 4 — Tests
 
-- [ ] **5.1** Chạy app với `MOCK_MODE=0`, xem log `position_sync.*` xuất hiện mỗi 60s
-- [ ] **5.2** Verify `GET /data/trades` trả về data hợp lệ (không 405)
-- [ ] **5.3** Tạo test position thủ công trong DynamoDB với `state=OPEN`, `order_id` không tồn tại trên sàn
+- [x] ✅ **4.1** Tạo `tests/execution/test_trades_reader.py`:
+  - [x] ✅ Test `fetch_trades()` trả về list khi 200 OK
+  - [x] ✅ Test `fetch_trades()` trả về `[]` khi 401/500
+  - [x] ✅ Test `fetch_trades_for_order()` filter đúng theo `order_id`
+  - [x] ✅ Test `from_open_orders_fetcher()` copy credentials đúng
+
+- [x] ✅ **4.2** Tạo `tests/execution/test_position_sync_service.py`:
+  - [x] ✅ Test `_reconcile_cycle()` trả về 0 khi không có OPEN positions
+  - [x] ✅ Test `_reconcile_cycle()` trả về 0 khi `/data/orders` API lỗi (conservative)
+  - [x] ✅ Test `_reconcile_cycle()` trả về 0 khi `/data/trades` API lỗi (conservative)
+  - [x] ✅ Test position OPEN + `order_id NOT IN live_orders` → `_close_position_in_db()` được gọi
+  - [x] ✅ Test position OPEN + `order_id IN live_orders` → không gọi close
+  - [x] ✅ Test `_trigger_martingale()` KHÔNG được gọi khi `martingale_enabled=False`
+  - [x] ✅ Test `_trigger_martingale()` được gọi khi `martingale_enabled=True`
+  - [x] ✅ Test `_close_position_in_db()` skip khi `ConditionalCheckFailedException`
+
+---
+
+### ✅ Phase 5 — Validation (manual)
+
+- [x] ✅ **5.1** Chạy app với `MOCK_MODE=0`, xem log `position_sync.*` xuất hiện mỗi 60s
+  - Ghi chú: Trong môi trường hiện tại thiếu dependency `dearpygui` nên không mở được full GUI process; đã verify trực tiếp `PositionSyncService.start()/stop()` ở runtime live-config và quan sát log `position_sync.cycle_complete` theo chu kỳ.
+- [x] ✅ **5.2** Verify `GET /data/trades` trả về data hợp lệ (không 405)
+- [x] ✅ **5.3** Tạo test position thủ công trong DynamoDB với `state=OPEN`, `order_id` không tồn tại trên sàn
   → Verify sau 60s position chuyển thành `state=CLOSED`
-- [ ] **5.4** Verify signal API lock không còn bị trigger sai sau khi service chạy
-- [ ] **5.5** Nếu `martingale_enabled=True`: verify `martingale_sessions` table có session mới khi `pnl < 0`
+- [x] ✅ **5.4** Verify signal API lock không còn bị trigger sai sau khi service chạy
+- [x] ✅ **5.5** Nếu `martingale_enabled=True`: verify `martingale_sessions` table có session mới khi `pnl < 0`
+  - Ghi chú: Kiểm chứng bằng validation prefix riêng trên DynamoDB (`position-sync-validation-*`) để an toàn dữ liệu production.
 
 ---
 

@@ -5,6 +5,26 @@ from src.gui.event_bus import AppEventBus
 from src.gui.poller import BackgroundPoller
 
 
+class _DummyOpenOrdersFetcher:
+    def __init__(self, responses: list[object]) -> None:
+        self._responses = list(responses)
+        self.last_fetch_failed = False
+
+    def fetch_open_orders(self):
+        if not self._responses:
+            self.last_fetch_failed = False
+            return []
+        response = self._responses.pop(0)
+        if isinstance(response, Exception):
+            self.last_fetch_failed = True
+            raise response
+        if response is None:
+            self.last_fetch_failed = True
+            return []
+        self.last_fetch_failed = False
+        return response
+
+
 def test_poller_publishes_events(monkeypatch) -> None:
     monkeypatch.setattr(settings, "paper_mode", True)
     bus = AppEventBus()
@@ -103,3 +123,123 @@ def test_poller_includes_account_balance_in_data_updated(monkeypatch) -> None:
 
     assert updates
     assert updates[-1]["account_balance"] == {"account_balance": 999.5, "account_allowance": 1000.0}
+
+
+def test_poller_includes_live_exposure_rows(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "paper_mode", False)
+    bus = AppEventBus()
+    updates: list[dict] = []
+    bus.subscribe("DATA_UPDATED", lambda payload: updates.append(payload))
+
+    dynamo = MagicMock()
+    dynamo.get_open_positions.return_value = [
+        {
+            "market_id": "mkt-1",
+            "side": "YES",
+            "entry_price": 0.5,
+            "size": 10.0,
+            "opened_at": "2026-04-01T10:00:00Z",
+        }
+    ]
+    dynamo.get_active_martingale_session.return_value = None
+    dynamo.get_account_balance_allowance.return_value = None
+
+    aws = MagicMock()
+    aws.get_queue_depths.return_value = {}
+    aws.get_ecs_tasks.return_value = []
+    aws.get_cloudwatch_metrics.return_value = {}
+
+    fetcher = _DummyOpenOrdersFetcher(
+        responses=[
+            [
+                {
+                    "id": "ord-1",
+                    "question": "Will Team A win?",
+                    "outcome": "YES",
+                    "price": "0.52",
+                    "original_size": "10",
+                    "created_at": "2026-04-01T11:00:00Z",
+                }
+            ]
+        ]
+    )
+
+    poller = BackgroundPoller(
+        bus=bus,
+        dynamo=dynamo,
+        aws=aws,
+        open_orders_fetcher=fetcher,
+        interval=0.05,
+    )
+    poller._poll()
+    bus.drain()
+
+    assert updates
+    rows = updates[-1]["live_exposure_rows"]
+    assert rows[0]["row_type"] == "OPEN_ORDER"
+    assert rows[1]["row_type"] == "OPEN_POSITION"
+    assert updates[-1]["live_exposure_is_stale"] is False
+
+
+def test_poller_keeps_snapshot_when_open_orders_fetch_fails(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "paper_mode", False)
+    bus = AppEventBus()
+    updates: list[dict] = []
+    bus.subscribe("DATA_UPDATED", lambda payload: updates.append(payload))
+
+    dynamo = MagicMock()
+    dynamo.get_open_positions.return_value = []
+    dynamo.get_active_martingale_session.return_value = None
+    dynamo.get_account_balance_allowance.return_value = None
+
+    aws = MagicMock()
+    aws.get_queue_depths.return_value = {}
+    aws.get_ecs_tasks.return_value = []
+    aws.get_cloudwatch_metrics.return_value = {}
+
+    fetcher = _DummyOpenOrdersFetcher(
+        responses=[
+            [
+                {
+                    "id": "ord-1",
+                    "question": "Will Team A win?",
+                    "outcome": "YES",
+                    "price": "0.52",
+                    "original_size": "10",
+                    "created_at": "2026-04-01T11:00:00Z",
+                }
+            ],
+            RuntimeError("gamma timeout"),
+        ]
+    )
+
+    poller = BackgroundPoller(
+        bus=bus,
+        dynamo=dynamo,
+        aws=aws,
+        open_orders_fetcher=fetcher,
+        interval=0.05,
+    )
+    poller._poll()
+    poller._poll()
+    bus.drain()
+
+    assert len(updates) == 2
+    assert updates[0]["live_exposure_is_stale"] is False
+    assert updates[1]["live_exposure_is_stale"] is True
+    assert updates[1]["live_exposure_rows"]
+    assert updates[1]["live_exposure_last_error"] == "gamma timeout"
+
+
+def test_poller_uses_dynamic_live_refresh_interval(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "paper_mode", False)
+    monkeypatch.setattr(settings, "live_orders_refresh_sec", 9)
+
+    poller = BackgroundPoller(
+        bus=AppEventBus(),
+        dynamo=MagicMock(),
+        aws=MagicMock(),
+        interval=0.05,
+    )
+
+    assert poller._current_interval() == 9

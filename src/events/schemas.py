@@ -62,6 +62,7 @@ class ExecutionResultEvent(BaseModel):
     event_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     market_id: str
     order_id: str | None = None
+    order_status: str | None = None
     success: bool
     fill_price: float | None = None
     fill_size: float | None = None

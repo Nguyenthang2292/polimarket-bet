@@ -44,6 +44,7 @@ def _build_processors(use_console: bool) -> list[Any]:
 def configure_logging() -> None:
     level = getattr(logging, settings.log_level.upper(), logging.INFO)
     logging.basicConfig(level=level)
+    logging.getLogger("httpx").setLevel(logging.WARNING)
 
     structlog.configure(
         processors=_build_processors(use_console=_is_tty()),

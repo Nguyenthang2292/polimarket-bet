@@ -24,6 +24,10 @@ def test_save_writes_only_control_keys(tmp_path: Path) -> None:
             "martingale_enabled": True,
             "paper_mode": True,
             "martingale_strategy": "FIBONACCI",
+            "sports_max_horizon_hours": 12,
+            "live_orders_refresh_sec": 10,
+            "maker_repost_timeout_sec": 45,
+            "maker_reprice_ticks": 3,
             "extra_key": "ignored",
         }
     )
@@ -34,4 +38,8 @@ def test_save_writes_only_control_keys(tmp_path: Path) -> None:
         "martingale_enabled": True,
         "paper_mode": True,
         "martingale_strategy": "FIBONACCI",
+        "sports_max_horizon_hours": 12,
+        "live_orders_refresh_sec": 10,
+        "maker_repost_timeout_sec": 45,
+        "maker_reprice_ticks": 3,
     }
