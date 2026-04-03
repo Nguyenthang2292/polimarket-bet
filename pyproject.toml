@@ -39,9 +39,15 @@ dev = [
     "respx>=0.21",
     "factory-boy>=3.3",
     "types-beautifulsoup4>=4.12.0",
+    "types-requests>=2.32.0.20250328",
+    "pandas-stubs>=2.2.3.250527",
 ]
 gui = [
     "dearpygui>=2.0.0",
+]
+trends = [
+    "pandas>=2.2",
+    "requests>=2.31",
 ]
 iching = [
     "playwright>=1.44",
@@ -74,6 +80,14 @@ mypy_path = "$MYPY_CONFIG_FILE_DIR/typings"
 [[tool.mypy.overrides]]
 module = ["dearpygui", "dearpygui.*"]
 ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["pandas", "pandas.*", "requests", "requests.*", "urllib3", "urllib3.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["src.pytrends", "src.pytrends.*"]
+disable_error_code = ["import-untyped"]
 
 [[tool.mypy.overrides]]
 module = ["marker", "marker.*", "surya", "surya.*"]

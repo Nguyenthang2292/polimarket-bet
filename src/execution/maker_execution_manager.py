@@ -74,17 +74,18 @@ class MakerExecutionManager:
 
         await asyncio.sleep(config.repost_timeout_sec)
 
-        is_live = self._is_order_still_live(result.order_id)
+        is_live = await asyncio.to_thread(self._is_order_still_live, result.order_id)
         if is_live is not True:
             return _to_execution_result(decision.market_id, result)
 
-        canceled = self._open_orders_fetcher.cancel_order(result.order_id)
+        canceled = await asyncio.to_thread(self._open_orders_fetcher.cancel_order, result.order_id)
         if not canceled:
+            cancel_reason = getattr(self._open_orders_fetcher, "last_cancel_error", None) or "unknown"
             return ExecutionResultEvent(
                 market_id=decision.market_id,
                 success=False,
                 order_id=result.order_id,
-                error_message="maker timeout reached but cancel failed",
+                error_message=f"maker timeout reached but cancel failed: {cancel_reason}",
             )
 
         repost_price = self._compute_repost_price(quote=quote, reprice_ticks=config.reprice_ticks)

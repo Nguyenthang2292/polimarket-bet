@@ -5,12 +5,10 @@ from decimal import Decimal
 import json
 from typing import Any, Awaitable, Callable
 
-from src.events.schemas import EnrichedSignalEvent, MarketCandidateEvent, utc_now
-
-from src.enrichment.exceptions import ExtractionFailedError, GrokTimeoutError
-from src.enrichment.grok_client import GrokClient
-from src.enrichment.prompt_builder import MarketPromptBuilder
+from src.enrichment.data_gatherer import DataGatherer, GatheredData
+from src.enrichment.exceptions import DataGatheringError, ExtractionFailedError
 from src.enrichment.signal_extractor import SignalExtractor
+from src.events.schemas import EnrichedSignalEvent, MarketCandidateEvent, utc_now
 from src.messaging.sqs import SQSPublisher
 
 
@@ -24,17 +22,17 @@ class _PaperApiTelemetryClient:
         self._event_bus = event_bus
         self._publish_status("IDLE", message=f"{api_name} ready")
 
-    async def get_latest_model(self, *args: Any, **kwargs: Any) -> Any:
-        return await self._call("get_latest_model", self._client.get_latest_model, *args, **kwargs)
+    async def gather(self, *args: Any, **kwargs: Any) -> Any:
+        return await self._call("gather", self._client.gather, *args, **kwargs)
 
-    async def chat_complete(self, *args: Any, **kwargs: Any) -> Any:
-        return await self._call("chat_complete", self._client.chat_complete, *args, **kwargs)
-
-    async def chat_complete_with_tools(self, *args: Any, **kwargs: Any) -> Any:
-        return await self._call("chat_complete_with_tools", self._client.chat_complete_with_tools, *args, **kwargs)
+    async def extract(self, *args: Any, **kwargs: Any) -> Any:
+        return await self._call("extract", self._client.extract, *args, **kwargs)
 
     async def complete(self, *args: Any, **kwargs: Any) -> Any:
         return await self._call("complete", self._client.complete, *args, **kwargs)
+
+    async def complete_with_search(self, *args: Any, **kwargs: Any) -> Any:
+        return await self._call("complete_with_search", self._client.complete_with_search, *args, **kwargs)
 
     def __getattr__(self, item: str) -> Any:
         return getattr(self._client, item)
@@ -71,76 +69,35 @@ class _PaperApiTelemetryClient:
 class EnrichmentService:
     def __init__(
         self,
-        grok_client: GrokClient,
+        data_gatherer: DataGatherer,
         extractor: SignalExtractor,
         publisher: SQSPublisher,
         table: Any | None = None,
-        grok_search_max_results: int = 20,
         event_bus: Any | None = None,
     ):
-        self.grok_client = grok_client
+        self.data_gatherer = data_gatherer
         self.extractor = extractor
         self.publisher = publisher
         self.table = table
-        self.grok_search_max_results = grok_search_max_results
         self._event_bus = event_bus
 
         if self._event_bus is not None:
-            telemetry_grok = _PaperApiTelemetryClient("grok", self.grok_client, self._event_bus)
-            self.grok_client = telemetry_grok
-            setattr(self.extractor, "grok_client", telemetry_grok)
-
+            gatherer_gemini = getattr(self.data_gatherer, "gemini_client", None)
+            if gatherer_gemini is not None:
+                telemetry_gemini = _PaperApiTelemetryClient("gemini", gatherer_gemini, self._event_bus)
+                setattr(self.data_gatherer, "gemini_client", telemetry_gemini)
+            self.data_gatherer = _PaperApiTelemetryClient("data_gatherer", self.data_gatherer, self._event_bus)
             gemini_client = getattr(self.extractor, "gemini_client", None)
             if gemini_client is not None:
                 telemetry_gemini = _PaperApiTelemetryClient("gemini", gemini_client, self._event_bus)
                 setattr(self.extractor, "gemini_client", telemetry_gemini)
 
     async def enrich_only(self, event: MarketCandidateEvent) -> EnrichedSignalEvent:
-        """Enrich market candidate mà KHÔNG publish lên SQS.
-
-        Dùng cho in-process pipeline (GUI livetrade) để tránh round-trip
-        qua SQS queue. Toàn bộ logic giống process() nhưng không gọi
-        self.publisher.publish().
-        """
         token = _paper_market_id.set(event.market_id)
         try:
-            model = await self.grok_client.get_latest_model()
-            messages, tools = MarketPromptBuilder.build_search_prompt(
-                event=event,
-                max_search_results=self.grok_search_max_results,
-            )
-            raw_analysis = await self.grok_client.chat_complete_with_tools(
-                model=model,
-                messages=messages,
-                tools=tools,
-            )
-
-            try:
-                signal = await self.extractor.extract(raw_analysis=raw_analysis, model=model)
-                enriched = EnrichedSignalEvent(
-                    market_id=event.market_id,
-                    grok_status="success",
-                    agreement_ratio=signal.agreement_ratio,
-                    confidence_score=signal.confidence_score,
-                    source_quality=signal.source_quality,
-                    raw_payload_ref=raw_analysis,
-                    grok_model=model,
-                    raw_analysis=raw_analysis,
-                )
-            except ExtractionFailedError:
-                enriched = EnrichedSignalEvent(
-                    market_id=event.market_id,
-                    grok_status="error",
-                    agreement_ratio=None,
-                    confidence_score=None,
-                    source_quality=None,
-                    raw_payload_ref=raw_analysis,
-                    grok_model=model,
-                    raw_analysis=raw_analysis,
-                )
-
+            gathered = await self.data_gatherer.gather(event)
+            enriched = await self._build_enriched_event(event=event, gathered=gathered)
             self._persist(enriched)
-            # NOTE: Không publish SQS — caller xử lý tiếp
             return enriched
         finally:
             _paper_market_id.reset(token)
@@ -153,49 +110,9 @@ class EnrichmentService:
             market_id=event.market_id,
         )
         try:
-            model = await self.grok_client.get_latest_model()
-            messages, tools = MarketPromptBuilder.build_search_prompt(
-                event=event,
-                max_search_results=self.grok_search_max_results,
-            )
-            raw_analysis = await self.grok_client.chat_complete_with_tools(
-                model=model,
-                messages=messages,
-                tools=tools,
-            )
-
-            try:
-                signal = await self.extractor.extract(raw_analysis=raw_analysis, model=model)
-                enriched = EnrichedSignalEvent(
-                    market_id=event.market_id,
-                    grok_status="success",
-                    agreement_ratio=signal.agreement_ratio,
-                    confidence_score=signal.confidence_score,
-                    source_quality=signal.source_quality,
-                    raw_payload_ref=raw_analysis,
-                    grok_model=model,
-                    raw_analysis=raw_analysis,
-                )
-                summary = "signal enrichment completed"
-            except GrokTimeoutError:
-                self._publish_paper_log_line(
-                    level="error",
-                    message=f"paper enrichment timeout for {event.market_id}",
-                    market_id=event.market_id,
-                )
-                raise
-            except ExtractionFailedError:
-                enriched = EnrichedSignalEvent(
-                    market_id=event.market_id,
-                    grok_status="error",
-                    agreement_ratio=None,
-                    confidence_score=None,
-                    source_quality=None,
-                    raw_payload_ref=raw_analysis,
-                    grok_model=model,
-                    raw_analysis=raw_analysis,
-                )
-                summary = "signal extraction failed"
+            gathered = await self.data_gatherer.gather(event)
+            enriched = await self._build_enriched_event(event=event, gathered=gathered)
+            summary = "signal enrichment completed" if enriched.enrichment_status == "success" else "signal extraction failed"
 
             self._persist(enriched)
             self.publisher.publish(enriched)
@@ -210,8 +127,62 @@ class EnrichmentService:
                 market_id=event.market_id,
             )
             return enriched
+        except DataGatheringError:
+            self._publish_paper_log_line(
+                level="error",
+                message=f"paper enrichment data gathering failed for {event.market_id}",
+                market_id=event.market_id,
+            )
+            raise
         finally:
             _paper_market_id.reset(token)
+
+    async def _build_enriched_event(
+        self,
+        *,
+        event: MarketCandidateEvent,
+        gathered: GatheredData,
+    ) -> EnrichedSignalEvent:
+        raw_payload_ref = self._build_raw_payload_ref(gathered)
+        raw_analysis = gathered.grok_narrative
+
+        try:
+            signal = await self.extractor.extract(gathered_data=gathered, event=event)
+            return EnrichedSignalEvent(
+                market_id=event.market_id,
+                enrichment_status="success",
+                enrichment_source=gathered.source_used,
+                agreement_ratio=signal.agreement_ratio,
+                confidence_score=signal.confidence_score,
+                predicted_yes_probability=signal.predicted_yes_probability,
+                source_quality=signal.source_quality,
+                raw_payload_ref=raw_payload_ref,
+                raw_analysis=raw_analysis,
+            )
+        except ExtractionFailedError:
+            return EnrichedSignalEvent(
+                market_id=event.market_id,
+                enrichment_status="error",
+                enrichment_source=gathered.source_used,
+                agreement_ratio=None,
+                confidence_score=None,
+                predicted_yes_probability=None,
+                source_quality=None,
+                raw_payload_ref=raw_payload_ref,
+                raw_analysis=raw_analysis,
+            )
+
+    @staticmethod
+    def _build_raw_payload_ref(gathered: GatheredData) -> str | None:
+        if gathered.grok_narrative:
+            return gathered.grok_narrative
+        if gathered.serp_results:
+            return "\n".join(
+                f"{item.title} | {item.source} | {item.link} | {item.snippet}" for item in gathered.serp_results
+            )
+        if not gathered.trend_context.is_empty:
+            return gathered.trend_context.summary
+        return None
 
     def _persist(self, event: EnrichedSignalEvent) -> None:
         if self.table is None:
@@ -242,9 +213,12 @@ class EnrichmentService:
                 "stake_usdc": None,
                 "profile": None,
                 "sizing_mode": None,
-                "grok_status": enriched.grok_status,
-                "grok_model": enriched.grok_model,
+                "enrichment_status": enriched.enrichment_status,
+                "enrichment_source": enriched.enrichment_source,
+                "grok_status": enriched.enrichment_status,
+                "grok_model": enriched.enrichment_source,
                 "confidence_score": enriched.confidence_score,
+                "predicted_yes_probability": enriched.predicted_yes_probability,
                 "agreement_ratio": enriched.agreement_ratio,
                 "source_quality": enriched.source_quality,
                 "reasons": [],

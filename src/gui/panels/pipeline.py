@@ -106,8 +106,12 @@ class PipelinePanel(BasePanel):
         def task() -> None:
             try:
                 from src.config import settings
+                from src.enrichment.data_gatherer import DataGatherer
                 from src.enrichment.enrichment_service import EnrichmentService
+                from src.enrichment.gemini_text_client import GeminiTextClient
                 from src.enrichment.grok_client import GrokClient
+                from src.enrichment.pytrends_adapter import PyTrendsAdapter
+                from src.enrichment.serp_client import SerpApiClient
                 from src.enrichment.signal_extractor import SignalExtractor
                 from src.events.schemas import MarketCandidateEvent
 
@@ -132,16 +136,39 @@ class PipelinePanel(BasePanel):
                     base_url=settings.grok_base_url,
                     timeout=settings.grok_timeout,
                     max_retries=settings.grok_max_retries,
-                    search_max_results=settings.grok_search_max_results,
+                )
+                if not settings.gemini_text_api_key:
+                    raise ValueError("GEMINI_TEXT_API_KEY is required for enrichment extraction")
+                gemini_client = GeminiTextClient(
+                    api_key=settings.gemini_text_api_key,
+                    model=settings.gemini_text_model,
+                )
+                serp_client = SerpApiClient(
+                    api_key=settings.serpapi_api_key,
+                    max_results=settings.serpapi_max_results,
+                    timeout=settings.serpapi_timeout,
+                )
+                pytrends_adapter = PyTrendsAdapter(
+                    alpha_api_key=settings.google_trends_alpha_api_key,
+                    alpha_bearer_token=settings.google_trends_alpha_bearer_token,
+                )
+                data_gatherer = DataGatherer(
+                    serp_client=serp_client,
+                    grok_client=grok_client,
+                    pytrends_adapter=pytrends_adapter,
+                    gemini_client=gemini_client,
+                    grok_search_max_results=settings.grok_search_max_results,
+                    serp_min_results_for_primary=settings.serpapi_min_results_for_primary,
+                    serp_min_relevance_for_primary=settings.serpapi_min_relevance_for_primary,
                 )
                 service = EnrichmentService(
-                    grok_client=grok_client,
-                    extractor=SignalExtractor(),
+                    data_gatherer=data_gatherer,
+                    extractor=SignalExtractor(gemini_client=gemini_client),
                     publisher=MockPublisher(),
                 )
                 result = asyncio.run(service.process(event))
                 self._bus.publish("LOG_LINE", {"level": "info", "message":
-                    f"enrichment: status={result.grok_status} "
+                    f"enrichment: status={result.enrichment_status} "
                     f"agreement={result.agreement_ratio} "
                     f"confidence={result.confidence_score}"})
             except Exception:

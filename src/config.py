@@ -39,9 +39,18 @@ class Settings(BaseSettings):
     grok_search_max_results: int = 20
     grok_timeout_seconds: float = 15.0
 
+    # SerpAPI
+    serpapi_api_key: str = ""
+    serpapi_max_results: int = 10
+    serpapi_timeout: float = 10.0
+    serpapi_min_results_for_primary: int = 3
+    serpapi_min_relevance_for_primary: float = 0.12
+
     # Gemini text fallback
     gemini_text_api_key: str = ""
     gemini_text_model: str = "auto"
+    google_trends_alpha_api_key: str = ""
+    google_trends_alpha_bearer_token: str = ""
 
     # AWS
     aws_region: str = "ap-southeast-1"
@@ -55,6 +64,8 @@ class Settings(BaseSettings):
     risk_profile: RiskProfile = RiskProfile.AGGRESSIVE
     sizing_mode: SizingMode = SizingMode.PERCENT
     confidence_threshold: float = 0.60
+    agreement_gate: float = 0.60
+    edge_score_gate: float = 0.05
     sports_max_horizon_hours: int = 24
     live_orders_refresh_sec: int = 5
     maker_repost_timeout_sec: int = 60

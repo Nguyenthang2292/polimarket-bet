@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from typing import Literal
 import uuid
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 def utc_now() -> datetime:
@@ -18,6 +18,9 @@ class MarketCandidateEvent(BaseModel):
     token_yes: str
     token_no: str
     sport: str
+    market_question: str | None = None
+    market_title: str | None = None
+    event_title: str | None = None
     spread: float
     liquidity: float
     volume: float
@@ -29,21 +32,42 @@ class MarketCandidateEvent(BaseModel):
 class EnrichedSignalEvent(BaseModel):
     event_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     market_id: str
-    grok_status: Literal["success", "timeout", "error"]
+    enrichment_status: Literal["success", "error"]
     agreement_ratio: float | None = None
     confidence_score: float | None = None
+    predicted_yes_probability: float | None = None
     source_quality: float | None = None
-    grok_model: str | None = None
+    enrichment_source: Literal["serp", "grok", "gemini_search", "pytrends_only"] | None = None
     raw_analysis: str | None = None
     raw_payload_ref: str | None = None
     created_at: datetime = Field(default_factory=utc_now)
 
-    @field_validator("agreement_ratio", "confidence_score", "source_quality")
+    @model_validator(mode="before")
+    @classmethod
+    def _apply_legacy_field_aliases(cls, data: object) -> object:
+        if not isinstance(data, dict):
+            return data
+        payload = dict(data)
+        if "enrichment_status" not in payload and "grok_status" in payload:
+            payload["enrichment_status"] = payload["grok_status"]
+        if "enrichment_source" not in payload and "grok_model" in payload:
+            payload["enrichment_source"] = payload["grok_model"]
+        return payload
+
+    @field_validator("agreement_ratio", "confidence_score", "predicted_yes_probability", "source_quality")
     @classmethod
     def must_be_unit_interval(cls, value: float | None) -> float | None:
         if value is not None and not (0.0 <= value <= 1.0):
             raise ValueError("Must be between 0 and 1")
         return value
+
+    @property
+    def grok_status(self) -> str:
+        return self.enrichment_status
+
+    @property
+    def grok_model(self) -> str | None:
+        return self.enrichment_source
 
 
 class TradeDecisionEvent(BaseModel):

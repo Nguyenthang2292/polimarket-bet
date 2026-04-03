@@ -32,9 +32,23 @@ def test_enriched_signal_event_rejects_bad_ratio() -> None:
     with pytest.raises(ValueError):
         EnrichedSignalEvent(
             market_id="mkt-001",
-            grok_status="success",
+            enrichment_status="success",
+            enrichment_source="serp",
             agreement_ratio=1.5,
             confidence_score=0.8,
+            source_quality=0.7,
+        )
+
+
+def test_enriched_signal_event_rejects_bad_predicted_probability() -> None:
+    with pytest.raises(ValueError):
+        EnrichedSignalEvent(
+            market_id="mkt-001",
+            enrichment_status="success",
+            enrichment_source="serp",
+            agreement_ratio=0.8,
+            confidence_score=0.8,
+            predicted_yes_probability=1.5,
             source_quality=0.7,
         )
 

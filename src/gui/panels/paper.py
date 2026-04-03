@@ -14,6 +14,9 @@ from src.paper_trading.replay import MartingaleReplayEngine
 from src.paper_trading.repository import PaperRepository
 from src.paper_trading.session import PaperSessionManager
 
+_dpg_any: Any = dpg
+TABLE_POLICY_STRETCH = getattr(_dpg_any, "mvTable_SizingStretchProp", 0)
+
 
 class PaperPanel(BasePanel):
     LOG_LIMIT = 20
@@ -137,19 +140,20 @@ class PaperPanel(BasePanel):
                     resizable=True,
                     scrollY=True,
                     width=-1,
+                    policy=TABLE_POLICY_STRETCH,
                 ):
-                    for label in [
-                        "Time",
-                        "Market",
-                        "Phase",
-                        "Action",
-                        "Confidence",
-                        "Agreement",
-                        "Source Q",
-                        "Profile",
-                        "Reason Summary",
+                    for label, weight in [
+                        ("Time", 0.95),
+                        ("Market", 0.95),
+                        ("Phase", 0.90),
+                        ("Action", 0.90),
+                        ("Confidence", 0.90),
+                        ("Agreement", 0.90),
+                        ("Source Q", 0.90),
+                        ("Profile", 0.95),
+                        ("Reason Summary", 2.60),
                     ]:
-                        dpg.add_table_column(label=label)
+                        dpg.add_table_column(label=label, init_width_or_weight=weight)
 
             dpg.add_spacer(height=8)
             dpg.add_text("Paper Logs", color=(123, 237, 159))
@@ -455,7 +459,7 @@ class PaperPanel(BasePanel):
 
     def _render_latest_signals(self) -> None:
         dpg.delete_item("paper_latest_signals_table", children_only=True, slot=1)
-        for signal in self._latest_signals[-self.SIGNAL_LIMIT :]:
+        for signal in reversed(self._latest_signals[-self.SIGNAL_LIMIT :]):
             with dpg.table_row(parent="paper_latest_signals_table"):
                 dpg.add_text(signal.get("display_time", "-"))
                 dpg.add_text(str(signal.get("market_id", "-")))

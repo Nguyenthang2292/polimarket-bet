@@ -23,4 +23,20 @@ class GrokServerError(GrokAPIError):
 
 
 class ExtractionFailedError(Exception):
-    """Raised when both Grok and Gemini extraction steps fail."""
+    """Raised when Gemini synthesis or extraction steps fail."""
+
+
+class SerpAPIError(Exception):
+    """Base class for SerpAPI failures."""
+
+
+class SerpAPIQuotaError(SerpAPIError):
+    """Raised when SerpAPI quota is exhausted or request is rate limited."""
+
+
+class SerpAPIAuthError(SerpAPIError):
+    """Raised when SerpAPI credentials are invalid or unauthorized."""
+
+
+class DataGatheringError(Exception):
+    """Raised when all enrichment data sources fail."""

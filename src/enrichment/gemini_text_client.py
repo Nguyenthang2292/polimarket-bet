@@ -45,13 +45,28 @@ class GeminiTextClient:
         return genai.Client(api_key=api_key)
 
     async def complete(self, prompt: str) -> str:
-        model = await self._resolve_model_name()
-        response = await asyncio.to_thread(
-            self._client.models.generate_content,
-            model=model,
-            contents=prompt,
+        response = await self._generate_content(prompt)
+        return self._parse_response(response)
+
+    async def complete_with_search(self, prompt: str) -> str:
+        response = await self._generate_content(
+            prompt,
+            config=self._build_google_search_config(),
         )
         return self._parse_response(response)
+
+    async def _generate_content(self, prompt: str, *, config: Any | None = None) -> Any:
+        model = await self._resolve_model_name()
+        kwargs: dict[str, Any] = {
+            "model": model,
+            "contents": prompt,
+        }
+        if config is not None:
+            kwargs["config"] = config
+        return await asyncio.to_thread(
+            self._client.models.generate_content,
+            **kwargs,
+        )
 
     async def _resolve_model_name(self) -> str:
         if self._resolved_model is not None:
@@ -100,6 +115,19 @@ class GeminiTextClient:
             )
 
         return max(candidates, key=self._model_rank)
+
+    @staticmethod
+    def _build_google_search_config() -> Any:
+        try:
+            from google.genai import types  # type: ignore[import-not-found]
+        except ImportError as exc:
+            raise ImportError(
+                "google-genai package is required for Gemini Google Search grounding",
+            ) from exc
+
+        return types.GenerateContentConfig(
+            tools=[types.Tool(google_search=types.GoogleSearch())],
+        )
 
     @staticmethod
     def _supports_generate_content(model: Any) -> bool:

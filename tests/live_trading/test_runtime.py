@@ -206,7 +206,7 @@ def test_run_cycle_skips_when_signal_fails(monkeypatch) -> None:
 
     trade_executor.execute_enter.assert_not_called()
     assert any(event.get("phase") == "SKIP" for event in live_events)
-    assert any("grok signal unavailable" in " ".join(event.get("reasons", [])) for event in live_events)
+    assert any("enrichment signal unavailable" in " ".join(event.get("reasons", [])) for event in live_events)
 
 
 def test_run_cycle_skips_enrichment_when_signal_api_lock_is_active(monkeypatch) -> None:

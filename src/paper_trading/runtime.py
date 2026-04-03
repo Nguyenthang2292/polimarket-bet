@@ -10,9 +10,12 @@ import structlog
 from src.config import settings
 from src.db.engine import get_table
 from src.db.models import RiskProfileConfig
+from src.enrichment.data_gatherer import DataGatherer
 from src.enrichment.enrichment_service import EnrichmentService
 from src.enrichment.gemini_text_client import GeminiTextClient
 from src.enrichment.grok_client import GrokClient
+from src.enrichment.pytrends_adapter import PyTrendsAdapter
+from src.enrichment.serp_client import SerpApiClient
 from src.enrichment.signal_extractor import SignalExtractor
 from src.events.schemas import EnrichedSignalEvent, MarketCandidateEvent
 from src.execution.quote_resolver import PolymarketQuoteResolver, QuoteResolutionError
@@ -129,20 +132,37 @@ def build_default_enrichment_service(event_bus: AppEventBus) -> EnrichmentServic
         max_retries=settings.grok_max_retries,
     )
 
-    gemini_client = None
-    if settings.gemini_text_api_key:
-        gemini_client = GeminiTextClient(
-            api_key=settings.gemini_text_api_key,
-            model=settings.gemini_text_model,
-        )
+    if not settings.gemini_text_api_key:
+        raise ValueError("GEMINI_TEXT_API_KEY is required for enrichment extraction")
 
-    extractor = SignalExtractor(grok_client=grok_client, gemini_client=gemini_client)
-    return EnrichmentService(
+    gemini_client = GeminiTextClient(
+        api_key=settings.gemini_text_api_key,
+        model=settings.gemini_text_model,
+    )
+    serp_client = SerpApiClient(
+        api_key=settings.serpapi_api_key,
+        max_results=settings.serpapi_max_results,
+        timeout=settings.serpapi_timeout,
+    )
+    pytrends_adapter = PyTrendsAdapter(
+        alpha_api_key=settings.google_trends_alpha_api_key,
+        alpha_bearer_token=settings.google_trends_alpha_bearer_token,
+    )
+    data_gatherer = DataGatherer(
+        serp_client=serp_client,
         grok_client=grok_client,
+        pytrends_adapter=pytrends_adapter,
+        gemini_client=gemini_client,
+        grok_search_max_results=settings.grok_search_max_results,
+        serp_min_results_for_primary=settings.serpapi_min_results_for_primary,
+        serp_min_relevance_for_primary=settings.serpapi_min_relevance_for_primary,
+    )
+    extractor = SignalExtractor(gemini_client=gemini_client)
+    return EnrichmentService(
+        data_gatherer=data_gatherer,
         extractor=extractor,
         publisher=_NullPublisher(),
         table=None,
-        grok_search_max_results=settings.grok_search_max_results,
         event_bus=event_bus,
     )
 

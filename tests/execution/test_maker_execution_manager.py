@@ -32,9 +32,16 @@ class _StubCLOBClient:
 
 
 class _StubOpenOrdersFetcher:
-    def __init__(self, *, is_live: bool = True, cancel_ok: bool = True) -> None:
+    def __init__(
+        self,
+        *,
+        is_live: bool = True,
+        cancel_ok: bool = True,
+        cancel_error: str | None = None,
+    ) -> None:
         self._is_live = is_live
         self._cancel_ok = cancel_ok
+        self.last_cancel_error: str | None = cancel_error
         self.cancelled: list[str] = []
 
     def is_order_live(self, _order_id: str) -> bool:
@@ -87,6 +94,40 @@ async def test_maker_manager_reposts_after_timeout(monkeypatch) -> None:
     assert [call["post_only"] for call in clob.calls] == [True, True]
     assert result.success is True
     assert result.order_id == "ord-2"
+
+
+@pytest.mark.asyncio
+async def test_maker_manager_cancel_fail_includes_reason(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "maker_repost_timeout_sec", 0.1)
+    monkeypatch.setattr(settings, "maker_reprice_ticks", 2)
+    monkeypatch.setattr("src.execution.maker_execution_manager.asyncio.sleep", AsyncMock(return_value=None))
+
+    fetcher = _StubOpenOrdersFetcher(is_live=True, cancel_ok=False, cancel_error="HTTP 403: forbidden")
+    manager = MakerExecutionManager(open_orders_fetcher=fetcher)
+    builder = _StubOrderBuilder()
+    clob = _StubCLOBClient()
+
+    result = await manager.execute_enter(
+        decision=_decision(),
+        quote=ExecutionQuote(
+            token_id="token-yes",
+            price=0.50,
+            tick_size="0.01",
+            best_bid=0.50,
+            best_ask=0.55,
+            midpoint=0.525,
+            price_source="best_bid",
+        ),
+        size=100.0,
+        order_builder=builder,  # type: ignore[arg-type]
+        clob_client=clob,  # type: ignore[arg-type]
+    )
+
+    assert result.success is False
+    assert fetcher.cancelled == ["ord-1"]
+    assert result.error_message is not None
+    assert "cancel failed" in result.error_message
+    assert "HTTP 403" in result.error_message
 
 
 @pytest.mark.asyncio

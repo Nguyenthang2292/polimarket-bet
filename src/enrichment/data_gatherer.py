@@ -1,0 +1,283 @@
+from __future__ import annotations
+
+import asyncio
+from dataclasses import dataclass
+import re
+from typing import Literal
+
+import structlog
+
+from src.enrichment.gemini_text_client import GeminiTextClient
+from src.enrichment.exceptions import DataGatheringError, GrokAPIError, GrokRateLimitError, SerpAPIError, SerpAPIQuotaError
+from src.enrichment.grok_client import GrokClient
+from src.enrichment.prompt_builder import MarketPromptBuilder
+from src.enrichment.pytrends_adapter import PyTrendsAdapter, TrendContext
+from src.enrichment.serp_client import SerpApiClient, SerpResult
+from src.events.schemas import MarketCandidateEvent
+
+logger = structlog.get_logger()
+
+
+@dataclass(frozen=True)
+class GatheredData:
+    serp_results: list[SerpResult]
+    grok_narrative: str | None
+    trend_context: TrendContext
+    source_used: Literal["serp", "grok", "gemini_search", "pytrends_only"]
+
+
+class DataGatherer:
+    def __init__(
+        self,
+        serp_client: SerpApiClient,
+        grok_client: GrokClient,
+        pytrends_adapter: PyTrendsAdapter,
+        gemini_client: GeminiTextClient | None = None,
+        grok_search_max_results: int = 20,
+        serp_min_results_for_primary: int = 3,
+        serp_min_relevance_for_primary: float = 0.12,
+    ):
+        self.serp_client = serp_client
+        self.grok_client = grok_client
+        self.pytrends_adapter = pytrends_adapter
+        self.gemini_client = gemini_client
+        self.grok_search_max_results = grok_search_max_results
+        self.serp_min_results_for_primary = max(int(serp_min_results_for_primary), 0)
+        self.serp_min_relevance_for_primary = min(max(float(serp_min_relevance_for_primary), 0.0), 1.0)
+
+    async def gather(self, event: MarketCandidateEvent) -> GatheredData:
+        keywords = self._build_keywords(event)
+        trend_task = asyncio.create_task(self.pytrends_adapter.get_trend_context(keywords=keywords))
+
+        gemini_narrative = await self._try_gemini_search_fallback(event=event, reason="primary_source")
+        if gemini_narrative is not None:
+            trend_context = await trend_task
+            return GatheredData(
+                serp_results=[],
+                grok_narrative=gemini_narrative,
+                trend_context=trend_context,
+                source_used="gemini_search",
+            )
+
+        query = self._build_search_query(event)
+
+        serp_results: list[SerpResult] | None = None
+        serp_error: Exception | None = None
+        serp_quality_issue: str | None = None
+        try:
+            serp_results = await self.serp_client.search_news(query=query)
+        except Exception as exc:
+            serp_error = exc
+
+        trend_context = await trend_task
+
+        if serp_error is None and serp_results is not None:
+            serp_quality_issue = self._evaluate_serp_quality(query=query, results=serp_results)
+            if serp_quality_issue is None:
+                return GatheredData(
+                    serp_results=serp_results,
+                    grok_narrative=None,
+                    trend_context=trend_context,
+                    source_used="serp",
+                )
+            logger.warning(
+                "enrichment.serp_low_quality",
+                market_id=event.market_id,
+                reason=serp_quality_issue,
+                result_count=len(serp_results),
+                query=query,
+            )
+
+        if isinstance(serp_error, SerpAPIQuotaError):
+            logger.warning("enrichment.serp_quota_exhausted", market_id=event.market_id)
+        elif isinstance(serp_error, SerpAPIError):
+            logger.warning(
+                "enrichment.serp_failed",
+                market_id=event.market_id,
+                error=str(serp_error),
+            )
+
+        if serp_error is not None or serp_quality_issue is not None:
+            fallback_reason = str(serp_error) if serp_error is not None else str(serp_quality_issue)
+            grok_narrative = await self._try_grok_fallback(event=event, reason=fallback_reason)
+            if grok_narrative is not None:
+                return GatheredData(
+                    serp_results=[],
+                    grok_narrative=grok_narrative,
+                    trend_context=trend_context,
+                    source_used="grok",
+                )
+
+        if not trend_context.is_empty:
+            return GatheredData(
+                serp_results=[],
+                grok_narrative=None,
+                trend_context=trend_context,
+                source_used="pytrends_only",
+            )
+
+        raise DataGatheringError("All sources failed")
+
+    async def _try_grok_fallback(self, event: MarketCandidateEvent, reason: str) -> str | None:
+        logger.info(
+            "enrichment.grok_fallback_started",
+            market_id=event.market_id,
+            reason=reason,
+        )
+        try:
+            model = await self.grok_client.get_latest_model()
+            messages, tools = MarketPromptBuilder.build_search_prompt(
+                event=event,
+                max_search_results=self.grok_search_max_results,
+            )
+            return await self.grok_client.chat_complete_with_tools(
+                model=model,
+                messages=messages,
+                tools=tools,
+            )
+        except (GrokRateLimitError, GrokAPIError) as exc:
+            logger.warning(
+                "enrichment.grok_fallback_failed",
+                market_id=event.market_id,
+                error=str(exc),
+            )
+            return None
+
+    async def _try_gemini_search_fallback(self, event: MarketCandidateEvent, reason: str) -> str | None:
+        if self.gemini_client is None:
+            return None
+
+        logger.info(
+            "enrichment.gemini_search_fallback_started",
+            market_id=event.market_id,
+            reason=reason,
+        )
+        try:
+            prompt = MarketPromptBuilder.build_gemini_search_prompt(event=event)
+            return await self.gemini_client.complete_with_search(prompt)
+        except Exception as exc:
+            logger.warning(
+                "enrichment.gemini_search_fallback_failed",
+                market_id=event.market_id,
+                error=str(exc),
+            )
+            return None
+
+    @classmethod
+    def _build_search_query(cls, event: MarketCandidateEvent) -> str:
+        terms = cls._collect_news_search_terms(event)
+        if not terms:
+            return event.sport.strip()
+
+        query_terms: list[str] = []
+        for term in terms[:3]:
+            compact = cls._compact_phrase(term, max_words=6)
+            if not compact:
+                continue
+            query_terms.append(compact)  # no exact-phrase quoting — natural language fragments
+
+        if not query_terms:
+            return event.sport.strip()
+        return " ".join(query_terms)
+
+    @classmethod
+    def _build_keywords(cls, event: MarketCandidateEvent) -> list[str]:
+        keywords: list[str] = []
+        seen: set[str] = set()
+        for term in cls._collect_news_search_terms(event):
+            compact = cls._compact_phrase(term, max_words=6)
+            if not compact:
+                continue
+            key = compact.lower()
+            if key in seen:
+                continue
+            seen.add(key)
+            keywords.append(compact)
+            if len(keywords) >= 5:
+                break
+        return keywords
+
+    @classmethod
+    def _collect_news_search_terms(cls, event: MarketCandidateEvent) -> list[str]:
+        """Collect terms ordered for web/news search.
+
+        Prioritises event_title and market_title (natural language used by news
+        outlets) over market_question (betting language that rarely appears in
+        article headlines), which reduces exact-phrase mismatches when querying
+        SerpAPI or Google Trends.
+        """
+        terms: list[str] = []
+        seen: set[str] = set()
+        for value in [event.event_title, event.market_title, event.sport, event.market_question]:
+            if value is None:
+                continue
+            cleaned = value.strip()
+            if not cleaned:
+                continue
+            normalized = cleaned.lower()
+            if normalized in seen:
+                continue
+            seen.add(normalized)
+            terms.append(cleaned)
+        return terms
+
+    @classmethod
+    def _collect_query_terms(cls, event: MarketCandidateEvent) -> list[str]:
+        terms: list[str] = []
+        seen: set[str] = set()
+        for value in [event.market_question, event.market_title, event.event_title, event.sport]:
+            if value is None:
+                continue
+            cleaned = value.strip()
+            if not cleaned:
+                continue
+            normalized = cleaned.lower()
+            if normalized in seen:
+                continue
+            seen.add(normalized)
+            terms.append(cleaned)
+        return terms
+
+    @staticmethod
+    def _compact_phrase(value: str, max_words: int) -> str:
+        words = [word for word in value.strip().split() if word]
+        if not words:
+            return ""
+        compact = " ".join(words[:max_words])
+        return compact[:80].strip()
+
+    def _evaluate_serp_quality(self, query: str, results: list[SerpResult]) -> str | None:
+        if self.serp_min_results_for_primary > 0 and len(results) < self.serp_min_results_for_primary:
+            return f"results={len(results)} below min={self.serp_min_results_for_primary}"
+
+        if self.serp_min_relevance_for_primary <= 0.0 or not results:
+            return None
+
+        relevance = self._average_relevance(query=query, results=results)
+        if relevance < self.serp_min_relevance_for_primary:
+            return (
+                f"avg_relevance={relevance:.3f} "
+                f"below min={self.serp_min_relevance_for_primary:.3f}"
+            )
+        return None
+
+    @classmethod
+    def _average_relevance(cls, query: str, results: list[SerpResult]) -> float:
+        query_terms = cls._tokenize(query)
+        if not query_terms:
+            return 1.0
+
+        total = 0.0
+        for result in results:
+            text = " ".join([result.title, result.snippet, result.source])
+            result_terms = cls._tokenize(text)
+            if not result_terms:
+                continue
+            overlap = len(query_terms.intersection(result_terms))
+            total += overlap / len(query_terms)
+        return total / len(results)
+
+    @staticmethod
+    def _tokenize(value: str) -> set[str]:
+        raw_tokens = re.findall(r"[a-z0-9]+", value.lower())
+        return {token for token in raw_tokens if len(token) >= 3}

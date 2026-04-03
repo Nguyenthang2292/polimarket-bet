@@ -64,7 +64,7 @@ async def test_get_latest_model_returns_first_sorted_model() -> None:
 
 @respx.mock
 @pytest.mark.asyncio
-async def test_chat_complete_sends_search_params_and_returns_content() -> None:
+async def test_chat_complete_ignores_search_params_and_returns_content() -> None:
     route = respx.post(f"{XAI_BASE}/v1/chat/completions").mock(
         return_value=httpx.Response(
             200,
@@ -91,7 +91,7 @@ async def test_chat_complete_sends_search_params_and_returns_content() -> None:
     request = route.calls[0].request
     assert request.headers["Authorization"] == "Bearer test-key"
     payload = request.content.decode("utf-8")
-    assert "\"search_parameters\":{\"mode\":\"on\"}" in payload
+    assert "\"search_parameters\"" not in payload
 
 
 @respx.mock

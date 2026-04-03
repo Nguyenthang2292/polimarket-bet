@@ -41,6 +41,7 @@ class OpenOrdersFetcher:
         self._timeout = max(float(timeout), 0.1)
         self._question_cache: dict[str, str] = {}
         self._last_fetch_failed = False
+        self._last_cancel_error: str | None = None
 
     @classmethod
     def from_runtime_settings(cls, settings_obj: Any) -> OpenOrdersFetcher | None:
@@ -141,6 +142,10 @@ class OpenOrdersFetcher:
     def last_fetch_failed(self) -> bool:
         return bool(self._last_fetch_failed)
 
+    @property
+    def last_cancel_error(self) -> str | None:
+        return self._last_cancel_error
+
     def is_order_live(self, order_id: str) -> bool | None:
         candidate = str(order_id or "").strip()
         if not candidate:
@@ -161,8 +166,10 @@ class OpenOrdersFetcher:
         return False
 
     def cancel_order(self, order_id: str) -> bool:
+        self._last_cancel_error = None
         order_value = str(order_id or "").strip()
         if not order_value or not self.is_configured():
+            self._last_cancel_error = "order_id empty or fetcher not configured"
             return False
 
         request_path = "/order"
@@ -177,11 +184,14 @@ class OpenOrdersFetcher:
                 timeout=self._timeout,
             )
         except Exception as exc:
+            self._last_cancel_error = str(exc)
             logger.warning("open_orders.cancel_failed", order_id=order_value, error=str(exc))
             return False
 
         if response.status_code in {200, 202, 204}:
             return True
+        reason = f"HTTP {response.status_code}: {getattr(response, 'text', '')[:200]}"
+        self._last_cancel_error = reason
         logger.warning(
             "open_orders.cancel_error",
             order_id=order_value,
@@ -260,6 +270,7 @@ class OpenOrdersFetcher:
         digest = hmac.new(self._secret_bytes(), message.encode("utf-8"), hashlib.sha256).digest()
         signature = base64.urlsafe_b64encode(digest).decode("utf-8")
         return {
+            # L2 auth must use signer/funder wallet address (same convention as py_clob_client).
             "POLY_ADDRESS": self._funder_address,
             "POLY_SIGNATURE": signature,
             "POLY_TIMESTAMP": timestamp,

@@ -38,7 +38,8 @@ async def test_full_pipeline_enter_path() -> None:
 
     signal = EnrichedSignalEvent(
         market_id="e2e-001",
-        grok_status="success",
+        enrichment_status="success",
+        enrichment_source="serp",
         agreement_ratio=0.75,
         confidence_score=0.82,
         source_quality=0.88,
@@ -69,7 +70,8 @@ async def test_full_pipeline_skip_on_grok_failure() -> None:
 
     signal = EnrichedSignalEvent(
         market_id="e2e-002",
-        grok_status="timeout",
+        enrichment_status="error",
+        enrichment_source="pytrends_only",
     )
 
     engine = DecisionEngine(bankroll=10_000, open_positions=2, daily_loss_pct=1.0)

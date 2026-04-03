@@ -4,6 +4,7 @@ import asyncio
 from datetime import datetime, timezone
 
 from moto import mock_aws
+import pytest
 
 from src.config import settings
 from src.db.engine import ensure_tables_exist
@@ -14,6 +15,15 @@ from src.gui.event_bus import AppEventBus
 from src.paper_trading.repository import PaperRepository
 from src.paper_trading.runtime import PaperTradingRuntime
 from src.paper_trading.session import PaperSessionManager
+
+
+@pytest.fixture(autouse=True)
+def _stable_runtime_flags(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Keep tests deterministic: no real I-Ching API calls unless a test
+    # explicitly enables the feature.
+    monkeypatch.setattr(settings, "paper_mode", True)
+    monkeypatch.setattr(settings, "iching_filter_enabled", False)
+    monkeypatch.setattr(settings, "signal_api_lock_enabled", False)
 
 
 class _FakeMarketClient:

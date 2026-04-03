@@ -1,82 +1,125 @@
 from __future__ import annotations
 
-import math
+from datetime import datetime, timezone
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from src.enrichment.data_gatherer import GatheredData
 from src.enrichment.exceptions import ExtractionFailedError
+from src.enrichment.pytrends_adapter import TrendContext
+from src.enrichment.serp_client import SerpResult
 from src.enrichment.signal_extractor import SignalExtractor
+from src.events.schemas import MarketCandidateEvent
+
+
+def make_event() -> MarketCandidateEvent:
+    return MarketCandidateEvent(
+        market_id="mkt-001",
+        condition_id="cond-001",
+        token_yes="0xYES",
+        token_no="0xNO",
+        sport="soccer",
+        spread=0.02,
+        liquidity=1000.0,
+        volume=500.0,
+        resolve_time=datetime(2026, 4, 1, tzinfo=timezone.utc),
+        implied_prob_yes=0.63,
+    )
+
+
+def make_gathered_data() -> GatheredData:
+    return GatheredData(
+        serp_results=[
+            SerpResult(
+                title="Team update",
+                snippet="Star player returns to training.",
+                source="BBC",
+                link="https://example.com/a",
+                published_date="2026-03-29",
+            )
+        ],
+        grok_narrative=None,
+        trend_context=TrendContext(
+            keywords=["soccer"],
+            summary="Google Trends (last 3 months): soccer - peak 91 at 2026-03-25, current 62",
+            is_empty=False,
+        ),
+        source_used="serp",
+    )
 
 
 @pytest.mark.asyncio
-async def test_extract_returns_grok_signal_when_valid() -> None:
-    grok_client = MagicMock()
-    grok_client.chat_complete = AsyncMock(
-        return_value='{"agreement_ratio": 0.71, "confidence_score": 0.66, "source_quality": 0.55}',
-    )
+async def test_extract_uses_two_gemini_calls_and_returns_signal() -> None:
     gemini_client = MagicMock()
     gemini_client.complete = AsyncMock(
-        return_value='{"agreement_ratio": 0.11, "confidence_score": 0.22, "source_quality": 0.33}',
+        side_effect=[
+            "Narrative analysis from synthesis call.",
+            '{"agreement_ratio": 0.74, "confidence_score": 0.68, "predicted_yes_probability": 0.66, "source_quality": 0.79}',
+        ]
     )
 
-    extractor = SignalExtractor(grok_client=grok_client, gemini_client=gemini_client)
-    signal = await extractor.extract(raw_analysis="raw", model="grok-4")
+    extractor = SignalExtractor(gemini_client=gemini_client)
+    signal = await extractor.extract(gathered_data=make_gathered_data(), event=make_event())
 
-    assert math.isclose(signal.agreement_ratio, 0.71)
-    assert math.isclose(signal.confidence_score, 0.66)
-    assert math.isclose(signal.source_quality, 0.55)
-    gemini_client.complete.assert_not_called()
+    assert signal.agreement_ratio == pytest.approx(0.74)
+    assert signal.confidence_score == pytest.approx(0.68)
+    assert signal.predicted_yes_probability == pytest.approx(0.66)
+    assert signal.source_quality == pytest.approx(0.79)
+    assert gemini_client.complete.await_count == 2
 
 
 @pytest.mark.asyncio
-async def test_extract_falls_back_to_gemini_when_grok_invalid() -> None:
-    grok_client = MagicMock()
-    grok_client.chat_complete = AsyncMock(
-        return_value='{"agreement_ratio": 1.4, "confidence_score": 0.5, "source_quality": 0.6}',
-    )
+async def test_extract_raises_extraction_failed_on_invalid_json_payload() -> None:
+    """Call #2 (extraction) trả chuỗi không phải JSON → ExtractionFailedError."""
     gemini_client = MagicMock()
     gemini_client.complete = AsyncMock(
-        return_value='{"agreement_ratio": 0.24, "confidence_score": 0.51, "source_quality": 0.72}',
+        side_effect=[
+            "Narrative analysis from synthesis call.",
+            "not a json payload",
+        ]
     )
+    extractor = SignalExtractor(gemini_client=gemini_client)
 
-    extractor = SignalExtractor(grok_client=grok_client, gemini_client=gemini_client)
-    signal = await extractor.extract(raw_analysis="raw", model="grok-4")
-
-    assert math.isclose(signal.agreement_ratio, 0.24)
-    assert math.isclose(signal.confidence_score, 0.51)
-    assert math.isclose(signal.source_quality, 0.72)
-    gemini_client.complete.assert_called_once()
-
-
-@pytest.mark.asyncio
-async def test_extract_raises_when_both_extractors_fail() -> None:
-    grok_client = MagicMock()
-    grok_client.chat_complete = AsyncMock(return_value="not-json")
-    gemini_client = MagicMock()
-    gemini_client.complete = AsyncMock(side_effect=RuntimeError("gemini failed"))
-
-    extractor = SignalExtractor(grok_client=grok_client, gemini_client=gemini_client)
     with pytest.raises(ExtractionFailedError):
-        await extractor.extract(raw_analysis="raw", model="grok-4")
+        await extractor.extract(gathered_data=make_gathered_data(), event=make_event())
 
 
 @pytest.mark.asyncio
-async def test_extract_handles_markdown_code_fence_payload() -> None:
-    payload = """```json
-{
-  "agreement_ratio": 0.3,
-  "confidence_score": 0.4,
-  "source_quality": 0.5
-}
-```"""
-    grok_client = MagicMock()
-    grok_client.chat_complete = AsyncMock(return_value=payload)
+async def test_extract_raises_extraction_failed_when_synthesis_call_fails() -> None:
+    """Call #1 (synthesis) raise exception → ExtractionFailedError ngay, call #2 không chạy.
 
-    extractor = SignalExtractor(grok_client=grok_client, gemini_client=None)
-    signal = await extractor.extract(raw_analysis="raw", model="grok-4")
+    Đây là guard quan trọng: nếu Gemini synthesis fail, toàn bộ pipeline bị dừng
+    ngay tại call #1 thay vì tiếp tục với narrative rỗng.
+    """
+    gemini_client = MagicMock()
+    gemini_client.complete = AsyncMock(side_effect=ValueError("Gemini overloaded"))
 
-    assert math.isclose(signal.agreement_ratio, 0.3)
-    assert math.isclose(signal.confidence_score, 0.4)
-    assert math.isclose(signal.source_quality, 0.5)
-    grok_client.chat_complete.assert_called_once()
+    extractor = SignalExtractor(gemini_client=gemini_client)
+
+    with pytest.raises(ExtractionFailedError):
+        await extractor.extract(gathered_data=make_gathered_data(), event=make_event())
+
+    # Synthesis thất bại → call #2 không được gọi
+    assert gemini_client.complete.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_extract_raises_extraction_failed_when_signal_values_out_of_range() -> None:
+    """Giá trị signal ngoài khoảng [0, 1] → ExtractionFailedError.
+
+    `_is_valid_signal` là guard cuối cùng sau khi JSON đã parse thành công —
+    cần test riêng vì một số LLM trả giá trị như 74 thay vì 0.74.
+    """
+    gemini_client = MagicMock()
+    gemini_client.complete = AsyncMock(
+        side_effect=[
+            "Narrative analysis.",
+            '{"agreement_ratio": 74, "confidence_score": 0.68, "predicted_yes_probability": 0.66, "source_quality": 0.79}',
+        ]
+    )
+
+    extractor = SignalExtractor(gemini_client=gemini_client)
+
+    with pytest.raises(ExtractionFailedError):
+        await extractor.extract(gathered_data=make_gathered_data(), event=make_event())

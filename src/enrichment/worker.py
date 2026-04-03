@@ -8,10 +8,13 @@ import structlog
 
 from src.config import settings
 from src.db.engine import get_table
+from src.enrichment.data_gatherer import DataGatherer
 from src.enrichment.enrichment_service import EnrichmentService
-from src.enrichment.exceptions import GrokAPIError, GrokTimeoutError
+from src.enrichment.exceptions import DataGatheringError
 from src.enrichment.gemini_text_client import GeminiTextClient
 from src.enrichment.grok_client import GrokClient
+from src.enrichment.pytrends_adapter import PyTrendsAdapter
+from src.enrichment.serp_client import SerpApiClient
 from src.enrichment.signal_extractor import SignalExtractor
 from src.events.schemas import MarketCandidateEvent
 from src.messaging.sqs import SQSConsumer, SQSPublisher
@@ -86,16 +89,16 @@ async def run_enrichment_cycle(
 
         try:
             await service.process(event)
-        except GrokTimeoutError:
+        except DataGatheringError:
             # Keep message in queue for visibility-timeout retry.
             _publish_paper_log_line(
                 event_bus,
                 level="warning",
-                message=f"paper enrichment timeout for {event.market_id}",
+                message=f"paper enrichment data gathering failed for {event.market_id}",
                 market_id=event.market_id,
             )
             continue
-        except GrokAPIError as exc:
+        except Exception as exc:
             # Keep message for retry/DLQ according to queue policy.
             logger.error(
                 "enrichment.api_error",
@@ -150,6 +153,8 @@ def build_default_service(event_bus: Any | None = None) -> EnrichmentService:
     grok_timeout = getattr(settings, "grok_timeout", getattr(settings, "grok_timeout_seconds", 15.0))
     grok_max_retries = getattr(settings, "grok_max_retries", 3)
     grok_search_max_results = getattr(settings, "grok_search_max_results", 20)
+    serpapi_max_results = getattr(settings, "serpapi_max_results", 10)
+    serpapi_timeout = getattr(settings, "serpapi_timeout", 10.0)
 
     grok_client = GrokClient(
         api_key=settings.grok_api_key,
@@ -158,24 +163,42 @@ def build_default_service(event_bus: Any | None = None) -> EnrichmentService:
         max_retries=grok_max_retries,
     )
 
-    gemini_client = None
     gemini_text_api_key = getattr(settings, "gemini_text_api_key", "")
-    if gemini_text_api_key:
-        gemini_client = GeminiTextClient(
-            api_key=gemini_text_api_key,
-            model=getattr(settings, "gemini_text_model", "auto"),
-        )
+    if not gemini_text_api_key:
+        raise ValueError("GEMINI_TEXT_API_KEY is required for enrichment extraction")
 
-    extractor = SignalExtractor(grok_client=grok_client, gemini_client=gemini_client)
+    gemini_client = GeminiTextClient(
+        api_key=gemini_text_api_key,
+        model=getattr(settings, "gemini_text_model", "auto"),
+    )
+
+    serp_client = SerpApiClient(
+        api_key=getattr(settings, "serpapi_api_key", ""),
+        max_results=serpapi_max_results,
+        timeout=serpapi_timeout,
+    )
+    pytrends_adapter = PyTrendsAdapter(
+        alpha_api_key=getattr(settings, "google_trends_alpha_api_key", ""),
+        alpha_bearer_token=getattr(settings, "google_trends_alpha_bearer_token", ""),
+    )
+    data_gatherer = DataGatherer(
+        serp_client=serp_client,
+        grok_client=grok_client,
+        pytrends_adapter=pytrends_adapter,
+        gemini_client=gemini_client,
+        grok_search_max_results=grok_search_max_results,
+        serp_min_results_for_primary=getattr(settings, "serpapi_min_results_for_primary", 3),
+        serp_min_relevance_for_primary=getattr(settings, "serpapi_min_relevance_for_primary", 0.12),
+    )
+    extractor = SignalExtractor(gemini_client=gemini_client)
     publisher = SQSPublisher(queue_url=settings.sqs_enriched_signals_url)
     table = get_table("external_signals")
 
     return EnrichmentService(
-        grok_client=grok_client,
+        data_gatherer=data_gatherer,
         extractor=extractor,
         publisher=publisher,
         table=table,
-        grok_search_max_results=grok_search_max_results,
         event_bus=event_bus,
     )
 

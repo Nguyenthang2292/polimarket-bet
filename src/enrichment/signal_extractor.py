@@ -5,65 +5,50 @@ import json
 import re
 from typing import Any, cast
 
-from src.enrichment.exceptions import ExtractionFailedError, GrokAPIError
+from src.enrichment.data_gatherer import GatheredData
+from src.enrichment.exceptions import ExtractionFailedError
 from src.enrichment.gemini_text_client import GeminiTextClient
-from src.enrichment.grok_client import GrokClient
 from src.enrichment.prompt_builder import MarketPromptBuilder
+from src.events.schemas import MarketCandidateEvent
 
 
 @dataclass(frozen=True)
 class ExtractedSignal:
     agreement_ratio: float
     confidence_score: float
+    predicted_yes_probability: float
     source_quality: float
 
 
 class SignalExtractor:
-    def __init__(
-        self,
-        grok_client: GrokClient,
-        gemini_client: GeminiTextClient | None = None,
-    ):
-        self.grok_client = grok_client
+    def __init__(self, gemini_client: GeminiTextClient):
         self.gemini_client = gemini_client
 
-    async def extract(self, raw_analysis: str, model: str) -> ExtractedSignal:
+    async def extract(self, gathered_data: GatheredData, event: MarketCandidateEvent) -> ExtractedSignal:
         try:
-            grok_signal = await self._extract_with_grok(raw_analysis=raw_analysis, model=model)
-            if self._is_valid_signal(grok_signal):
-                return ExtractedSignal(**grok_signal)
-        except (GrokAPIError, ValueError, json.JSONDecodeError, TypeError):
-            pass
+            synthesis_prompt = MarketPromptBuilder.build_synthesis_prompt(
+                event=event,
+                serp_results=gathered_data.serp_results,
+                trend_context=gathered_data.trend_context,
+                grok_narrative=gathered_data.grok_narrative,
+                source_used=gathered_data.source_used,
+            )
+            narrative = await self.gemini_client.complete(synthesis_prompt)
+        except Exception as exc:
+            raise ExtractionFailedError("Gemini synthesis failed") from exc
 
-        if self.gemini_client is not None:
-            try:
-                gemini_signal = await self._extract_with_gemini(raw_analysis=raw_analysis)
-                if self._is_valid_signal(gemini_signal):
-                    return ExtractedSignal(**gemini_signal)
-            except Exception:
-                pass
+        try:
+            extraction_messages = MarketPromptBuilder.build_extraction_prompt(narrative)
+            extraction_prompt = "\n\n".join(message["content"] for message in extraction_messages)
+            payload = await self.gemini_client.complete(extraction_prompt)
+            parsed_signal = self._parse_signal_payload(payload)
+        except Exception as exc:
+            raise ExtractionFailedError("Gemini extraction failed") from exc
 
-        raise ExtractionFailedError("Both Grok and Gemini extraction failed")
+        if not self._is_valid_signal(parsed_signal):
+            raise ExtractionFailedError("Gemini extraction returned invalid signal values")
 
-    async def _extract_with_grok(self, raw_analysis: str, model: str) -> dict[str, float]:
-        messages = MarketPromptBuilder.build_extraction_prompt(raw_analysis)
-        payload = await self.grok_client.chat_complete(
-            model=model,
-            messages=messages,
-            response_format={"type": "json_object"},
-        )
-        return self._parse_signal_payload(payload)
-
-    async def _extract_with_gemini(self, raw_analysis: str) -> dict[str, float]:
-        client = self.gemini_client
-        if client is None:
-            raise ValueError("Gemini client is not configured")
-
-        messages = MarketPromptBuilder.build_extraction_prompt(raw_analysis)
-        prompt = "\n\n".join(message["content"] for message in messages)
-        assert client is not None  # for type checkers
-        payload = await client.complete(prompt)
-        return self._parse_signal_payload(payload)
+        return ExtractedSignal(**parsed_signal)
 
     def _parse_signal_payload(self, payload: str) -> dict[str, float]:
         cleaned = payload.strip()
@@ -83,7 +68,7 @@ class SignalExtractor:
             raise ValueError("Signal payload must be a JSON object")
         parsed_payload = cast(dict[str, object], parsed)
 
-        required = ("agreement_ratio", "confidence_score", "source_quality")
+        required = ("agreement_ratio", "confidence_score", "predicted_yes_probability", "source_quality")
         normalized: dict[str, float] = {}
         for field in required:
             value = parsed_payload.get(field)
@@ -95,7 +80,7 @@ class SignalExtractor:
 
     @staticmethod
     def _is_valid_signal(data: dict[str, Any]) -> bool:
-        required = {"agreement_ratio", "confidence_score", "source_quality"}
+        required = {"agreement_ratio", "confidence_score", "predicted_yes_probability", "source_quality"}
         if not required.issubset(data.keys()):
             return False
         return all(

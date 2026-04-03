@@ -37,11 +37,13 @@ class _ModelSpec:
 class _FakeModels:
     def __init__(self, response: _Response, available_models: list[_ModelSpec] | None = None):
         self.response = response
-        self.called_with: dict[str, str] = {}
+        self.called_with: dict[str, object] = {}
         self.available_models = available_models or []
 
-    def generate_content(self, *, model: str, contents: str) -> _Response:
+    def generate_content(self, *, model: str, contents: str, config: object | None = None) -> _Response:
         self.called_with = {"model": model, "contents": contents}
+        if config is not None:
+            self.called_with["config"] = config
         return self.response
 
     def list(self) -> list[_ModelSpec]:
@@ -65,6 +67,19 @@ async def test_complete_returns_response_text() -> None:
         "model": "gemini-3-flash-preview",
         "contents": "prompt",
     }
+
+
+@pytest.mark.asyncio
+async def test_complete_with_search_passes_google_search_config() -> None:
+    fake_client = _FakeClient(_Response(text="grounded answer"))
+    client = GeminiTextClient(api_key="k", model="gemini-3-flash-preview", client=fake_client)
+
+    output = await client.complete_with_search("prompt")
+
+    assert output == "grounded answer"
+    assert fake_client.models.called_with["model"] == "gemini-3-flash-preview"
+    assert fake_client.models.called_with["contents"] == "prompt"
+    assert fake_client.models.called_with["config"] is not None
 
 
 @pytest.mark.asyncio
@@ -118,7 +133,7 @@ async def test_complete_raises_when_no_text_found() -> None:
 
 
 @pytest.mark.asyncio
-async def test_complete_auto_raises_when_no_generation_model_found() -> None:
+async def test_complete_auto_falls_back_when_no_generation_model_found() -> None:
     fake_client = _FakeClient(
         _Response(text="unused"),
         available_models=[
@@ -127,5 +142,6 @@ async def test_complete_auto_raises_when_no_generation_model_found() -> None:
     )
     client = GeminiTextClient(api_key="k", model="latest", client=fake_client)
 
-    with pytest.raises(ValueError, match="Unable to discover"):
-        await client.complete("prompt")
+    output = await client.complete("prompt")
+    assert output == "unused"
+    assert fake_client.models.called_with["model"] == "gemini-2.5-flash"

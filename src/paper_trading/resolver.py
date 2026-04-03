@@ -191,6 +191,7 @@ class PaperMarketResolver:
                         "phase": "SCANNING",
                         "action": None,
                         "confidence_score": None,
+                        "predicted_yes_probability": None,
                         "agreement_ratio": None,
                         "source_quality": None,
                         "profile": None,

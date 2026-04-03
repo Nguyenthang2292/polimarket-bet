@@ -2,10 +2,13 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from typing import Literal
+
+from src.config import settings
 
 
-AGREEMENT_GATE = 0.60
-EDGE_SCORE_GATE = 0.05   # minimum 5 % edge over the market-implied probability
+DEFAULT_AGREEMENT_GATE = 0.60
+DEFAULT_EDGE_SCORE_GATE = 0.05   # minimum 5 % absolute edge versus market-implied probability
 
 W_AGREEMENT = 0.35
 W_SOURCE_QUALITY = 0.25
@@ -21,7 +24,11 @@ class OpportunityScore:
     edge_score: float
     final_confidence: float
     passes_gate: bool
-    side: str
+    meets_agreement_gate: bool
+    meets_edge_gate: bool
+    agreement_gate: float
+    edge_score_gate: float
+    side: Literal["YES", "NO"]
 
 
 def _liquidity_quality(liquidity: float) -> float:
@@ -31,6 +38,24 @@ def _liquidity_quality(liquidity: float) -> float:
 
 
 class ScoringEngine:
+    def __init__(
+        self,
+        agreement_gate: float | None = None,
+        edge_score_gate: float | None = None,
+    ) -> None:
+        configured_agreement = (
+            getattr(settings, "agreement_gate", DEFAULT_AGREEMENT_GATE)
+            if agreement_gate is None
+            else agreement_gate
+        )
+        configured_edge = (
+            getattr(settings, "edge_score_gate", DEFAULT_EDGE_SCORE_GATE)
+            if edge_score_gate is None
+            else edge_score_gate
+        )
+        self.agreement_gate = max(min(float(configured_agreement), 1.0), 0.0)
+        self.edge_score_gate = max(float(configured_edge), 0.0)
+
     def compute(
         self,
         market_id: str,
@@ -51,15 +76,18 @@ class ScoringEngine:
             + W_LIQUIDITY_QUALITY * liquidity_quality
         )
 
-        passes_gate = (
-            agreement_ratio >= AGREEMENT_GATE
-            and edge_score >= EDGE_SCORE_GATE
-        )
+        meets_agreement_gate = agreement_ratio >= self.agreement_gate
+        meets_edge_gate = abs(edge_score) >= self.edge_score_gate
+        passes_gate = meets_agreement_gate and meets_edge_gate
 
         return OpportunityScore(
             market_id=market_id,
             edge_score=edge_score,
             final_confidence=final_confidence,
             passes_gate=passes_gate,
+            meets_agreement_gate=meets_agreement_gate,
+            meets_edge_gate=meets_edge_gate,
+            agreement_gate=self.agreement_gate,
+            edge_score_gate=self.edge_score_gate,
             side="YES" if edge_score >= 0 else "NO",
         )

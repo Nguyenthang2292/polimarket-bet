@@ -5,8 +5,11 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from src.enrichment.data_gatherer import GatheredData
 from src.enrichment.enrichment_service import EnrichmentService
-from src.enrichment.exceptions import ExtractionFailedError, GrokTimeoutError
+from src.enrichment.exceptions import ExtractionFailedError
+from src.enrichment.pytrends_adapter import TrendContext
+from src.enrichment.serp_client import SerpResult
 from src.enrichment.signal_extractor import ExtractedSignal
 from src.events.schemas import MarketCandidateEvent
 
@@ -26,6 +29,29 @@ def make_event() -> MarketCandidateEvent:
     )
 
 
+def make_gathered_data(source_used: str = "serp") -> GatheredData:
+    return GatheredData(
+        serp_results=[
+            SerpResult(
+                title="Headline",
+                snippet="Snippet",
+                source="ESPN",
+                link="https://example.com/news",
+                published_date="2026-04-01",
+            )
+        ]
+        if source_used == "serp"
+        else [],
+        grok_narrative="Fallback narrative" if source_used in {"grok", "gemini_search"} else None,
+        trend_context=TrendContext(
+            keywords=["soccer"],
+            summary="Google Trends (last 3 months): soccer - peak 90 at 2026-03-20, current 61",
+            is_empty=False,
+        ),
+        source_used=source_used,  # type: ignore[arg-type]
+    )
+
+
 class FakeEventBus:
     def __init__(self) -> None:
         self.events: list[tuple[str, object]] = []
@@ -34,17 +60,29 @@ class FakeEventBus:
         self.events.append((event_type, payload))
 
 
+class _FakeExtractor:
+    async def extract(self, gathered_data: GatheredData, event: MarketCandidateEvent) -> ExtractedSignal:
+        assert gathered_data.source_used == "gemini_search"
+        assert event.market_id == "mkt-001"
+        return ExtractedSignal(
+            agreement_ratio=0.61,
+            confidence_score=0.74,
+            predicted_yes_probability=0.69,
+            source_quality=0.58,
+        )
+
+
 @pytest.mark.asyncio
 async def test_process_success_persists_and_publishes() -> None:
-    grok_client = MagicMock()
-    grok_client.get_latest_model = AsyncMock(return_value="grok-4")
-    grok_client.chat_complete = AsyncMock(return_value="raw-analysis")
+    data_gatherer = MagicMock()
+    data_gatherer.gather = AsyncMock(return_value=make_gathered_data("serp"))
 
     extractor = MagicMock()
     extractor.extract = AsyncMock(
         return_value=ExtractedSignal(
             agreement_ratio=0.61,
             confidence_score=0.74,
+            predicted_yes_probability=0.69,
             source_quality=0.58,
         ),
     )
@@ -53,162 +91,113 @@ async def test_process_success_persists_and_publishes() -> None:
     table = MagicMock()
 
     service = EnrichmentService(
-        grok_client=grok_client,
+        data_gatherer=data_gatherer,
         extractor=extractor,
         publisher=publisher,
         table=table,
-        grok_search_max_results=15,
     )
     result = await service.process(make_event())
 
-    assert result.grok_status == "success"
+    assert result.enrichment_status == "success"
+    assert result.enrichment_source == "serp"
     assert result.agreement_ratio == pytest.approx(0.61)
-    assert result.grok_model == "grok-4"
-    assert result.raw_analysis == "raw-analysis"
+    assert result.predicted_yes_probability == pytest.approx(0.69)
+    assert result.raw_analysis is None
 
     table.put_item.assert_called_once()
     item = table.put_item.call_args.kwargs["Item"]
     assert item["pk"] == "MARKET#mkt-001"
-    assert item["grok_status"] == "success"
+    assert item["enrichment_status"] == "success"
+    assert item["enrichment_source"] == "serp"
 
     publisher.publish.assert_called_once_with(result)
-
-    called_search_params = grok_client.chat_complete.call_args.kwargs["search_parameters"]
-    assert called_search_params["max_search_results"] == 15
-
-
-@pytest.mark.asyncio
-async def test_process_success_publishes_paper_signal_and_api_status() -> None:
-    grok_client = MagicMock()
-    grok_client.get_latest_model = AsyncMock(return_value="grok-4")
-    grok_client.chat_complete = AsyncMock(return_value="raw-analysis")
-
-    extractor = MagicMock()
-    extractor.extract = AsyncMock(
-        return_value=ExtractedSignal(
-            agreement_ratio=0.61,
-            confidence_score=0.74,
-            source_quality=0.58,
-        ),
-    )
-
-    publisher = MagicMock()
-    bus = FakeEventBus()
-
-    service = EnrichmentService(
-        grok_client=grok_client,
-        extractor=extractor,
-        publisher=publisher,
-        table=None,
-        grok_search_max_results=15,
-        event_bus=bus,
-    )
-    result = await service.process(make_event())
-
-    assert result.grok_status == "success"
-
-    api_events = [payload for event_type, payload in bus.events if event_type == "PAPER_API_STATUS"]
-    signal_events = [payload for event_type, payload in bus.events if event_type == "PAPER_SIGNAL_EVENT"]
-    log_events = [payload for event_type, payload in bus.events if event_type == "PAPER_LOG_LINE"]
-    assert api_events
-    assert signal_events
-    assert log_events
-    assert any(event["api"] == "grok" and event["status"] == "RUNNING" for event in api_events)
-    assert any(event["api"] == "grok" and event["status"] == "OK" for event in api_events)
-    assert signal_events[-1]["phase"] == "ENRICHED"
-    assert signal_events[-1]["agreement_ratio"] == pytest.approx(0.61)
-    assert signal_events[-1]["confidence_score"] == pytest.approx(0.74)
-
-
-@pytest.mark.asyncio
-async def test_process_publishes_gemini_status_when_fallback_is_used() -> None:
-    grok_client = MagicMock()
-    grok_client.get_latest_model = AsyncMock(return_value="grok-4")
-
-    call_state = {"count": 0}
-
-    async def chat_complete_side_effect(*args, **kwargs):
-        call_state["count"] += 1
-        if call_state["count"] == 1 and "response_format" not in kwargs:
-            return "raw-analysis"
-        if call_state["count"] == 2 and kwargs.get("response_format") == {"type": "json_object"}:
-            return "not-json"
-        return "still-not-json"
-
-    grok_client.chat_complete = AsyncMock(side_effect=chat_complete_side_effect)
-
-    from src.enrichment.signal_extractor import SignalExtractor
-
-    gemini_client = MagicMock()
-    gemini_client.complete = AsyncMock(
-        return_value='{"agreement_ratio": 0.81, "confidence_score": 0.77, "source_quality": 0.66}',
-    )
-
-    extractor = SignalExtractor(grok_client=grok_client, gemini_client=gemini_client)
-    publisher = MagicMock()
-    bus = FakeEventBus()
-
-    service = EnrichmentService(
-        grok_client=grok_client,
-        extractor=extractor,
-        publisher=publisher,
-        table=None,
-        event_bus=bus,
-    )
-    result = await service.process(make_event())
-
-    assert result.grok_status == "success"
-    api_events = [payload for event_type, payload in bus.events if event_type == "PAPER_API_STATUS"]
-    assert any(event["api"] == "grok" and event["status"] == "RUNNING" for event in api_events)
-    assert any(event["api"] == "grok" and event["status"] == "OK" for event in api_events)
-    assert any(event["api"] == "gemini" and event["status"] == "RUNNING" for event in api_events)
-    assert any(event["api"] == "gemini" and event["status"] == "OK" for event in api_events)
 
 
 @pytest.mark.asyncio
 async def test_process_sets_error_status_when_extraction_fails() -> None:
-    grok_client = MagicMock()
-    grok_client.get_latest_model = AsyncMock(return_value="grok-4")
-    grok_client.chat_complete = AsyncMock(return_value="raw-analysis")
+    data_gatherer = MagicMock()
+    data_gatherer.gather = AsyncMock(return_value=make_gathered_data("grok"))
 
     extractor = MagicMock()
     extractor.extract = AsyncMock(side_effect=ExtractionFailedError("cannot parse"))
 
     publisher = MagicMock()
     service = EnrichmentService(
-        grok_client=grok_client,
+        data_gatherer=data_gatherer,
         extractor=extractor,
         publisher=publisher,
         table=None,
     )
     result = await service.process(make_event())
 
-    assert result.grok_status == "error"
+    assert result.enrichment_status == "error"
+    assert result.enrichment_source == "grok"
     assert result.confidence_score is None
-    assert result.raw_analysis == "raw-analysis"
+    assert result.raw_analysis == "Fallback narrative"
     publisher.publish.assert_called_once_with(result)
 
 
 @pytest.mark.asyncio
-async def test_process_reraises_timeout_and_skips_publish() -> None:
-    grok_client = MagicMock()
-    grok_client.get_latest_model = AsyncMock(return_value="grok-4")
-    grok_client.chat_complete = AsyncMock(side_effect=GrokTimeoutError("timeout"))
+async def test_process_publishes_data_gatherer_and_gemini_api_status_events() -> None:
+    data_gatherer = MagicMock()
+    data_gatherer.gather = AsyncMock(return_value=make_gathered_data("serp"))
 
-    extractor = MagicMock()
-    extractor.extract = AsyncMock()
+    gemini_client = MagicMock()
+    gemini_client.complete = AsyncMock(
+        side_effect=[
+            "Narrative analysis",
+            '{"agreement_ratio": 0.72, "confidence_score": 0.71, "predicted_yes_probability": 0.67, "source_quality": 0.69}',
+        ]
+    )
+    from src.enrichment.signal_extractor import SignalExtractor
 
+    extractor = SignalExtractor(gemini_client=gemini_client)
     publisher = MagicMock()
-    table = MagicMock()
+    bus = FakeEventBus()
+
     service = EnrichmentService(
-        grok_client=grok_client,
+        data_gatherer=data_gatherer,
         extractor=extractor,
         publisher=publisher,
-        table=table,
+        table=None,
+        event_bus=bus,
+    )
+    result = await service.process(make_event())
+
+    assert result.enrichment_status == "success"
+    api_events = [payload for event_type, payload in bus.events if event_type == "PAPER_API_STATUS"]
+    assert any(event["api"] == "data_gatherer" and event["status"] == "RUNNING" for event in api_events)
+    assert any(event["api"] == "data_gatherer" and event["status"] == "OK" for event in api_events)
+    assert any(event["api"] == "gemini" and event["status"] == "RUNNING" for event in api_events)
+    assert any(event["api"] == "gemini" and event["status"] == "OK" for event in api_events)
+
+
+@pytest.mark.asyncio
+async def test_process_publishes_gemini_status_for_search_grounding_fallback() -> None:
+    gemini_client = MagicMock()
+    gemini_client.complete_with_search = AsyncMock(return_value="Grounded narrative")
+
+    class _GathererWithGeminiSearch:
+        def __init__(self) -> None:
+            self.gemini_client = gemini_client
+
+        async def gather(self, _event: MarketCandidateEvent) -> GatheredData:
+            await self.gemini_client.complete_with_search("search prompt")
+            return make_gathered_data("gemini_search")
+
+    bus = FakeEventBus()
+    service = EnrichmentService(
+        data_gatherer=_GathererWithGeminiSearch(),
+        extractor=_FakeExtractor(),
+        publisher=MagicMock(),
+        table=None,
+        event_bus=bus,
     )
 
-    with pytest.raises(GrokTimeoutError):
-        await service.process(make_event())
+    result = await service.process(make_event())
 
-    table.put_item.assert_not_called()
-    publisher.publish.assert_not_called()
+    assert result.enrichment_status == "success"
+    assert result.enrichment_source == "gemini_search"
+    api_events = [payload for event_type, payload in bus.events if event_type == "PAPER_API_STATUS"]
+    assert any(event["api"] == "gemini" and event["status"] == "RUNNING" for event in api_events)
+    assert any(event["api"] == "gemini" and event["status"] == "OK" for event in api_events)

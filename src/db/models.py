@@ -51,6 +51,7 @@ class ExternalSignal(BaseModel):
     grok_status: GrokStatus
     agreement_ratio: float | None = None
     confidence_score: float | None = None
+    predicted_yes_probability: float | None = None
     source_quality: float | None = None
     raw_payload_ref: str | None = None
     created_at: datetime = Field(default_factory=utc_now)

@@ -184,12 +184,19 @@ class PolymarketClient:
         resolve_time_raw = str(resolve_time_value).replace("Z", "+00:00")
         resolve_time = datetime.fromisoformat(resolve_time_raw)
 
+        market_question = self._optional_text(market.get("question"))
+        market_title = self._optional_text(market.get("title") or market.get("groupItemTitle"))
+        event_title = self._optional_text(self._first_event_value(market, "title"))
+
         return MarketCandidateEvent(
             market_id=str(market["id"]),
             condition_id=str(market["conditionId"]),
             token_yes=str(token_ids[0]),
             token_no=str(token_ids[1]),
             sport=sport,
+            market_question=market_question,
+            market_title=market_title,
+            event_title=event_title,
             spread=float(market.get("spread", 0.0)),
             liquidity=float(market.get("liquidity", 0.0)),
             volume=float(market.get("volume24hr", 0.0)),
@@ -360,6 +367,15 @@ class PolymarketClient:
         if " " in normalized:
             return normalized in text
         return normalized in tokens
+
+    @staticmethod
+    def _optional_text(value: Any) -> str | None:
+        if value is None:
+            return None
+        text = str(value).strip()
+        if not text:
+            return None
+        return text
 
 
 def filter_markets_by_horizon(

@@ -3,6 +3,8 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 from src.enrichment.prompt_builder import MarketPromptBuilder
+from src.enrichment.pytrends_adapter import TrendContext
+from src.enrichment.serp_client import SerpResult
 from src.events.schemas import MarketCandidateEvent
 
 
@@ -21,31 +23,128 @@ def make_event() -> MarketCandidateEvent:
     )
 
 
-def test_build_search_prompt_returns_messages_and_search_parameters() -> None:
+def test_build_synthesis_prompt_with_serp_results() -> None:
     event = make_event()
-    messages, search_parameters = MarketPromptBuilder.build_search_prompt(
+    trend_context = TrendContext(
+        keywords=["soccer"],
+        summary="Google Trends (last 3 months): soccer - peak 90 at 2026-03-22, current 61",
+        is_empty=False,
+    )
+    serp_results = [
+        SerpResult(
+            title="Key striker ruled out",
+            snippet="Coach confirms injury in pre-match conference.",
+            source="ESPN",
+            link="https://example.com/news/1",
+            published_date="2026-03-30",
+        ),
+    ]
+
+    prompt = MarketPromptBuilder.build_synthesis_prompt(
         event=event,
-        max_search_results=10,
+        serp_results=serp_results,
+        trend_context=trend_context,
+        grok_narrative=None,
     )
 
-    assert len(messages) == 2
-    assert messages[0]["role"] == "system"
-    assert "63.00%" in messages[0]["content"]
-    assert "mkt-001" in messages[1]["content"]
-    assert "soccer" in messages[1]["content"]
-    assert event.resolve_time.isoformat() in messages[1]["content"]
-
-    assert search_parameters["mode"] == "on"
-    assert search_parameters["sources"] == [{"type": "x"}, {"type": "web"}]
-    assert search_parameters["max_search_results"] == 10
-    assert search_parameters["return_citations"] is True
+    assert "Primary source data (SerpAPI snippets)" in prompt
+    assert "[1] Key striker ruled out (ESPN, 2026-03-30)" in prompt
+    assert "Trend context:" in prompt
+    assert "Market implied YES probability: 63.00%" in prompt
 
 
-def test_build_extraction_prompt_includes_raw_analysis() -> None:
-    raw_analysis = "There is strong sentiment for YES because team form is improving."
-    messages = MarketPromptBuilder.build_extraction_prompt(raw_analysis)
+def test_build_synthesis_prompt_with_grok_narrative_fallback() -> None:
+    event = make_event()
+    trend_context = TrendContext(
+        keywords=["soccer"],
+        summary="No trend data available.",
+        is_empty=True,
+    )
 
-    assert len(messages) == 2
-    assert messages[0]["role"] == "system"
-    assert "Return valid JSON only" in messages[0]["content"]
-    assert messages[1] == {"role": "user", "content": raw_analysis}
+    prompt = MarketPromptBuilder.build_synthesis_prompt(
+        event=event,
+        serp_results=[],
+        trend_context=trend_context,
+        grok_narrative="Fallback narrative from Grok.",
+        source_used="grok",
+    )
+
+    assert "Primary source data (Grok fallback narrative)" in prompt
+    assert "Fallback narrative from Grok." in prompt
+    assert "No trend data available." in prompt
+
+
+def test_build_gemini_search_prompt_mentions_google_grounding() -> None:
+    prompt = MarketPromptBuilder.build_gemini_search_prompt(make_event())
+
+    assert "Google Search grounding" in prompt
+    assert "Do not output JSON." in prompt
+
+
+def test_build_synthesis_prompt_with_gemini_grounded_narrative() -> None:
+    event = make_event()
+    trend_context = TrendContext(
+        keywords=["soccer"],
+        summary="No trend data available.",
+        is_empty=True,
+    )
+
+    prompt = MarketPromptBuilder.build_synthesis_prompt(
+        event=event,
+        serp_results=[],
+        trend_context=trend_context,
+        grok_narrative="Grounded Gemini narrative.",
+        source_used="gemini_search",
+    )
+
+    assert "Primary source data (Gemini Search grounded narrative)" in prompt
+    assert "Grounded Gemini narrative." in prompt
+
+
+def test_synthesis_prompt_market_probability_labeled_reference_only() -> None:
+    """The market-implied probability must be labelled as 'reference only' so
+    Gemini does not treat it as a Bayesian prior and anchor its estimate."""
+    event = make_event()
+    trend_context = TrendContext(keywords=[], summary="No trend data available.", is_empty=True)
+    prompt = MarketPromptBuilder.build_synthesis_prompt(
+        event=event,
+        serp_results=[],
+        trend_context=trend_context,
+        grok_narrative=None,
+    )
+    assert "reference only" in prompt
+    assert "Market implied YES probability: 63.00%" in prompt
+
+
+def test_synthesis_prompt_instructions_warn_against_anchoring() -> None:
+    """Instruction #3 must explicitly tell Gemini NOT to default to the
+    market price when evidence is weak."""
+    event = make_event()
+    trend_context = TrendContext(keywords=[], summary="No trend data available.", is_empty=True)
+    prompt = MarketPromptBuilder.build_synthesis_prompt(
+        event=event,
+        serp_results=[],
+        trend_context=trend_context,
+        grok_narrative=None,
+    )
+    assert "Do not anchor" in prompt
+    assert "market-implied probability" in prompt
+
+
+def test_build_synthesis_prompt_with_trend_only() -> None:
+    event = make_event()
+    trend_context = TrendContext(
+        keywords=["soccer"],
+        summary="Google Trends (last 3 months): soccer - peak 90 at 2026-03-22, current 61",
+        is_empty=False,
+    )
+
+    prompt = MarketPromptBuilder.build_synthesis_prompt(
+        event=event,
+        serp_results=[],
+        trend_context=trend_context,
+        grok_narrative=None,
+    )
+
+    assert "No news snippets available. Use only trend context." in prompt
+    assert "Google Trends (last 3 months): soccer - peak 90 at 2026-03-22, current 61" in prompt

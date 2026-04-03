@@ -44,6 +44,7 @@ def test_agreement_ratio_gate_blocks() -> None:
         liquidity=200_000,
     )
     assert score.passes_gate is False
+    assert score.meets_agreement_gate is False
 
 
 def test_agreement_ratio_gate_passes() -> None:
@@ -58,6 +59,8 @@ def test_agreement_ratio_gate_passes() -> None:
         liquidity=50_000,
     )
     assert score.passes_gate is True
+    assert score.meets_agreement_gate is True
+    assert score.meets_edge_gate is True
 
 
 def test_low_liquidity_penalizes_confidence() -> None:
@@ -65,4 +68,40 @@ def test_low_liquidity_penalizes_confidence() -> None:
     score_high_liq = engine.compute("m", 0.55, 0.72, 0.70, 0.80, 0.75, 500_000)
     score_low_liq = engine.compute("m", 0.55, 0.72, 0.70, 0.80, 0.75, 500)
     assert score_high_liq.final_confidence > score_low_liq.final_confidence
+
+
+def test_negative_edge_with_sufficient_magnitude_passes_for_no_side() -> None:
+    engine = ScoringEngine()
+    score = engine.compute(
+        market_id="mkt-001",
+        implied_prob_market=0.70,
+        implied_prob_grok=0.62,
+        agreement_ratio=0.75,
+        source_quality=0.80,
+        signal_stability=0.78,
+        liquidity=100_000,
+    )
+
+    assert score.side == "NO"
+    assert score.edge_score == pytest.approx(-0.08)
+    assert score.meets_edge_gate is True
+    assert score.passes_gate is True
+
+
+def test_negative_edge_with_small_magnitude_fails_edge_gate() -> None:
+    engine = ScoringEngine()
+    score = engine.compute(
+        market_id="mkt-001",
+        implied_prob_market=0.70,
+        implied_prob_grok=0.67,
+        agreement_ratio=0.75,
+        source_quality=0.80,
+        signal_stability=0.78,
+        liquidity=100_000,
+    )
+
+    assert score.side == "NO"
+    assert score.edge_score == pytest.approx(-0.03)
+    assert score.meets_edge_gate is False
+    assert score.passes_gate is False
 

@@ -66,6 +66,7 @@ LOG_FILTER_ACTIVE_COLORS: dict[str, dict[str, tuple[int, int, int, int]]] = {
 }
 
 _dpg_any: Any = dpg
+TABLE_POLICY_STRETCH = getattr(_dpg_any, "mvTable_SizingStretchProp", 0)
 
 
 class CircuitBreakerState(TypedDict):
@@ -467,19 +468,20 @@ class ControlPanel(BasePanel):
                 resizable=True,
                 scrollY=True,
                 width=-1,
+                policy=TABLE_POLICY_STRETCH,
             ):
-                for label in [
-                    "Time",
-                    "Market",
-                    "Phase",
-                    "Action",
-                    "Confidence",
-                    "Agreement",
-                    "Source Q",
-                    "Profile",
-                    "Reason Summary",
+                for label, weight in [
+                    ("Time", 0.95),
+                    ("Market", 0.95),
+                    ("Phase", 0.90),
+                    ("Action", 0.90),
+                    ("Confidence", 0.90),
+                    ("Agreement", 0.90),
+                    ("Source Q", 0.90),
+                    ("Profile", 0.95),
+                    ("Reason Summary", 2.60),
                 ]:
-                    dpg.add_table_column(label=label)
+                    dpg.add_table_column(label=label, init_width_or_weight=weight)
 
         dpg.add_spacer(height=8)
         with dpg.group(horizontal=True):
@@ -1284,7 +1286,7 @@ class ControlPanel(BasePanel):
         if not signals:
             self._render_placeholder_row("live_latest_signals_table", 9, "No live signals yet")
             return
-        for signal in signals:
+        for signal in reversed(signals):
             with dpg.table_row(parent="live_latest_signals_table"):
                 dpg.add_selectable(
                     label=str(signal.get("display_time", "-")),

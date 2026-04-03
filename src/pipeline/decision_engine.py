@@ -44,8 +44,8 @@ class DecisionEngine:
         reasons: list[str] = []
         score = None
 
-        if signal.grok_status != "success" or signal.agreement_ratio is None:
-            reasons.append("grok signal unavailable or failed")
+        if signal.enrichment_status != "success" or signal.agreement_ratio is None:
+            reasons.append("enrichment signal unavailable or failed")
             decision = self._skip(candidate.market_id, profile, reasons)
             self._publish_paper_signal_event(
                 candidate=candidate,
@@ -55,27 +55,44 @@ class DecisionEngine:
                 decision=decision,
                 reasons=reasons,
                 score=score,
-                summary="grok signal unavailable or failed",
+                summary="enrichment signal unavailable or failed",
             )
             self._publish_paper_log_line(
                 level="warning",
-                message=f"paper decision skipped for {candidate.market_id}: grok signal unavailable or failed",
+                message=f"paper decision skipped for {candidate.market_id}: enrichment signal unavailable or failed",
                 market_id=candidate.market_id,
             )
             return decision
 
+        predicted_yes_probability = signal.predicted_yes_probability
+        if predicted_yes_probability is None:
+            predicted_yes_probability = signal.confidence_score or 0.5
+
         score = self._scorer.compute(
             market_id=candidate.market_id,
             implied_prob_market=candidate.implied_prob_yes,
-            implied_prob_grok=signal.confidence_score or 0.5,
+            implied_prob_grok=predicted_yes_probability,
             agreement_ratio=signal.agreement_ratio,
             source_quality=signal.source_quality or 0.5,
-            signal_stability=signal.agreement_ratio,
+            signal_stability=signal.confidence_score or 0.5,
             liquidity=candidate.liquidity,
         )
 
         if not score.passes_gate:
-            reasons.append(f"agreement_ratio={signal.agreement_ratio:.2f} < 0.60 gate")
+            if not score.meets_agreement_gate:
+                reasons.append(
+                    f"agreement_ratio={signal.agreement_ratio:.2f} < {score.agreement_gate:.2f} gate",
+                )
+            if not score.meets_edge_gate:
+                reasons.append(
+                    (
+                        f"abs(edge_score)={abs(score.edge_score):.3f} "
+                        f"(model={predicted_yes_probability:.3f}, market={candidate.implied_prob_yes:.3f}) "
+                        f"< {score.edge_score_gate:.3f} gate"
+                    ),
+                )
+            if not reasons:
+                reasons.append("score gate not passed")
             decision = self._skip(candidate.market_id, profile, reasons)
             self._publish_paper_signal_event(
                 candidate=candidate,
@@ -85,11 +102,11 @@ class DecisionEngine:
                 decision=decision,
                 reasons=reasons,
                 score=score,
-                summary="agreement ratio below gate",
+                summary="; ".join(reasons) if reasons else "score gate not passed",
             )
             self._publish_paper_log_line(
                 level="warning",
-                message=f"paper decision skipped for {candidate.market_id}: agreement ratio below gate",
+                message=f"paper decision skipped for {candidate.market_id}: {'; '.join(reasons)}",
                 market_id=candidate.market_id,
             )
             return decision
@@ -125,7 +142,7 @@ class DecisionEngine:
             odds = 1 / candidate.implied_prob_yes if candidate.implied_prob_yes > 0 else 2.0
             stake = self._sizer.compute_kelly(
                 bankroll=self.bankroll,
-                win_prob=signal.confidence_score or 0.5,
+                win_prob=predicted_yes_probability,
                 odds=odds,
                 kelly_fraction=profile.kelly_fraction,
                 kelly_cap_pct=profile.kelly_cap_pct,
@@ -187,7 +204,7 @@ class DecisionEngine:
         decision = TradeDecisionEvent(
             market_id=candidate.market_id,
             action="ENTER",
-            side=score.side,
+            side="YES" if score.side == "YES" else "NO",
             stake_usdc=stake,
             profile=profile.name,
             sizing_mode=sizing_mode,
@@ -244,8 +261,11 @@ class DecisionEngine:
                 "stake_usdc": decision.stake_usdc,
                 "profile": profile.name,
                 "sizing_mode": sizing_mode,
-                "grok_status": signal.grok_status,
+                "enrichment_status": signal.enrichment_status,
+                "enrichment_source": signal.enrichment_source,
+                "grok_status": signal.enrichment_status,
                 "confidence_score": signal.confidence_score,
+                "predicted_yes_probability": signal.predicted_yes_probability,
                 "agreement_ratio": signal.agreement_ratio,
                 "source_quality": signal.source_quality,
                 "edge_score": getattr(score, "edge_score", None),

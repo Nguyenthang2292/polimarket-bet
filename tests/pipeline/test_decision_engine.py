@@ -7,6 +7,7 @@ from src.db.models import RiskProfileConfig
 from src.events.schemas import EnrichedSignalEvent, MarketCandidateEvent
 from src.martingale.strategies.base import StepResult
 from src.pipeline.decision_engine import DecisionEngine
+from src.scoring.engine import ScoringEngine
 
 
 PROFILE = RiskProfileConfig(
@@ -45,14 +46,17 @@ def make_candidate(market_id: str = "m1", implied_prob_yes: float = 0.55, liquid
 def make_signal(
     agreement: float = 0.72,
     confidence: float = 0.80,
+    predicted_yes_probability: float = 0.67,
     quality: float = 0.85,
     status: str = "success",
 ) -> EnrichedSignalEvent:
     return EnrichedSignalEvent(
         market_id="m1",
-        grok_status=status,
+        enrichment_status=status,  # type: ignore[arg-type]
+        enrichment_source="serp",
         agreement_ratio=agreement,
         confidence_score=confidence,
+        predicted_yes_probability=predicted_yes_probability,
         source_quality=quality,
     )
 
@@ -79,9 +83,30 @@ def test_enter_decision_when_all_gates_pass() -> None:
     event = signal_events[-1]
     assert event["action"] == "ENTER"
     assert event["confidence_score"] == pytest.approx(0.80)
+    assert event["predicted_yes_probability"] == pytest.approx(0.67)
     assert event["agreement_ratio"] == pytest.approx(0.72)
     assert "edge_score" in event
     assert event["reasons"]
+
+
+def test_enter_decision_for_no_side_when_negative_edge_is_strong() -> None:
+    bus = FakeEventBus()
+    engine = DecisionEngine(bankroll=10_000, open_positions=2, daily_loss_pct=0.5, event_bus=bus)
+    decision = engine.decide(
+        candidate=make_candidate(implied_prob_yes=0.80),
+        signal=make_signal(predicted_yes_probability=0.70),
+        profile=PROFILE,
+        sizing_mode="percent",
+    )
+
+    assert decision.action == "ENTER"
+    assert decision.side == "NO"
+
+    signal_events = [payload for event_type, payload in bus.events if event_type == "PAPER_SIGNAL_EVENT"]
+    assert signal_events
+    event = signal_events[-1]
+    assert event["action"] == "ENTER"
+    assert event["edge_score"] == pytest.approx(-0.10)
 
 def test_skip_when_grok_failed() -> None:
     bus = FakeEventBus()
@@ -96,7 +121,7 @@ def test_skip_when_grok_failed() -> None:
         sizing_mode="percent",
     )
     assert decision.action == "SKIP"
-    assert any("grok" in reason.lower() for reason in decision.reasons)
+    assert any("enrichment" in reason.lower() for reason in decision.reasons)
 
     signal_events = [payload for event_type, payload in bus.events if event_type == "PAPER_SIGNAL_EVENT"]
     live_events = [payload for event_type, payload in bus.events if event_type == "LIVE_SIGNAL_EVENT"]
@@ -104,7 +129,7 @@ def test_skip_when_grok_failed() -> None:
     assert not live_events
     event = signal_events[-1]
     assert event["action"] == "SKIP"
-    assert event["summary"] == "grok signal unavailable or failed"
+    assert event["summary"] == "enrichment signal unavailable or failed"
     assert event["confidence_score"] is None
 
 
@@ -125,7 +150,8 @@ def test_skip_when_agreement_below_gate() -> None:
     event = signal_events[-1]
     assert event["action"] == "SKIP"
     assert event["agreement_ratio"] == pytest.approx(0.50)
-    assert "agreement ratio below gate" in event["summary"]
+    assert "agreement_ratio=" in event["summary"]
+    assert any("agreement_ratio=" in reason for reason in event["reasons"])
 
 
 def test_skip_when_risk_gate_rejects() -> None:
@@ -166,6 +192,31 @@ def test_martingale_engine_adjusts_stake() -> None:
 
     if decision.action == "ENTER":
         assert decision.stake_usdc == pytest.approx(99.0)
+
+
+def test_signal_stability_uses_confidence_score_not_agreement_ratio(monkeypatch) -> None:
+    """signal_stability must be confidence_score so that agreement_ratio is not
+    double-counted (W_AGREEMENT + W_SIGNAL_STABILITY) in final_confidence."""
+    captured: dict = {}
+    original_compute = ScoringEngine.compute
+
+    def capturing_compute(self, **kwargs):  # type: ignore[override]
+        captured.update(kwargs)
+        return original_compute(self, **kwargs)
+
+    engine = DecisionEngine(bankroll=10_000, open_positions=2, daily_loss_pct=0.5)
+    monkeypatch.setattr(ScoringEngine, "compute", capturing_compute)
+
+    engine.decide(
+        candidate=make_candidate(implied_prob_yes=0.55),
+        signal=make_signal(agreement=0.72, confidence=0.80, predicted_yes_probability=0.67, quality=0.85),
+        profile=PROFILE,
+        sizing_mode="percent",
+    )
+
+    assert "signal_stability" in captured
+    assert captured["signal_stability"] == pytest.approx(0.80)  # confidence_score
+    assert captured["signal_stability"] != pytest.approx(0.72)  # NOT agreement_ratio
 
 
 def test_live_signal_events_are_never_emitted_by_decision_engine() -> None:
