@@ -415,6 +415,7 @@ def main() -> None:
 
     shared_grok_client = None
     shared_gemini_client = None
+    iching_llm_client = None
     shared_serp_client = None
     shared_enrichment_service = None
     if not MOCK_MODE:
@@ -426,9 +427,17 @@ def main() -> None:
         )
         gemini_api_key = str(settings.gemini_text_api_key).strip()
         if gemini_api_key:
+            from src.enrichment.rotating_gemini_client import RotatingGeminiClient
+
+            # Enrichment/extractor dùng key đầu tiên (single-key client).
+            first_key = gemini_api_key.split(",")[0].strip()
             shared_gemini_client = GeminiTextClient(
-                api_key=gemini_api_key,
+                api_key=first_key,
                 model=str(settings.gemini_text_model),
+            )
+            # I-ching filter dùng rotating client (tất cả keys xoay vòng).
+            iching_llm_client = RotatingGeminiClient.from_key_string(
+                gemini_api_key, model=str(settings.gemini_text_model)
             )
         shared_serp_client = SerpApiClient(
             api_key=settings.serpapi_api_key,
@@ -526,10 +535,10 @@ def main() -> None:
                         interval_sec=5.0,
                     )
     iching_filter_instance = None
-    if not MOCK_MODE and shared_gemini_client is not None:
+    if not MOCK_MODE and iching_llm_client is not None:
         from src.iching.filter import IChingFilter
 
-        iching_filter_instance = IChingFilter(llm_client=shared_gemini_client, bus=bus)
+        iching_filter_instance = IChingFilter(llm_client=iching_llm_client, bus=bus)
     if not MOCK_MODE:
         live_scan_backend = LiveTradingRuntime(
             bus=bus,
@@ -607,6 +616,7 @@ def main() -> None:
     PANEL_REGISTRY["manual_signal"] = manual_signal.ManualSignalPanel(
         bus=bus,
         runner=manual_runner,
+        proxy=control_proxy,
     )
 
     poller.start()
@@ -643,3 +653,4 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+

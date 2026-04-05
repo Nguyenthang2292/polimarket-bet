@@ -223,11 +223,11 @@ def build_default_worker(event_bus: Any | None = None) -> ExecutionWorker:
             api_key = str(settings.gemini_text_api_key).strip()
             if not api_key:
                 raise ValueError("iching_filter_enabled=True but GEMINI_TEXT_API_KEY is empty")
+            from src.enrichment.rotating_gemini_client import RotatingGeminiClient
             from src.iching.filter import IChingFilter
 
-            llm_client = GeminiTextClient(
-                api_key=api_key,
-                model=str(settings.gemini_text_model),
+            llm_client = RotatingGeminiClient.from_key_string(
+                api_key, model=str(settings.gemini_text_model)
             )
             iching_filter = IChingFilter(llm_client=llm_client, bus=_NullEventBus())
 

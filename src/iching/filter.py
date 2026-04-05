@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 from pathlib import Path
 from typing import Any, Protocol
@@ -45,18 +46,45 @@ class _NonStreamingRAGChain(RAGChain):
         total = len(steps_meta)
         _log.info("I-Ching: bat dau phan tich %d buoc", total)
 
-        results: list[StepResult] = []
-        accumulated_context = ""
+        if not steps_meta:
+            _log.info("I-Ching: khong co buoc nao duoc chon, bo qua phan tich tung buoc")
+            final = await self._synthesize(working_hexagram, "")
+            return ChainResult(
+                steps=[],
+                final_interpretation=final,
+                hexagram_context=working_hexagram.to_dict(),
+            )
 
-        for idx, step in enumerate(steps_meta, start=1):
+        first_step = steps_meta[0]
+        _log.info("I-Ching [1/%d] Dang phan tich: %s ...", total, first_step.topic)
+        first_docs = self.loader.load_topic(first_step.file)
+        first_prompt = self._build_prompt(working_hexagram, first_docs, first_step, "")
+        first_response = await self.gemini.complete(first_prompt)
+        first_result = StepResult(first_step.step_id, first_step.topic, first_response)
+        _log.info("I-Ching [1/%d] Hoan tat: %s", total, first_step.topic)
+
+        shared_context = f"\n### {first_step.topic}\n{first_response}\n"
+        parallel_steps = steps_meta[1:]
+
+        async def _run_parallel_step(idx: int, step: Any) -> StepResult:
             _log.info("I-Ching [%d/%d] Dang phan tich: %s ...", idx, total, step.topic)
             docs = self.loader.load_topic(step.file)
-            prompt = self._build_prompt(working_hexagram, docs, step, accumulated_context)
+            prompt = self._build_prompt(working_hexagram, docs, step, shared_context)
             response = await self.gemini.complete(prompt)
-            step_result = StepResult(step.step_id, step.topic, response)
-            results.append(step_result)
-            accumulated_context += f"\n### {step.topic}\n{response}\n"
             _log.info("I-Ching [%d/%d] Hoan tat: %s", idx, total, step.topic)
+            return StepResult(step.step_id, step.topic, response)
+
+        parallel_results: list[StepResult] = []
+        if parallel_steps:
+            parallel_results = await asyncio.gather(
+                *[
+                    _run_parallel_step(idx, step)
+                    for idx, step in enumerate(parallel_steps, start=2)
+                ]
+            )
+
+        results = [first_result, *parallel_results]
+        accumulated_context = "".join(f"\n### {step.topic}\n{step.reasoning}\n" for step in results)
 
         _log.info("I-Ching: tong hop ket qua cuoi cung tu %d buoc phan tich ...", total)
         final = await self._synthesize(working_hexagram, accumulated_context)

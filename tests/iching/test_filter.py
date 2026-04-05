@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -127,3 +129,163 @@ async def test_check_candidate_fail_closed_on_chain_error(monkeypatch: pytest.Mo
     assert payload["market_id"] == "MKT-ERR"
     assert payload["verdict"] == "NO"
     assert "TimeoutError" in str(payload["error"])
+
+
+def _write_betting_kb(tmp_path: Path, *, include_extra_steps: bool = False) -> Path:
+    kb_dir = tmp_path / "betting-kb"
+    kb_dir.mkdir(parents=True, exist_ok=True)
+
+    steps = [
+        (
+            "tong-quan",
+            "Tong Quan",
+            "00-tong-quan.md",
+            "Tong quan",
+        ),
+        (
+            "tai-o-the-cung",
+            "Tai o The Cung",
+            "01-tai-o-the-cung.md",
+            "Tai o the",
+        ),
+        (
+            "tai-o-ung-cung",
+            "Tai o Ung Cung",
+            "02-tai-o-ung-cung.md",
+            "Tai o ung",
+        ),
+        (
+            "tai-dong-sinh-nguoi-khac",
+            "Tai Dong Sinh Nguoi Khac",
+            "03-tai-dong-sinh-nguoi-khac.md",
+            "Tai dong",
+        ),
+        (
+            "quan-huynh-cung-dong",
+            "Quan Huynh Cung Dong",
+            "04-quan-huynh-cung-dong.md",
+            "Quan huynh",
+        ),
+    ]
+
+    if include_extra_steps:
+        steps.extend(
+            [
+                ("xo-so-ve-so", "Xo So", "05-xo-so-ve-so.md", "Xo so"),
+                ("tim-ma-so", "Tim Ma So", "06-tim-ma-so.md", "Tim ma"),
+            ]
+        )
+
+    lines = ["---", "name: Test Betting", 'version: "1.0"', "steps:"]
+    for step_id, topic, filename, description in steps:
+        lines.extend(
+            [
+                f"  - step_id: {step_id}",
+                f"    topic: {topic}",
+                f"    file: {filename}",
+                f"    description: {description}",
+            ]
+        )
+    lines.append("---")
+    (kb_dir / "00-start.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    for step_id, topic, filename, _description in steps:
+        (kb_dir / filename).write_text(f"# {topic}\nDOC:{step_id}\n", encoding="utf-8")
+
+    return kb_dir
+
+
+class _ParallelLLM:
+    def __init__(self) -> None:
+        self.started_steps: list[str] = []
+        self.started_parallel: list[str] = []
+        self.finished_parallel: list[str] = []
+        self.prompts_by_topic: dict[str, str] = {}
+        self.parallel_started = asyncio.Event()
+        self._allow_parallel_finish = asyncio.Event()
+
+    @staticmethod
+    def _topic_from_prompt(prompt: str) -> str:
+        marker = "=== KIEN THUC ("
+        start = prompt.index(marker) + len(marker)
+        end = prompt.index(") ===", start)
+        return prompt[start:end]
+
+    async def complete(self, prompt: str) -> str:
+        if "Tong hop tat ca cac luan doan tren thanh" in prompt:
+            return "tong-hop-cuoi"
+
+        topic = self._topic_from_prompt(prompt)
+        self.prompts_by_topic[topic] = prompt
+        self.started_steps.append(topic)
+
+        if topic == "Tong Quan":
+            return "resp-tong-quan"
+
+        self.started_parallel.append(topic)
+        if len(self.started_parallel) == 4:
+            self.parallel_started.set()
+
+        await self._allow_parallel_finish.wait()
+        self.finished_parallel.append(topic)
+        return f"resp-{topic}"
+
+    def release_parallel(self) -> None:
+        self._allow_parallel_finish.set()
+
+
+@pytest.mark.anyio
+async def test_non_streaming_chain_runs_first_step_then_parallel(tmp_path: Path) -> None:
+    kb_dir = _write_betting_kb(tmp_path, include_extra_steps=True)
+    llm = _ParallelLLM()
+    chain = filter_module._NonStreamingRAGChain(
+        knowledge_dir=kb_dir,
+        llm_client=llm,
+        base_knowledge_dir=kb_dir,
+        allowed_step_ids=filter_module._CASINO_STEP_IDS,
+    )
+
+    task = asyncio.create_task(chain.run(_result()))
+    await asyncio.wait_for(llm.parallel_started.wait(), timeout=1.0)
+
+    assert llm.started_steps[0] == "Tong Quan"
+    assert llm.started_parallel == [
+        "Tai o The Cung",
+        "Tai o Ung Cung",
+        "Tai Dong Sinh Nguoi Khac",
+        "Quan Huynh Cung Dong",
+    ]
+    assert llm.finished_parallel == []
+
+    for topic in llm.started_parallel:
+        assert "resp-tong-quan" in llm.prompts_by_topic[topic]
+
+    llm.release_parallel()
+    chain_result = await asyncio.wait_for(task, timeout=1.0)
+
+    assert [step.step_id for step in chain_result.steps] == [
+        "tong-quan",
+        "tai-o-the-cung",
+        "tai-o-ung-cung",
+        "tai-dong-sinh-nguoi-khac",
+        "quan-huynh-cung-dong",
+    ]
+    assert chain_result.final_interpretation == "tong-hop-cuoi"
+
+
+@pytest.mark.anyio
+async def test_non_streaming_chain_handles_single_step(tmp_path: Path) -> None:
+    kb_dir = _write_betting_kb(tmp_path)
+    llm = _LLM(["resp-tong-quan", "tong-hop-cuoi"])
+    chain = filter_module._NonStreamingRAGChain(
+        knowledge_dir=kb_dir,
+        llm_client=llm,
+        base_knowledge_dir=kb_dir,
+        allowed_step_ids={"tong-quan"},
+    )
+
+    chain_result = await chain.run(_result())
+
+    assert [step.step_id for step in chain_result.steps] == ["tong-quan"]
+    assert chain_result.steps[0].reasoning == "resp-tong-quan"
+    assert chain_result.final_interpretation == "tong-hop-cuoi"
