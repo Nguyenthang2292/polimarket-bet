@@ -65,7 +65,7 @@ class TrendReq(HttpMixin, PayloadMixin, TrendsApiMixin):
         self.results: Any = None
         self.tz = tz
         self.hl = hl
-        self.geo: str | list[str] = geo
+        self.geo = geo
         self.kw_list: list[str] = []
         self.timeout = timeout
 
@@ -92,8 +92,14 @@ class TrendReq(HttpMixin, PayloadMixin, TrendsApiMixin):
             or os.getenv('GOOGLE_TRENDS_ALPHA_BASE_URL')
             or self.DEFAULT_ALPHA_BASE_URL
         ).rstrip('/')
-        self.alpha_api_key = alpha_api_key or os.getenv('GOOGLE_TRENDS_ALPHA_API_KEY', '')
-        self.alpha_bearer_token = alpha_bearer_token or os.getenv('GOOGLE_TRENDS_ALPHA_BEARER_TOKEN', '')
+        resolved_alpha_api_key = alpha_api_key if alpha_api_key is not None else os.getenv('GOOGLE_TRENDS_ALPHA_API_KEY', '')
+        resolved_alpha_bearer_token = (
+            alpha_bearer_token
+            if alpha_bearer_token is not None
+            else os.getenv('GOOGLE_TRENDS_ALPHA_BEARER_TOKEN', '')
+        )
+        self.alpha_api_key: str = resolved_alpha_api_key
+        self.alpha_bearer_token: str = resolved_alpha_bearer_token
         self.alpha_endpoints: dict[str, str] = dict(self.DEFAULT_ALPHA_ENDPOINTS)
         for key in list(self.alpha_endpoints.keys()):
             env_key = f'{self.ENDPOINT_ENV_PREFIX}{key.upper()}'

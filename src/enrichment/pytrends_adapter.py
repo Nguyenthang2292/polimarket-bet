@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import asyncio
+import importlib.util
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 import structlog
 
 logger = structlog.get_logger()
+
+TrendMode = Literal["auto", "alpha", "non-alpha"]
 
 
 @dataclass(frozen=True)
@@ -18,15 +21,46 @@ class TrendContext:
 
 class PyTrendsAdapter:
     def __init__(self, mode: str = "auto", alpha_api_key: str = "", alpha_bearer_token: str = ""):
-        self.mode = mode
+        self.mode: TrendMode = self._normalize_mode(mode)
         self.alpha_api_key = alpha_api_key
         self.alpha_bearer_token = alpha_bearer_token
+        self._runtime_dependency_error = self._detect_runtime_dependency_error()
+        self._dependency_warning_emitted = False
+
+    @staticmethod
+    def _normalize_mode(mode: str) -> TrendMode:
+        normalized = mode.strip().lower()
+        if normalized == "auto":
+            return "auto"
+        if normalized == "alpha":
+            return "alpha"
+        if normalized == "non-alpha":
+            return "non-alpha"
+        logger.warning(
+            "enrichment.pytrends_invalid_mode",
+            mode=mode,
+            fallback="auto",
+        )
+        return "auto"
 
     async def get_trend_context(self, keywords: list[str], timeframe: str = "today 3-m") -> TrendContext:
         normalized_keywords = [kw.strip() for kw in keywords if kw and kw.strip()]
         if not normalized_keywords:
             return TrendContext(
                 keywords=[],
+                summary="No trend data available.",
+                is_empty=True,
+            )
+        if self._runtime_dependency_error is not None:
+            if not self._dependency_warning_emitted:
+                logger.warning(
+                    "enrichment.pytrends_unavailable",
+                    error=self._runtime_dependency_error,
+                    install_hint="Install trends extras: pip install -e '.[trends]'",
+                )
+                self._dependency_warning_emitted = True
+            return TrendContext(
+                keywords=normalized_keywords,
                 summary="No trend data available.",
                 is_empty=True,
             )
@@ -112,3 +146,9 @@ class PyTrendsAdapter:
             "today 1-m": "last 1 month",
         }
         return mapping.get(normalized, timeframe)
+
+    @staticmethod
+    def _detect_runtime_dependency_error() -> str | None:
+        if importlib.util.find_spec("pandas") is None:
+            return "Missing optional dependency 'pandas'"
+        return None

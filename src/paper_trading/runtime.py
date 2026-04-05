@@ -12,6 +12,7 @@ from src.db.engine import get_table
 from src.db.models import RiskProfileConfig
 from src.enrichment.data_gatherer import DataGatherer
 from src.enrichment.enrichment_service import EnrichmentService
+from src.enrichment.exceptions import DataGatheringError
 from src.enrichment.gemini_text_client import GeminiTextClient
 from src.enrichment.grok_client import GrokClient
 from src.enrichment.pytrends_adapter import PyTrendsAdapter
@@ -463,7 +464,23 @@ class PaperTradingRuntime:
                 market_id=candidate.market_id,
             )
 
-            signal = await self._enrichment_service.process(candidate)
+            try:
+                signal = await self._enrichment_service.process(candidate)
+            except DataGatheringError as exc:
+                logger.warning(
+                    "paper.runtime_data_gathering_failed",
+                    market_id=candidate.market_id,
+                    error=str(exc),
+                )
+                publish_paper_log_line(
+                    self._bus,
+                    source="paper-runtime",
+                    level="warning",
+                    message=f"paper enrichment data gathering failed for {candidate.market_id}: {exc}",
+                    state="ERROR",
+                    market_id=candidate.market_id,
+                )
+                continue
 
             current_session = self._session_manager.get_active_session()
             current_open_positions = self._repository.list_open_positions(session_id=current_session.session_id)

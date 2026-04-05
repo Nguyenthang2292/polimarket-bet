@@ -37,7 +37,6 @@ class Settings(BaseSettings):
     grok_timeout: float = 15.0
     grok_max_retries: int = 3
     grok_search_max_results: int = 20
-    grok_timeout_seconds: float = 15.0
 
     # SerpAPI
     serpapi_api_key: str = ""

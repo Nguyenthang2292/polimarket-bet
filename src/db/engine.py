@@ -1,11 +1,32 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Callable, Protocol, TypedDict, cast
 
-import boto3
+import boto3  # type: ignore[import-untyped]
 
 from src.config import settings
 from src.db.models import TABLE_DEFINITIONS
+
+
+class _ListTablesResponse(TypedDict, total=False):
+    TableNames: list[str]
+
+
+class _DynamoDbClientProtocol(Protocol):
+    def list_tables(self) -> _ListTablesResponse: ...
+
+    def create_table(self, **kwargs: Any) -> Any: ...
+
+
+class _DynamoDbResourceProtocol(Protocol):
+    def Table(self, name: str) -> Any: ...
+
+
+_boto3_client = cast(Callable[..., _DynamoDbClientProtocol], getattr(boto3, "client"))
+_boto3_resource = cast(
+    Callable[..., _DynamoDbResourceProtocol],
+    getattr(boto3, "resource"),
+)
 
 
 def _ddb_kwargs() -> dict[str, str]:
@@ -15,12 +36,12 @@ def _ddb_kwargs() -> dict[str, str]:
     return kwargs
 
 
-def get_dynamodb_client() -> Any:
-    return boto3.client("dynamodb", **_ddb_kwargs())
+def get_dynamodb_client() -> _DynamoDbClientProtocol:
+    return _boto3_client("dynamodb", **_ddb_kwargs())
 
 
-def get_dynamodb_resource() -> Any:
-    return boto3.resource("dynamodb", **_ddb_kwargs())
+def get_dynamodb_resource() -> _DynamoDbResourceProtocol:
+    return _boto3_resource("dynamodb", **_ddb_kwargs())
 
 
 def resolve_table_name(logical_name: str, prefix: str | None = None) -> str:
@@ -32,12 +53,21 @@ def resolve_table_name(logical_name: str, prefix: str | None = None) -> str:
     return f"{table_prefix}-{table_suffix}"
 
 
-def get_table(logical_name: str, *, resource: Any = None, prefix: str | None = None) -> Any:
+def get_table(
+    logical_name: str,
+    *,
+    resource: _DynamoDbResourceProtocol | None = None,
+    prefix: str | None = None,
+) -> Any:
     dynamodb_resource = resource or get_dynamodb_resource()
     return dynamodb_resource.Table(resolve_table_name(logical_name, prefix=prefix))
 
 
-def ensure_tables_exist(*, client: Any = None, prefix: str | None = None) -> list[str]:
+def ensure_tables_exist(
+    *,
+    client: _DynamoDbClientProtocol | None = None,
+    prefix: str | None = None,
+) -> list[str]:
     dynamodb_client = client or get_dynamodb_client()
     existing_tables = set(dynamodb_client.list_tables().get("TableNames", []))
     created_tables: list[str] = []
@@ -53,7 +83,7 @@ def ensure_tables_exist(*, client: Any = None, prefix: str | None = None) -> lis
             if gsi.sort_key:
                 attribute_names.add(gsi.sort_key)
 
-        create_kwargs: dict = {
+        create_kwargs: dict[str, Any] = {
             "TableName": table_name,
             "AttributeDefinitions": [
                 {"AttributeName": name, "AttributeType": "S"}

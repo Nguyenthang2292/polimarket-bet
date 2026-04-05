@@ -21,6 +21,23 @@ def _settings_namespace() -> SimpleNamespace:
     )
 
 
+class _DummyTakeProfitMonitor:
+    def __init__(self) -> None:
+        self.enabled = False
+        self.target_pct = 10.0
+        self.tp_baseline: float | None = None
+
+    @property
+    def is_enabled(self) -> bool:
+        return self.enabled
+
+    def set_enabled(self, value: bool) -> None:
+        self.enabled = bool(value)
+
+    def set_target_pct(self, value: float) -> None:
+        self.target_pct = float(value)
+
+
 def test_activate_kill_switch() -> None:
     ks = MagicMock()
     store = MagicMock()
@@ -333,3 +350,48 @@ def test_set_iching_filter_enabled_is_in_memory_only() -> None:
 
     assert settings_ns.iching_filter_enabled is True
     store.save.assert_not_called()
+
+
+def test_take_profit_methods_forward_to_monitor_and_remain_in_memory() -> None:
+    store = MagicMock()
+    store.load.return_value = dict(DEFAULTS)
+    settings_ns = _settings_namespace()
+    tp_monitor = _DummyTakeProfitMonitor()
+
+    with patch("src.gui.models.control_proxy.settings", settings_ns):
+        proxy = ControlProxy(config_store=store, take_profit_monitor=tp_monitor)
+        store.save.reset_mock()
+        proxy.set_take_profit_enabled(True)
+        proxy.set_take_profit_pct(12.5)
+
+    assert tp_monitor.is_enabled is True
+    assert tp_monitor.target_pct == 12.5
+    store.save.assert_not_called()
+
+
+def test_get_take_profit_state_defaults_without_monitor() -> None:
+    store = MagicMock()
+    store.load.return_value = dict(DEFAULTS)
+    settings_ns = _settings_namespace()
+
+    with patch("src.gui.models.control_proxy.settings", settings_ns):
+        proxy = ControlProxy(config_store=store)
+        state = proxy.get_take_profit_state()
+
+    assert state == {"enabled": False, "target_pct": 10.0, "baseline": None}
+
+
+def test_get_take_profit_state_reads_monitor_values() -> None:
+    store = MagicMock()
+    store.load.return_value = dict(DEFAULTS)
+    settings_ns = _settings_namespace()
+    tp_monitor = _DummyTakeProfitMonitor()
+    tp_monitor.enabled = True
+    tp_monitor.target_pct = 7.5
+    tp_monitor.tp_baseline = 1234.56
+
+    with patch("src.gui.models.control_proxy.settings", settings_ns):
+        proxy = ControlProxy(config_store=store, take_profit_monitor=tp_monitor)
+        state = proxy.get_take_profit_state()
+
+    assert state == {"enabled": True, "target_pct": 7.5, "baseline": 1234.56}

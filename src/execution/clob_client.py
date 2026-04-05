@@ -10,6 +10,8 @@ from py_clob_client.client import ClobClient as SDKClobClient
 from py_clob_client.clob_types import ApiCreds
 import structlog
 
+from src.execution.cancel_models import CancelAllResult
+
 logger = structlog.get_logger()
 
 
@@ -168,6 +170,40 @@ class CLOBClient:
             return None
         heartbeat_value = str(raw_heartbeat_id).strip()
         return heartbeat_value or None
+
+    async def cancel_all(self) -> CancelAllResult:
+        """Cancel all open orders through CLOB /cancel-all."""
+        if self.dry_run:
+            logger.info("clob.dry_run_cancel_all")
+            return CancelAllResult(canceled=["dry-run-order-1"], not_canceled={}, success=True)
+
+        sdk_client = self._sdk_client()
+        try:
+            payload = await asyncio.to_thread(sdk_client.cancel_all)
+        except Exception as exc:
+            raise CLOBError(f"CLOB cancel_all failed: {exc}") from exc
+
+        if not isinstance(payload, dict):
+            raise CLOBError(f"CLOB cancel_all response invalid: {payload!r}")
+
+        raw_canceled = payload.get("canceled") or []
+        raw_not_canceled = payload.get("not_canceled") or {}
+        if not isinstance(raw_canceled, list):
+            raw_canceled = [raw_canceled]
+
+        canceled = [str(item) for item in raw_canceled if item is not None]
+        if isinstance(raw_not_canceled, list):
+            not_canceled = {str(index): str(value) for index, value in enumerate(raw_not_canceled)}
+        elif isinstance(raw_not_canceled, dict):
+            not_canceled = {str(key): str(value) for key, value in raw_not_canceled.items()}
+        else:
+            not_canceled = {"unknown": str(raw_not_canceled)}
+
+        return CancelAllResult(
+            canceled=canceled,
+            not_canceled=not_canceled,
+            success=True,
+        )
 
 
 @dataclass(frozen=True)

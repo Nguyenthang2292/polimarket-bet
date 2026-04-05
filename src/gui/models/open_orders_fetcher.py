@@ -177,7 +177,8 @@ class OpenOrdersFetcher:
         headers = self._build_l2_headers(method="DELETE", request_path=request_path, body=body)
         headers["Content-Type"] = "application/json"
         try:
-            response = httpx.delete(
+            response = httpx.request(
+                "DELETE",
                 f"{self._host}{request_path}",
                 headers=headers,
                 content=body,

@@ -1,0 +1,489 @@
+from __future__ import annotations
+
+import asyncio
+from contextlib import suppress
+from dataclasses import asdict
+from datetime import datetime, timezone
+import re
+import threading
+from typing import Any, Protocol
+
+from src.db.models import MartingaleEventType
+from src.events.schemas import utc_now
+from src.manual_signal.aggregator import WeightedAggregator
+from src.manual_signal.models import (
+    ManualSignalReport,
+    MatchInput,
+    ManualSizingAdvice,
+    SourceResult,
+    WinnerPrediction,
+)
+from src.manual_signal.sizing_advisor import GeminiSizingAdvisor
+from src.manual_signal.sources import (
+    GeminiSignalSource,
+    GrokSignalSource,
+    SerpSignalSource,
+)
+
+_LOSS_EVENT_TYPES = frozenset(
+    {
+        MartingaleEventType.STEP_ADVANCED,
+        MartingaleEventType.STEP_HELD,
+    }
+)
+
+
+class _EventBusLike(Protocol):
+    def publish(self, event_type: str, payload: Any = None) -> None: ...
+
+    def subscribe(self, event_type: str, callback: Any) -> None: ...
+
+
+class _IChingFilterLike(Protocol):
+    async def check_candidate(self, market_id: str) -> bool: ...
+
+
+class _DynamoReaderLike(Protocol):
+    def get_account_balance_allowance(self) -> dict[str, Any] | None: ...
+
+
+class _MartingaleRepoLike(Protocol):
+    def get_active_session(self) -> Any | None: ...
+
+    def get_events(self, session_id: str) -> list[Any]: ...
+
+
+class ManualSignalRunner:
+    """Manual signal pipeline orchestrator."""
+
+    def __init__(
+        self,
+        *,
+        bus: _EventBusLike,
+        grok_client: Any | None,
+        gemini_client: Any | None,
+        serp_client: Any | None,
+        iching_filter: _IChingFilterLike | None,
+        dynamo_reader: _DynamoReaderLike | None,
+        martingale_repo: _MartingaleRepoLike | None,
+    ) -> None:
+        self._bus = bus
+        self._grok_source = GrokSignalSource(grok_client)
+        self._gemini_source = GeminiSignalSource(gemini_client)
+        self._serp_source = SerpSignalSource(serp_client, gemini_client)
+        self._aggregator = WeightedAggregator()
+        self._sizing_advisor = GeminiSizingAdvisor(gemini_client)
+        self._iching_filter = iching_filter
+        self._dynamo_reader = dynamo_reader
+        self._martingale_repo = martingale_repo
+        self._lock = threading.Lock()
+        self._running = False
+
+    def run_in_thread(self, raw_input: str) -> None:
+        raw = str(raw_input or "").strip()
+        if not raw:
+            self._bus.publish(
+                "MANUAL_SIGNAL_ERROR",
+                {"stage": "input", "error": "Input is empty"},
+            )
+            return
+
+        with self._lock:
+            if self._running:
+                return
+            self._running = True
+
+        self._bus.publish("MANUAL_SIGNAL_STARTED", {"match_raw": raw})
+        thread = threading.Thread(
+            target=self._thread_entry,
+            args=(raw,),
+            daemon=True,
+            name="manual-signal-runner",
+        )
+        thread.start()
+
+    def _thread_entry(self, raw_input: str) -> None:
+        try:
+            asyncio.run(self._run(raw_input))
+        except Exception as exc:
+            self._bus.publish(
+                "MANUAL_SIGNAL_ERROR",
+                {"stage": "runner", "error": f"{type(exc).__name__}: {exc}"},
+            )
+        finally:
+            with self._lock:
+                self._running = False
+
+    async def _run(self, raw_input: str) -> None:
+        errors: list[str] = []
+        try:
+            match = self._parse_match_input(raw_input)
+        except ValueError as exc:
+            self._bus.publish("MANUAL_SIGNAL_ERROR", {"stage": "input", "error": str(exc)})
+            return
+
+        sources = await self._run_sources(match)
+        errors = [r.error for r in sources if r.error]
+        prediction = self._aggregator.aggregate(sources)
+        self._bus.publish(
+            "MANUAL_SIGNAL_PREDICTION",
+            {
+                "recommended_team": prediction.recommended_team,
+                "weighted_score": prediction.weighted_score,
+                "sources_agreement": prediction.sources_agreement,
+            },
+        )
+        if prediction.sources_agreement == "no_data":
+            self._bus.publish(
+                "MANUAL_SIGNAL_ERROR",
+                {"stage": "prediction", "error": "All research sources failed"},
+            )
+            return
+
+        iching_verdict, iching_interpretation = await self._run_iching(match.slug)
+        self._bus.publish(
+            "MANUAL_SIGNAL_ICHING",
+            {
+                "verdict": iching_verdict,
+                "interpretation": iching_interpretation,
+            },
+        )
+
+        balance = self._get_balance()
+        martingale_step, consecutive_losses = self._get_martingale_context()
+        sizing = await self._sizing_advisor.advise(
+            balance_usdc=balance,
+            winner_prediction=prediction,
+            iching_verdict=iching_verdict,
+            iching_interpretation=iching_interpretation,
+            martingale_step=martingale_step,
+            consecutive_losses=consecutive_losses,
+        )
+        self._bus.publish("MANUAL_SIGNAL_SIZING", asdict(sizing))
+
+        report = ManualSignalReport(
+            match_input=match,
+            winner_prediction=prediction,
+            iching_verdict=iching_verdict,
+            iching_interpretation=iching_interpretation,
+            sizing_advice=sizing,
+            generated_at=utc_now(),
+            errors=errors,
+        )
+        self._bus.publish(
+            "MANUAL_SIGNAL_COMPLETE",
+            {
+                "match_raw": match.raw,
+                "recommended_team": prediction.recommended_team,
+                "weighted_score": prediction.weighted_score,
+                "iching_verdict": iching_verdict,
+                "base_stake": sizing.base_stake,
+                "martingale_stake": sizing.martingale_stake,
+                "errors": list(report.errors),
+            },
+        )
+
+    async def _run_sources(self, match: MatchInput) -> list[SourceResult]:
+        source_entries: list[tuple[str, float, asyncio.Task[SourceResult]]] = []
+        for source_name, source in (
+            ("grok", self._grok_source),
+            ("gemini", self._gemini_source),
+            ("serp", self._serp_source),
+        ):
+            task = asyncio.create_task(source.predict(match))
+            source_entries.append((source_name, source.weight, task))
+
+        tasks = {task: (name, weight) for name, weight, task in source_entries}
+        results: list[SourceResult] = []
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + 90.0
+
+        while tasks:
+            timeout = max(0.0, deadline - loop.time())
+            if timeout <= 0.0:
+                break
+            done, _ = await asyncio.wait(
+                tasks.keys(),
+                timeout=timeout,
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            if not done:
+                break
+
+            for task in done:
+                source_name, weight = tasks.pop(task)
+                try:
+                    result = task.result()
+                except Exception as exc:
+                    result = SourceResult(
+                        source=source_name,
+                        weight=weight,
+                        predicted_winner=None,
+                        reasoning="",
+                        confidence=0.0,
+                        error=f"{type(exc).__name__}: {exc}",
+                    )
+                results.append(result)
+                self._bus.publish(
+                    "MANUAL_SIGNAL_SOURCE_DONE",
+                    {
+                        "source": result.source,
+                        "winner": result.predicted_winner,
+                        "confidence": result.confidence,
+                        "reasoning": result.reasoning,
+                        "error": result.error,
+                    },
+                )
+
+        for task, (source_name, weight) in list(tasks.items()):
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+            timeout_result = SourceResult(
+                source=source_name,
+                weight=weight,
+                predicted_winner=None,
+                reasoning="",
+                confidence=0.0,
+                error="Timeout while waiting for source result",
+            )
+            results.append(timeout_result)
+            self._bus.publish(
+                "MANUAL_SIGNAL_SOURCE_DONE",
+                {
+                    "source": timeout_result.source,
+                    "winner": timeout_result.predicted_winner,
+                    "confidence": timeout_result.confidence,
+                    "reasoning": timeout_result.reasoning,
+                    "error": timeout_result.error,
+                },
+            )
+
+        order = {"grok": 0, "gemini": 1, "serp": 2}
+        results.sort(key=lambda item: order.get(item.source, 99))
+        return results
+
+    async def _run_iching(self, slug: str) -> tuple[str, str]:
+        if self._iching_filter is None:
+            return "NO", "I-Ching not available"
+
+        loop = asyncio.get_running_loop()
+        fut: asyncio.Future[tuple[str, str]] = loop.create_future()
+        check_result = False
+
+        def _capture(payload: dict[str, Any] | None) -> None:
+            if not isinstance(payload, dict):
+                return
+            if str(payload.get("market_id")) != slug:
+                return
+            if fut.done():
+                return
+            verdict = str(payload.get("verdict", "NO"))
+            interpretation = str(payload.get("final_interpretation", ""))
+            loop.call_soon_threadsafe(fut.set_result, (verdict, interpretation))
+
+        self._bus.subscribe("ICHING_RESULT", _capture)
+        try:
+            check_result = bool(await self._iching_filter.check_candidate(slug))
+            try:
+                verdict, interpretation = await asyncio.wait_for(fut, timeout=10.0)
+            except asyncio.TimeoutError:
+                fallback_verdict = "YES" if check_result else "NO"
+                return fallback_verdict, "I-Ching: timeout waiting for bus drain"
+            return verdict, interpretation
+        except Exception as exc:
+            return "NO", f"I-Ching error: {exc}"
+        finally:
+            subscribers = getattr(self._bus, "_subscribers", None)
+            if isinstance(subscribers, dict):
+                callbacks = subscribers.get("ICHING_RESULT")
+                if isinstance(callbacks, list):
+                    with suppress(ValueError):
+                        callbacks.remove(_capture)
+
+    def _get_balance(self) -> float:
+        if self._dynamo_reader is None:
+            return 0.0
+        try:
+            balance_data = self._dynamo_reader.get_account_balance_allowance()
+        except Exception:
+            return 0.0
+        if not isinstance(balance_data, dict):
+            return 0.0
+        try:
+            return max(0.0, float(balance_data.get("account_balance") or 0.0))
+        except (TypeError, ValueError):
+            return 0.0
+
+    def _get_martingale_context(self) -> tuple[int, int]:
+        if self._martingale_repo is None:
+            return 0, 0
+        try:
+            session = self._martingale_repo.get_active_session()
+        except Exception:
+            return 0, 0
+        if session is None:
+            return 0, 0
+
+        step = int(getattr(session, "step", 0) or 0)
+        consecutive_losses = self._count_consecutive_losses(
+            getattr(session, "session_id", ""),
+            fallback=max(0, step),
+        )
+        return max(0, step), max(0, consecutive_losses)
+
+    def _count_consecutive_losses(self, session_id: str, *, fallback: int = 0) -> int:
+        if not session_id or self._martingale_repo is None:
+            return fallback
+        try:
+            events = self._martingale_repo.get_events(session_id)
+        except Exception:
+            return fallback
+
+        consecutive_losses = 0
+        for event in reversed(events):
+            event_type = getattr(event, "event_type", None)
+            if event_type in _LOSS_EVENT_TYPES:
+                consecutive_losses += 1
+                continue
+            break
+        return consecutive_losses
+
+    @staticmethod
+    def _parse_match_input(raw_input: str) -> MatchInput:
+        raw = str(raw_input or "").strip()
+        if not raw:
+            raise ValueError("Vui long nhap tran dau theo dinh dang: Team A vs Team B / League")
+
+        if "/" not in raw:
+            raise ValueError("Thieu league. Dinh dang dung: Team A vs Team B / League")
+
+        teams_part, league_part = raw.split("/", maxsplit=1)
+        league = league_part.strip()
+        if not league:
+            raise ValueError("League khong duoc de trong")
+
+        split = re.split(r"\s+vs\.?\s+", teams_part.strip(), maxsplit=1, flags=re.IGNORECASE)
+        if len(split) != 2:
+            raise ValueError("Khong parse duoc doi bong. Dinh dang dung: Team A vs Team B / League")
+        home_team = split[0].strip()
+        away_team = split[1].strip()
+        if not home_team or not away_team:
+            raise ValueError("Ten doi bong khong hop le")
+
+        slug = ManualSignalRunner._slugify(f"{home_team} vs {away_team} {league}")
+        return MatchInput(
+            raw=raw,
+            home_team=home_team,
+            away_team=away_team,
+            league=league,
+            slug=slug,
+        )
+
+    @staticmethod
+    def _slugify(value: str) -> str:
+        text = re.sub(r"[^A-Za-z0-9]+", "-", value).strip("-").lower()
+        return text or datetime.now(timezone.utc).strftime("manual-signal-%Y%m%d%H%M%S")
+
+
+class MockManualSignalRunner:
+    """Simple in-memory mock for GUI mock mode."""
+
+    def __init__(self, *, bus: _EventBusLike) -> None:
+        self._bus = bus
+        self._lock = threading.Lock()
+        self._running = False
+
+    def run_in_thread(self, raw_input: str) -> None:
+        with self._lock:
+            if self._running:
+                return
+            self._running = True
+        raw = str(raw_input or "").strip()
+        self._bus.publish("MANUAL_SIGNAL_STARTED", {"match_raw": raw})
+        thread = threading.Thread(target=self._thread_entry, args=(raw,), daemon=True, name="manual-signal-mock")
+        thread.start()
+
+    def _thread_entry(self, raw_input: str) -> None:
+        try:
+            match = ManualSignalRunner._parse_match_input(raw_input)
+            mock_sources = [
+                SourceResult(
+                    source="grok",
+                    weight=0.60,
+                    predicted_winner=match.home_team,
+                    reasoning="Mock: Grok nghieng ve doi chu nha.",
+                    confidence=0.78,
+                ),
+                SourceResult(
+                    source="gemini",
+                    weight=0.20,
+                    predicted_winner=match.home_team,
+                    reasoning="Mock: Gemini danh gia phong do doi chu nha tot hon.",
+                    confidence=0.66,
+                ),
+                SourceResult(
+                    source="serp",
+                    weight=0.20,
+                    predicted_winner=match.away_team,
+                    reasoning="Mock: Tin tuc gan day cho thay doi khach co the gay bat ngo.",
+                    confidence=0.55,
+                ),
+            ]
+            for result in mock_sources:
+                self._bus.publish(
+                    "MANUAL_SIGNAL_SOURCE_DONE",
+                    {
+                        "source": result.source,
+                        "winner": result.predicted_winner,
+                        "confidence": result.confidence,
+                        "reasoning": result.reasoning,
+                        "error": None,
+                    },
+                )
+            prediction = WeightedAggregator().aggregate(mock_sources)
+            self._bus.publish(
+                "MANUAL_SIGNAL_PREDICTION",
+                {
+                    "recommended_team": prediction.recommended_team,
+                    "weighted_score": prediction.weighted_score,
+                    "sources_agreement": prediction.sources_agreement,
+                },
+            )
+            self._bus.publish(
+                "MANUAL_SIGNAL_ICHING",
+                {
+                    "verdict": "YES",
+                    "interpretation": "Mock: Que cho thay kha nang thuan loi.",
+                },
+            )
+            sizing = ManualSizingAdvice(
+                balance_usdc=1000.0,
+                base_stake=20.0,
+                martingale_strategy="DALEMBERT",
+                martingale_stake=35.0,
+                martingale_step=1,
+                strategy_rationale="Mock: Dong thuan nguon cao, uu tien tiep can than trong.",
+                risk_warning="NONE",
+            )
+            self._bus.publish("MANUAL_SIGNAL_SIZING", asdict(sizing))
+            self._bus.publish(
+                "MANUAL_SIGNAL_COMPLETE",
+                {
+                    "match_raw": match.raw,
+                    "recommended_team": prediction.recommended_team,
+                    "weighted_score": prediction.weighted_score,
+                    "iching_verdict": "YES",
+                    "base_stake": sizing.base_stake,
+                    "martingale_stake": sizing.martingale_stake,
+                    "errors": [],
+                },
+            )
+        except Exception as exc:
+            self._bus.publish(
+                "MANUAL_SIGNAL_ERROR",
+                {"stage": "mock", "error": f"{type(exc).__name__}: {exc}"},
+            )
+        finally:
+            with self._lock:
+                self._running = False

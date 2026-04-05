@@ -1,11 +1,14 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, TYPE_CHECKING
 
 from src.config import settings
 from src.control.circuit_breaker import CircuitBreaker
 from src.control.kill_switch import KillSwitch
 from src.gui.models.config_store import ControlConfigStore
+
+if TYPE_CHECKING:
+    from src.execution.take_profit_monitor import TakeProfitMonitor
 
 
 class ControlProxy:
@@ -14,10 +17,12 @@ class ControlProxy:
         kill_switch: KillSwitch | None = None,
         circuit_breaker: CircuitBreaker | None = None,
         config_store: ControlConfigStore | None = None,
+        take_profit_monitor: TakeProfitMonitor | None = None,
     ) -> None:
         self._ks = kill_switch or KillSwitch()
         self._cb = circuit_breaker or CircuitBreaker()
         self._store = config_store or ControlConfigStore()
+        self._tp_monitor = take_profit_monitor
         self._load_persisted()
 
     def _load_persisted(self) -> None:
@@ -122,6 +127,23 @@ class ControlProxy:
     def set_iching_filter_enabled(self, value: bool) -> None:
         # Explicitly in-memory only: restart falls back to .env value.
         settings.iching_filter_enabled = value
+
+    def set_take_profit_enabled(self, value: bool) -> None:
+        if self._tp_monitor is not None:
+            self._tp_monitor.set_enabled(value)
+
+    def set_take_profit_pct(self, value: float) -> None:
+        if self._tp_monitor is not None:
+            self._tp_monitor.set_target_pct(value)
+
+    def get_take_profit_state(self) -> dict[str, float | bool | None]:
+        if self._tp_monitor is None:
+            return {"enabled": False, "target_pct": 10.0, "baseline": None}
+        return {
+            "enabled": self._tp_monitor.is_enabled,
+            "target_pct": self._tp_monitor.target_pct,
+            "baseline": self._tp_monitor.tp_baseline,
+        }
 
     @staticmethod
     def _normalize_int(

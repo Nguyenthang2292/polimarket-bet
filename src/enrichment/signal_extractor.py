@@ -30,7 +30,7 @@ class SignalExtractor:
                 event=event,
                 serp_results=gathered_data.serp_results,
                 trend_context=gathered_data.trend_context,
-                grok_narrative=gathered_data.grok_narrative,
+                narrative=gathered_data.narrative,
                 source_used=gathered_data.source_used,
             )
             narrative = await self.gemini_client.complete(synthesis_prompt)

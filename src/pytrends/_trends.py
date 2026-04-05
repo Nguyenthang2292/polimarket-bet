@@ -16,7 +16,13 @@ from ._utils import (
     _unix_to_datetime_utc,
 )
 
-pd: Any = importlib.import_module('pandas')
+try:
+    pd: Any = importlib.import_module('pandas')
+except ModuleNotFoundError as _pandas_exc:
+    raise ModuleNotFoundError(
+        "pandas is required for Google Trends support. "
+        "Install it with: pip install pandas"
+    ) from _pandas_exc
 
 
 class TrendsApiMixin:

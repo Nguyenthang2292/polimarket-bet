@@ -432,3 +432,39 @@ def test_run_cycle_filters_out_long_horizon_markets(monkeypatch) -> None:
     assert enrichment_service.enrich_only.await_args.args[0].market_id == "near"
     trade_executor.execute_enter.assert_called_once()
     assert all(event.get("market_id") != "far" for event in live_events)
+
+
+def test_run_cycle_skips_when_take_profit_cancelling(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "paper_mode", False)
+    monkeypatch.setattr(settings, "iching_filter_enabled", False)
+
+    from src.live_trading.runtime import LiveTradingRuntime
+
+    bus = AppEventBus()
+    live_statuses: list[dict] = []
+    bus.subscribe("LIVE_STATUS", lambda payload: live_statuses.append(payload))
+
+    market_client = MagicMock()
+    market_client.fetch_sports_markets = AsyncMock(return_value=[_candidate("mkt-001")])
+
+    tp_cancelling = threading.Event()
+    tp_cancelling.set()
+
+    runtime = LiveTradingRuntime(
+        bus=bus,
+        tp_cancelling=tp_cancelling,
+        dynamo_reader=_FakeDynamoReader(),
+        market_client=market_client,
+        enrichment_service=_FakeEnrichmentService(),
+        trade_executor=MagicMock(),
+        quote_resolver=_FakeQuoteResolver(),
+        profile_loader=lambda _name: _profile(),
+        market_limit=5,
+    )
+
+    asyncio.run(runtime.run_cycle())
+    bus.drain()
+
+    market_client.fetch_sports_markets.assert_not_called()
+    assert any(status.get("scan_state") == "IDLE" for status in live_statuses)
+    assert not any(status.get("scan_state") == "SCANNING" for status in live_statuses)

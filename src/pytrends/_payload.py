@@ -3,12 +3,32 @@ from __future__ import annotations
 import json
 from collections.abc import Sequence
 from itertools import product
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 from ._utils import BASE_TRENDS_URL
 
 
 class PayloadMixin:
+    mode: Literal['alpha', 'non-alpha']
+    geo: str | list[str]
+    hl: str
+    tz: int
+    kw_list: list[str]
+    token_payload: dict[str, Any]
+    interest_over_time_widget: dict[str, Any]
+    interest_by_region_widget: dict[str, Any]
+    related_topics_widget_list: list[dict[str, Any]]
+    related_queries_widget_list: list[dict[str, Any]]
+
+    def _legacy_request(
+        self,
+        url: str,
+        method: str = 'get',
+        trim_chars: int = 0,
+        **kwargs: Any,
+    ) -> Any:
+        raise NotImplementedError
+
     def build_payload(
         self,
         kw_list: Sequence[str],

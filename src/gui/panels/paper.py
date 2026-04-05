@@ -143,15 +143,15 @@ class PaperPanel(BasePanel):
                     policy=TABLE_POLICY_STRETCH,
                 ):
                     for label, weight in [
-                        ("Time", 0.95),
-                        ("Market", 0.95),
-                        ("Phase", 0.90),
-                        ("Action", 0.90),
-                        ("Confidence", 0.90),
-                        ("Agreement", 0.90),
-                        ("Source Q", 0.90),
-                        ("Profile", 0.95),
-                        ("Reason Summary", 2.60),
+                        ("Time", 0.75),
+                        ("Market", 0.75),
+                        ("Phase", 0.70),
+                        ("Action", 0.70),
+                        ("Confidence", 0.70),
+                        ("Agreement", 0.70),
+                        ("Source Q", 0.70),
+                        ("Profile", 0.75),
+                        ("Reason Summary", 4.20),
                     ]:
                         dpg.add_table_column(label=label, init_width_or_weight=weight)
 

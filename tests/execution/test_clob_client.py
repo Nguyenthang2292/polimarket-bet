@@ -133,6 +133,52 @@ def test_post_signed_order_rejects_missing_fee_rate() -> None:
         asyncio.run(client.post_signed_order({"signature": "0xsig"}))
 
 
+def test_cancel_all_dry_run() -> None:
+    client = make_client(dry_run=True)
+
+    result = asyncio.run(client.cancel_all())
+
+    assert result.success is True
+    assert result.canceled == ["dry-run-order-1"]
+    assert result.not_canceled == {}
+
+
+def test_cancel_all_uses_sdk_client(monkeypatch: pytest.MonkeyPatch) -> None:
+    class FakeSDKClient:
+        def __init__(self, **_kwargs):
+            pass
+
+        def cancel_all(self):
+            return {
+                "canceled": ["ord-1", "ord-2"],
+                "not_canceled": {"ord-3": "already matched"},
+            }
+
+    monkeypatch.setattr("src.execution.clob_client.SDKClobClient", FakeSDKClient)
+
+    client = make_client(dry_run=False)
+    result = asyncio.run(client.cancel_all())
+
+    assert result.success is True
+    assert result.canceled == ["ord-1", "ord-2"]
+    assert result.not_canceled == {"ord-3": "already matched"}
+
+
+def test_cancel_all_rejects_invalid_payload(monkeypatch: pytest.MonkeyPatch) -> None:
+    class FakeSDKClient:
+        def __init__(self, **_kwargs):
+            pass
+
+        def cancel_all(self):
+            return "invalid"
+
+    monkeypatch.setattr("src.execution.clob_client.SDKClobClient", FakeSDKClient)
+
+    client = make_client(dry_run=False)
+    with pytest.raises(CLOBError, match="cancel_all response invalid"):
+        asyncio.run(client.cancel_all())
+
+
 @respx.mock
 def test_get_fee_rate_bps_success() -> None:
     route = respx.get(f"{CLOB_BASE}/fee-rate").mock(

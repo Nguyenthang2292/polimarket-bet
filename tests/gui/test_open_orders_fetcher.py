@@ -100,22 +100,24 @@ def test_cancel_order_success_and_error(monkeypatch) -> None:
 
     captured: dict[str, object] = {}
 
-    def _fake_delete(url: str, **kwargs):
+    def _fake_delete(method: str, url: str, **kwargs):
+        captured["method"] = method
         captured["url"] = url
         captured["body"] = kwargs.get("content")
         captured["headers"] = kwargs.get("headers")
         return _DummyResponse(status_code=200)
 
     monkeypatch.setattr(
-        "src.gui.models.open_orders_fetcher.httpx.delete",
+        "src.gui.models.open_orders_fetcher.httpx.request",
         _fake_delete,
     )
     assert fetcher.cancel_order("ord-1") is True
+    assert captured["method"] == "DELETE"
     assert captured["url"] == "https://clob.polymarket.com/order"
     assert captured["body"] == '{"orderID":"ord-1"}'
 
     monkeypatch.setattr(
-        "src.gui.models.open_orders_fetcher.httpx.delete",
+        "src.gui.models.open_orders_fetcher.httpx.request",
         lambda *args, **kwargs: _DummyResponse(status_code=500, text="internal error"),
     )
     assert fetcher.cancel_order("ord-1") is False
@@ -139,25 +141,25 @@ def test_from_runtime_settings_builds_fetcher(monkeypatch) -> None:
     assert OpenOrdersFetcher.from_runtime_settings(runtime_settings) is None
 
 
-def test_cancel_order_poly_address_uses_maker_not_funder(monkeypatch) -> None:
+def test_cancel_order_poly_address_uses_funder_signer(monkeypatch) -> None:
     fetcher = OpenOrdersFetcher(
         host="https://clob.polymarket.com",
         api_key="key",
         api_secret="secret",
         api_passphrase="pass",
         maker_address="0xMakerProxy",
-        funder_address="0xEoaSigner",  # different — should NOT appear in POLY_ADDRESS
+        funder_address="0xEoaSigner",  # signer/funder address used for L2 headers
     )
 
     captured: dict[str, object] = {}
 
-    def _fake_delete(url: str, **kwargs):
+    def _fake_delete(method: str, url: str, **kwargs):
         captured["headers"] = kwargs.get("headers", {})
         return _DummyResponse(status_code=200)
 
-    monkeypatch.setattr("src.gui.models.open_orders_fetcher.httpx.delete", _fake_delete)
+    monkeypatch.setattr("src.gui.models.open_orders_fetcher.httpx.request", _fake_delete)
     fetcher.cancel_order("ord-1")
-    assert captured["headers"].get("POLY_ADDRESS") == "0xMakerProxy"
+    assert captured["headers"].get("POLY_ADDRESS") == "0xEoaSigner"
 
 
 def test_cancel_order_stores_last_cancel_error_on_http_failure(monkeypatch) -> None:
@@ -171,7 +173,7 @@ def test_cancel_order_stores_last_cancel_error_on_http_failure(monkeypatch) -> N
     )
 
     monkeypatch.setattr(
-        "src.gui.models.open_orders_fetcher.httpx.delete",
+        "src.gui.models.open_orders_fetcher.httpx.request",
         lambda *args, **kwargs: _DummyResponse(status_code=403, text="forbidden"),
     )
     assert fetcher.cancel_order("ord-1") is False
@@ -192,7 +194,7 @@ def test_cancel_order_stores_last_cancel_error_on_exception(monkeypatch) -> None
     def _raise(*args, **kwargs):
         raise ConnectionError("connection reset")
 
-    monkeypatch.setattr("src.gui.models.open_orders_fetcher.httpx.delete", _raise)
+    monkeypatch.setattr("src.gui.models.open_orders_fetcher.httpx.request", _raise)
     assert fetcher.cancel_order("ord-1") is False
     assert fetcher.last_cancel_error == "connection reset"
 
@@ -209,7 +211,7 @@ def test_cancel_order_clears_error_on_success(monkeypatch) -> None:
     fetcher._last_cancel_error = "stale previous error"
 
     monkeypatch.setattr(
-        "src.gui.models.open_orders_fetcher.httpx.delete",
+        "src.gui.models.open_orders_fetcher.httpx.request",
         lambda *args, **kwargs: _DummyResponse(status_code=200),
     )
     assert fetcher.cancel_order("ord-1") is True

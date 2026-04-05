@@ -42,7 +42,7 @@ def make_gathered_data(source_used: str = "serp") -> GatheredData:
         ]
         if source_used == "serp"
         else [],
-        grok_narrative="Fallback narrative" if source_used in {"grok", "gemini_search"} else None,
+        narrative="Fallback narrative" if source_used in {"grok", "gemini_search"} else None,
         trend_context=TrendContext(
             keywords=["soccer"],
             summary="Google Trends (last 3 months): soccer - peak 90 at 2026-03-20, current 61",
@@ -201,3 +201,49 @@ async def test_process_publishes_gemini_status_for_search_grounding_fallback() -
     api_events = [payload for event_type, payload in bus.events if event_type == "PAPER_API_STATUS"]
     assert any(event["api"] == "gemini" and event["status"] == "RUNNING" for event in api_events)
     assert any(event["api"] == "gemini" and event["status"] == "OK" for event in api_events)
+
+
+@pytest.mark.asyncio
+async def test_process_pytrends_only_path() -> None:
+    """Khi tất cả sources khác fail, pipeline vẫn hoạt động với pytrends_only.
+
+    raw_payload_ref phải chứa trend summary; raw_analysis phải None vì không có narrative.
+    """
+    trend_summary = "Google Trends (last 3 months): soccer - peak 80 at 2026-03-15, current 55"
+    data_gatherer = MagicMock()
+    data_gatherer.gather = AsyncMock(
+        return_value=GatheredData(
+            serp_results=[],
+            narrative=None,
+            trend_context=TrendContext(
+                keywords=["soccer"],
+                summary=trend_summary,
+                is_empty=False,
+            ),
+            source_used="pytrends_only",
+        )
+    )
+    extractor = MagicMock()
+    extractor.extract = AsyncMock(
+        return_value=ExtractedSignal(
+            agreement_ratio=0.50,
+            confidence_score=0.30,
+            predicted_yes_probability=0.55,
+            source_quality=0.25,
+        ),
+    )
+    publisher = MagicMock()
+    service = EnrichmentService(
+        data_gatherer=data_gatherer,
+        extractor=extractor,
+        publisher=publisher,
+        table=None,
+    )
+    result = await service.process(make_event())
+
+    assert result.enrichment_status == "success"
+    assert result.enrichment_source == "pytrends_only"
+    assert result.raw_analysis is None
+    assert result.raw_payload_ref == trend_summary
+    assert result.agreement_ratio == pytest.approx(0.50)
+    publisher.publish.assert_called_once_with(result)

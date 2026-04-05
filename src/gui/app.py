@@ -7,11 +7,12 @@ import dearpygui.dearpygui as dpg
 
 from src.gui.event_bus import AppEventBus
 
-PANELS = ["control", "pipeline", "paper"]
+PANELS = ["control", "manual_signal", "pipeline", "paper"]
 PANEL_LABELS = {
     "control": "CTRL",
     "pipeline": "PIPE",
     "paper": "PAPER",
+    "manual_signal": "SIG",
 }
 SIDEBAR_WIDTH = 72
 PANEL_REGISTRY: dict[str, Any] = {}

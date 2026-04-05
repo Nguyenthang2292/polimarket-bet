@@ -8,6 +8,11 @@ if TYPE_CHECKING:
     from src.enrichment.pytrends_adapter import TrendContext
     from src.enrichment.serp_client import SerpResult
 
+# Giới hạn kích thước narrative để tránh vượt quá context window của Gemini khi
+# inject vào synthesis prompt.  8 000 ký tự ≈ ~2 000 token, đủ để Gemini đọc
+# đầy đủ nội dung mà không gây lỗi context overflow.
+_MAX_NARRATIVE_CHARS = 8_000
+
 
 class MarketPromptBuilder:
     @staticmethod
@@ -72,7 +77,7 @@ class MarketPromptBuilder:
         event: MarketCandidateEvent,
         serp_results: list["SerpResult"],
         trend_context: "TrendContext",
-        grok_narrative: str | None,
+        narrative: str | None,
         source_used: str | None = None,
     ) -> str:
         header = (
@@ -91,15 +96,18 @@ class MarketPromptBuilder:
 
         trend_section = f"Trend context:\n{trend_context.summary}\n"
 
-        if grok_narrative:
+        if narrative:
             label = "Primary source data (fallback narrative)"
             if source_used == "grok":
                 label = "Primary source data (Grok fallback narrative)"
             elif source_used == "gemini_search":
                 label = "Primary source data (Gemini Search grounded narrative)"
+            body = narrative.strip()
+            if len(body) > _MAX_NARRATIVE_CHARS:
+                body = body[:_MAX_NARRATIVE_CHARS] + "\n[truncated]"
             source_section = (
                 f"{label}:\n"
-                f"{grok_narrative.strip()}\n"
+                f"{body}\n"
             )
         elif serp_results:
             formatted_snippets: list[str] = []

@@ -1,11 +1,28 @@
 from __future__ import annotations
 
 from decimal import Decimal
+from typing import Any, Protocol, TypedDict, TypeAlias, cast
 
 from botocore.exceptions import ClientError  # type: ignore[import-untyped]
 
 from src.db.engine import ensure_tables_exist, get_dynamodb_client, get_table
 from src.db.models import RiskProfileConfig
+
+
+class _DynamoTableProtocol(Protocol):
+    def put_item(self, **kwargs: Any) -> Any: ...
+
+
+_DynamoPrimitive: TypeAlias = str | int | Decimal
+_DynamoItem: TypeAlias = dict[str, _DynamoPrimitive]
+
+
+class _ClientErrorBody(TypedDict, total=False):
+    Code: str
+
+
+class _ClientErrorResponse(TypedDict, total=False):
+    Error: _ClientErrorBody
 
 
 PROFILES = [
@@ -45,11 +62,18 @@ PROFILES = [
 ]
 
 
-def seed_risk_profiles(*, table=None, prefix: str | None = None) -> None:
-    risk_table = table or get_table("risk_profile_configs", prefix=prefix)
+def seed_risk_profiles(
+    *,
+    table: _DynamoTableProtocol | None = None,
+    prefix: str | None = None,
+) -> None:
+    risk_table: _DynamoTableProtocol = table or cast(
+        _DynamoTableProtocol,
+        get_table("risk_profile_configs", prefix=prefix),
+    )
 
     for profile in PROFILES:
-        item = {
+        item: _DynamoItem = {
             "pk": "RISK_PROFILE",
             "sk": profile.name,
             "name": profile.name,
@@ -68,7 +92,8 @@ def seed_risk_profiles(*, table=None, prefix: str | None = None) -> None:
                 ConditionExpression="attribute_not_exists(pk) AND attribute_not_exists(sk)",
             )
         except ClientError as exc:
-            error_code = exc.response.get("Error", {}).get("Code", "")
+            response = cast(_ClientErrorResponse, getattr(exc, "response", {}))
+            error_code = response.get("Error", {}).get("Code", "")
             if error_code != "ConditionalCheckFailedException":
                 raise
 

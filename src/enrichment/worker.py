@@ -150,45 +150,38 @@ async def run_forever(
 
 
 def build_default_service(event_bus: Any | None = None) -> EnrichmentService:
-    grok_timeout = getattr(settings, "grok_timeout", getattr(settings, "grok_timeout_seconds", 15.0))
-    grok_max_retries = getattr(settings, "grok_max_retries", 3)
-    grok_search_max_results = getattr(settings, "grok_search_max_results", 20)
-    serpapi_max_results = getattr(settings, "serpapi_max_results", 10)
-    serpapi_timeout = getattr(settings, "serpapi_timeout", 10.0)
-
     grok_client = GrokClient(
         api_key=settings.grok_api_key,
         base_url=settings.grok_base_url,
-        timeout=grok_timeout,
-        max_retries=grok_max_retries,
+        timeout=settings.grok_timeout,
+        max_retries=settings.grok_max_retries,
     )
 
-    gemini_text_api_key = getattr(settings, "gemini_text_api_key", "")
-    if not gemini_text_api_key:
+    if not settings.gemini_text_api_key:
         raise ValueError("GEMINI_TEXT_API_KEY is required for enrichment extraction")
 
     gemini_client = GeminiTextClient(
-        api_key=gemini_text_api_key,
-        model=getattr(settings, "gemini_text_model", "auto"),
+        api_key=settings.gemini_text_api_key,
+        model=settings.gemini_text_model,
     )
 
     serp_client = SerpApiClient(
-        api_key=getattr(settings, "serpapi_api_key", ""),
-        max_results=serpapi_max_results,
-        timeout=serpapi_timeout,
+        api_key=settings.serpapi_api_key,
+        max_results=settings.serpapi_max_results,
+        timeout=settings.serpapi_timeout,
     )
     pytrends_adapter = PyTrendsAdapter(
-        alpha_api_key=getattr(settings, "google_trends_alpha_api_key", ""),
-        alpha_bearer_token=getattr(settings, "google_trends_alpha_bearer_token", ""),
+        alpha_api_key=settings.google_trends_alpha_api_key,
+        alpha_bearer_token=settings.google_trends_alpha_bearer_token,
     )
     data_gatherer = DataGatherer(
         serp_client=serp_client,
         grok_client=grok_client,
         pytrends_adapter=pytrends_adapter,
         gemini_client=gemini_client,
-        grok_search_max_results=grok_search_max_results,
-        serp_min_results_for_primary=getattr(settings, "serpapi_min_results_for_primary", 3),
-        serp_min_relevance_for_primary=getattr(settings, "serpapi_min_relevance_for_primary", 0.12),
+        grok_search_max_results=settings.grok_search_max_results,
+        serp_min_results_for_primary=settings.serpapi_min_results_for_primary,
+        serp_min_relevance_for_primary=settings.serpapi_min_relevance_for_primary,
     )
     extractor = SignalExtractor(gemini_client=gemini_client)
     publisher = SQSPublisher(queue_url=settings.sqs_enriched_signals_url)

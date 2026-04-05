@@ -32,6 +32,7 @@ class GeminiTextClient:
         self.model = self._requested_model or "auto"
         self._client = client or self._build_client(api_key)
         self._resolved_model: str | None = None
+        self._resolve_lock = asyncio.Lock()
 
     @staticmethod
     def _build_client(api_key: str) -> Any:
@@ -63,10 +64,31 @@ class GeminiTextClient:
         }
         if config is not None:
             kwargs["config"] = config
-        return await asyncio.to_thread(
-            self._client.models.generate_content,
-            **kwargs,
-        )
+        try:
+            return await asyncio.to_thread(
+                self._client.models.generate_content,
+                **kwargs,
+            )
+        except Exception as exc:
+            # Model đã được discover nhưng không khả dụng trên API version hiện tại (404 NOT_FOUND).
+            # Reset về fallback model và thử lại một lần.
+            if self._is_model_not_found_error(exc) and model != _FALLBACK_MODELS[0]:
+                fallback = _FALLBACK_MODELS[0]
+                _log.warning(
+                    "Gemini model '%s' không khả dụng (%s). Retry với fallback: '%s'.",
+                    model,
+                    exc,
+                    fallback,
+                )
+                async with self._resolve_lock:
+                    self._resolved_model = fallback
+                    self.model = fallback
+                kwargs["model"] = fallback
+                return await asyncio.to_thread(
+                    self._client.models.generate_content,
+                    **kwargs,
+                )
+            raise
 
     async def _resolve_model_name(self) -> str:
         if self._resolved_model is not None:
@@ -78,20 +100,26 @@ class GeminiTextClient:
             self.model = self._resolved_model
             return self._resolved_model
 
-        # Auto-discovery: nếu models.list() thất bại (timeout, firewall), fallback ngay
-        try:
-            self._resolved_model = await asyncio.to_thread(self._discover_latest_model)
-        except Exception as exc:
-            self._resolved_model = _FALLBACK_MODELS[0]
-            _log.warning(
-                "Auto-discovery Gemini model thất bại (%s). "
-                "Dùng fallback: %s",
-                exc,
-                self._resolved_model,
-            )
+        # Dùng lock để tránh race condition: nhiều coroutine cùng gọi models.list() lúc khởi động.
+        async with self._resolve_lock:
+            # Double-check sau khi giành được lock
+            if self._resolved_model is not None:
+                return self._resolved_model
 
-        self.model = self._resolved_model
-        return self._resolved_model
+            # Auto-discovery: nếu models.list() thất bại (timeout, firewall), fallback ngay
+            try:
+                self._resolved_model = await asyncio.to_thread(self._discover_latest_model)
+            except Exception as exc:
+                self._resolved_model = _FALLBACK_MODELS[0]
+                _log.warning(
+                    "Auto-discovery Gemini model thất bại (%s). "
+                    "Dùng fallback: %s",
+                    exc,
+                    self._resolved_model,
+                )
+
+            self.model = self._resolved_model
+            return self._resolved_model
 
     def _discover_latest_model(self) -> str:
         candidates: list[str] = []
@@ -115,6 +143,13 @@ class GeminiTextClient:
             )
 
         return max(candidates, key=self._model_rank)
+
+    @staticmethod
+    def _is_model_not_found_error(exc: Exception) -> bool:
+        """True khi API trả 404 / NOT_FOUND cho model name — thường xảy ra khi
+        models.list() trả về model chưa có trên API version đang dùng."""
+        text = str(exc).upper()
+        return "404" in text or "NOT_FOUND" in text
 
     @staticmethod
     def _build_google_search_config() -> Any:

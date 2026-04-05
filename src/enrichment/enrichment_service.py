@@ -144,7 +144,7 @@ class EnrichmentService:
         gathered: GatheredData,
     ) -> EnrichedSignalEvent:
         raw_payload_ref = self._build_raw_payload_ref(gathered)
-        raw_analysis = gathered.grok_narrative
+        raw_analysis = gathered.narrative
 
         try:
             signal = await self.extractor.extract(gathered_data=gathered, event=event)
@@ -174,8 +174,8 @@ class EnrichmentService:
 
     @staticmethod
     def _build_raw_payload_ref(gathered: GatheredData) -> str | None:
-        if gathered.grok_narrative:
-            return gathered.grok_narrative
+        if gathered.narrative:
+            return gathered.narrative
         if gathered.serp_results:
             return "\n".join(
                 f"{item.title} | {item.source} | {item.link} | {item.snippet}" for item in gathered.serp_results
@@ -215,8 +215,6 @@ class EnrichmentService:
                 "sizing_mode": None,
                 "enrichment_status": enriched.enrichment_status,
                 "enrichment_source": enriched.enrichment_source,
-                "grok_status": enriched.enrichment_status,
-                "grok_model": enriched.enrichment_source,
                 "confidence_score": enriched.confidence_score,
                 "predicted_yes_probability": enriched.predicted_yes_probability,
                 "agreement_ratio": enriched.agreement_ratio,

@@ -36,17 +36,17 @@ Three fully decoupled layers. Adding a new panel only requires creating a new Vi
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
-│  MODEL LAYER                                                 │
-│  DynamoReader │ AWSReader │ LogCapture │ ControlProxy        │
+│  MODEL LAYER                                                │
+│  DynamoReader │ AWSReader │ LogCapture │ ControlProxy       │
 └──────────────────────────┬──────────────────────────────────┘
                            │ publish(event_type, payload)
 ┌──────────────────────────▼──────────────────────────────────┐
-│  EVENT BUS (AppEventBus)                                     │
+│  EVENT BUS (AppEventBus)                                    │
 │  Thread-safe pub/sub — BackgroundPoller fires every 2s      │
 └──────────────────────────┬──────────────────────────────────┘
                            │ subscribe(event_type, callback)
 ┌──────────────────────────▼──────────────────────────────────┐
-│  VIEW LAYER (Dear PyGui)                                     │
+│  VIEW LAYER (Dear PyGui)                                    │
 │  ControlPanel │ AWSPanel │ PipelinePanel │ LogPanel │ PositionsPanel │
 └─────────────────────────────────────────────────────────────┘
 ```

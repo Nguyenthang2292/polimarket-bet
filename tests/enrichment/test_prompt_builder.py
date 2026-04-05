@@ -44,7 +44,7 @@ def test_build_synthesis_prompt_with_serp_results() -> None:
         event=event,
         serp_results=serp_results,
         trend_context=trend_context,
-        grok_narrative=None,
+        narrative=None,
     )
 
     assert "Primary source data (SerpAPI snippets)" in prompt
@@ -53,7 +53,7 @@ def test_build_synthesis_prompt_with_serp_results() -> None:
     assert "Market implied YES probability: 63.00%" in prompt
 
 
-def test_build_synthesis_prompt_with_grok_narrative_fallback() -> None:
+def test_build_synthesis_prompt_with_grok_narrative() -> None:
     event = make_event()
     trend_context = TrendContext(
         keywords=["soccer"],
@@ -65,7 +65,7 @@ def test_build_synthesis_prompt_with_grok_narrative_fallback() -> None:
         event=event,
         serp_results=[],
         trend_context=trend_context,
-        grok_narrative="Fallback narrative from Grok.",
+        narrative="Fallback narrative from Grok.",
         source_used="grok",
     )
 
@@ -93,7 +93,7 @@ def test_build_synthesis_prompt_with_gemini_grounded_narrative() -> None:
         event=event,
         serp_results=[],
         trend_context=trend_context,
-        grok_narrative="Grounded Gemini narrative.",
+        narrative="Grounded Gemini narrative.",
         source_used="gemini_search",
     )
 
@@ -110,7 +110,7 @@ def test_synthesis_prompt_market_probability_labeled_reference_only() -> None:
         event=event,
         serp_results=[],
         trend_context=trend_context,
-        grok_narrative=None,
+        narrative=None,
     )
     assert "reference only" in prompt
     assert "Market implied YES probability: 63.00%" in prompt
@@ -125,7 +125,7 @@ def test_synthesis_prompt_instructions_warn_against_anchoring() -> None:
         event=event,
         serp_results=[],
         trend_context=trend_context,
-        grok_narrative=None,
+        narrative=None,
     )
     assert "Do not anchor" in prompt
     assert "market-implied probability" in prompt
@@ -143,7 +143,7 @@ def test_build_synthesis_prompt_with_trend_only() -> None:
         event=event,
         serp_results=[],
         trend_context=trend_context,
-        grok_narrative=None,
+        narrative=None,
     )
 
     assert "No news snippets available. Use only trend context." in prompt

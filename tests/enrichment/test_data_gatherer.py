@@ -84,7 +84,7 @@ async def test_gather_happy_path_serp_success() -> None:
 
     assert gathered.source_used == "serp"
     assert len(gathered.serp_results) == 3
-    assert gathered.grok_narrative is None
+    assert gathered.narrative is None
     grok_client.get_latest_model.assert_not_called()
 
 
@@ -121,7 +121,7 @@ async def test_gather_prefers_gemini_search_before_serp_and_grok() -> None:
     gathered = await gatherer.gather(make_event())
 
     assert gathered.source_used == "gemini_search"
-    assert gathered.grok_narrative == "Gemini grounded narrative"
+    assert gathered.narrative == "Gemini grounded narrative"
     assert gathered.serp_results == []
     gemini_client.complete_with_search.assert_awaited_once()
     serp_client.search_news.assert_not_awaited()
@@ -157,7 +157,7 @@ async def test_gather_serp_low_result_count_falls_back_to_grok() -> None:
     gathered = await gatherer.gather(make_event())
 
     assert gathered.source_used == "grok"
-    assert gathered.grok_narrative == "Fallback narrative"
+    assert gathered.narrative == "Fallback narrative"
     assert gathered.serp_results == []
 
 
@@ -181,7 +181,7 @@ async def test_gather_serp_quota_then_grok_success() -> None:
     gathered = await gatherer.gather(make_event())
 
     assert gathered.source_used == "grok"
-    assert gathered.grok_narrative == "Fallback narrative"
+    assert gathered.narrative == "Fallback narrative"
     assert gathered.serp_results == []
 
 
@@ -205,7 +205,7 @@ async def test_gather_serp_quota_and_grok_failure_falls_back_to_pytrends_only() 
     gathered = await gatherer.gather(make_event())
 
     assert gathered.source_used == "pytrends_only"
-    assert gathered.grok_narrative is None
+    assert gathered.narrative is None
     assert gathered.serp_results == []
 
 
@@ -232,7 +232,7 @@ async def test_gather_when_gemini_fails_then_serp_quota_and_grok_failure_falls_b
     gathered = await gatherer.gather(make_event())
 
     assert gathered.source_used == "pytrends_only"
-    assert gathered.grok_narrative is None
+    assert gathered.narrative is None
     assert gathered.serp_results == []
     gemini_client.complete_with_search.assert_awaited_once()
 

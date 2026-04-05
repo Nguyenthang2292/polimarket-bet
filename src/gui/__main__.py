@@ -276,6 +276,15 @@ class _MockDynamoReader:
         return {"account_balance": 1000.0, "account_allowance": 1000.0}
 
 
+class _MockCLOBClient:
+    """Dry-run CLOB client for MOCK_MODE — returns a successful cancel without hitting the API."""
+
+    async def cancel_all(self) -> object:
+        from src.execution.cancel_models import CancelAllResult
+
+        return CancelAllResult(canceled=["mock-order-1"], not_canceled={}, success=True)
+
+
 class _MockAWSReader:
     def get_queue_depths(self) -> dict[str, int]:
         return {
@@ -300,6 +309,11 @@ class _MockAWSReader:
             "OrderFill": 12.0,
             "DailyPnL": 14.2,
         }
+
+
+class _NullPublisher:
+    def publish(self, _event: object) -> None:
+        return None
 
 
 def _build_models() -> tuple[DynamoReaderLike, AWSReaderLike]:
@@ -347,12 +361,21 @@ def main() -> None:
     log_capture = LogCapture()
     log_capture.install()
 
+    from src.enrichment.data_gatherer import DataGatherer
+    from src.enrichment.enrichment_service import EnrichmentService
+    from src.enrichment.gemini_text_client import GeminiTextClient
+    from src.enrichment.grok_client import GrokClient
+    from src.enrichment.pytrends_adapter import PyTrendsAdapter
+    from src.enrichment.serp_client import SerpApiClient
+    from src.enrichment.signal_extractor import SignalExtractor
     from src.gui.models.control_proxy import ControlProxy
     from src.gui.models.open_orders_fetcher import OpenOrdersFetcher
-    from src.gui.panels import control, paper, pipeline
+    from src.gui.panels import control, manual_signal, paper, pipeline
+    from src.manual_signal.runner import ManualSignalRunner, MockManualSignalRunner
     from src.execution.clob_client import CLOBClient
     from src.execution.order_heartbeat_service import OrderHeartbeatService
     from src.execution.position_sync_service import PositionSyncService
+    from src.execution.take_profit_monitor import TakeProfitMonitor
     from src.execution.trades_reader import TradesReader
     from src.martingale.engine import MartingaleEngine
     from src.martingale.repository import MartingaleRepository
@@ -363,7 +386,77 @@ def main() -> None:
     from src.paper_trading.runtime import PaperTradingRuntime
     from src.paper_trading.session import PaperSessionManager
 
-    control_proxy = ControlProxy()
+    tp_monitor = TakeProfitMonitor(
+        event_bus=bus,
+        enabled=False,
+        target_pct=10.0,
+    )
+    tp_monitor.set_dynamo_reader(dynamo)
+
+    # FIX ISSUE-4: always inject a CLOBClient so enabling TP in MOCK_MODE
+    # produces a clean dry-run cancel instead of "CLOBClient not configured".
+    if MOCK_MODE:
+        tp_monitor.set_clob_client(_MockCLOBClient())
+    else:
+        tp_clob_client = CLOBClient(
+            host=settings.polymarket_host,
+            chain_id=settings.polymarket_chain_id,
+            private_key=settings.polymarket_private_key,
+            api_key=settings.polymarket_api_key,
+            api_secret=settings.polymarket_api_secret,
+            api_passphrase=settings.polymarket_api_passphrase,
+            funder_address=settings.polymarket_funder_address,
+            signature_type=settings.polymarket_signature_type,
+            dry_run=settings.dry_run,
+        )
+        tp_monitor.set_clob_client(tp_clob_client)
+
+    control_proxy = ControlProxy(take_profit_monitor=tp_monitor)
+
+    shared_grok_client = None
+    shared_gemini_client = None
+    shared_serp_client = None
+    shared_enrichment_service = None
+    if not MOCK_MODE:
+        shared_grok_client = GrokClient(
+            api_key=settings.grok_api_key,
+            base_url=settings.grok_base_url,
+            timeout=settings.grok_timeout,
+            max_retries=settings.grok_max_retries,
+        )
+        gemini_api_key = str(settings.gemini_text_api_key).strip()
+        if gemini_api_key:
+            shared_gemini_client = GeminiTextClient(
+                api_key=gemini_api_key,
+                model=str(settings.gemini_text_model),
+            )
+        shared_serp_client = SerpApiClient(
+            api_key=settings.serpapi_api_key,
+            max_results=settings.serpapi_max_results,
+            timeout=settings.serpapi_timeout,
+        )
+        if shared_gemini_client is not None:
+            pytrends_adapter = PyTrendsAdapter(
+                alpha_api_key=settings.google_trends_alpha_api_key,
+                alpha_bearer_token=settings.google_trends_alpha_bearer_token,
+            )
+            data_gatherer = DataGatherer(
+                serp_client=shared_serp_client,
+                grok_client=shared_grok_client,
+                pytrends_adapter=pytrends_adapter,
+                gemini_client=shared_gemini_client,
+                grok_search_max_results=settings.grok_search_max_results,
+                serp_min_results_for_primary=settings.serpapi_min_results_for_primary,
+                serp_min_relevance_for_primary=settings.serpapi_min_relevance_for_primary,
+            )
+            extractor = SignalExtractor(gemini_client=shared_gemini_client)
+            shared_enrichment_service = EnrichmentService(
+                data_gatherer=data_gatherer,
+                extractor=extractor,
+                publisher=_NullPublisher(),
+                table=None,
+                event_bus=None,
+            )
 
     paper_repo = PaperRepository(prefix=settings.dynamodb_table_prefix)
     paper_session_manager = PaperSessionManager(repository=paper_repo)
@@ -433,22 +526,20 @@ def main() -> None:
                         interval_sec=5.0,
                     )
     iching_filter_instance = None
-    if not MOCK_MODE:
-        api_key = str(settings.gemini_text_api_key).strip()
-        if api_key:
-            from src.enrichment.gemini_text_client import GeminiTextClient
-            from src.iching.filter import IChingFilter
+    if not MOCK_MODE and shared_gemini_client is not None:
+        from src.iching.filter import IChingFilter
 
-            gemini_client = GeminiTextClient(api_key=api_key, model=str(settings.gemini_text_model))
-            iching_filter_instance = IChingFilter(llm_client=gemini_client, bus=bus)
+        iching_filter_instance = IChingFilter(llm_client=shared_gemini_client, bus=bus)
     if not MOCK_MODE:
         live_scan_backend = LiveTradingRuntime(
             bus=bus,
+            tp_cancelling=tp_monitor.tp_cancelling_event,
             iching_filter=iching_filter_instance,
             dynamo_reader=dynamo,
             open_position_counter=live_open_position_counter,
             poll_seconds=settings.paper_scan_interval_sec,
             market_limit=settings.paper_scan_market_limit,
+            enrichment_service=shared_enrichment_service,
         )
     live_scan_controller = _LiveProgramScanController(bus=bus, backend=live_scan_backend)
     _publish_paper_status(
@@ -484,6 +575,19 @@ def main() -> None:
         interval=float(settings.live_orders_refresh_sec),
     )
 
+    if MOCK_MODE or shared_grok_client is None:
+        manual_runner = MockManualSignalRunner(bus=bus)
+    else:
+        manual_runner = ManualSignalRunner(
+            bus=bus,
+            grok_client=shared_grok_client,
+            gemini_client=shared_gemini_client,
+            serp_client=shared_serp_client,
+            iching_filter=iching_filter_instance,
+            dynamo_reader=dynamo,
+            martingale_repo=MartingaleRepository(prefix=settings.dynamodb_table_prefix),
+        )
+
     PANEL_REGISTRY["control"] = control.ControlPanel(
         bus=bus,
         proxy=control_proxy,
@@ -499,6 +603,10 @@ def main() -> None:
         replay_engine=paper_replay_engine,
         scan_controller=paper_scan_controller,
         enabled=settings.paper_mode,
+    )
+    PANEL_REGISTRY["manual_signal"] = manual_signal.ManualSignalPanel(
+        bus=bus,
+        runner=manual_runner,
     )
 
     poller.start()
@@ -525,6 +633,7 @@ def main() -> None:
         if paper_resolver is not None:
             paper_resolver.stop()
         live_scan_controller.shutdown()
+        tp_monitor.set_enabled(False)
         if position_sync_service is not None:
             position_sync_service.stop()
         if heartbeat_service is not None:

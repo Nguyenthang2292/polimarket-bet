@@ -39,7 +39,7 @@ def make_gathered_data() -> GatheredData:
                 published_date="2026-03-29",
             )
         ],
-        grok_narrative=None,
+        narrative=None,
         trend_context=TrendContext(
             keywords=["soccer"],
             summary="Google Trends (last 3 months): soccer - peak 91 at 2026-03-25, current 62",

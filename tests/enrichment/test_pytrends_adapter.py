@@ -69,3 +69,25 @@ async def test_get_trend_context_builds_expected_summary_when_data_available() -
     assert context.summary == (
         "Google Trends (last 3 months): soccer - peak 91 at 2026-03-20, current 63"
     )
+
+
+@pytest.mark.asyncio
+async def test_get_trend_context_skips_fetch_when_pandas_missing() -> None:
+    adapter = PyTrendsAdapter()
+    adapter._runtime_dependency_error = "Missing optional dependency 'pandas'"
+    called = {"value": False}
+
+    def _should_not_run(*_args: object, **_kwargs: object) -> _FakeDataFrame:
+        called["value"] = True
+        return _FakeDataFrame({})
+
+    adapter._fetch_interest_over_time = _should_not_run  # type: ignore[method-assign]
+
+    first = await adapter.get_trend_context(["soccer"], timeframe="today 3-m")
+    second = await adapter.get_trend_context(["soccer"], timeframe="today 3-m")
+
+    assert first.is_empty is True
+    assert first.summary == "No trend data available."
+    assert second.is_empty is True
+    assert called["value"] is False
+    assert adapter._dependency_warning_emitted is True

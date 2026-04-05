@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from enum import Enum
+from typing import Any
 import uuid
 
 from pydantic import BaseModel, Field
@@ -134,7 +135,7 @@ class MartingaleSession(BaseModel):
     max_steps: int
     max_exposure_pct: float
     profile: str
-    strategy_state: dict = Field(default_factory=dict)
+    strategy_state: dict[str, Any] = Field(default_factory=dict)
     trigger_position_id: str
     started_at: datetime = Field(default_factory=utc_now)
     completed_at: datetime | None = None

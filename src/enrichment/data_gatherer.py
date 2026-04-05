@@ -8,7 +8,16 @@ from typing import Literal
 import structlog
 
 from src.enrichment.gemini_text_client import GeminiTextClient
-from src.enrichment.exceptions import DataGatheringError, GrokAPIError, GrokRateLimitError, SerpAPIError, SerpAPIQuotaError
+from src.enrichment.exceptions import (
+    DataGatheringError,
+    GrokAPIError,
+    GrokAuthError,
+    GrokRateLimitError,
+    GrokTimeoutError,
+    SerpAPIAuthError,
+    SerpAPIError,
+    SerpAPIQuotaError,
+)
 from src.enrichment.grok_client import GrokClient
 from src.enrichment.prompt_builder import MarketPromptBuilder
 from src.enrichment.pytrends_adapter import PyTrendsAdapter, TrendContext
@@ -21,7 +30,7 @@ logger = structlog.get_logger()
 @dataclass(frozen=True)
 class GatheredData:
     serp_results: list[SerpResult]
-    grok_narrative: str | None
+    narrative: str | None
     trend_context: TrendContext
     source_used: Literal["serp", "grok", "gemini_search", "pytrends_only"]
 
@@ -49,12 +58,12 @@ class DataGatherer:
         keywords = self._build_keywords(event)
         trend_task = asyncio.create_task(self.pytrends_adapter.get_trend_context(keywords=keywords))
 
-        gemini_narrative = await self._try_gemini_search_fallback(event=event, reason="primary_source")
+        gemini_narrative = await self._try_gemini_search(event=event)
         if gemini_narrative is not None:
             trend_context = await trend_task
             return GatheredData(
                 serp_results=[],
-                grok_narrative=gemini_narrative,
+                narrative=gemini_narrative,
                 trend_context=trend_context,
                 source_used="gemini_search",
             )
@@ -76,7 +85,7 @@ class DataGatherer:
             if serp_quality_issue is None:
                 return GatheredData(
                     serp_results=serp_results,
-                    grok_narrative=None,
+                    narrative=None,
                     trend_context=trend_context,
                     source_used="serp",
                 )
@@ -90,6 +99,12 @@ class DataGatherer:
 
         if isinstance(serp_error, SerpAPIQuotaError):
             logger.warning("enrichment.serp_quota_exhausted", market_id=event.market_id)
+        elif isinstance(serp_error, SerpAPIAuthError):
+            logger.error(
+                "enrichment.serp_auth_error",
+                market_id=event.market_id,
+                error=str(serp_error),
+            )
         elif isinstance(serp_error, SerpAPIError):
             logger.warning(
                 "enrichment.serp_failed",
@@ -103,7 +118,7 @@ class DataGatherer:
             if grok_narrative is not None:
                 return GatheredData(
                     serp_results=[],
-                    grok_narrative=grok_narrative,
+                    narrative=grok_narrative,
                     trend_context=trend_context,
                     source_used="grok",
                 )
@@ -111,7 +126,7 @@ class DataGatherer:
         if not trend_context.is_empty:
             return GatheredData(
                 serp_results=[],
-                grok_narrative=None,
+                narrative=None,
                 trend_context=trend_context,
                 source_used="pytrends_only",
             )
@@ -136,28 +151,40 @@ class DataGatherer:
                 tools=tools,
             )
         except (GrokRateLimitError, GrokAPIError) as exc:
-            logger.warning(
-                "enrichment.grok_fallback_failed",
-                market_id=event.market_id,
-                error=str(exc),
-            )
+            if isinstance(exc, GrokAuthError):
+                logger.error(
+                    "enrichment.grok_auth_error",
+                    market_id=event.market_id,
+                    error=str(exc),
+                )
+            elif isinstance(exc, GrokTimeoutError):
+                logger.warning(
+                    "enrichment.grok_timeout",
+                    market_id=event.market_id,
+                    error=str(exc),
+                )
+            else:
+                logger.warning(
+                    "enrichment.grok_fallback_failed",
+                    market_id=event.market_id,
+                    error=str(exc),
+                )
             return None
 
-    async def _try_gemini_search_fallback(self, event: MarketCandidateEvent, reason: str) -> str | None:
+    async def _try_gemini_search(self, event: MarketCandidateEvent) -> str | None:
         if self.gemini_client is None:
             return None
 
         logger.info(
-            "enrichment.gemini_search_fallback_started",
+            "enrichment.gemini_search_started",
             market_id=event.market_id,
-            reason=reason,
         )
         try:
             prompt = MarketPromptBuilder.build_gemini_search_prompt(event=event)
             return await self.gemini_client.complete_with_search(prompt)
         except Exception as exc:
             logger.warning(
-                "enrichment.gemini_search_fallback_failed",
+                "enrichment.gemini_search_failed",
                 market_id=event.market_id,
                 error=str(exc),
             )
@@ -208,30 +235,19 @@ class DataGatherer:
         """
         terms: list[str] = []
         seen: set[str] = set()
-        for value in [event.event_title, event.market_title, event.sport, event.market_question]:
-            if value is None:
+        raw_values: tuple[object, ...] = (
+            event.event_title,
+            event.market_title,
+            event.sport,
+            event.market_question,
+        )
+        for raw_value in raw_values:
+            if not isinstance(raw_value, str):
                 continue
-            cleaned = value.strip()
+            cleaned: str = raw_value.strip()
             if not cleaned:
                 continue
-            normalized = cleaned.lower()
-            if normalized in seen:
-                continue
-            seen.add(normalized)
-            terms.append(cleaned)
-        return terms
-
-    @classmethod
-    def _collect_query_terms(cls, event: MarketCandidateEvent) -> list[str]:
-        terms: list[str] = []
-        seen: set[str] = set()
-        for value in [event.market_question, event.market_title, event.event_title, event.sport]:
-            if value is None:
-                continue
-            cleaned = value.strip()
-            if not cleaned:
-                continue
-            normalized = cleaned.lower()
+            normalized: str = cleaned.lower()
             if normalized in seen:
                 continue
             seen.add(normalized)
@@ -263,6 +279,9 @@ class DataGatherer:
 
     @classmethod
     def _average_relevance(cls, query: str, results: list[SerpResult]) -> float:
+        if not results:
+            return 1.0
+
         query_terms = cls._tokenize(query)
         if not query_terms:
             return 1.0

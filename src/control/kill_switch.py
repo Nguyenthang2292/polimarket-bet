@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import time
+from typing import Callable, Protocol, TypedDict, cast
 
 import boto3  # type: ignore[import-untyped]
 import structlog
@@ -12,6 +13,21 @@ from src.config import settings
 logger = structlog.get_logger()
 
 KILL_SWITCH_KEY = f"{settings.aws_secrets_manager_prefix}/kill-switch"
+
+
+class _SSMParameter(TypedDict):
+    Value: str
+
+
+class _GetParameterResponse(TypedDict):
+    Parameter: _SSMParameter
+
+
+class _SSMClientProtocol(Protocol):
+    def get_parameter(self, *, Name: str) -> _GetParameterResponse: ...
+
+
+_boto3_client = cast(Callable[..., _SSMClientProtocol], getattr(boto3, "client"))
 
 
 class KillSwitch:
@@ -26,7 +42,7 @@ class KillSwitch:
         self._cache_ttl_seconds = max(0.0, cache_ttl_seconds)
         self._cached_value = False
         self._last_checked_at = 0.0
-        self._ssm = boto3.client(
+        self._ssm: _SSMClientProtocol = _boto3_client(
             "ssm",
             region_name=settings.aws_region,
             config=Config(

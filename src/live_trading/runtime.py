@@ -166,6 +166,7 @@ class LiveTradingRuntime:
         self,
         *,
         bus: AppEventBus,
+        tp_cancelling: threading.Event | None = None,
         iching_filter: IChingFilterLike | None = None,
         dynamo_reader: DynamoReaderLike | None = None,
         market_client: MarketClientLike | None = None,
@@ -186,6 +187,7 @@ class LiveTradingRuntime:
         self._iching_filter = iching_filter
         self._profile_loader = profile_loader or _load_profile
         self._open_position_counter = open_position_counter
+        self._tp_cancelling = tp_cancelling
         self._poll_seconds = max(float(poll_seconds), 0.01)
         self._market_limit = max(int(market_limit), 1)
         self._scan_enabled = False
@@ -243,6 +245,11 @@ class LiveTradingRuntime:
     async def run_cycle(self) -> None:
         if settings.paper_mode:
             self._publish_live_status(engine_state="STOPPED", scan_state="STOPPED")
+            return
+
+        if self._tp_cancelling is not None and self._tp_cancelling.is_set():
+            self._publish_live_status(engine_state="RUNNING", scan_state="IDLE")
+            logger.info("live.cycle_skipped_tp_cancelling")
             return
 
         self._publish_live_status(engine_state="RUNNING", scan_state="SCANNING")

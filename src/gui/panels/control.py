@@ -161,6 +161,7 @@ class ControlPanel(BasePanel):
         self._render_current_live_signal()
         self._render_latest_signals()
         self._render_session_info(self._live_session)
+        self._refresh_take_profit_state()
         self._render_open_positions(self._live_open_positions)
         self._render_closed_positions(self._live_closed_positions)
         self._render_replay_results(self._replay_results)
@@ -420,6 +421,8 @@ class ControlPanel(BasePanel):
                 callback=self._on_live_reprice_ticks_changed,
             )
 
+        self._build_take_profit_section()
+
         dpg.add_spacer(height=8)
         dpg.add_text("Current Signal", color=(255, 214, 10))
         with dpg.child_window(tag="live_signal_card", border=True, width=-1, height=180):
@@ -471,15 +474,15 @@ class ControlPanel(BasePanel):
                 policy=TABLE_POLICY_STRETCH,
             ):
                 for label, weight in [
-                    ("Time", 0.95),
-                    ("Market", 0.95),
-                    ("Phase", 0.90),
-                    ("Action", 0.90),
-                    ("Confidence", 0.90),
-                    ("Agreement", 0.90),
-                    ("Source Q", 0.90),
-                    ("Profile", 0.95),
-                    ("Reason Summary", 2.60),
+                    ("Time", 0.75),
+                    ("Market", 0.75),
+                    ("Phase", 0.70),
+                    ("Action", 0.70),
+                    ("Confidence", 0.70),
+                    ("Agreement", 0.70),
+                    ("Source Q", 0.70),
+                    ("Profile", 0.75),
+                    ("Reason Summary", 4.20),
                 ]:
                     dpg.add_table_column(label=label, init_width_or_weight=weight)
 
@@ -548,6 +551,43 @@ class ControlPanel(BasePanel):
         ):
             for label in ["Strategy", "Total PnL", "Max DD", "Win Rate", "Max Consec Loss"]:
                 dpg.add_table_column(label=label)
+
+    def _build_take_profit_section(self) -> None:
+        dpg.add_spacer(height=8)
+        dpg.add_separator()
+        dpg.add_spacer(height=4)
+        dpg.add_text("Take Profit", color=(123, 237, 159))
+
+        with dpg.group(horizontal=True):
+            dpg.add_checkbox(
+                label="Enable",
+                tag="tp_enabled_toggle",
+                default_value=False,
+                callback=self._on_tp_enabled_toggle,
+            )
+            dpg.add_spacer(width=16)
+            dpg.add_text("Target %:")
+            dpg.add_input_float(
+                tag="tp_target_pct_input",
+                default_value=10.0,
+                min_value=0.1,
+                max_value=1000.0,
+                min_clamped=True,
+                max_clamped=True,
+                width=90,
+                step=0.5,
+                callback=self._on_tp_target_pct_changed,
+            )
+
+        dpg.add_spacer(height=4)
+        with dpg.group(horizontal=True):
+            dpg.add_text("Baseline (USDC):")
+            dpg.add_spacer(width=6)
+            dpg.add_text("-", tag="tp_baseline_display")
+            dpg.add_spacer(width=20)
+            dpg.add_text("Session PnL%:")
+            dpg.add_spacer(width=6)
+            dpg.add_text("-", tag="tp_pnl_display")
 
     def _build_logs_section(self) -> None:
         dpg.add_separator()
@@ -779,6 +819,14 @@ class ControlPanel(BasePanel):
             dpg.set_value("live_cfg_reprice_ticks", int(settings.maker_reprice_ticks))
         self._refresh_summary(None)
 
+    def _on_tp_enabled_toggle(self, _sender: Any, app_data: Any) -> None:
+        self._proxy.set_take_profit_enabled(bool(app_data))
+        self._refresh_take_profit_state()
+
+    def _on_tp_target_pct_changed(self, _sender: Any, app_data: Any) -> None:
+        self._proxy.set_take_profit_pct(float(app_data))
+        self._refresh_take_profit_state()
+
     def _on_kill_switch(self, *_args: object) -> None:
         with dpg.window(label="Confirm", modal=True, tag="ks_confirm_modal", width=360, height=120):
             dpg.add_text("Activate kill switch? This only affects this process.")
@@ -968,7 +1016,49 @@ class ControlPanel(BasePanel):
         self._set_text_value("sum_live_refresh", f"{int(settings.live_orders_refresh_sec)}s")
         self._set_text_value("sum_live_repost", f"{int(settings.maker_repost_timeout_sec)}s")
         self._set_text_value("sum_live_ticks", str(int(settings.maker_reprice_ticks)))
+        self._refresh_take_profit_state()
         self._apply_live_mode_state()
+
+    def _refresh_take_profit_state(self) -> None:
+        state = self._proxy.get_take_profit_state()
+        enabled = bool(state.get("enabled", False))
+
+        target_pct_raw = state.get("target_pct", 10.0)
+        try:
+            target_pct = float(target_pct_raw) if target_pct_raw is not None else 10.0
+        except (TypeError, ValueError):
+            target_pct = 10.0
+
+        baseline_raw = state.get("baseline")
+        try:
+            baseline = float(baseline_raw) if baseline_raw is not None else None
+        except (TypeError, ValueError):
+            baseline = None
+
+        if dpg.does_item_exist("tp_enabled_toggle"):
+            dpg.set_value("tp_enabled_toggle", enabled)
+        if dpg.does_item_exist("tp_target_pct_input"):
+            dpg.set_value("tp_target_pct_input", target_pct)
+
+        baseline_text = f"{baseline:.2f}" if baseline is not None else "-"
+        if dpg.does_item_exist("tp_baseline_display"):
+            dpg.set_value("tp_baseline_display", baseline_text)
+
+        current_balance = None
+        if isinstance(self._live_session, dict):
+            current_balance = self._first_float(
+                self._live_session,
+                "account_balance",
+                "clob_balance",
+                "current_bankroll",
+                "bankroll",
+            )
+        pnl_text = "-"
+        if baseline is not None and baseline > 0 and current_balance is not None:
+            pnl_pct = ((current_balance - baseline) / baseline) * 100.0
+            pnl_text = f"{pnl_pct:+.2f}%"
+        if dpg.does_item_exist("tp_pnl_display"):
+            dpg.set_value("tp_pnl_display", pnl_text)
 
     def _on_ctrl_log_line(self, payload: dict[str, Any] | None) -> None:
         self._append_log_payload(payload)
@@ -1209,6 +1299,7 @@ class ControlPanel(BasePanel):
             merged.update(account_balance)
             self._live_session = merged
             self._render_session_info(self._live_session)
+        self._refresh_take_profit_state()
 
         live_exposure_rows: list[dict[str, Any]] | None = None
         raw_live_rows = data.get("live_exposure_rows")
@@ -1953,6 +2044,8 @@ class ControlPanel(BasePanel):
             "live_cfg_refresh_sec",
             "live_cfg_repost_timeout_sec",
             "live_cfg_reprice_ticks",
+            "tp_enabled_toggle",
+            "tp_target_pct_input",
         ):
             if dpg.does_item_exist(tag):
                 dpg.configure_item(tag, enabled=live_enabled)

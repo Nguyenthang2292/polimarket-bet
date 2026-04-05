@@ -1,0 +1,194 @@
+from __future__ import annotations
+
+import asyncio
+import time
+from types import SimpleNamespace
+
+from src.db.models import MartingaleEventType
+from src.enrichment.serp_client import SerpResult
+from src.manual_signal.runner import ManualSignalRunner
+
+
+class _RecordingBus:
+    def __init__(self) -> None:
+        self.events: list[tuple[str, dict]] = []
+        self._subscribers: dict[str, list] = {}
+
+    def publish(self, event_type: str, payload: dict | None = None) -> None:
+        self.events.append((event_type, payload or {}))
+
+    def subscribe(self, event_type: str, callback) -> None:
+        self._subscribers.setdefault(event_type, []).append(callback)
+
+
+class _StubGrokClient:
+    async def get_latest_model(self) -> str:
+        return "grok-latest"
+
+    async def chat_complete_with_tools(self, model: str, messages: list[dict], tools: list[dict]) -> str:
+        assert model == "grok-latest"
+        assert tools
+        return "WINNER: Team Home\nCONFIDENCE: 0.8\nREASONING: Better attack."
+
+
+class _StubGeminiClient:
+    async def complete_with_search(self, prompt: str) -> str:
+        return "WINNER: Team Home\nCONFIDENCE: 0.65\nREASONING: Better form."
+
+    async def complete(self, prompt: str) -> str:
+        if "BASE_STAKE:" in prompt:
+            return "\n".join(
+                [
+                    "BASE_STAKE: 10.0",
+                    "MARTINGALE_STRATEGY: CLASSIC",
+                    "MARTINGALE_STAKE: 15.0",
+                    "STRATEGY_RATIONALE: Conservative sizing.",
+                    "RISK_WARNING: NONE",
+                ]
+            )
+        return "WINNER: Team Away\nCONFIDENCE: 0.55\nREASONING: Could be close."
+
+
+class _StubSerpClient:
+    async def search_news(self, query: str) -> list[SerpResult]:
+        assert "prediction" in query
+        return [
+            SerpResult(
+                title="News",
+                snippet="Team Home confidence growing",
+                source="news",
+                link="https://example.com",
+                published_date=None,
+            )
+        ]
+
+
+class _StubDynamoReader:
+    def get_account_balance_allowance(self) -> dict[str, float]:
+        return {"account_balance": 1000.0}
+
+
+class _StubMartingaleRepo:
+    def get_active_session(self):
+        return SimpleNamespace(session_id="sess-1", step=1)
+
+    def get_events(self, session_id: str):
+        assert session_id == "sess-1"
+        return [
+            SimpleNamespace(event_type=MartingaleEventType.SESSION_STARTED),
+            SimpleNamespace(event_type=MartingaleEventType.STEP_ADVANCED),
+            SimpleNamespace(event_type=MartingaleEventType.STEP_HELD),
+        ]
+
+
+def test_runner_happy_path_publishes_all_stages() -> None:
+    bus = _RecordingBus()
+    runner = ManualSignalRunner(
+        bus=bus,
+        grok_client=_StubGrokClient(),
+        gemini_client=_StubGeminiClient(),
+        serp_client=_StubSerpClient(),
+        iching_filter=None,
+        dynamo_reader=_StubDynamoReader(),
+        martingale_repo=_StubMartingaleRepo(),
+    )
+
+    asyncio.run(runner._run("Team Home vs Team Away / League"))
+
+    event_types = [event_type for event_type, _ in bus.events]
+    assert event_types.count("MANUAL_SIGNAL_SOURCE_DONE") == 3
+    assert "MANUAL_SIGNAL_PREDICTION" in event_types
+    assert "MANUAL_SIGNAL_ICHING" in event_types
+    assert "MANUAL_SIGNAL_SIZING" in event_types
+    assert "MANUAL_SIGNAL_COMPLETE" in event_types
+
+    complete_payload = next(payload for event_type, payload in bus.events if event_type == "MANUAL_SIGNAL_COMPLETE")
+    assert complete_payload["recommended_team"] == "Team Home"
+    assert complete_payload["iching_verdict"] == "NO"
+
+
+def test_run_in_thread_publishes_started_and_resets_running_flag() -> None:
+    """run_in_thread() must publish MANUAL_SIGNAL_STARTED synchronously and
+    reset _running to False after the pipeline completes."""
+    bus = _RecordingBus()
+    runner = ManualSignalRunner(
+        bus=bus,
+        grok_client=_StubGrokClient(),
+        gemini_client=_StubGeminiClient(),
+        serp_client=_StubSerpClient(),
+        iching_filter=None,
+        dynamo_reader=_StubDynamoReader(),
+        martingale_repo=_StubMartingaleRepo(),
+    )
+
+    runner.run_in_thread("Team Home vs Team Away / League")
+
+    # MANUAL_SIGNAL_STARTED is published synchronously before thread launch
+    assert any(et == "MANUAL_SIGNAL_STARTED" for et, _ in bus.events)
+    started_payload = next(p for et, p in bus.events if et == "MANUAL_SIGNAL_STARTED")
+    assert "Team Home vs Team Away / League" in started_payload["match_raw"]
+
+    # Wait for the daemon thread to finish (up to 5s)
+    deadline = time.time() + 5.0
+    while runner._running and time.time() < deadline:
+        time.sleep(0.05)
+
+    assert not runner._running, "_running must be reset to False after pipeline completes"
+    assert any(et == "MANUAL_SIGNAL_COMPLETE" for et, _ in bus.events)
+
+
+def test_run_in_thread_ignores_concurrent_call_while_running() -> None:
+    """A second call to run_in_thread() while the first is still running must be
+    silently dropped — only one MANUAL_SIGNAL_STARTED event should appear."""
+
+    class _SlowGrokClient:
+        async def get_latest_model(self) -> str:
+            await asyncio.sleep(0.3)
+            return "grok-latest"
+
+        async def chat_complete_with_tools(
+            self, model: str, messages: list[dict], tools: list[dict]
+        ) -> str:
+            return "WINNER: Team Home\nCONFIDENCE: 0.8\nREASONING: ok."
+
+    bus = _RecordingBus()
+    runner = ManualSignalRunner(
+        bus=bus,
+        grok_client=_SlowGrokClient(),
+        gemini_client=_StubGeminiClient(),
+        serp_client=_StubSerpClient(),
+        iching_filter=None,
+        dynamo_reader=_StubDynamoReader(),
+        martingale_repo=_StubMartingaleRepo(),
+    )
+
+    runner.run_in_thread("Team Home vs Team Away / League")
+    assert runner._running, "_running should be True immediately after first call"
+
+    # Second call while first is still running — must be dropped
+    runner.run_in_thread("Team Home vs Team Away / League")
+
+    started_events = [et for et, _ in bus.events if et == "MANUAL_SIGNAL_STARTED"]
+    assert len(started_events) == 1, "Concurrent call must not emit a second MANUAL_SIGNAL_STARTED"
+
+    # Clean up: wait for thread to finish
+    deadline = time.time() + 5.0
+    while runner._running and time.time() < deadline:
+        time.sleep(0.05)
+
+
+def test_runner_reports_input_error_for_invalid_format() -> None:
+    bus = _RecordingBus()
+    runner = ManualSignalRunner(
+        bus=bus,
+        grok_client=None,
+        gemini_client=None,
+        serp_client=None,
+        iching_filter=None,
+        dynamo_reader=None,
+        martingale_repo=None,
+    )
+
+    asyncio.run(runner._run("Team Home vs Team Away"))
+
+    assert any(event_type == "MANUAL_SIGNAL_ERROR" for event_type, _ in bus.events)
