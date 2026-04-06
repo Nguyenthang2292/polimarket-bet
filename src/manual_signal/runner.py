@@ -13,11 +13,13 @@ from src.events.schemas import utc_now
 from src.manual_signal.aggregator import WeightedAggregator
 from src.manual_signal.models import (
     ManualSignalReport,
-    MatchInput,
     ManualSizingAdvice,
+    MarketLookupResult,
+    MatchInput,
     SourceResult,
     WinnerPrediction,
 )
+from src.manual_signal.market_lookup import PolymarketMarketLookup
 from src.manual_signal.sizing_advisor import GeminiSizingAdvisor
 from src.manual_signal.sources import (
     GeminiSignalSource,
@@ -53,6 +55,10 @@ class _MartingaleRepoLike(Protocol):
     def get_events(self, session_id: str) -> list[Any]: ...
 
 
+class _MarketLookupLike(Protocol):
+    async def lookup(self, match: MatchInput) -> MarketLookupResult: ...
+
+
 class ManualSignalRunner:
     """Manual signal pipeline orchestrator."""
 
@@ -66,6 +72,7 @@ class ManualSignalRunner:
         iching_filter: _IChingFilterLike | None,
         dynamo_reader: _DynamoReaderLike | None,
         martingale_repo: _MartingaleRepoLike | None,
+        market_lookup: _MarketLookupLike | None = None,
     ) -> None:
         self._bus = bus
         self._grok_source = GrokSignalSource(grok_client)
@@ -76,6 +83,7 @@ class ManualSignalRunner:
         self._iching_filter = iching_filter
         self._dynamo_reader = dynamo_reader
         self._martingale_repo = martingale_repo
+        self._market_lookup = market_lookup
         self._lock = threading.Lock()
         self._running = False
 
@@ -122,15 +130,30 @@ class ManualSignalRunner:
             self._bus.publish("MANUAL_SIGNAL_ERROR", {"stage": "input", "error": str(exc)})
             return
 
-        sources = await self._run_sources(match)
+        source_task = asyncio.create_task(self._run_sources(match), name="manual_signal_sources")
+        lookup_task: asyncio.Task[MarketLookupResult] | None = None
+        if self._market_lookup is not None:
+            lookup_task = asyncio.create_task(self._market_lookup.lookup(match), name="manual_signal_market_lookup")
+
+        sources = await source_task
+        lookup_result = await self._collect_market_lookup(lookup_task)
+        if lookup_result is not None:
+            self._bus.publish("MANUAL_SIGNAL_MARKET_LOOKUP", asdict(lookup_result))
+
         errors = [r.error for r in sources if r.error]
         prediction = self._aggregator.aggregate(sources)
+        if lookup_result is not None:
+            self._annotate_prediction_with_lookup(prediction, match, lookup_result)
+
         self._bus.publish(
             "MANUAL_SIGNAL_PREDICTION",
             {
                 "recommended_team": prediction.recommended_team,
                 "weighted_score": prediction.weighted_score,
                 "sources_agreement": prediction.sources_agreement,
+                "polymarket_odds": prediction.polymarket_odds,
+                "polymarket_odds_filter": prediction.polymarket_odds_filter,
+                "polymarket_market_type": prediction.polymarket_market_type,
             },
         )
         if prediction.sources_agreement == "no_data":
@@ -169,6 +192,7 @@ class ManualSignalRunner:
             sizing_advice=sizing,
             generated_at=utc_now(),
             errors=errors,
+            market_lookup=lookup_result,
         )
         self._bus.publish(
             "MANUAL_SIGNAL_COMPLETE",
@@ -180,8 +204,50 @@ class ManualSignalRunner:
                 "base_stake": sizing.base_stake,
                 "martingale_stake": sizing.martingale_stake,
                 "errors": list(report.errors),
+                "polymarket_odds_filter": prediction.polymarket_odds_filter,
             },
         )
+
+    async def _collect_market_lookup(
+        self,
+        task: asyncio.Task[MarketLookupResult] | None,
+    ) -> MarketLookupResult | None:
+        if task is None:
+            return None
+        try:
+            return await asyncio.wait_for(task, timeout=10.0)
+        except asyncio.TimeoutError:
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+            return None
+        except Exception:
+            return None
+
+    @staticmethod
+    def _odds_for_team(team: str, match: MatchInput, lookup: MarketLookupResult) -> float | None:
+        if team == match.home_team:
+            return lookup.home_odds
+        if team == match.away_team:
+            return lookup.away_odds
+        return None
+
+    def _annotate_prediction_with_lookup(
+        self,
+        prediction: WinnerPrediction,
+        match: MatchInput,
+        lookup: MarketLookupResult,
+    ) -> None:
+        prediction.polymarket_market_type = lookup.market_type
+        prediction.polymarket_warning = lookup.warning
+
+        recommended_odds = self._odds_for_team(prediction.recommended_team, match, lookup)
+        prediction.polymarket_odds = recommended_odds
+
+        if recommended_odds is not None:
+            prediction.polymarket_odds_filter = PolymarketMarketLookup._apply_odds_filter(recommended_odds)
+        else:
+            prediction.polymarket_odds_filter = lookup.odds_filter
 
     async def _run_sources(self, match: MatchInput) -> list[SourceResult]:
         source_entries: list[tuple[str, float, asyncio.Task[SourceResult]]] = []

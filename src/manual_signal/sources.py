@@ -24,18 +24,37 @@ _CONFIDENCE_PATTERNS: list[re.Pattern[str]] = [
 _REASONING_PATTERN = re.compile(r"^\s*\*{0,2}REASONING\*{0,2}\s*:\s*(.+)$", flags=re.IGNORECASE | re.MULTILINE | re.DOTALL)
 
 
-def _build_analysis_prompt(match: MatchInput) -> str:
+def _build_analysis_prompt(
+    match: MatchInput,
+    is_binary: bool = True,
+    sport: str | None = None,
+) -> str:
+    sport_label = sport if sport else "sports"
+
+    if is_binary:
+        winner_options = f'"{match.home_team}" or "{match.away_team}"'
+        outcome_note = (
+            "IMPORTANT: This is a BINARY outcome match — "
+            f"either {match.home_team} wins or {match.away_team} wins. "
+            "There is NO draw/tie possibility."
+        )
+    else:
+        winner_options = f'"{match.home_team}", "{match.away_team}", or "Draw"'
+        outcome_note = "This match may end in a draw."
+
     return (
         "IMPORTANT: You MUST reply using EXACTLY this format. Do not add any other text before these three lines:\n\n"
-        f"WINNER: [exactly one of: \"{match.home_team}\", \"{match.away_team}\", or \"Draw\"]\n"
+        f"WINNER: [exactly one of: {winner_options}]\n"
         "CONFIDENCE: [number between 0.0 and 1.0]\n"
         "REASONING: [2-3 sentence summary]\n\n"
         "---\n"
-        f"Analyze this football match and predict the result:\n"
+        f"Analyze this {sport_label} match and predict the result:\n"
         f"Match: {match.home_team} vs {match.away_team}\n"
-        f"League: {match.league}\n\n"
-        f"Based on current form, head-to-head record, injuries, and recent news, "
-        f"which team is more likely to win: \"{match.home_team}\", \"{match.away_team}\", or \"Draw\"?\n\n"
+        f"League/Competition: {match.league}\n\n"
+        f"{outcome_note}\n\n"
+        f"Based on current form, head-to-head record, key player/roster availability, "
+        f"recent performance trends, and any other relevant factors, "
+        f"which side is more likely to win: {winner_options}?\n\n"
         "Remember: respond ONLY with the three-line format above."
     )
 

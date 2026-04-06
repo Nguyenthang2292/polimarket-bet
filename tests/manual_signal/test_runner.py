@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 from src.db.models import MartingaleEventType
 from src.enrichment.serp_client import SerpResult
+from src.manual_signal.models import MarketLookupResult
 from src.manual_signal.runner import ManualSignalRunner
 
 
@@ -81,6 +82,24 @@ class _StubMartingaleRepo:
         ]
 
 
+class _StubMarketLookup:
+    async def lookup(self, _match):
+        return MarketLookupResult(
+            market_id="mkt-1",
+            market_question="Will Team Home beat Team Away?",
+            market_type="binary",
+            home_odds=0.72,
+            away_odds=0.28,
+            odds_filter="PASS",
+            warning=None,
+        )
+
+
+class _FailingMarketLookup:
+    async def lookup(self, _match):
+        raise RuntimeError("lookup failed")
+
+
 def test_runner_happy_path_publishes_all_stages() -> None:
     bus = _RecordingBus()
     runner = ManualSignalRunner(
@@ -105,6 +124,48 @@ def test_runner_happy_path_publishes_all_stages() -> None:
     complete_payload = next(payload for event_type, payload in bus.events if event_type == "MANUAL_SIGNAL_COMPLETE")
     assert complete_payload["recommended_team"] == "Team Home"
     assert complete_payload["iching_verdict"] == "NO"
+
+
+def test_runner_publishes_market_lookup_and_annotation() -> None:
+    bus = _RecordingBus()
+    runner = ManualSignalRunner(
+        bus=bus,
+        grok_client=_StubGrokClient(),
+        gemini_client=_StubGeminiClient(),
+        serp_client=_StubSerpClient(),
+        iching_filter=None,
+        dynamo_reader=_StubDynamoReader(),
+        martingale_repo=_StubMartingaleRepo(),
+        market_lookup=_StubMarketLookup(),
+    )
+
+    asyncio.run(runner._run("Team Home vs Team Away / League"))
+
+    event_types = [event_type for event_type, _ in bus.events]
+    assert "MANUAL_SIGNAL_MARKET_LOOKUP" in event_types
+
+    prediction_payload = next(payload for event_type, payload in bus.events if event_type == "MANUAL_SIGNAL_PREDICTION")
+    assert prediction_payload["polymarket_odds"] == 0.72
+    assert prediction_payload["polymarket_odds_filter"] == "PASS"
+
+
+def test_runner_continues_when_market_lookup_fails() -> None:
+    bus = _RecordingBus()
+    runner = ManualSignalRunner(
+        bus=bus,
+        grok_client=_StubGrokClient(),
+        gemini_client=_StubGeminiClient(),
+        serp_client=_StubSerpClient(),
+        iching_filter=None,
+        dynamo_reader=_StubDynamoReader(),
+        martingale_repo=_StubMartingaleRepo(),
+        market_lookup=_FailingMarketLookup(),
+    )
+
+    asyncio.run(runner._run("Team Home vs Team Away / League"))
+
+    event_types = [event_type for event_type, _ in bus.events]
+    assert "MANUAL_SIGNAL_COMPLETE" in event_types
 
 
 def test_run_in_thread_publishes_started_and_resets_running_flag() -> None:

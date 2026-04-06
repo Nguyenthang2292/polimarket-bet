@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+import asyncio
+import threading
 from typing import Any, TYPE_CHECKING, cast
+
+import structlog
 
 import dearpygui.dearpygui as _dpg
 
@@ -10,7 +14,9 @@ from src.gui.panels.base import BasePanel
 if TYPE_CHECKING:
     from src.gui.models.control_proxy import ControlProxy
 
+
 dpg: Any = _dpg
+logger = structlog.get_logger()
 
 _SOURCES: tuple[tuple[str, str, float], ...] = (
     ("grok", "Grok", 0.60),
@@ -34,19 +40,52 @@ _RESULT_BOX_BORDER = (76, 82, 96, 255)
 _ICHING_BOX_HEIGHT = 220
 _RISK_BOX_HEIGHT = 84
 
+_TAG_POLY_MARKET_LABEL = "ms_poly_market_label"
+_TAG_POLY_ODDS_TEXT = "ms_poly_odds_text"
+_TAG_POLY_WARNING_BOX = "ms_poly_warning_box"
+_TAG_POLY_WARNING_TEXT = "ms_poly_warning_text"
+_TAG_THREE_WAY_BANNER = "ms_poly_three_way_banner"
+
+_TAG_LIVE_BETS_BTN = "ms_live_bets_btn"
+_TAG_LIVE_BETS_SECTION = "ms_live_bets_section"
+_TAG_LIVE_BETS_STATUS = "ms_live_bets_status"
+_TAG_LIVE_BETS_LOG = "ms_live_bets_log"
+_TAG_LIVE_BETS_LIST = "ms_live_bets_list"
+_TAG_LIVE_BETS_MIN_ELAPSED_INPUT = "ms_live_bets_min_elapsed_pct_input"
+_TAG_LIVE_BETS_MAX_ELAPSED_INPUT = "ms_live_bets_max_elapsed_pct_input"
+_TAG_LIVE_BETS_MOMENTUM_ENABLED = "ms_live_bets_momentum_enabled"
+_TAG_LIVE_BETS_MIN_MOMENTUM_INPUT = "ms_live_bets_min_momentum_pct_input"
+_TAG_LIVE_BETS_MAX_MOMENTUM_INPUT = "ms_live_bets_max_momentum_pct_input"
+_DEFAULT_LIVE_BETS_MIN_ELAPSED_PCT = 20.0
+_DEFAULT_LIVE_BETS_MAX_ELAPSED_PCT = 60.0
+_DEFAULT_LIVE_BETS_MIN_MOMENTUM_PCT = 30.0
+_DEFAULT_LIVE_BETS_MAX_MOMENTUM_PCT = 60.0
+_LIVE_VERIFIED_THEME_DEFAULT = "ms_live_verified_theme_default"
+_LIVE_VERIFIED_THEME_GEMINI = "ms_live_verified_theme_gemini"
+_LIVE_VERIFIED_THEME_SPORTRADAR = "ms_live_verified_theme_sportradar"
+
 
 class ManualSignalPanel(BasePanel):
-    def __init__(self, bus: AppEventBus, runner: Any, proxy: "ControlProxy | None" = None) -> None:
+    def __init__(
+        self,
+        bus: AppEventBus,
+        runner: Any,
+        proxy: "ControlProxy | None" = None,
+        scanner: Any | None = None,
+    ) -> None:
         super().__init__(bus, tag="panel_manual_signal")
         self._runner = runner
         self._proxy = proxy
+        self._scanner = scanner
         self._subscriptions_bound = False
         self._live_session: dict[str, Any] | None = None
+        self._bind_subscriptions()
 
     def build(self, visible: bool = True) -> None:
         self._ensure_source_card_themes()
         self._ensure_result_box_theme()
         self._ensure_button_theme()
+        self._ensure_live_verification_themes()
         with dpg.child_window(tag=self._tag, show=visible, border=False):
             dpg.add_text("MANUAL SIGNAL", color=(123, 237, 159))
             dpg.add_separator()
@@ -62,6 +101,79 @@ class ManualSignalPanel(BasePanel):
                 dpg.add_button(label="Analyze", tag="ms_analyze_btn", callback=self._on_analyze, width=140)
                 dpg.bind_item_theme("ms_analyze_btn", "ms_btn_theme_orange")
             dpg.add_text("", tag="ms_status_text", color=(160, 160, 160))
+
+            with dpg.group():
+                with dpg.group(horizontal=True):
+                    dpg.add_button(
+                        label="Find Live Bets",
+                        tag=_TAG_LIVE_BETS_BTN,
+                        callback=self._on_find_live_bets,
+                        width=150,
+                    )
+                    dpg.bind_item_theme(_TAG_LIVE_BETS_BTN, "ms_btn_theme_orange")
+                    dpg.add_spacer(width=8)
+                    dpg.add_text("Min Elapsed %:")
+                    dpg.add_input_float(
+                        tag=_TAG_LIVE_BETS_MIN_ELAPSED_INPUT,
+                        default_value=_DEFAULT_LIVE_BETS_MIN_ELAPSED_PCT,
+                        min_value=0.0,
+                        max_value=100.0,
+                        min_clamped=True,
+                        max_clamped=True,
+                        width=100,
+                        step=0.0,
+                        format="%.0f",
+                    )
+                    dpg.add_text("Max Elapsed %:")
+                    dpg.add_input_float(
+                        tag=_TAG_LIVE_BETS_MAX_ELAPSED_INPUT,
+                        default_value=_DEFAULT_LIVE_BETS_MAX_ELAPSED_PCT,
+                        min_value=0.0,
+                        max_value=100.0,
+                        min_clamped=True,
+                        max_clamped=True,
+                        width=100,
+                        step=0.0,
+                        format="%.0f",
+                    )
+                    dpg.add_spacer(width=8)
+                    dpg.add_checkbox(
+                        label="Momentum",
+                        tag=_TAG_LIVE_BETS_MOMENTUM_ENABLED,
+                        default_value=True,
+                        callback=self._on_momentum_filter_toggle,
+                    )
+                    dpg.add_text("Min Momentum %:")
+                    dpg.add_input_float(
+                        tag=_TAG_LIVE_BETS_MIN_MOMENTUM_INPUT,
+                        default_value=_DEFAULT_LIVE_BETS_MIN_MOMENTUM_PCT,
+                        min_value=0.0,
+                        max_value=100.0,
+                        min_clamped=True,
+                        max_clamped=True,
+                        width=100,
+                        step=0.0,
+                        format="%.0f",
+                    )
+                    dpg.add_text("Max Momentum %:")
+                    dpg.add_input_float(
+                        tag=_TAG_LIVE_BETS_MAX_MOMENTUM_INPUT,
+                        default_value=_DEFAULT_LIVE_BETS_MAX_MOMENTUM_PCT,
+                        min_value=0.0,
+                        max_value=100.0,
+                        min_clamped=True,
+                        max_clamped=True,
+                        width=100,
+                        step=0.0,
+                        format="%.0f",
+                    )
+                self._set_momentum_inputs_enabled(self._is_momentum_filter_enabled())
+                dpg.add_text("", tag=_TAG_LIVE_BETS_STATUS, color=(150, 150, 150))
+                dpg.add_text("", tag=_TAG_LIVE_BETS_LOG, color=(120, 120, 120), wrap=640)
+                with dpg.group(tag=_TAG_LIVE_BETS_SECTION, show=False):
+                    dpg.add_text("Live bets (click to populate input):", color=(200, 200, 200))
+                    with dpg.group(tag=_TAG_LIVE_BETS_LIST):
+                        pass
 
             self._build_take_profit_section()
 
@@ -110,6 +222,19 @@ class ManualSignalPanel(BasePanel):
                         if idx < len(_SOURCES) - 1:
                             with dpg.table_cell():
                                 dpg.add_spacer(width=8)
+
+            dpg.add_separator()
+            dpg.add_text("Polymarket market", color=(255, 214, 10))
+            dpg.add_text("Market: --", tag=_TAG_POLY_MARKET_LABEL)
+            dpg.add_text("", tag=_TAG_POLY_ODDS_TEXT)
+            with dpg.group(tag=_TAG_POLY_WARNING_BOX, show=False):
+                dpg.add_text("", tag=_TAG_POLY_WARNING_TEXT, wrap=420)
+            with dpg.group(tag=_TAG_THREE_WAY_BANNER, show=False):
+                dpg.add_text(
+                    "WARNING: 3-way market detected (includes Draw). Result quality may be lower.",
+                    color=(255, 165, 0),
+                    wrap=420,
+                )
 
             dpg.add_separator()
             dpg.add_text("I-Ching confirmation", color=(255, 214, 10))
@@ -172,6 +297,21 @@ class ManualSignalPanel(BasePanel):
                 dpg.add_theme_color(dpg.mvThemeCol_Text, (18, 18, 18, 255))
                 dpg.add_theme_color(dpg.mvThemeCol_TextDisabled, (70, 70, 70, 255))
 
+    def _ensure_live_verification_themes(self) -> None:
+        def _create_theme(tag: str, text_color: tuple[int, int, int, int]) -> None:
+            if dpg.does_item_exist(tag):
+                return
+            with dpg.theme(tag=tag):
+                with dpg.theme_component(dpg.mvButton):
+                    dpg.add_theme_color(dpg.mvThemeCol_Button, (56, 58, 66, 255))
+                    dpg.add_theme_color(dpg.mvThemeCol_ButtonHovered, (72, 74, 84, 255))
+                    dpg.add_theme_color(dpg.mvThemeCol_ButtonActive, (88, 90, 100, 255))
+                    dpg.add_theme_color(dpg.mvThemeCol_Text, text_color)
+
+        _create_theme(_LIVE_VERIFIED_THEME_DEFAULT, (220, 220, 220, 255))
+        _create_theme(_LIVE_VERIFIED_THEME_GEMINI, (76, 201, 240, 255))
+        _create_theme(_LIVE_VERIFIED_THEME_SPORTRADAR, (123, 237, 159, 255))
+
     def _build_take_profit_section(self) -> None:
         dpg.add_separator()
         dpg.add_text("Take Profit", color=(123, 237, 159))
@@ -192,8 +332,9 @@ class ManualSignalPanel(BasePanel):
                 max_value=1000.0,
                 min_clamped=True,
                 max_clamped=True,
-                width=90,
-                step=0.5,
+                width=130,
+                step=0.0,
+                format="%.1f",
                 callback=self._on_tp_target_pct_changed,
             )
 
@@ -221,6 +362,8 @@ class ManualSignalPanel(BasePanel):
         self._bus.subscribe("MANUAL_SIGNAL_PREDICTION", self._on_prediction)
         self._bus.subscribe("MANUAL_SIGNAL_ICHING", self._on_iching)
         self._bus.subscribe("MANUAL_SIGNAL_SIZING", self._on_sizing)
+        self._bus.subscribe("MANUAL_SIGNAL_MARKET_LOOKUP", self._on_market_lookup)
+        self._bus.subscribe("MANUAL_SIGNAL_LIVE_SCAN_RESULT", self._on_live_scan_result)
         self._bus.subscribe("MANUAL_SIGNAL_COMPLETE", self._on_complete)
         self._bus.subscribe("MANUAL_SIGNAL_ERROR", self._on_error)
         self._bus.subscribe("DATA_UPDATED", self._on_data_updated)
@@ -231,7 +374,7 @@ class ManualSignalPanel(BasePanel):
         if not raw_input:
             self._set_text_value("ms_status_text", "Please enter a match")
             return
-        self._reset_display()
+        self._reset_display(reset_live_bets=False)
         self._set_text_value("ms_status_text", "Analyzing...")
         dpg.configure_item("ms_analyze_btn", enabled=False)
         try:
@@ -239,6 +382,179 @@ class ManualSignalPanel(BasePanel):
         except Exception as exc:
             self._set_text_value("ms_status_text", f"Error: {exc}")
             dpg.configure_item("ms_analyze_btn", enabled=True)
+
+    def _on_momentum_filter_toggle(self, _sender: Any, app_data: Any) -> None:
+        enabled = bool(app_data) if isinstance(app_data, bool) else self._is_momentum_filter_enabled()
+        self._set_momentum_inputs_enabled(enabled)
+
+    def _is_momentum_filter_enabled(self) -> bool:
+        raw = dpg.get_value(_TAG_LIVE_BETS_MOMENTUM_ENABLED)
+        if isinstance(raw, bool):
+            return raw
+        if raw is None:
+            return True
+        if isinstance(raw, (int, float)):
+            return bool(raw)
+        return str(raw).strip().lower() not in {"0", "false", "off", "no"}
+
+    def _set_momentum_inputs_enabled(self, enabled: bool) -> None:
+        dpg.configure_item(_TAG_LIVE_BETS_MIN_MOMENTUM_INPUT, enabled=enabled)
+        dpg.configure_item(_TAG_LIVE_BETS_MAX_MOMENTUM_INPUT, enabled=enabled)
+
+    def _on_find_live_bets(self, _sender: Any = None, _app_data: Any = None, _user_data: Any = None) -> None:
+        min_elapsed_pct, max_elapsed_pct, min_momentum, max_momentum, momentum_enabled = self._read_live_scan_thresholds()
+        dpg.configure_item(_TAG_LIVE_BETS_BTN, enabled=False)
+        self._set_text_value(_TAG_LIVE_BETS_STATUS, "Scanning live markets...")
+        if momentum_enabled:
+            filter_text = (
+                f"Filters: binary market, elapsed in [{min_elapsed_pct:.0%}, {max_elapsed_pct:.0%}], "
+                f"momentum in [{min_momentum:.0%}, {max_momentum:.0%}]"
+            )
+        else:
+            filter_text = (
+                f"Filters: binary market, elapsed in [{min_elapsed_pct:.0%}, {max_elapsed_pct:.0%}], "
+                "momentum disabled"
+            )
+        self._set_text_value(
+            _TAG_LIVE_BETS_LOG,
+            filter_text,
+        )
+        dpg.configure_item(_TAG_LIVE_BETS_SECTION, show=False)
+        self._bus.publish("MANUAL_SIGNAL_LIVE_SCAN_STARTED", None)
+        logger.info(
+            "manual_signal.live_scan_started",
+            has_scanner=self._scanner is not None,
+            min_elapsed_pct=min_elapsed_pct,
+            max_elapsed_pct=max_elapsed_pct,
+            min_momentum=min_momentum,
+            max_momentum=max_momentum,
+            momentum_enabled=momentum_enabled,
+        )
+
+        thread = threading.Thread(
+            target=self._run_live_scan,
+            kwargs={
+                "min_elapsed_pct": min_elapsed_pct,
+                "max_elapsed_pct": max_elapsed_pct,
+                "min_momentum": min_momentum,
+                "max_momentum": max_momentum,
+            },
+            daemon=True,
+            name="manual-signal-live-scan",
+        )
+        thread.start()
+
+    @staticmethod
+    def _normalize_live_scan_threshold(raw: Any, default_pct: float) -> float:
+        try:
+            pct_value = float(raw)
+        except (TypeError, ValueError):
+            pct_value = default_pct
+        pct_value = max(0.0, min(100.0, pct_value))
+        return pct_value / 100.0
+
+    def _read_live_scan_thresholds(self) -> tuple[float, float, float, float, bool]:
+        min_elapsed_raw = dpg.get_value(_TAG_LIVE_BETS_MIN_ELAPSED_INPUT)
+        max_elapsed_raw = dpg.get_value(_TAG_LIVE_BETS_MAX_ELAPSED_INPUT)
+        min_momentum_raw = dpg.get_value(_TAG_LIVE_BETS_MIN_MOMENTUM_INPUT)
+        max_momentum_raw = dpg.get_value(_TAG_LIVE_BETS_MAX_MOMENTUM_INPUT)
+        momentum_enabled = self._is_momentum_filter_enabled()
+        min_elapsed_pct = self._normalize_live_scan_threshold(min_elapsed_raw, _DEFAULT_LIVE_BETS_MIN_ELAPSED_PCT)
+        max_elapsed_pct = self._normalize_live_scan_threshold(max_elapsed_raw, _DEFAULT_LIVE_BETS_MAX_ELAPSED_PCT)
+        min_momentum_pct = self._normalize_live_scan_threshold(
+            min_momentum_raw,
+            _DEFAULT_LIVE_BETS_MIN_MOMENTUM_PCT,
+        )
+        max_momentum_pct = self._normalize_live_scan_threshold(
+            max_momentum_raw,
+            _DEFAULT_LIVE_BETS_MAX_MOMENTUM_PCT,
+        )
+        if min_elapsed_pct > max_elapsed_pct:
+            min_elapsed_pct, max_elapsed_pct = max_elapsed_pct, min_elapsed_pct
+        if min_momentum_pct > max_momentum_pct:
+            min_momentum_pct, max_momentum_pct = max_momentum_pct, min_momentum_pct
+        dpg.set_value(_TAG_LIVE_BETS_MIN_ELAPSED_INPUT, min_elapsed_pct * 100.0)
+        dpg.set_value(_TAG_LIVE_BETS_MAX_ELAPSED_INPUT, max_elapsed_pct * 100.0)
+        dpg.set_value(_TAG_LIVE_BETS_MIN_MOMENTUM_INPUT, min_momentum_pct * 100.0)
+        dpg.set_value(_TAG_LIVE_BETS_MAX_MOMENTUM_INPUT, max_momentum_pct * 100.0)
+        self._set_momentum_inputs_enabled(momentum_enabled)
+        if not momentum_enabled:
+            min_momentum_pct = 0.0
+            max_momentum_pct = 1.0
+        return min_elapsed_pct, max_elapsed_pct, min_momentum_pct, max_momentum_pct, momentum_enabled
+
+    def _run_live_scan(
+        self,
+        min_elapsed_pct: float = 0.20,
+        max_elapsed_pct: float = 0.60,
+        min_momentum: float = 0.30,
+        max_momentum: float = 0.60,
+    ) -> None:
+        try:
+            if self._scanner is None:
+                payload = {
+                    "candidates": [],
+                    "diagnostics": {
+                        "fetch_error": "Live scanner is not configured",
+                    },
+                }
+                self._bus.publish("MANUAL_SIGNAL_LIVE_SCAN_RESULT", payload)
+                return
+
+            if hasattr(self._scanner, "scan_with_diagnostics"):
+                results, diagnostics = asyncio.run(
+                    self._scanner.scan_with_diagnostics(
+                        min_elapsed_pct=min_elapsed_pct,
+                        max_elapsed_pct=max_elapsed_pct,
+                        min_momentum=min_momentum,
+                        max_momentum=max_momentum,
+                    )
+                )
+            else:
+                results = asyncio.run(
+                    self._scanner.scan(
+                        min_elapsed_pct=min_elapsed_pct,
+                        max_elapsed_pct=max_elapsed_pct,
+                        min_momentum=min_momentum,
+                        max_momentum=max_momentum,
+                    )
+                )
+                diagnostics = {
+                    "fetched": None,
+                    "binary": None,
+                    "elapsed_pass": None,
+                    "momentum_pass": None,
+                    "returned": len(results),
+                    "min_elapsed_pct": min_elapsed_pct,
+                    "max_elapsed_pct": max_elapsed_pct,
+                    "min_momentum": min_momentum,
+                    "max_momentum": max_momentum,
+                    "fetch_error": None,
+                }
+
+            logger.info(
+                "manual_signal.live_scan_finished",
+                returned=len(results),
+                diagnostics=diagnostics,
+            )
+            self._bus.publish(
+                "MANUAL_SIGNAL_LIVE_SCAN_RESULT",
+                {
+                    "candidates": results,
+                    "diagnostics": diagnostics,
+                },
+            )
+        except Exception as exc:
+            logger.warning("manual_signal.live_scan_failed", error=f"{type(exc).__name__}: {exc}")
+            self._bus.publish(
+                "MANUAL_SIGNAL_LIVE_SCAN_RESULT",
+                {
+                    "candidates": [],
+                    "diagnostics": {
+                        "fetch_error": f"{type(exc).__name__}: {exc}",
+                    },
+                },
+            )
 
     def _on_started(self, payload: dict[str, Any] | None) -> None:
         data = self._payload_dict(payload)
@@ -280,6 +596,339 @@ class ManualSignalPanel(BasePanel):
         else:
             score_text = "--"
         self._set_text_value("ms_conclusion", f"Prediction: {team} ({score_text}) | {agreement}")
+
+    def _on_market_lookup(self, payload: dict[str, Any] | None) -> None:
+        data = self._payload_dict(payload)
+        market_id = data.get("market_id")
+        market_question = data.get("market_question")
+        market_type = data.get("market_type")
+        home_odds = data.get("home_odds")
+        odds_filter = str(data.get("odds_filter") or "")
+        warning = data.get("warning")
+
+        if not market_id:
+            self._set_text_value(_TAG_POLY_MARKET_LABEL, "Market: not found")
+            self._set_text_value(_TAG_POLY_ODDS_TEXT, "")
+            dpg.configure_item(_TAG_POLY_WARNING_BOX, show=False)
+            dpg.configure_item(_TAG_THREE_WAY_BANNER, show=False)
+            return
+
+        self._set_text_value(_TAG_POLY_MARKET_LABEL, f"Market: {market_question or market_id}")
+
+        filter_colors = {
+            "PASS": (0, 200, 0),
+            "CAUTION": (255, 200, 0),
+            "BLOCK": (220, 50, 50),
+        }
+        color = filter_colors.get(odds_filter, (200, 200, 200))
+        odds_pct = "N/A"
+        if isinstance(home_odds, (float, int)):
+            odds_pct = f"{float(home_odds):.0%}"
+        self._set_text_value(_TAG_POLY_ODDS_TEXT, f"Odds: {odds_pct} -> {odds_filter or 'N/A'}")
+        self._set_text_color(_TAG_POLY_ODDS_TEXT, color)
+
+        if warning:
+            self._set_text_value(_TAG_POLY_WARNING_TEXT, str(warning))
+            dpg.configure_item(_TAG_POLY_WARNING_BOX, show=True)
+        else:
+            self._set_text_value(_TAG_POLY_WARNING_TEXT, "")
+            dpg.configure_item(_TAG_POLY_WARNING_BOX, show=False)
+
+        dpg.configure_item(_TAG_THREE_WAY_BANNER, show=(market_type == "three_way"))
+
+    @staticmethod
+    def _candidate_to_dict(candidate: Any) -> dict[str, Any]:
+        if isinstance(candidate, dict):
+            return candidate
+        fields = (
+            "market_id",
+            "question",
+            "home_team",
+            "away_team",
+            "sport",
+            "home_odds",
+            "away_odds",
+            "leading_team",
+            "leading_odds",
+            "elapsed_pct",
+            "liquidity",
+        )
+        return {field: getattr(candidate, field, None) for field in fields}
+
+    @staticmethod
+    def _extract_live_scan_payload(payload: Any) -> tuple[list[Any], dict[str, Any]]:
+        if isinstance(payload, list):
+            return payload, {}
+        if isinstance(payload, dict):
+            candidates = payload.get("candidates")
+            diagnostics = payload.get("diagnostics")
+            if not isinstance(candidates, list):
+                candidates = []
+            if not isinstance(diagnostics, dict):
+                diagnostics = {}
+            return candidates, diagnostics
+        return [], {}
+
+    @staticmethod
+    def _format_live_scan_diagnostics(diagnostics: dict[str, Any]) -> str:
+        if not diagnostics:
+            return ""
+
+        fetch_error = diagnostics.get("fetch_error")
+        if fetch_error:
+            return f"error={fetch_error}"
+
+        external_error = diagnostics.get("external_error")
+        if external_error:
+            return f"external_error={external_error}"
+
+        parts: list[str] = []
+        for key, label in (
+            ("fetched", "fetched"),
+            ("binary", "binary"),
+            ("elapsed_pass", "in_window"),
+            ("too_late", "too_late"),
+            ("too_certain", "too_certain"),
+            ("too_high_momentum", "too_high_momentum"),
+            ("momentum_pass", "momentum_pass"),
+            ("no_matchup", "no_matchup"),
+            ("non_match_winner", "non_match_winner"),
+            ("external_checked", "external_checked"),
+            ("external_live", "external_live"),
+            ("external_not_live", "external_not_live"),
+            ("external_unverified", "external_unverified"),
+            ("returned", "returned"),
+        ):
+            value = diagnostics.get(key)
+            if isinstance(value, int):
+                parts.append(f"{label}={value}")
+
+        external_provider = diagnostics.get("external_provider")
+        if isinstance(external_provider, str) and external_provider:
+            parts.append(f"external_provider={external_provider}")
+
+        source_map = diagnostics.get("external_source_by_market")
+        if isinstance(source_map, dict) and source_map:
+            counts: dict[str, int] = {}
+            for source in source_map.values():
+                source_name = str(source or "").strip()
+                if not source_name:
+                    continue
+                counts[source_name] = counts.get(source_name, 0) + 1
+            if counts:
+                summary = ",".join(f"{name}:{counts[name]}" for name in sorted(counts))
+                parts.append(f"source_breakdown={summary}")
+
+        min_elapsed = diagnostics.get("min_elapsed_pct")
+        if isinstance(min_elapsed, (float, int)):
+            parts.append(f"min_elapsed={float(min_elapsed):.0%}")
+
+        max_elapsed = diagnostics.get("max_elapsed_pct")
+        if isinstance(max_elapsed, (float, int)):
+            parts.append(f"max_elapsed={float(max_elapsed):.0%}")
+
+        min_momentum = diagnostics.get("min_momentum")
+        if isinstance(min_momentum, (float, int)):
+            parts.append(f"min_momentum={float(min_momentum):.0%}")
+
+        max_momentum = diagnostics.get("max_momentum")
+        if isinstance(max_momentum, (float, int)):
+            parts.append(f"max_momentum={float(max_momentum):.0%}")
+
+        return " | ".join(parts)
+
+    @staticmethod
+    def _resolve_live_verification_source(candidate_data: dict[str, Any], diagnostics: dict[str, Any]) -> str | None:
+        market_id = str(candidate_data.get("market_id") or "").strip()
+        source_map = diagnostics.get("external_source_by_market")
+        if market_id and isinstance(source_map, dict):
+            source = source_map.get(market_id)
+            if source:
+                source_text = str(source).strip()
+                if source_text:
+                    return source_text
+
+        provider = diagnostics.get("external_provider")
+        if isinstance(provider, str):
+            provider_text = provider.strip()
+            if provider_text and "->" not in provider_text:
+                return provider_text
+        return None
+
+    @staticmethod
+    def _build_live_bet_label(
+        *,
+        sport: str,
+        market_id: str,
+        teams_label: str,
+        momentum_label: str,
+        elapsed_pct: float,
+        verification_source: str | None,
+    ) -> str:
+        label = (
+            f"[{sport} #{market_id}] {teams_label} | "
+            f"{momentum_label} ({elapsed_pct:.0%} elapsed)"
+        )
+        if verification_source:
+            label += f" | verified: {verification_source}"
+        return label
+
+    @staticmethod
+    def _format_live_verification_details(candidates_raw: list[Any], diagnostics: dict[str, Any]) -> str:
+        source_map = diagnostics.get("external_source_by_market")
+        if not isinstance(source_map, dict) or not source_map:
+            return ""
+
+        by_source: dict[str, list[str]] = {}
+        for candidate in candidates_raw:
+            data = ManualSignalPanel._candidate_to_dict(candidate)
+            market_id = str(data.get("market_id") or "").strip()
+            if not market_id:
+                continue
+            source = str(source_map.get(market_id) or "unknown").strip() or "unknown"
+            question = str(data.get("question") or "").strip()
+            entry = f"{market_id}: {question}" if question else market_id
+            by_source.setdefault(source, []).append(entry)
+
+        if not by_source:
+            return ""
+
+        chunks: list[str] = []
+        for source in sorted(by_source):
+            chunks.append(f"{source} -> {' ; '.join(by_source[source])}")
+        return "verified_markets: " + " | ".join(chunks)
+
+    @staticmethod
+    def _verification_source_theme(verification_source: str | None) -> str:
+        if not verification_source:
+            return _LIVE_VERIFIED_THEME_DEFAULT
+        source = verification_source.strip().lower()
+        if source == "gemini_search":
+            return _LIVE_VERIFIED_THEME_GEMINI
+        if source == "sportradar":
+            return _LIVE_VERIFIED_THEME_SPORTRADAR
+        return _LIVE_VERIFIED_THEME_DEFAULT
+
+    def _on_live_scan_result(self, payload: Any) -> None:
+        dpg.configure_item(_TAG_LIVE_BETS_BTN, enabled=True)
+
+        if hasattr(dpg, "delete_item") and dpg.does_item_exist(_TAG_LIVE_BETS_LIST):
+            dpg.delete_item(_TAG_LIVE_BETS_LIST, children_only=True)
+
+        candidates_raw, diagnostics = self._extract_live_scan_payload(payload)
+        diagnostics_text = self._format_live_scan_diagnostics(diagnostics)
+
+        if not candidates_raw:
+            if diagnostics.get("fetch_error") or diagnostics.get("external_error"):
+                self._set_text_value(_TAG_LIVE_BETS_STATUS, "Live scan failed")
+            else:
+                self._set_text_value(_TAG_LIVE_BETS_STATUS, "No suitable live bets found")
+            self._set_text_value(_TAG_LIVE_BETS_LOG, diagnostics_text)
+            logger.info("manual_signal.live_scan_no_results", diagnostics=diagnostics)
+            dpg.configure_item(_TAG_LIVE_BETS_SECTION, show=False)
+            return
+
+        self._set_text_value(_TAG_LIVE_BETS_STATUS, f"Found {len(candidates_raw)} live bets")
+        verification_details = self._format_live_verification_details(candidates_raw, diagnostics)
+        if diagnostics_text and verification_details:
+            log_text = f"{diagnostics_text}\n{verification_details}"
+        else:
+            log_text = diagnostics_text or verification_details
+        self._set_text_value(_TAG_LIVE_BETS_LOG, log_text)
+        logger.info("manual_signal.live_scan_results", count=len(candidates_raw), diagnostics=diagnostics)
+        dpg.configure_item(_TAG_LIVE_BETS_SECTION, show=True)
+
+        for idx, candidate in enumerate(candidates_raw):
+            data = self._candidate_to_dict(candidate)
+            market_id = str(data.get("market_id") or "").strip() or "unknown"
+            sport = str(data.get("sport") or "-").upper()
+            home = str(data.get("home_team") or "Home")
+            away = str(data.get("away_team") or "Away")
+            leading_team = str(data.get("leading_team") or "-")
+            leading_odds = float(data.get("leading_odds") or 0.0)
+            elapsed_pct = float(data.get("elapsed_pct") or 0.0)
+
+            # Use question text as fallback when team parsing returned generic placeholders
+            question_text = str(data.get("question") or "").strip()
+            has_real_teams = (
+                home not in ("YES", "NO", "Home") and away not in ("YES", "NO", "Away")
+            )
+
+            if has_real_teams:
+                teams_label = f"{home} vs {away}"
+                momentum_label = f"{leading_team} {leading_odds:.0%}"
+                match_input_text = f"{home} vs {away} / {sport}"
+            elif question_text:
+                short_q = question_text[:55] + ("…" if len(question_text) > 55 else "")
+                teams_label = short_q
+                momentum_label = f"{leading_odds:.0%}"
+                match_input_text = question_text
+            else:
+                teams_label = "YES vs NO"
+                momentum_label = f"{leading_odds:.0%}"
+                match_input_text = sport
+
+            verification_source = self._resolve_live_verification_source(data, diagnostics)
+            label = self._build_live_bet_label(
+                sport=sport,
+                market_id=market_id,
+                teams_label=teams_label,
+                momentum_label=momentum_label,
+                elapsed_pct=elapsed_pct,
+                verification_source=verification_source,
+            )
+            button_tag = f"ms_live_bet_row_{idx}"
+            popup_tag  = f"ms_live_bet_ctx_{idx}"
+            if hasattr(dpg, "add_button"):
+                # DPG always calls callbacks as cb(sender, app_data, user_data).
+                # Pass the payload via user_data= so the 3rd positional arg carries
+                # the real value instead of overriding a captured default with None.
+                dpg.add_button(
+                    label=label,
+                    tag=button_tag,
+                    parent=_TAG_LIVE_BETS_LIST,
+                    callback=lambda s, a, u: self._populate_input(u),
+                    user_data=match_input_text,
+                    width=-1,
+                )
+                dpg.bind_item_theme(button_tag, self._verification_source_theme(verification_source))
+                # Right-click context menu: copy options
+                with dpg.popup(
+                    parent=button_tag,
+                    mousebutton=dpg.mvMouseButton_Right,
+                    tag=popup_tag,
+                ):
+                    if has_real_teams:
+                        dpg.add_menu_item(
+                            label=f"Copy teams: {home} vs {away} / {sport}",
+                            callback=lambda s, a, u: dpg.set_clipboard_text(u),
+                            user_data=f"{home} vs {away} / {sport}",
+                        )
+                    if question_text:
+                        dpg.add_menu_item(
+                            label="Copy full question",
+                            callback=lambda s, a, u: dpg.set_clipboard_text(u),
+                            user_data=question_text,
+                        )
+                    dpg.add_menu_item(
+                        label=f"Copy market_id: {market_id}",
+                        callback=lambda s, a, u: dpg.set_clipboard_text(u),
+                        user_data=market_id,
+                    )
+                    dpg.add_menu_item(
+                        label="Copy Gamma API URL",
+                        callback=lambda s, a, u: dpg.set_clipboard_text(u),
+                        user_data=f"https://gamma-api.polymarket.com/markets/{market_id}",
+                    )
+                    dpg.add_separator()
+                    dpg.add_menu_item(
+                        label="Populate input box",
+                        callback=lambda s, a, u: self._populate_input(u),
+                        user_data=match_input_text,
+                    )
+
+    def _populate_input(self, match_text: str) -> None:
+        self._set_text_value("ms_match_input", match_text)
 
     def _refresh_iching_interp_wrap(self) -> None:
         if not dpg.does_item_exist("ms_iching_interp"):
@@ -456,8 +1105,10 @@ class ManualSignalPanel(BasePanel):
         error = str(data.get("error") or "Unknown error")
         self._set_text_value("ms_status_text", f"ERROR [{stage}]: {error}")
         dpg.configure_item("ms_analyze_btn", enabled=True)
+        if dpg.does_item_exist(_TAG_LIVE_BETS_BTN):
+            dpg.configure_item(_TAG_LIVE_BETS_BTN, enabled=True)
 
-    def _reset_display(self) -> None:
+    def _reset_display(self, *, reset_live_bets: bool = True) -> None:
         for source, _, _ in _SOURCES:
             self._set_text_value(f"ms_{source}_winner", "Winner: --")
             self._set_text_value(f"ms_{source}_conf", "Confidence: --")
@@ -476,4 +1127,27 @@ class ManualSignalPanel(BasePanel):
         self._set_text_value("ms_mg_stake", "Stake: --")
         self._set_text_value("ms_risk_warning", "")
         self._set_text_value("ms_conclusion", "CONCLUSION: --")
+
+        self._set_text_value(_TAG_POLY_MARKET_LABEL, "Market: --")
+        self._set_text_value(_TAG_POLY_ODDS_TEXT, "")
+        self._set_text_value(_TAG_POLY_WARNING_TEXT, "")
+        if dpg.does_item_exist(_TAG_POLY_WARNING_BOX):
+            dpg.configure_item(_TAG_POLY_WARNING_BOX, show=False)
+        if dpg.does_item_exist(_TAG_THREE_WAY_BANNER):
+            dpg.configure_item(_TAG_THREE_WAY_BANNER, show=False)
+
+        if reset_live_bets:
+            self._set_text_value(_TAG_LIVE_BETS_STATUS, "")
+            self._set_text_value(_TAG_LIVE_BETS_LOG, "")
+            if dpg.does_item_exist(_TAG_LIVE_BETS_SECTION):
+                dpg.configure_item(_TAG_LIVE_BETS_SECTION, show=False)
+            if hasattr(dpg, "delete_item") and dpg.does_item_exist(_TAG_LIVE_BETS_LIST):
+                dpg.delete_item(_TAG_LIVE_BETS_LIST, children_only=True)
+            if dpg.does_item_exist(_TAG_LIVE_BETS_BTN):
+                dpg.configure_item(_TAG_LIVE_BETS_BTN, enabled=True)
+
         self._refresh_take_profit_state()
+
+
+
+

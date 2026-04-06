@@ -6,6 +6,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from src.pytrends import _http as _pytrends_http
 from src.pytrends import exceptions
 from src.pytrends.request import TrendReq
 
@@ -62,7 +63,7 @@ def test_alpha_request_post_success(monkeypatch: pytest.MonkeyPatch) -> None:
     trend = make_alpha_trend(monkeypatch, alpha_bearer_token='abc-token')
     session = MagicMock()
     session.post.return_value = MagicMock(status_code=200, json=lambda: {'ok': True})
-    monkeypatch.setattr('src.pytrends.request.requests.session', lambda: session)
+    monkeypatch.setattr(_pytrends_http, 'requests', MagicMock(session=lambda: session))
 
     payload = trend._alpha_request('suggestions', payload={'keyword': 'bitcoin'})
     assert payload == {'ok': True}
@@ -75,7 +76,7 @@ def test_alpha_request_get_success(monkeypatch: pytest.MonkeyPatch) -> None:
     trend = make_alpha_trend(monkeypatch)
     session = MagicMock()
     session.get.return_value = MagicMock(status_code=200, json=lambda: {'children': [{'id': 1}]})
-    monkeypatch.setattr('src.pytrends.request.requests.session', lambda: session)
+    monkeypatch.setattr(_pytrends_http, 'requests', MagicMock(session=lambda: session))
     payload = trend._alpha_request('categories', method=TrendReq.GET_METHOD)
     assert payload['children'][0]['id'] == 1
 
@@ -84,7 +85,7 @@ def test_alpha_request_raises_errors(monkeypatch: pytest.MonkeyPatch) -> None:
     trend = make_alpha_trend(monkeypatch)
     session = MagicMock()
     session.post.return_value = MagicMock(status_code=429)
-    monkeypatch.setattr('src.pytrends.request.requests.session', lambda: session)
+    monkeypatch.setattr(_pytrends_http, 'requests', MagicMock(session=lambda: session))
     with pytest.raises(exceptions.TooManyRequestsError):
         trend._alpha_request('suggestions', payload={'keyword': 'btc'})
 

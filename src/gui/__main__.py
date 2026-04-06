@@ -371,7 +371,15 @@ def main() -> None:
     from src.gui.models.control_proxy import ControlProxy
     from src.gui.models.open_orders_fetcher import OpenOrdersFetcher
     from src.gui.panels import control, manual_signal, paper, pipeline
+    from src.manual_signal.live_scanner import LiveBetScanner
+    from src.manual_signal.live_state import (
+        ChainLiveStateVerifier,
+        GeminiSearchLiveStateVerifier,
+        SportradarLiveStateVerifier,
+    )
+    from src.manual_signal.market_lookup import PolymarketMarketLookup
     from src.manual_signal.runner import ManualSignalRunner, MockManualSignalRunner
+    from src.ingestion.polymarket_client import PolymarketClient
     from src.execution.clob_client import CLOBClient
     from src.execution.order_heartbeat_service import OrderHeartbeatService
     from src.execution.position_sync_service import PositionSyncService
@@ -584,6 +592,33 @@ def main() -> None:
         interval=float(settings.live_orders_refresh_sec),
     )
 
+    market_lookup = None
+    live_bet_scanner = None
+    if not MOCK_MODE:
+        market_lookup = PolymarketMarketLookup(timeout=10.0)
+        live_verifiers = []
+        if shared_gemini_client is not None:
+            live_verifiers.append(GeminiSearchLiveStateVerifier(shared_gemini_client))
+        if settings.sportradar_api_key.strip():
+            live_verifiers.append(
+                SportradarLiveStateVerifier(
+                    api_key=settings.sportradar_api_key,
+                    access_level=settings.sportradar_access_level,
+                    language=settings.sportradar_language,
+                    timeout=settings.sportradar_timeout,
+                )
+            )
+        live_state_verifier = None
+        if len(live_verifiers) == 1:
+            live_state_verifier = live_verifiers[0]
+        elif live_verifiers:
+            live_state_verifier = ChainLiveStateVerifier(live_verifiers)
+        live_bet_scanner = LiveBetScanner(
+            polymarket_client=PolymarketClient(timeout=10.0),
+            live_state_verifier=live_state_verifier,
+            require_external_verification=True,
+        )
+
     if MOCK_MODE or shared_grok_client is None:
         manual_runner = MockManualSignalRunner(bus=bus)
     else:
@@ -595,6 +630,7 @@ def main() -> None:
             iching_filter=iching_filter_instance,
             dynamo_reader=dynamo,
             martingale_repo=MartingaleRepository(prefix=settings.dynamodb_table_prefix),
+            market_lookup=market_lookup,
         )
 
     PANEL_REGISTRY["control"] = control.ControlPanel(
@@ -617,6 +653,7 @@ def main() -> None:
         bus=bus,
         runner=manual_runner,
         proxy=control_proxy,
+        scanner=live_bet_scanner,
     )
 
     poller.start()

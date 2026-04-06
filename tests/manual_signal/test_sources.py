@@ -4,7 +4,12 @@ import asyncio
 
 from src.enrichment.serp_client import SerpResult
 from src.manual_signal.models import MatchInput
-from src.manual_signal.sources import GeminiSignalSource, GrokSignalSource, SerpSignalSource
+from src.manual_signal.sources import (
+    GeminiSignalSource,
+    GrokSignalSource,
+    SerpSignalSource,
+    _build_analysis_prompt,
+)
 
 
 class _StubGrokClient:
@@ -55,6 +60,53 @@ def _match() -> MatchInput:
     )
 
 
+def _make_match(home: str = "T1", away: str = "G2", league: str = "LCK") -> MatchInput:
+    return MatchInput(
+        raw=f"{home} vs {away} / {league}",
+        home_team=home,
+        away_team=away,
+        league=league,
+        slug=f"{home.lower()}-vs-{away.lower()}",
+    )
+
+
+def test_binary_prompt_excludes_draw() -> None:
+    prompt = _build_analysis_prompt(_make_match(), is_binary=True)
+    assert "Draw" not in prompt
+    assert "draw" not in prompt.lower() or "no draw" in prompt.lower()
+
+
+def test_binary_prompt_excludes_football_hardcode() -> None:
+    prompt = _build_analysis_prompt(_make_match(), is_binary=True)
+    assert "football match" not in prompt.lower()
+
+
+def test_binary_prompt_includes_both_teams() -> None:
+    prompt = _build_analysis_prompt(_make_match(home="Chiefs", away="Ravens"), is_binary=True)
+    assert "Chiefs" in prompt
+    assert "Ravens" in prompt
+
+
+def test_binary_prompt_winner_options_no_draw() -> None:
+    prompt = _build_analysis_prompt(_make_match(home="Djokovic", away="Alcaraz"), is_binary=True)
+    assert '"Djokovic" or "Alcaraz"' in prompt
+
+
+def test_three_way_prompt_includes_draw() -> None:
+    prompt = _build_analysis_prompt(_make_match(home="Arsenal", away="Chelsea"), is_binary=False)
+    assert "Draw" in prompt
+
+
+def test_sport_label_injected() -> None:
+    prompt = _build_analysis_prompt(_make_match(), is_binary=True, sport="esports")
+    assert "esports" in prompt
+
+
+def test_default_is_binary_true() -> None:
+    prompt = _build_analysis_prompt(_make_match())
+    assert "Draw" not in prompt
+
+
 def test_grok_signal_source_parses_response() -> None:
     source = GrokSignalSource(_StubGrokClient())
     result = asyncio.run(source.predict(_match()))
@@ -85,3 +137,18 @@ def test_serp_signal_source_uses_serp_and_gemini_synthesis() -> None:
     assert result.error is None
     assert result.predicted_winner == "Draw"
     assert result.confidence == 0.55
+
+
+def test_market_lookup_result_importable() -> None:
+    from src.manual_signal.models import MarketLookupResult
+
+    result = MarketLookupResult(
+        market_id="abc123",
+        market_question="Chiefs vs Ravens?",
+        market_type="binary",
+        home_odds=0.72,
+        away_odds=0.28,
+        odds_filter="PASS",
+        warning=None,
+    )
+    assert result.odds_filter == "PASS"

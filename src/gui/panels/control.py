@@ -574,8 +574,9 @@ class ControlPanel(BasePanel):
                 max_value=1000.0,
                 min_clamped=True,
                 max_clamped=True,
-                width=90,
-                step=0.5,
+                width=130,
+                step=0.0,
+                format="%.1f",
                 callback=self._on_tp_target_pct_changed,
             )
 
@@ -2149,3 +2150,4 @@ class ControlPanel(BasePanel):
     def _is_live_mode_enabled() -> bool:
         """Live trading is active when paper mode is OFF."""
         return not bool(settings.paper_mode)
+

@@ -51,6 +51,12 @@ class Settings(BaseSettings):
     google_trends_alpha_api_key: str = ""
     google_trends_alpha_bearer_token: str = ""
 
+    # Sportradar (true live state verification for Find Live Bets)
+    sportradar_api_key: str = ""
+    sportradar_access_level: str = "trial"
+    sportradar_language: str = "en"
+    sportradar_timeout: float = 10.0
+
     # AWS
     aws_region: str = "ap-southeast-1"
     aws_secrets_manager_prefix: str = "polymarket-bot"

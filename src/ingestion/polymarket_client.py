@@ -188,6 +188,19 @@ class PolymarketClient:
         market_title = self._optional_text(market.get("title") or market.get("groupItemTitle"))
         event_title = self._optional_text(self._first_event_value(market, "title"))
 
+        game_start_time: datetime | None = None
+        game_start_raw = (
+            market.get("gameStartTime")
+            or self._first_event_value(market, "gameStartTime")
+            or self._first_event_value(market, "startDate")
+            or market.get("startDate")
+        )
+        if game_start_raw is not None:
+            try:
+                game_start_time = datetime.fromisoformat(str(game_start_raw).replace("Z", "+00:00"))
+            except ValueError:
+                pass
+
         return MarketCandidateEvent(
             market_id=str(market["id"]),
             condition_id=str(market["conditionId"]),
@@ -202,6 +215,7 @@ class PolymarketClient:
             volume=float(market.get("volume24hr", 0.0)),
             resolve_time=resolve_time,
             implied_prob_yes=implied_prob_yes,
+            game_start_time=game_start_time,
         )
 
     def _resolve_market_sport(
