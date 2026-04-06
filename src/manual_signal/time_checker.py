@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 import re
 from typing import Any, Protocol, cast
@@ -18,6 +18,7 @@ from src.manual_signal.polymarket_link import (
 logger = structlog.get_logger()
 
 _NOT_FOUND_ERROR = "Khong tim thay tran dau dang dien ra"
+_MAX_FUTURE_START_BUFFER = timedelta(minutes=30)
 
 
 class _GeminiSearchClientLike(Protocol):
@@ -136,6 +137,27 @@ class TimeChecker:
             )
 
         now = datetime.now(timezone.utc)
+        if (
+            linked_market.game_start_time is not None
+            and linked_market.game_start_time - now > _MAX_FUTURE_START_BUFFER
+        ):
+            logger.info(
+                "time_checker.link_not_started_yet",
+                market_link=market_link,
+                market_id=linked_market.market_id,
+                game_start_time=linked_market.game_start_time.isoformat(),
+            )
+            return TimeCheckResult(
+                match_input=market_link,
+                found=False,
+                period=None,
+                minutes_remaining=None,
+                match_confidence=1.0,
+                polymarket_confirmed=True,
+                polymarket_market_id=linked_market.market_id,
+                error=_NOT_FOUND_ERROR,
+            )
+
         minutes_remaining = linked_market.minutes_remaining(now=now)
         found = bool(linked_market.is_live)
         if found and minutes_remaining == 0 and linked_market.end_time is not None:

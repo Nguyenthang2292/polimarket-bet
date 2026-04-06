@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock
 
 import pytest
@@ -31,6 +31,7 @@ class _StubMarketLookup:
 
 class _StubLinkResolver:
     async def resolve(self, _link: str) -> PolymarketLinkMarket:
+        now = datetime.now(timezone.utc)
         return PolymarketLinkMarket(
             input_link="https://polymarket.com/esports/dota-2/premier-series/dota2-l1ga-pi-2026-04-06",
             slug="dota2-l1ga-pi-2026-04-06",
@@ -42,8 +43,27 @@ class _StubLinkResolver:
             period="3/3",
             is_live=True,
             closed=False,
-            game_start_time=datetime(2026, 4, 6, 7, 0, tzinfo=timezone.utc),
-            end_time=datetime(2026, 4, 6, 13, 0, tzinfo=timezone.utc),
+            game_start_time=now - timedelta(minutes=20),
+            end_time=now + timedelta(minutes=100),
+        )
+
+
+class _FutureLinkResolver:
+    async def resolve(self, _link: str) -> PolymarketLinkMarket:
+        now = datetime.now(timezone.utc)
+        return PolymarketLinkMarket(
+            input_link="https://polymarket.com/esports/dota-2/premier-series/dota2-l1ga-pi-2026-04-06",
+            slug="dota2-l1ga-pi-2026-04-06",
+            market_id="1881444",
+            question="Dota 2: L1ga Team vs Pipsqueak+4 - PREMIER SERIES Group B",
+            home_team="L1ga Team",
+            away_team="Pipsqueak+4",
+            league="PREMIER SERIES Group B",
+            period="3/3",
+            is_live=True,
+            closed=False,
+            game_start_time=now + timedelta(days=7),
+            end_time=None,
         )
 
 
@@ -201,5 +221,26 @@ async def test_time_checker_check_uses_link_resolver_without_gemini_search() -> 
     assert result.period == "3/3"
     assert result.polymarket_market_id == "1881444"
     assert result.polymarket_confirmed is True
+    gemini_client.complete_with_search.assert_not_called()
+    assert market_lookup.calls == []
+
+
+@pytest.mark.asyncio
+async def test_time_checker_check_returns_not_found_for_future_link_start_time() -> None:
+    gemini_client = AsyncMock()
+    gemini_client.complete_with_search = AsyncMock()
+    market_lookup = _StubMarketLookup()
+    checker = TimeChecker(
+        gemini_client=gemini_client,
+        market_lookup=market_lookup,
+        link_resolver=_FutureLinkResolver(),
+    )
+
+    result = await checker.check("https://polymarket.com/esports/dota-2/premier-series/dota2-l1ga-pi-2026-04-06")
+
+    assert result.found is False
+    assert "Khong tim thay" in (result.error or "")
+    assert result.polymarket_confirmed is True
+    assert result.polymarket_market_id == "1881444"
     gemini_client.complete_with_search.assert_not_called()
     assert market_lookup.calls == []

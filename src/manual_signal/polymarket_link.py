@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 import math
 import re
@@ -14,6 +14,25 @@ GAMMA_BASE = "https://gamma-api.polymarket.com"
 
 _POLYMARKET_HOSTS = frozenset({"polymarket.com", "www.polymarket.com"})
 _GAMMA_HOSTS = frozenset({"gamma-api.polymarket.com", "www.gamma-api.polymarket.com"})
+_MAX_REASONABLE_REMAINING_MINUTES = 8 * 60
+_DEFAULT_ESTIMATED_DURATION_MINUTES = 150
+_SPORT_DURATION_MINUTES: dict[str, int] = {
+    "soccer": 110,
+    "football": 110,
+    "nba": 140,
+    "ncaab": 140,
+    "basketball": 140,
+    "nfl": 210,
+    "ncaaf": 210,
+    "mlb": 210,
+    "baseball": 210,
+    "tennis": 150,
+    "esports": 150,
+    "esport": 150,
+    "dota": 150,
+    "cs2": 150,
+    "valorant": 150,
+}
 
 
 @dataclass(slots=True)
@@ -30,17 +49,36 @@ class PolymarketLinkMarket:
     closed: bool
     game_start_time: datetime | None
     end_time: datetime | None
+    sport_hint: str | None = None
+    estimated_duration_minutes: int | None = None
 
     def minutes_remaining(self, now: datetime | None = None) -> int | None:
-        if self.end_time is None:
-            return None
         current = now or datetime.now(timezone.utc)
         if current.tzinfo is None:
             current = current.replace(tzinfo=timezone.utc)
-        delta_seconds = (self.end_time - current).total_seconds()
-        if delta_seconds <= 0:
-            return 0
-        return int(math.ceil(delta_seconds / 60.0))
+
+        candidates: list[int] = []
+
+        remaining_from_end = _minutes_between(current, self.end_time)
+        if remaining_from_end is not None:
+            if 0 <= remaining_from_end <= _MAX_REASONABLE_REMAINING_MINUTES:
+                candidates.append(remaining_from_end)
+            elif remaining_from_end <= 0:
+                candidates.append(0)
+
+        if self.game_start_time is not None:
+            duration_min = self.estimated_duration_minutes or _DEFAULT_ESTIMATED_DURATION_MINUTES
+            estimated_end = self.game_start_time + timedelta(minutes=duration_min)
+            remaining_from_estimate = _minutes_between(current, estimated_end)
+            if remaining_from_estimate is not None:
+                if 0 <= remaining_from_estimate <= _MAX_REASONABLE_REMAINING_MINUTES:
+                    candidates.append(remaining_from_estimate)
+                elif remaining_from_estimate <= 0:
+                    candidates.append(0)
+
+        if not candidates:
+            return None
+        return min(candidates)
 
 
 @dataclass(slots=True)
@@ -158,6 +196,8 @@ class PolymarketLinkResolver:
         event = _primary_event(market)
         league = _extract_league(market, event, question)
         period = _extract_period(event)
+        sport_hint = _extract_sport_hint(market=market, event=event, link=link, question=question)
+        estimated_duration_minutes = _estimate_duration_minutes(sport_hint)
 
         closed = _coerce_bool(market.get("closed"))
         if event:
@@ -193,6 +233,8 @@ class PolymarketLinkResolver:
             closed=closed,
             game_start_time=game_start_time,
             end_time=end_time,
+            sport_hint=sport_hint,
+            estimated_duration_minutes=estimated_duration_minutes,
         )
 
 
@@ -331,6 +373,52 @@ def _parse_datetime(value: Any) -> datetime | None:
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=timezone.utc)
     return parsed.astimezone(timezone.utc)
+
+
+def _minutes_between(start: datetime, end: datetime | None) -> int | None:
+    if end is None:
+        return None
+    if end.tzinfo is None:
+        end = end.replace(tzinfo=timezone.utc)
+    delta_seconds = (end - start).total_seconds()
+    if delta_seconds <= 0:
+        return 0
+    return int(math.ceil(delta_seconds / 60.0))
+
+
+def _extract_sport_hint(*, market: dict[str, Any], event: dict[str, Any] | None, link: str, question: str) -> str | None:
+    candidate_parts: list[str] = []
+    candidate_parts.append(str(market.get("sportsMarketType") or "").strip().lower())
+    candidate_parts.append(str((event or {}).get("sport") or "").strip().lower())
+
+    if event:
+        metadata = event.get("eventMetadata")
+        if isinstance(metadata, dict):
+            candidate_parts.append(str(metadata.get("league") or "").strip().lower())
+
+    parsed = urlparse(link)
+    path_segments = [segment.strip().lower() for segment in parsed.path.split("/") if segment.strip()]
+    candidate_parts.extend(path_segments)
+    candidate_parts.append(question.lower())
+
+    merged = " ".join(part for part in candidate_parts if part)
+    if not merged:
+        return None
+
+    for keyword in _SPORT_DURATION_MINUTES:
+        if keyword in merged:
+            return keyword
+    return None
+
+
+def _estimate_duration_minutes(sport_hint: str | None) -> int:
+    if sport_hint is None:
+        return _DEFAULT_ESTIMATED_DURATION_MINUTES
+    key = sport_hint.strip().lower()
+    for keyword, minutes in _SPORT_DURATION_MINUTES.items():
+        if keyword in key:
+            return minutes
+    return _DEFAULT_ESTIMATED_DURATION_MINUTES
 
 
 def _coerce_bool(value: Any) -> bool:

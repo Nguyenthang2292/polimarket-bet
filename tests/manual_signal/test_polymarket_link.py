@@ -1,8 +1,14 @@
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
+
 import pytest
 
-from src.manual_signal.polymarket_link import PolymarketLinkResolver, is_supported_polymarket_link
+from src.manual_signal.polymarket_link import (
+    PolymarketLinkMarket,
+    PolymarketLinkResolver,
+    is_supported_polymarket_link,
+)
 
 
 def test_is_supported_polymarket_link_accepts_polymarket_domain_only() -> None:
@@ -21,6 +27,27 @@ def test_parse_reference_accepts_polymarket_market_id_query() -> None:
 
 
 def test_parse_reference_rejects_gamma_links() -> None:
-    with pytest.raises(ValueError, match="khong ho tro gamma-api"):
+    with pytest.raises(ValueError, match="gamma-api links are not supported"):
         PolymarketLinkResolver._parse_reference("https://gamma-api.polymarket.com/markets/1881444")
 
+
+def test_minutes_remaining_ignores_unreasonable_future_estimate() -> None:
+    now = datetime.now(timezone.utc)
+    market = PolymarketLinkMarket(
+        input_link="https://polymarket.com/esports/example/future-match",
+        slug="future-match",
+        market_id="mkt-future",
+        question="Future Team A vs Future Team B",
+        home_team="Future Team A",
+        away_team="Future Team B",
+        league="Future League",
+        period=None,
+        is_live=True,
+        closed=False,
+        game_start_time=now + timedelta(days=7),
+        end_time=None,
+        sport_hint="esports",
+        estimated_duration_minutes=150,
+    )
+
+    assert market.minutes_remaining(now=now) is None
