@@ -1,12 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+from concurrent.futures import Future
 from contextlib import suppress
 from dataclasses import asdict
-from datetime import datetime, timezone
-import re
 import threading
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol, cast
 
 from src.db.models import MartingaleEventType
 from src.events.schemas import utc_now
@@ -18,8 +17,9 @@ from src.manual_signal.models import (
     MatchInput,
     SourceResult,
     WinnerPrediction,
+    parse_match_input,
 )
-from src.manual_signal.market_lookup import PolymarketMarketLookup
+from src.manual_signal.polymarket_link import PolymarketLinkResolver, is_supported_polymarket_link
 from src.manual_signal.sizing_advisor import GeminiSizingAdvisor
 from src.manual_signal.sources import (
     GeminiSignalSource,
@@ -73,6 +73,7 @@ class ManualSignalRunner:
         dynamo_reader: _DynamoReaderLike | None,
         martingale_repo: _MartingaleRepoLike | None,
         market_lookup: _MarketLookupLike | None = None,
+        link_resolver: PolymarketLinkResolver | None = None,
     ) -> None:
         self._bus = bus
         self._grok_source = GrokSignalSource(grok_client)
@@ -84,8 +85,13 @@ class ManualSignalRunner:
         self._dynamo_reader = dynamo_reader
         self._martingale_repo = martingale_repo
         self._market_lookup = market_lookup
+        self._link_resolver = link_resolver or PolymarketLinkResolver()
         self._lock = threading.Lock()
         self._running = False
+        self._loop_lock = threading.Lock()
+        self._loop_ready = threading.Event()
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._loop_thread: threading.Thread | None = None
 
     def run_in_thread(self, raw_input: str) -> None:
         raw = str(raw_input or "").strip()
@@ -102,17 +108,21 @@ class ManualSignalRunner:
             self._running = True
 
         self._bus.publish("MANUAL_SIGNAL_STARTED", {"match_raw": raw})
-        thread = threading.Thread(
-            target=self._thread_entry,
-            args=(raw,),
-            daemon=True,
-            name="manual-signal-runner",
-        )
-        thread.start()
-
-    def _thread_entry(self, raw_input: str) -> None:
         try:
-            asyncio.run(self._run(raw_input))
+            loop = self._ensure_async_loop()
+            task = asyncio.run_coroutine_threadsafe(self._run(raw), loop)
+            task.add_done_callback(self._on_task_done)
+        except Exception as exc:
+            self._bus.publish(
+                "MANUAL_SIGNAL_ERROR",
+                {"stage": "runner", "error": f"{type(exc).__name__}: {exc}"},
+            )
+            with self._lock:
+                self._running = False
+
+    def _on_task_done(self, task: Future[Any]) -> None:
+        try:
+            task.result()
         except Exception as exc:
             self._bus.publish(
                 "MANUAL_SIGNAL_ERROR",
@@ -122,10 +132,44 @@ class ManualSignalRunner:
             with self._lock:
                 self._running = False
 
+    def _ensure_async_loop(self) -> asyncio.AbstractEventLoop:
+        with self._loop_lock:
+            loop = self._loop
+            thread = self._loop_thread
+            if loop is not None and not loop.is_closed() and thread is not None and thread.is_alive():
+                return loop
+
+            self._loop_ready.clear()
+            self._loop_thread = threading.Thread(
+                target=self._loop_thread_entry,
+                daemon=True,
+                name="manual-signal-runner-loop",
+            )
+            self._loop_thread.start()
+
+        if not self._loop_ready.wait(timeout=2.0):
+            raise RuntimeError("manual signal async loop failed to start")
+
+        loop = self._loop
+        if loop is None or loop.is_closed():
+            raise RuntimeError("manual signal async loop unavailable")
+        return loop
+
+    def _loop_thread_entry(self) -> None:
+        try:
+            loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(loop)
+            self._loop = loop
+            self._loop_ready.set()
+            loop.run_forever()
+        except Exception:
+            self._loop = None
+            self._loop_ready.set()
+
     async def _run(self, raw_input: str) -> None:
         errors: list[str] = []
         try:
-            match = self._parse_match_input(raw_input)
+            match = await self._resolve_match_input(raw_input)
         except ValueError as exc:
             self._bus.publish("MANUAL_SIGNAL_ERROR", {"stage": "input", "error": str(exc)})
             return
@@ -245,9 +289,17 @@ class ManualSignalRunner:
         prediction.polymarket_odds = recommended_odds
 
         if recommended_odds is not None:
-            prediction.polymarket_odds_filter = PolymarketMarketLookup._apply_odds_filter(recommended_odds)
+            prediction.polymarket_odds_filter = self._apply_odds_filter(recommended_odds)
         else:
             prediction.polymarket_odds_filter = lookup.odds_filter
+
+    @staticmethod
+    def _apply_odds_filter(odds: float) -> Literal["PASS", "CAUTION", "BLOCK"]:
+        if odds < 0.45:
+            return "BLOCK"
+        if odds < 0.55:
+            return "CAUTION"
+        return "PASS"
 
     async def _run_sources(self, match: MatchInput) -> list[SourceResult]:
         source_entries: list[tuple[str, float, asyncio.Task[SourceResult]]] = []
@@ -360,10 +412,12 @@ class ManualSignalRunner:
         except Exception as exc:
             return "NO", f"I-Ching error: {exc}"
         finally:
-            subscribers = getattr(self._bus, "_subscribers", None)
-            if isinstance(subscribers, dict):
-                callbacks = subscribers.get("ICHING_RESULT")
-                if isinstance(callbacks, list):
+            subscribers_obj: object = getattr(self._bus, "_subscribers", None)
+            if isinstance(subscribers_obj, dict):
+                subscribers = cast(dict[str, object], subscribers_obj)
+                callbacks_obj = subscribers.get("ICHING_RESULT")
+                if isinstance(callbacks_obj, list):
+                    callbacks = cast(list[object], callbacks_obj)
                     with suppress(ValueError):
                         callbacks.remove(_capture)
 
@@ -417,39 +471,18 @@ class ManualSignalRunner:
 
     @staticmethod
     def _parse_match_input(raw_input: str) -> MatchInput:
+        return parse_match_input(raw_input)
+
+    async def _resolve_match_input(self, raw_input: str) -> MatchInput:
         raw = str(raw_input or "").strip()
-        if not raw:
-            raise ValueError("Vui long nhap tran dau theo dinh dang: Team A vs Team B / League")
-
-        if "/" not in raw:
-            raise ValueError("Thieu league. Dinh dang dung: Team A vs Team B / League")
-
-        teams_part, league_part = raw.split("/", maxsplit=1)
-        league = league_part.strip()
-        if not league:
-            raise ValueError("League khong duoc de trong")
-
-        split = re.split(r"\s+vs\.?\s+", teams_part.strip(), maxsplit=1, flags=re.IGNORECASE)
-        if len(split) != 2:
-            raise ValueError("Khong parse duoc doi bong. Dinh dang dung: Team A vs Team B / League")
-        home_team = split[0].strip()
-        away_team = split[1].strip()
-        if not home_team or not away_team:
-            raise ValueError("Ten doi bong khong hop le")
-
-        slug = ManualSignalRunner._slugify(f"{home_team} vs {away_team} {league}")
-        return MatchInput(
-            raw=raw,
-            home_team=home_team,
-            away_team=away_team,
-            league=league,
-            slug=slug,
-        )
-
-    @staticmethod
-    def _slugify(value: str) -> str:
-        text = re.sub(r"[^A-Za-z0-9]+", "-", value).strip("-").lower()
-        return text or datetime.now(timezone.utc).strftime("manual-signal-%Y%m%d%H%M%S")
+        if is_supported_polymarket_link(raw):
+            linked_market = await self._link_resolver.resolve(raw)
+            normalized_input = f"{linked_market.home_team} vs {linked_market.away_team} / {linked_market.league}"
+            parsed = self._parse_match_input(normalized_input)
+            parsed.raw = raw
+            parsed.slug = linked_market.slug
+            return parsed
+        return self._parse_match_input(raw)
 
 
 class MockManualSignalRunner:
@@ -472,7 +505,7 @@ class MockManualSignalRunner:
 
     def _thread_entry(self, raw_input: str) -> None:
         try:
-            match = ManualSignalRunner._parse_match_input(raw_input)
+            match = parse_match_input(raw_input)
             mock_sources = [
                 SourceResult(
                     source="grok",

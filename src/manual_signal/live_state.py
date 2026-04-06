@@ -4,7 +4,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 import json
 import re
-from typing import Any, Protocol
+from typing import Any, Protocol, cast
 import unicodedata
 
 import httpx
@@ -100,7 +100,7 @@ class GeminiSearchLiveStateVerifier:
         return dict(self._last_verification_sources)
 
     def _build_prompt(self, candidates: list[LiveBetCandidate]) -> str:
-        lines = []
+        lines: list[str] = []
         for candidate in candidates:
             lines.append(
                 f'- market_id="{candidate.market_id}" | sport="{candidate.sport}" | '
@@ -127,15 +127,19 @@ class GeminiSearchLiveStateVerifier:
     ) -> dict[str, bool | None]:
         candidate_ids = {candidate.market_id for candidate in candidates}
         results: dict[str, bool | None] = {candidate.market_id: None for candidate in candidates}
-        payload = self._extract_json_payload(raw)
+        payload_obj: object = self._extract_json_payload(raw)
 
         entries: list[dict[str, Any]] = []
-        if isinstance(payload, list):
-            entries = [item for item in payload if isinstance(item, dict)]
-        elif isinstance(payload, dict):
-            for market_id, value in payload.items():
+        if isinstance(payload_obj, list):
+            payload_list = cast(list[object], payload_obj)
+            for item_obj in payload_list:
+                if isinstance(item_obj, dict):
+                    entries.append(cast(dict[str, Any], item_obj))
+        elif isinstance(payload_obj, dict):
+            payload_map = cast(dict[str, object], payload_obj)
+            for market_id, value in payload_map.items():
                 if isinstance(value, dict):
-                    entry = dict(value)
+                    entry = cast(dict[str, Any], value).copy()
                     entry.setdefault("market_id", market_id)
                     entries.append(entry)
 
@@ -164,7 +168,7 @@ class GeminiSearchLiveStateVerifier:
         return results
 
     @staticmethod
-    def _extract_json_payload(raw: str) -> Any:
+    def _extract_json_payload(raw: str) -> object:
         text = raw.strip()
         if not text:
             raise ValueError("Gemini live-state response is empty")
@@ -294,18 +298,22 @@ class SportradarLiveStateVerifier:
         url = template.format(access_level=self._access_level, language=self._language)
         response = await client.get(url)
         response.raise_for_status()
-        payload = response.json()
-        return self._parse_live_events(sport, payload)
+        payload_obj: object = response.json()
+        return self._parse_live_events(sport, payload_obj)
 
     def _parse_live_events(self, sport: str, payload: Any) -> list[LiveEvent]:
         if not isinstance(payload, dict):
             return []
+        payload_map = cast(dict[str, object], payload)
 
         entries: list[dict[str, Any]] = []
         for key in ("summaries", "schedules", "sport_events", "events"):
-            raw_entries = payload.get(key)
+            raw_entries = payload_map.get(key)
             if isinstance(raw_entries, list):
-                entries.extend(item for item in raw_entries if isinstance(item, dict))
+                raw_entries_list = cast(list[object], raw_entries)
+                for item_obj in raw_entries_list:
+                    if isinstance(item_obj, dict):
+                        entries.append(cast(dict[str, Any], item_obj))
 
         live_events: list[LiveEvent] = []
         for entry in entries:
@@ -315,14 +323,18 @@ class SportradarLiveStateVerifier:
         return live_events
 
     def _entry_to_live_event(self, sport: str, entry: dict[str, Any]) -> LiveEvent | None:
-        sport_event = entry.get("sport_event")
-        if not isinstance(sport_event, dict):
+        sport_event_obj: object = entry.get("sport_event")
+        if isinstance(sport_event_obj, dict):
+            sport_event = cast(dict[str, Any], sport_event_obj)
+        else:
             sport_event = entry
 
-        status_block = entry.get("sport_event_status")
-        if not isinstance(status_block, dict):
-            status_block = sport_event.get("sport_event_status") if isinstance(sport_event, dict) else None
-        if not isinstance(status_block, dict):
+        status_block_obj: object = entry.get("sport_event_status")
+        if not isinstance(status_block_obj, dict):
+            status_block_obj = sport_event.get("sport_event_status")
+        if isinstance(status_block_obj, dict):
+            status_block = cast(dict[str, Any], status_block_obj)
+        else:
             status_block = {}
 
         status = self._lower_or_none(status_block.get("status"))
@@ -330,7 +342,7 @@ class SportradarLiveStateVerifier:
         if not self._status_is_live(status, match_status):
             return None
 
-        competitors = sport_event.get("competitors") if isinstance(sport_event, dict) else None
+        competitors = sport_event.get("competitors")
         home_name, away_name = self._extract_competitors(competitors)
         if home_name is None or away_name is None:
             return None
@@ -365,13 +377,15 @@ class SportradarLiveStateVerifier:
     def _extract_competitors(raw_competitors: Any) -> tuple[str | None, str | None]:
         if not isinstance(raw_competitors, list):
             return None, None
+        competitors = cast(list[object], raw_competitors)
 
         home_name: str | None = None
         away_name: str | None = None
         fallback: list[str] = []
-        for item in raw_competitors:
-            if not isinstance(item, dict):
+        for item_obj in competitors:
+            if not isinstance(item_obj, dict):
                 continue
+            item = cast(dict[str, Any], item_obj)
             name = str(item.get("name") or "").strip()
             if not name:
                 continue

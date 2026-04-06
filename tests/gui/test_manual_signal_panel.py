@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import asdict
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
@@ -8,6 +9,7 @@ import pytest
 import src.gui.panels.base as base_panel_module
 import src.gui.panels.manual_signal as manual_signal_module
 from src.gui.event_bus import AppEventBus
+from src.manual_signal.models import TimeCheckResult
 
 
 class _FakeDPG:
@@ -98,6 +100,14 @@ def test_panel_subscribes_live_scan_events() -> None:
     assert "MANUAL_SIGNAL_MARKET_LOOKUP" in bus._subscribers
 
 
+def test_panel_subscribes_time_check_event() -> None:
+    bus = AppEventBus()
+
+    _ = manual_signal_module.ManualSignalPanel(bus=bus, runner=MagicMock(), proxy=MagicMock())
+
+    assert "MANUAL_SIGNAL_TIME_CHECK_RESULT" in bus._subscribers
+
+
 def test_on_analyze_keeps_live_bets_results_until_next_scan(monkeypatch) -> None:
     fake_dpg = _FakeDPG()
     _patch_fake_dpg(monkeypatch, fake_dpg)
@@ -112,18 +122,184 @@ def test_on_analyze_keeps_live_bets_results_until_next_scan(monkeypatch) -> None
     runner = _CaptureRunner()
     panel = manual_signal_module.ManualSignalPanel(bus=AppEventBus(), runner=runner)
 
-    fake_dpg.values["ms_match_input"] = "FaZe vs BIG / CS2"
+    fake_dpg.values["ms_match_input"] = "https://polymarket.com/esports/dota-2/premier-series/dota2-l1ga-pi-2026-04-06"
     fake_dpg.values["ms_live_bets_status"] = "Found 3 live bets"
     fake_dpg.values["ms_live_bets_log"] = "fetched=10 | returned=3"
     fake_dpg.values["ms_conclusion"] = "CONCLUSION: old"
 
     panel._on_analyze(None, None)
 
-    assert runner.calls == ["FaZe vs BIG / CS2"]
+    assert runner.calls == ["https://polymarket.com/esports/dota-2/premier-series/dota2-l1ga-pi-2026-04-06"]
     assert fake_dpg.values["ms_status_text"] == "Analyzing..."
     assert fake_dpg.values["ms_live_bets_status"] == "Found 3 live bets"
     assert fake_dpg.values["ms_live_bets_log"] == "fetched=10 | returned=3"
     assert fake_dpg.values["ms_conclusion"] == "CONCLUSION: --"
+
+
+def test_on_analyze_rejects_gamma_link(monkeypatch) -> None:
+    fake_dpg = _FakeDPG()
+    _patch_fake_dpg(monkeypatch, fake_dpg)
+
+    class _CaptureRunner:
+        def __init__(self) -> None:
+            self.calls: list[str] = []
+
+        def run_in_thread(self, raw_input: str) -> None:
+            self.calls.append(raw_input)
+
+    runner = _CaptureRunner()
+    panel = manual_signal_module.ManualSignalPanel(bus=AppEventBus(), runner=runner)
+
+    fake_dpg.values["ms_match_input"] = "https://gamma-api.polymarket.com/markets/1881444"
+    panel._on_analyze(None, None)
+
+    assert runner.calls == []
+    assert "valid polymarket.com market link" in fake_dpg.values["ms_status_text"]
+
+
+def test_on_check_time_shows_error_when_input_empty(monkeypatch) -> None:
+    fake_dpg = _FakeDPG()
+    _patch_fake_dpg(monkeypatch, fake_dpg)
+
+    panel = manual_signal_module.ManualSignalPanel(bus=AppEventBus(), runner=_FakeRunner())
+
+    panel._on_check_time(None, None)
+
+    assert fake_dpg.configured["ms_time_check_result_box"]["show"] is True
+    assert fake_dpg.configured["ms_time_check_error"]["show"] is True
+    assert "Vui long nhap link Polymarket" in fake_dpg.values["ms_time_check_error"]
+
+
+def test_on_check_time_rejects_gamma_link(monkeypatch) -> None:
+    fake_dpg = _FakeDPG()
+    _patch_fake_dpg(monkeypatch, fake_dpg)
+    fake_dpg.values["ms_match_input"] = "https://gamma-api.polymarket.com/markets/1881444"
+
+    panel = manual_signal_module.ManualSignalPanel(bus=AppEventBus(), runner=_FakeRunner())
+    panel._on_check_time(None, None)
+
+    assert fake_dpg.configured["ms_time_check_result_box"]["show"] is True
+    assert fake_dpg.configured["ms_time_check_error"]["show"] is True
+    assert "Link khong hop le" in fake_dpg.values["ms_time_check_error"]
+
+
+def test_on_check_time_disables_button_and_starts_worker(monkeypatch) -> None:
+    fake_dpg = _FakeDPG()
+    _patch_fake_dpg(monkeypatch, fake_dpg)
+    fake_dpg.values["ms_match_input"] = "https://polymarket.com/esports/dota-2/premier-series/dota2-l1ga-pi-2026-04-06"
+
+    captured: dict[str, Any] = {}
+
+    class _CaptureThread:
+        def __init__(self, target: Any, args: tuple[Any, ...] | None = None, **_kwargs: Any) -> None:
+            captured["target"] = target
+            captured["args"] = args or ()
+
+        def start(self) -> None:
+            captured["started"] = True
+
+    monkeypatch.setattr(manual_signal_module.threading, "Thread", _CaptureThread)
+
+    panel = manual_signal_module.ManualSignalPanel(
+        bus=AppEventBus(),
+        runner=_FakeRunner(),
+        time_checker=MagicMock(),
+    )
+    panel._on_check_time(None, None)
+
+    assert fake_dpg.configured["ms_time_check_btn"]["enabled"] is False
+    assert fake_dpg.configured["ms_time_check_btn"]["label"] == "Checking..."
+    assert fake_dpg.configured["ms_time_check_result_box"]["show"] is False
+    assert captured["target"] == panel._run_time_check
+    assert captured["args"] == ("https://polymarket.com/esports/dota-2/premier-series/dota2-l1ga-pi-2026-04-06",)
+    assert captured["started"] is True
+
+
+def test_run_time_check_publishes_success_payload(monkeypatch) -> None:
+    fake_dpg = _FakeDPG()
+    _patch_fake_dpg(monkeypatch, fake_dpg)
+    bus = AppEventBus()
+    expected = TimeCheckResult(
+        match_input="Team Home vs Team Away / League",
+        found=True,
+        period="2nd Half",
+        minutes_remaining=30,
+        match_confidence=0.9,
+        polymarket_confirmed=True,
+        polymarket_market_id="mkt-1",
+        error=None,
+    )
+    time_checker = MagicMock()
+    time_checker.check = AsyncMock(return_value=expected)
+
+    panel = manual_signal_module.ManualSignalPanel(bus=bus, runner=_FakeRunner(), time_checker=time_checker)
+    panel._run_time_check("Team Home vs Team Away / League")
+
+    event_type, payload = bus._queue.get_nowait()
+    assert event_type == "MANUAL_SIGNAL_TIME_CHECK_RESULT"
+    assert payload == asdict(expected)
+
+
+def test_on_time_check_result_updates_success_ui(monkeypatch) -> None:
+    fake_dpg = _FakeDPG()
+    _patch_fake_dpg(monkeypatch, fake_dpg)
+
+    panel = manual_signal_module.ManualSignalPanel(bus=AppEventBus(), runner=_FakeRunner())
+    panel._on_time_check_result(
+        {
+            "match_input": "Team Home vs Team Away / League",
+            "found": True,
+            "period": "2nd Half",
+            "minutes_remaining": 30,
+            "match_confidence": 0.85,
+            "polymarket_confirmed": True,
+            "polymarket_market_id": "mkt-1",
+            "error": None,
+        }
+    )
+
+    assert fake_dpg.configured["ms_time_check_btn"]["enabled"] is True
+    assert fake_dpg.configured["ms_time_check_btn"]["label"] == "Check Time Left"
+    assert fake_dpg.configured["ms_time_check_result_box"]["show"] is True
+    assert fake_dpg.values["ms_time_check_period"] == "Period: 2nd Half"
+    assert fake_dpg.values["ms_time_check_minutes"] == "Minutes remaining: 30 min"
+    assert fake_dpg.values["ms_time_check_confidence"] == "Match confidence: 85%"
+    assert fake_dpg.configured["ms_time_check_error"]["show"] is False
+
+
+def test_on_time_check_result_updates_error_ui(monkeypatch) -> None:
+    fake_dpg = _FakeDPG()
+    _patch_fake_dpg(monkeypatch, fake_dpg)
+
+    panel = manual_signal_module.ManualSignalPanel(bus=AppEventBus(), runner=_FakeRunner())
+    panel._on_time_check_result(
+        {
+            "match_input": "Team Home vs Team Away / League",
+            "found": False,
+            "period": None,
+            "minutes_remaining": None,
+            "match_confidence": 0.0,
+            "polymarket_confirmed": False,
+            "polymarket_market_id": None,
+            "error": "Khong tim thay tran dau dang dien ra",
+        }
+    )
+
+    assert fake_dpg.configured["ms_time_check_result_box"]["show"] is True
+    assert fake_dpg.configured["ms_time_check_error"]["show"] is True
+    assert "Khong tim thay tran dau dang dien ra" in fake_dpg.values["ms_time_check_error"]
+
+
+def test_reset_display_resets_time_check_section(monkeypatch) -> None:
+    fake_dpg = _FakeDPG()
+    _patch_fake_dpg(monkeypatch, fake_dpg)
+
+    panel = manual_signal_module.ManualSignalPanel(bus=AppEventBus(), runner=_FakeRunner())
+    panel._reset_display()
+
+    assert fake_dpg.configured["ms_time_check_result_box"]["show"] is False
+    assert fake_dpg.configured["ms_time_check_btn"]["enabled"] is True
+    assert fake_dpg.configured["ms_time_check_btn"]["label"] == "Check Time Left"
 
 
 def test_live_scan_result_shows_diagnostics_when_empty(monkeypatch) -> None:

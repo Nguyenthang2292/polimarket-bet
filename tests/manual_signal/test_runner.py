@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import asyncio
 import time
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 from src.db.models import MartingaleEventType
 from src.enrichment.serp_client import SerpResult
 from src.manual_signal.models import MarketLookupResult
+from src.manual_signal.polymarket_link import PolymarketLinkMarket
 from src.manual_signal.runner import ManualSignalRunner
 
 
@@ -48,6 +50,19 @@ class _StubGeminiClient:
                 ]
             )
         return "WINNER: Team Away\nCONFIDENCE: 0.55\nREASONING: Could be close."
+
+
+class _LoopTrackingGeminiClient(_StubGeminiClient):
+    def __init__(self) -> None:
+        self.loop_ids: list[int] = []
+
+    async def complete_with_search(self, prompt: str) -> str:
+        self.loop_ids.append(id(asyncio.get_running_loop()))
+        return await super().complete_with_search(prompt)
+
+    async def complete(self, prompt: str) -> str:
+        self.loop_ids.append(id(asyncio.get_running_loop()))
+        return await super().complete(prompt)
 
 
 class _StubSerpClient:
@@ -98,6 +113,30 @@ class _StubMarketLookup:
 class _FailingMarketLookup:
     async def lookup(self, _match):
         raise RuntimeError("lookup failed")
+
+
+class _StubLinkResolver:
+    async def resolve(self, _link: str) -> PolymarketLinkMarket:
+        return PolymarketLinkMarket(
+            input_link="https://polymarket.com/esports/dota-2/premier-series/dota2-l1ga-pi-2026-04-06",
+            slug="dota2-l1ga-pi-2026-04-06",
+            market_id="1881444",
+            question="Dota 2: L1ga Team vs Pipsqueak+4 - PREMIER SERIES Group B",
+            home_team="L1ga Team",
+            away_team="Pipsqueak+4",
+            league="PREMIER SERIES Group B",
+            period="3/3",
+            is_live=True,
+            closed=False,
+            game_start_time=datetime(2026, 4, 6, 7, 0, tzinfo=timezone.utc),
+            end_time=datetime(2026, 4, 6, 13, 0, tzinfo=timezone.utc),
+        )
+
+
+def _wait_runner_done(runner: ManualSignalRunner, timeout: float = 5.0) -> None:
+    deadline = time.time() + timeout
+    while runner._running and time.time() < deadline:
+        time.sleep(0.05)
 
 
 def test_runner_happy_path_publishes_all_stages() -> None:
@@ -190,9 +229,7 @@ def test_run_in_thread_publishes_started_and_resets_running_flag() -> None:
     assert "Team Home vs Team Away / League" in started_payload["match_raw"]
 
     # Wait for the daemon thread to finish (up to 5s)
-    deadline = time.time() + 5.0
-    while runner._running and time.time() < deadline:
-        time.sleep(0.05)
+    _wait_runner_done(runner)
 
     assert not runner._running, "_running must be reset to False after pipeline completes"
     assert any(et == "MANUAL_SIGNAL_COMPLETE" for et, _ in bus.events)
@@ -233,9 +270,7 @@ def test_run_in_thread_ignores_concurrent_call_while_running() -> None:
     assert len(started_events) == 1, "Concurrent call must not emit a second MANUAL_SIGNAL_STARTED"
 
     # Clean up: wait for thread to finish
-    deadline = time.time() + 5.0
-    while runner._running and time.time() < deadline:
-        time.sleep(0.05)
+    _wait_runner_done(runner)
 
 
 def test_runner_reports_input_error_for_invalid_format() -> None:
@@ -253,3 +288,44 @@ def test_runner_reports_input_error_for_invalid_format() -> None:
     asyncio.run(runner._run("Team Home vs Team Away"))
 
     assert any(event_type == "MANUAL_SIGNAL_ERROR" for event_type, _ in bus.events)
+
+
+def test_run_in_thread_reuses_same_event_loop_across_runs() -> None:
+    bus = _RecordingBus()
+    gemini_client = _LoopTrackingGeminiClient()
+    runner = ManualSignalRunner(
+        bus=bus,
+        grok_client=_StubGrokClient(),
+        gemini_client=gemini_client,
+        serp_client=_StubSerpClient(),
+        iching_filter=None,
+        dynamo_reader=_StubDynamoReader(),
+        martingale_repo=_StubMartingaleRepo(),
+    )
+
+    runner.run_in_thread("Team Home vs Team Away / League")
+    _wait_runner_done(runner)
+    runner.run_in_thread("Team Home vs Team Away / League")
+    _wait_runner_done(runner)
+
+    assert len(gemini_client.loop_ids) > 0
+    assert len(set(gemini_client.loop_ids)) == 1
+
+
+def test_runner_accepts_polymarket_link_input() -> None:
+    bus = _RecordingBus()
+    runner = ManualSignalRunner(
+        bus=bus,
+        grok_client=_StubGrokClient(),
+        gemini_client=_StubGeminiClient(),
+        serp_client=_StubSerpClient(),
+        iching_filter=None,
+        dynamo_reader=_StubDynamoReader(),
+        martingale_repo=_StubMartingaleRepo(),
+        link_resolver=_StubLinkResolver(),
+    )
+
+    asyncio.run(runner._run("https://polymarket.com/esports/dota-2/premier-series/dota2-l1ga-pi-2026-04-06"))
+
+    event_types = [event_type for event_type, _ in bus.events]
+    assert "MANUAL_SIGNAL_COMPLETE" in event_types

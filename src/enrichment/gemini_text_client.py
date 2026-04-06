@@ -42,8 +42,17 @@ class GeminiTextClient:
             raise ImportError(
                 "google-genai package is required for GeminiTextClient",
             ) from exc
+        try:
+            from google.genai import types  # type: ignore[import-not-found]
+        except ImportError as exc:
+            raise ImportError(
+                "google-genai package is required for GeminiTextClient",
+            ) from exc
 
-        return genai.Client(api_key=api_key)
+        return genai.Client(
+            api_key=api_key,
+            http_options=types.HttpOptions(timeout=70_000),
+        )
 
     async def complete(self, prompt: str) -> str:
         response = await self._generate_content(prompt)
@@ -65,10 +74,7 @@ class GeminiTextClient:
         if config is not None:
             kwargs["config"] = config
         try:
-            return await asyncio.to_thread(
-                self._client.models.generate_content,
-                **kwargs,
-            )
+            return await self._client.aio.models.generate_content(**kwargs)
         except Exception as exc:
             # Model đã được discover nhưng không khả dụng trên API version hiện tại (404 NOT_FOUND).
             # Reset về fallback model và thử lại một lần.
@@ -84,10 +90,7 @@ class GeminiTextClient:
                     self._resolved_model = fallback
                     self.model = fallback
                 kwargs["model"] = fallback
-                return await asyncio.to_thread(
-                    self._client.models.generate_content,
-                    **kwargs,
-                )
+                return await self._client.aio.models.generate_content(**kwargs)
             raise
 
     async def _resolve_model_name(self) -> str:
@@ -108,7 +111,7 @@ class GeminiTextClient:
 
             # Auto-discovery: nếu models.list() thất bại (timeout, firewall), fallback ngay
             try:
-                self._resolved_model = await asyncio.to_thread(self._discover_latest_model)
+                self._resolved_model = await self._discover_latest_model()
             except Exception as exc:
                 self._resolved_model = _FALLBACK_MODELS[0]
                 _log.warning(
@@ -121,9 +124,10 @@ class GeminiTextClient:
             self.model = self._resolved_model
             return self._resolved_model
 
-    def _discover_latest_model(self) -> str:
+    async def _discover_latest_model(self) -> str:
         candidates: list[str] = []
-        for item in self._client.models.list():
+        pager = await self._client.aio.models.list()
+        async for item in pager:
             name = getattr(item, "name", None)
             if not isinstance(name, str):
                 continue

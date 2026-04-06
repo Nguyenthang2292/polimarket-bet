@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import asdict
 import threading
 from typing import Any, TYPE_CHECKING, cast
 
@@ -10,6 +11,9 @@ import dearpygui.dearpygui as _dpg
 
 from src.gui.event_bus import AppEventBus
 from src.gui.panels.base import BasePanel
+from src.manual_signal.models import TimeCheckResult
+from src.manual_signal.polymarket_link import is_supported_polymarket_link
+from src.manual_signal.time_checker import TimeChecker
 
 if TYPE_CHECKING:
     from src.gui.models.control_proxy import ControlProxy
@@ -56,6 +60,12 @@ _TAG_LIVE_BETS_MAX_ELAPSED_INPUT = "ms_live_bets_max_elapsed_pct_input"
 _TAG_LIVE_BETS_MOMENTUM_ENABLED = "ms_live_bets_momentum_enabled"
 _TAG_LIVE_BETS_MIN_MOMENTUM_INPUT = "ms_live_bets_min_momentum_pct_input"
 _TAG_LIVE_BETS_MAX_MOMENTUM_INPUT = "ms_live_bets_max_momentum_pct_input"
+_TAG_TIME_CHECK_BTN = "ms_time_check_btn"
+_TAG_TIME_CHECK_RESULT_BOX = "ms_time_check_result_box"
+_TAG_TIME_CHECK_PERIOD = "ms_time_check_period"
+_TAG_TIME_CHECK_MINUTES = "ms_time_check_minutes"
+_TAG_TIME_CHECK_CONFIDENCE = "ms_time_check_confidence"
+_TAG_TIME_CHECK_ERROR = "ms_time_check_error"
 _DEFAULT_LIVE_BETS_MIN_ELAPSED_PCT = 20.0
 _DEFAULT_LIVE_BETS_MAX_ELAPSED_PCT = 60.0
 _DEFAULT_LIVE_BETS_MIN_MOMENTUM_PCT = 30.0
@@ -72,11 +82,13 @@ class ManualSignalPanel(BasePanel):
         runner: Any,
         proxy: "ControlProxy | None" = None,
         scanner: Any | None = None,
+        time_checker: TimeChecker | None = None,
     ) -> None:
         super().__init__(bus, tag="panel_manual_signal")
         self._runner = runner
         self._proxy = proxy
         self._scanner = scanner
+        self._time_checker = time_checker
         self._subscriptions_bound = False
         self._live_session: dict[str, Any] | None = None
         self._bind_subscriptions()
@@ -90,13 +102,13 @@ class ManualSignalPanel(BasePanel):
             dpg.add_text("MANUAL SIGNAL", color=(123, 237, 159))
             dpg.add_separator()
             dpg.add_spacer(height=6)
-            dpg.add_text("Enter match in format: Team A vs Team B / League")
+            dpg.add_text("Enter Polymarket market link")
             with dpg.group(horizontal=True):
                 dpg.add_input_text(
                     tag="ms_match_input",
                     width=560,
                     default_value="",
-                    hint="Zhejiang Zhiye FC vs Chongqing Tonglianglong / CSL",
+                    hint="https://polymarket.com/esports/dota-2/premier-series/dota2-l1ga-pi-2026-04-06",
                 )
                 dpg.add_button(label="Analyze", tag="ms_analyze_btn", callback=self._on_analyze, width=140)
                 dpg.bind_item_theme("ms_analyze_btn", "ms_btn_theme_orange")
@@ -176,6 +188,7 @@ class ManualSignalPanel(BasePanel):
                         pass
 
             self._build_take_profit_section()
+            self._build_time_check_section()
 
             dpg.add_spacer(height=10)
             dpg.add_separator()
@@ -348,6 +361,29 @@ class ManualSignalPanel(BasePanel):
             dpg.add_spacer(width=6)
             dpg.add_text("-", tag="ms_tp_pnl_display")
 
+    def _build_time_check_section(self) -> None:
+        dpg.add_separator()
+        dpg.add_button(
+            label="Check Time Left",
+            tag=_TAG_TIME_CHECK_BTN,
+            callback=self._on_check_time,
+            width=160,
+        )
+        dpg.bind_item_theme(_TAG_TIME_CHECK_BTN, "ms_btn_theme_orange")
+        with dpg.group(tag=_TAG_TIME_CHECK_RESULT_BOX, show=False):
+            dpg.add_spacer(height=6)
+            with dpg.child_window(border=True, width=-1, height=90):
+                dpg.add_text("Period: --", tag=_TAG_TIME_CHECK_PERIOD)
+                dpg.add_text("Minutes remaining: --", tag=_TAG_TIME_CHECK_MINUTES)
+                dpg.add_text("Match confidence: --", tag=_TAG_TIME_CHECK_CONFIDENCE)
+                dpg.add_text(
+                    "",
+                    tag=_TAG_TIME_CHECK_ERROR,
+                    color=(247, 37, 133),
+                    show=False,
+                    wrap=420,
+                )
+
     @staticmethod
     def _source_card_theme_by_error(error: Any) -> str:
         if error:
@@ -364,6 +400,7 @@ class ManualSignalPanel(BasePanel):
         self._bus.subscribe("MANUAL_SIGNAL_SIZING", self._on_sizing)
         self._bus.subscribe("MANUAL_SIGNAL_MARKET_LOOKUP", self._on_market_lookup)
         self._bus.subscribe("MANUAL_SIGNAL_LIVE_SCAN_RESULT", self._on_live_scan_result)
+        self._bus.subscribe("MANUAL_SIGNAL_TIME_CHECK_RESULT", self._on_time_check_result)
         self._bus.subscribe("MANUAL_SIGNAL_COMPLETE", self._on_complete)
         self._bus.subscribe("MANUAL_SIGNAL_ERROR", self._on_error)
         self._bus.subscribe("DATA_UPDATED", self._on_data_updated)
@@ -372,7 +409,13 @@ class ManualSignalPanel(BasePanel):
     def _on_analyze(self, _sender: Any, _app_data: Any) -> None:
         raw_input = str(dpg.get_value("ms_match_input") or "").strip()
         if not raw_input:
-            self._set_text_value("ms_status_text", "Please enter a match")
+            self._set_text_value("ms_status_text", "Please enter a Polymarket link")
+            return
+        if not is_supported_polymarket_link(raw_input):
+            self._set_text_value(
+                "ms_status_text",
+                "Please enter a valid polymarket.com market link",
+            )
             return
         self._reset_display(reset_live_bets=False)
         self._set_text_value("ms_status_text", "Analyzing...")
@@ -382,6 +425,115 @@ class ManualSignalPanel(BasePanel):
         except Exception as exc:
             self._set_text_value("ms_status_text", f"Error: {exc}")
             dpg.configure_item("ms_analyze_btn", enabled=True)
+
+    def _on_check_time(self, _sender: Any, _app_data: Any) -> None:
+        raw_input = str(dpg.get_value("ms_match_input") or "").strip()
+        if not raw_input:
+            self._on_time_check_result(
+                {
+                    "match_input": "",
+                    "found": False,
+                    "period": None,
+                    "minutes_remaining": None,
+                    "match_confidence": 0.0,
+                    "polymarket_confirmed": False,
+                    "polymarket_market_id": None,
+                    "error": "Vui long nhap link Polymarket de kiem tra thoi gian",
+                }
+            )
+            return
+        if not is_supported_polymarket_link(raw_input):
+            self._on_time_check_result(
+                {
+                    "match_input": raw_input,
+                    "found": False,
+                    "period": None,
+                    "minutes_remaining": None,
+                    "match_confidence": 0.0,
+                    "polymarket_confirmed": False,
+                    "polymarket_market_id": None,
+                    "error": "Link khong hop le. Vui long nhap link polymarket.com",
+                }
+            )
+            return
+
+        dpg.configure_item(_TAG_TIME_CHECK_BTN, enabled=False, label="Checking...")
+        dpg.configure_item(_TAG_TIME_CHECK_RESULT_BOX, show=False)
+        if self._time_checker is None:
+            self._on_time_check_result(
+                {
+                    "match_input": raw_input,
+                    "found": False,
+                    "period": None,
+                    "minutes_remaining": None,
+                    "match_confidence": 0.0,
+                    "polymarket_confirmed": False,
+                    "polymarket_market_id": None,
+                    "error": "TimeChecker not available",
+                }
+            )
+            return
+
+        threading.Thread(
+            target=self._run_time_check,
+            args=(raw_input,),
+            daemon=True,
+            name="manual-signal-time-check",
+        ).start()
+
+    def _run_time_check(self, match_input: str) -> None:
+        try:
+            result = asyncio.run(self._time_checker.check(match_input))
+            self._bus.publish("MANUAL_SIGNAL_TIME_CHECK_RESULT", asdict(result))
+        except Exception as exc:
+            error_result = TimeCheckResult(
+                match_input=match_input,
+                found=False,
+                period=None,
+                minutes_remaining=None,
+                match_confidence=0.0,
+                polymarket_confirmed=False,
+                polymarket_market_id=None,
+                error=f"Unexpected error: {exc}",
+            )
+            self._bus.publish("MANUAL_SIGNAL_TIME_CHECK_RESULT", asdict(error_result))
+
+    def _on_time_check_result(self, payload: Any) -> None:
+        if isinstance(payload, TimeCheckResult):
+            data = payload
+        else:
+            raw = self._payload_dict(payload)
+            data = TimeCheckResult(
+                match_input=str(raw.get("match_input") or ""),
+                found=bool(raw.get("found")),
+                period=str(raw.get("period")).strip() if raw.get("period") else None,
+                minutes_remaining=int(raw["minutes_remaining"]) if raw.get("minutes_remaining") is not None else None,
+                match_confidence=float(raw.get("match_confidence") or 0.0),
+                polymarket_confirmed=bool(raw.get("polymarket_confirmed")),
+                polymarket_market_id=str(raw.get("polymarket_market_id")).strip()
+                if raw.get("polymarket_market_id")
+                else None,
+                error=str(raw.get("error")).strip() if raw.get("error") else None,
+            )
+
+        dpg.configure_item(_TAG_TIME_CHECK_BTN, enabled=True, label="Check Time Left")
+        dpg.configure_item(_TAG_TIME_CHECK_RESULT_BOX, show=True)
+
+        has_error = bool(data.error or not data.found)
+        dpg.configure_item(_TAG_TIME_CHECK_PERIOD, show=not has_error)
+        dpg.configure_item(_TAG_TIME_CHECK_MINUTES, show=not has_error)
+        dpg.configure_item(_TAG_TIME_CHECK_CONFIDENCE, show=not has_error)
+
+        if has_error:
+            dpg.configure_item(_TAG_TIME_CHECK_ERROR, show=True)
+            self._set_text_value(_TAG_TIME_CHECK_ERROR, f"WARNING: {data.error or 'Khong tim thay tran dau dang dien ra'}")
+            return
+
+        dpg.configure_item(_TAG_TIME_CHECK_ERROR, show=False)
+        self._set_text_value(_TAG_TIME_CHECK_PERIOD, f"Period: {data.period or 'N/A'}")
+        minutes_text = "N/A" if data.minutes_remaining is None else f"{data.minutes_remaining} min"
+        self._set_text_value(_TAG_TIME_CHECK_MINUTES, f"Minutes remaining: {minutes_text}")
+        self._set_text_value(_TAG_TIME_CHECK_CONFIDENCE, f"Match confidence: {data.match_confidence:.0%}")
 
     def _on_momentum_filter_toggle(self, _sender: Any, app_data: Any) -> None:
         enabled = bool(app_data) if isinstance(app_data, bool) else self._is_momentum_filter_enabled()
@@ -853,20 +1005,18 @@ class ManualSignalPanel(BasePanel):
             has_real_teams = (
                 home not in ("YES", "NO", "Home") and away not in ("YES", "NO", "Away")
             )
+            match_input_text = f"https://polymarket.com/?market_id={market_id}"
 
             if has_real_teams:
                 teams_label = f"{home} vs {away}"
                 momentum_label = f"{leading_team} {leading_odds:.0%}"
-                match_input_text = f"{home} vs {away} / {sport}"
             elif question_text:
                 short_q = question_text[:55] + ("…" if len(question_text) > 55 else "")
                 teams_label = short_q
                 momentum_label = f"{leading_odds:.0%}"
-                match_input_text = question_text
             else:
                 teams_label = "YES vs NO"
                 momentum_label = f"{leading_odds:.0%}"
-                match_input_text = sport
 
             verification_source = self._resolve_live_verification_source(data, diagnostics)
             label = self._build_live_bet_label(
@@ -1135,6 +1285,23 @@ class ManualSignalPanel(BasePanel):
             dpg.configure_item(_TAG_POLY_WARNING_BOX, show=False)
         if dpg.does_item_exist(_TAG_THREE_WAY_BANNER):
             dpg.configure_item(_TAG_THREE_WAY_BANNER, show=False)
+
+        if dpg.does_item_exist(_TAG_TIME_CHECK_RESULT_BOX):
+            dpg.configure_item(_TAG_TIME_CHECK_RESULT_BOX, show=False)
+        if dpg.does_item_exist(_TAG_TIME_CHECK_BTN):
+            dpg.configure_item(_TAG_TIME_CHECK_BTN, enabled=True, label="Check Time Left")
+        self._set_text_value(_TAG_TIME_CHECK_PERIOD, "Period: --")
+        self._set_text_value(_TAG_TIME_CHECK_MINUTES, "Minutes remaining: --")
+        self._set_text_value(_TAG_TIME_CHECK_CONFIDENCE, "Match confidence: --")
+        self._set_text_value(_TAG_TIME_CHECK_ERROR, "")
+        if dpg.does_item_exist(_TAG_TIME_CHECK_ERROR):
+            dpg.configure_item(_TAG_TIME_CHECK_ERROR, show=False)
+        if dpg.does_item_exist(_TAG_TIME_CHECK_PERIOD):
+            dpg.configure_item(_TAG_TIME_CHECK_PERIOD, show=True)
+        if dpg.does_item_exist(_TAG_TIME_CHECK_MINUTES):
+            dpg.configure_item(_TAG_TIME_CHECK_MINUTES, show=True)
+        if dpg.does_item_exist(_TAG_TIME_CHECK_CONFIDENCE):
+            dpg.configure_item(_TAG_TIME_CHECK_CONFIDENCE, show=True)
 
         if reset_live_bets:
             self._set_text_value(_TAG_LIVE_BETS_STATUS, "")

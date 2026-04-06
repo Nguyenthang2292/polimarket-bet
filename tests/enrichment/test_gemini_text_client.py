@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from unittest.mock import MagicMock, patch
 
@@ -35,25 +36,82 @@ class _ModelSpec:
     supported_generation_methods: list[str] | None = None
 
 
-class _FakeModels:
-    def __init__(self, response: _Response, available_models: list[_ModelSpec] | None = None):
+class _AsyncModelIterator:
+    def __init__(self, models: list[_ModelSpec]) -> None:
+        self._models = models
+        self._index = 0
+
+    def __aiter__(self) -> _AsyncModelIterator:
+        return self
+
+    async def __anext__(self) -> _ModelSpec:
+        if self._index >= len(self._models):
+            raise StopAsyncIteration
+        item = self._models[self._index]
+        self._index += 1
+        return item
+
+
+class _FakeAioModels:
+    def __init__(self, response: _Response, available_models: list[_ModelSpec] | None = None) -> None:
         self.response = response
         self.called_with: dict[str, object] = {}
         self.available_models = available_models or []
 
-    def generate_content(self, *, model: str, contents: str, config: object | None = None) -> _Response:
+    async def generate_content(
+        self, *, model: str, contents: str, config: object | None = None
+    ) -> _Response:
         self.called_with = {"model": model, "contents": contents}
         if config is not None:
             self.called_with["config"] = config
         return self.response
 
-    def list(self) -> list[_ModelSpec]:
-        return self.available_models
+    async def list(self) -> _AsyncModelIterator:
+        return _AsyncModelIterator(self.available_models)
+
+
+class _FakeAioClient:
+    def __init__(self, models: _FakeAioModels) -> None:
+        self.models = models
 
 
 class _FakeClient:
-    def __init__(self, response: _Response, available_models: list[_ModelSpec] | None = None):
-        self.models = _FakeModels(response=response, available_models=available_models)
+    def __init__(self, response: _Response, available_models: list[_ModelSpec] | None = None) -> None:
+        aio_models = _FakeAioModels(response=response, available_models=available_models)
+        self.aio = _FakeAioClient(models=aio_models)
+        self._aio_models = aio_models
+
+    @property
+    def models(self) -> _FakeAioModels:
+        return self._aio_models
+
+
+class _FakeAioModels404(_FakeAioModels):
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self._call_count = 0
+
+    async def generate_content(
+        self, *, model: str, contents: str, config: object | None = None
+    ) -> _Response:
+        self._call_count += 1
+        if self._call_count == 1:
+            raise RuntimeError("404 NOT_FOUND. models/gemini-3.0-flash is not found")
+        self.called_with = {"model": model, "contents": contents}
+        if config is not None:
+            self.called_with["config"] = config
+        return _Response(text="fallback response")
+
+
+def test_build_client_sets_http_timeout() -> None:
+    sentinel = object()
+    with patch("google.genai.Client", return_value=sentinel) as client_cls:
+        client = GeminiTextClient._build_client("k")
+
+    assert client is sentinel
+    _, kwargs = client_cls.call_args
+    assert kwargs["api_key"] == "k"
+    assert kwargs["http_options"].timeout == 70_000
 
 
 @pytest.mark.asyncio
@@ -146,32 +204,37 @@ async def test_complete_auto_falls_back_when_no_generation_model_found() -> None
     client = GeminiTextClient(api_key="k", model="latest", client=fake_client)
 
     output = await client.complete("prompt")
+
     assert output == "unused"
     assert fake_client.models.called_with["model"] == "gemini-2.5-flash"
 
 
 @pytest.mark.asyncio
 async def test_generate_content_retries_fallback_on_404() -> None:
-    """Khi model được discover trả 404 NOT_FOUND, client tự động reset về
-    fallback model và thử lại — không raise exception ra ngoài."""
-    call_count = 0
-
-    class _FakeModels404(_FakeModels):
-        def generate_content(self, *, model: str, contents: str, config: object | None = None) -> _Response:
-            nonlocal call_count
-            call_count += 1
-            if call_count == 1:
-                raise RuntimeError("404 NOT_FOUND. models/gemini-3.0-flash is not found for API version v1beta")
-            self.called_with = {"model": model, "contents": contents}
-            return _Response(text="fallback response")
-
+    aio_models = _FakeAioModels404(_Response(text="unreachable"))
     fake_client = MagicMock()
-    fake_client.models = _FakeModels404(_Response(text="unreachable"))
+    fake_client.aio.models = aio_models
     client = GeminiTextClient(api_key="k", model="gemini-3.0-flash", client=fake_client)
 
     output = await client.complete("prompt")
 
     assert output == "fallback response"
-    assert call_count == 2
-    assert fake_client.models.called_with["model"] == "gemini-2.5-flash"
+    assert aio_models._call_count == 2
+    assert aio_models.called_with["model"] == "gemini-2.5-flash"
     assert client.model == "gemini-2.5-flash"
+
+
+@pytest.mark.asyncio
+async def test_complete_can_be_cancelled_by_wait_for() -> None:
+    async def slow_generate(**kwargs):
+        await asyncio.sleep(10)
+        return _Response(text="never")
+
+    aio_models = _FakeAioModels(_Response(text="never"))
+    aio_models.generate_content = slow_generate
+    fake_client = MagicMock()
+    fake_client.aio.models = aio_models
+    client = GeminiTextClient(api_key="k", model="gemini-3-flash-preview", client=fake_client)
+
+    with pytest.raises((asyncio.TimeoutError, TimeoutError)):
+        await asyncio.wait_for(client.complete("prompt"), timeout=0.05)

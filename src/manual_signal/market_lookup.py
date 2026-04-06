@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Literal
+from typing import Any, Literal, cast
 
 import httpx
 import structlog
@@ -32,7 +32,9 @@ class PolymarketMarketLookup:
         if not markets:
             return self._not_found()
 
-        scored = [(self._score_market_match(market, match), market) for market in markets]
+        scored: list[tuple[float, dict[str, Any]]] = [
+            (self._score_market_match(market, match), market) for market in markets
+        ]
         scored.sort(key=lambda item: item[0], reverse=True)
         best_score, best_market = scored[0]
 
@@ -73,7 +75,7 @@ class PolymarketMarketLookup:
             warning=warning,
         )
 
-    async def _search_markets(self, query: str) -> list[dict]:
+    async def _search_markets(self, query: str) -> list[dict[str, Any]]:
         params = {
             "search": query,
             "active": "true",
@@ -83,17 +85,27 @@ class PolymarketMarketLookup:
         async with httpx.AsyncClient(timeout=self._timeout) as client:
             response = await client.get(f"{GAMMA_BASE}/markets", params=params)
             response.raise_for_status()
-            payload = response.json()
-        return payload if isinstance(payload, list) else []
+            payload_obj: object = response.json()
 
-    def _classify_market(self, market: dict) -> Literal["binary", "three_way", "unknown"]:
+        if not isinstance(payload_obj, list):
+            return []
+
+        payload_list = cast(list[object], payload_obj)
+        markets: list[dict[str, Any]] = []
+        for item_obj in payload_list:
+            if isinstance(item_obj, dict):
+                markets.append(cast(dict[str, Any], item_obj))
+        return markets
+
+    def _classify_market(self, market: dict[str, Any]) -> Literal["binary", "three_way", "unknown"]:
         try:
-            outcomes_raw = market.get("outcomes")
+            outcomes_raw: object = market.get("outcomes")
             if not outcomes_raw:
                 return "unknown"
-            outcomes = json.loads(outcomes_raw) if isinstance(outcomes_raw, str) else outcomes_raw
-            if not isinstance(outcomes, list):
+            outcomes_obj: object = json.loads(outcomes_raw) if isinstance(outcomes_raw, str) else outcomes_raw
+            if not isinstance(outcomes_obj, list):
                 return "unknown"
+            outcomes = cast(list[object], outcomes_obj)
             if len(outcomes) == 2:
                 return "binary"
             if len(outcomes) >= 3:
@@ -102,19 +114,24 @@ class PolymarketMarketLookup:
         except (json.JSONDecodeError, TypeError):
             return "unknown"
 
-    def _extract_odds(self, market: dict) -> tuple[float | None, float | None]:
+    def _extract_odds(self, market: dict[str, Any]) -> tuple[float | None, float | None]:
         try:
-            prices_raw = market.get("outcomePrices")
+            prices_raw: object = market.get("outcomePrices")
             if not prices_raw:
                 return None, None
-            prices = json.loads(prices_raw) if isinstance(prices_raw, str) else prices_raw
-            if not isinstance(prices, list) or len(prices) < 2:
+            prices_obj: object = json.loads(prices_raw) if isinstance(prices_raw, str) else prices_raw
+            if not isinstance(prices_obj, list):
                 return None, None
-            return float(prices[0]), float(prices[1])
+            prices = cast(list[object], prices_obj)
+            if len(prices) < 2:
+                return None, None
+            first_text: str = str(prices[0])
+            second_text: str = str(prices[1])
+            return float(first_text), float(second_text)
         except (json.JSONDecodeError, TypeError, ValueError):
             return None, None
 
-    def _score_market_match(self, market: dict, match: MatchInput) -> float:
+    def _score_market_match(self, market: dict[str, Any], match: MatchInput) -> float:
         question = str(market.get("question") or "").lower()
         if not question:
             return 0.0

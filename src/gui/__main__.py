@@ -378,6 +378,7 @@ def main() -> None:
         SportradarLiveStateVerifier,
     )
     from src.manual_signal.market_lookup import PolymarketMarketLookup
+    from src.manual_signal.time_checker import TimeChecker
     from src.manual_signal.runner import ManualSignalRunner, MockManualSignalRunner
     from src.ingestion.polymarket_client import PolymarketClient
     from src.execution.clob_client import CLOBClient
@@ -593,9 +594,15 @@ def main() -> None:
     )
 
     market_lookup = None
+    time_checker = None
     live_bet_scanner = None
     if not MOCK_MODE:
         market_lookup = PolymarketMarketLookup(timeout=10.0)
+        if shared_gemini_client is not None:
+            time_checker = TimeChecker(
+                gemini_client=shared_gemini_client,
+                market_lookup=market_lookup,
+            )
         live_verifiers = []
         if shared_gemini_client is not None:
             live_verifiers.append(GeminiSearchLiveStateVerifier(shared_gemini_client))
@@ -654,6 +661,7 @@ def main() -> None:
         runner=manual_runner,
         proxy=control_proxy,
         scanner=live_bet_scanner,
+        time_checker=time_checker,
     )
 
     poller.start()
