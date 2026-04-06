@@ -69,6 +69,7 @@ class ManualSignalRunner:
         grok_client: Any | None,
         gemini_client: Any | None,
         serp_client: Any | None,
+        pytrends_adapter: Any | None = None,
         iching_filter: _IChingFilterLike | None,
         dynamo_reader: _DynamoReaderLike | None,
         martingale_repo: _MartingaleRepoLike | None,
@@ -78,7 +79,7 @@ class ManualSignalRunner:
         self._bus = bus
         self._grok_source = GrokSignalSource(grok_client)
         self._gemini_source = GeminiSignalSource(gemini_client)
-        self._serp_source = SerpSignalSource(serp_client, gemini_client)
+        self._serp_source = SerpSignalSource(serp_client, gemini_client, pytrends_adapter)
         self._aggregator = WeightedAggregator()
         self._sizing_advisor = GeminiSizingAdvisor(gemini_client)
         self._iching_filter = iching_filter
@@ -101,6 +102,9 @@ class ManualSignalRunner:
     def event_loop(self) -> asyncio.AbstractEventLoop | None:
         loop = self._loop
         return loop if loop is not None and not loop.is_closed() else None
+
+    def ensure_event_loop(self) -> asyncio.AbstractEventLoop:
+        return self._ensure_async_loop()
 
     def run_in_thread(self, raw_input: str) -> bool:
         raw = str(raw_input or "").strip()

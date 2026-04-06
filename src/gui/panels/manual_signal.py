@@ -531,7 +531,18 @@ class ManualSignalPanel(BasePanel):
                 self._bus.publish("MANUAL_SIGNAL_TIME_CHECK_RESULT", asdict(error_result))
                 return
 
-            result = asyncio.run(checker.check(match_input))
+            loop: asyncio.AbstractEventLoop | None = None
+            if hasattr(self._runner, "ensure_event_loop"):
+                try:
+                    loop = self._runner.ensure_event_loop()
+                except Exception:
+                    loop = None
+
+            if loop is not None and not loop.is_closed():
+                future = asyncio.run_coroutine_threadsafe(checker.check(match_input), loop)
+                result = future.result(timeout=75.0)
+            else:
+                result = asyncio.run(checker.check(match_input))
             self._bus.publish("MANUAL_SIGNAL_TIME_CHECK_RESULT", asdict(result))
         except Exception as exc:
             error_result = TimeCheckResult(

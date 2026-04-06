@@ -7,6 +7,7 @@ import structlog
 from src.enrichment.gemini_text_client import GeminiTextClient
 from src.enrichment.provider_mesh.models import DegradeMetadata
 from src.enrichment.grok_client import GrokClient
+from src.enrichment.pytrends_adapter import PyTrendsAdapter
 from src.enrichment.serp_client import SerpApiClient
 from src.manual_signal.models import MatchInput, SourceResult
 
@@ -341,10 +342,12 @@ class SerpSignalSource:
         self,
         serp_client: SerpApiClient | None,
         gemini_client: GeminiTextClient | None,
+        pytrends_adapter: PyTrendsAdapter | None = None,
         weight: float = 0.20,
     ) -> None:
         self._serp = serp_client
         self._gemini = gemini_client
+        self._pytrends = pytrends_adapter
         self.weight = weight
 
     async def predict(self, match: MatchInput) -> SourceResult:
@@ -391,6 +394,9 @@ class SerpSignalSource:
             )
             return _apply_metadata(parsed, metadata)
         except Exception as exc:
+            fallback = await self._try_pytrends_fallback(match)
+            if fallback is not None:
+                return fallback
             return SourceResult(
                 source="serp",
                 weight=self.weight,
@@ -399,3 +405,34 @@ class SerpSignalSource:
                 confidence=0.0,
                 error=f"{type(exc).__name__}: {exc}",
             )
+
+    async def _try_pytrends_fallback(self, match: MatchInput) -> SourceResult | None:
+        if self._pytrends is None or self._gemini is None:
+            return None
+        try:
+            keywords = [match.home_team, match.away_team, match.league]
+            trend_context = await self._pytrends.get_trend_context(keywords)
+            if trend_context.is_empty:
+                return None
+            synthesis_prompt = (
+                f"Dua tren du lieu Google Trends ve tran dau "
+                f"{match.home_team} vs {match.away_team} ({match.league}):\n\n"
+                f"{trend_context.summary}\n\n"
+                f"{_build_analysis_prompt(match)}"
+            )
+            _hint = f"serp_pytrends:{match.home_team}|{match.away_team}|{match.league}:{_SERP_SYNTH_CACHE_V}"
+            if hasattr(self._gemini, "last_metadata"):
+                raw = await self._gemini.complete(synthesis_prompt, cache_key_hint=_hint)
+            else:
+                raw = await asyncio.wait_for(self._gemini.complete(synthesis_prompt), timeout=15.0)
+            parsed = _parse_source_result("serp", self.weight, raw, match)
+            pytrends_meta = DegradeMetadata(
+                degraded=True,
+                missing_sources=("serp",),
+                penalty_applied=0.08,
+                fallback_used=True,
+                cache_state="miss",
+            )
+            return _apply_metadata(parsed, _merge_metadata(pytrends_meta, _read_client_metadata(self._gemini)))
+        except Exception:
+            return None

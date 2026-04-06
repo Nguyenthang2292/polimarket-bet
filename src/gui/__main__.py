@@ -448,6 +448,7 @@ def main() -> None:
     shared_serp_client = None
     shared_provider_mesh = None
     shared_enrichment_service = None
+    pytrends_adapter = None
     if not MOCK_MODE:
         shared_grok_client = GrokClient(
             api_key=settings.grok_api_key,
@@ -665,6 +666,7 @@ def main() -> None:
             grok_client=shared_grok_client,
             gemini_client=shared_gemini_client,
             serp_client=shared_serp_client,
+            pytrends_adapter=pytrends_adapter,
             iching_filter=iching_filter_instance,
             dynamo_reader=dynamo,
             martingale_repo=MartingaleRepository(prefix=settings.dynamodb_table_prefix),
