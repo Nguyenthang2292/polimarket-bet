@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import re
 from typing import Literal
 
 import structlog
 
 from src.enrichment.gemini_text_client import GeminiTextClient
+from src.enrichment.provider_mesh.models import DegradeMetadata
 from src.enrichment.exceptions import (
     DataGatheringError,
     GrokAPIError,
@@ -33,6 +34,10 @@ class GatheredData:
     narrative: str | None
     trend_context: TrendContext
     source_used: Literal["serp", "grok", "gemini_search", "pytrends_only"]
+    degraded: bool = False
+    missing_sources: list[str] = field(default_factory=list)
+    penalty_applied: float = 0.0
+    fallback_used: bool = False
 
 
 class DataGatherer:
@@ -61,11 +66,16 @@ class DataGatherer:
         gemini_narrative = await self._try_gemini_search(event=event)
         if gemini_narrative is not None:
             trend_context = await trend_task
+            gemini_meta = _read_provider_metadata(self.gemini_client)
             return GatheredData(
                 serp_results=[],
                 narrative=gemini_narrative,
                 trend_context=trend_context,
                 source_used="gemini_search",
+                degraded=gemini_meta.degraded if gemini_meta else False,
+                missing_sources=list(gemini_meta.missing_sources) if gemini_meta else [],
+                penalty_applied=gemini_meta.penalty_applied if gemini_meta else 0.0,
+                fallback_used=gemini_meta.fallback_used if gemini_meta else False,
             )
 
         query = self._build_search_query(event)
@@ -83,11 +93,16 @@ class DataGatherer:
         if serp_error is None and serp_results is not None:
             serp_quality_issue = self._evaluate_serp_quality(query=query, results=serp_results)
             if serp_quality_issue is None:
+                serp_meta = _read_provider_metadata(self.serp_client)
                 return GatheredData(
                     serp_results=serp_results,
                     narrative=None,
                     trend_context=trend_context,
                     source_used="serp",
+                    degraded=serp_meta.degraded if serp_meta else False,
+                    missing_sources=list(serp_meta.missing_sources) if serp_meta else [],
+                    penalty_applied=serp_meta.penalty_applied if serp_meta else 0.0,
+                    fallback_used=serp_meta.fallback_used if serp_meta else False,
                 )
             logger.warning(
                 "enrichment.serp_low_quality",
@@ -121,6 +136,10 @@ class DataGatherer:
                     narrative=grok_narrative,
                     trend_context=trend_context,
                     source_used="grok",
+                    degraded=False,
+                    missing_sources=["serp_gemini"] if serp_error is not None else [],
+                    penalty_applied=0.08 if serp_error is not None else 0.0,
+                    fallback_used=serp_error is not None,
                 )
 
         if not trend_context.is_empty:
@@ -129,6 +148,10 @@ class DataGatherer:
                 narrative=None,
                 trend_context=trend_context,
                 source_used="pytrends_only",
+                degraded=True,
+                missing_sources=["serp_gemini"],
+                penalty_applied=0.08,
+                fallback_used=True,
             )
 
         raise DataGatheringError("All sources failed")
@@ -300,3 +323,12 @@ class DataGatherer:
     def _tokenize(value: str) -> set[str]:
         raw_tokens = re.findall(r"[a-z0-9]+", value.lower())
         return {token for token in raw_tokens if len(token) >= 3}
+
+
+def _read_provider_metadata(client: object | None) -> DegradeMetadata | None:
+    if client is None:
+        return None
+    metadata = getattr(client, "last_metadata", None)
+    if isinstance(metadata, DegradeMetadata):
+        return metadata
+    return None

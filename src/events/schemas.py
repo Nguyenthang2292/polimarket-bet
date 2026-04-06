@@ -38,9 +38,13 @@ class EnrichedSignalEvent(BaseModel):
     confidence_score: float | None = None
     predicted_yes_probability: float | None = None
     source_quality: float | None = None
-    enrichment_source: Literal["serp", "grok", "gemini_search", "pytrends_only"] | None = None
+    enrichment_source: Literal["serp", "grok", "gemini_search", "pytrends_only", "serp_gemini"] | None = None
     raw_analysis: str | None = None
     raw_payload_ref: str | None = None
+    degraded: bool = False
+    missing_sources: list[str] = Field(default_factory=list)
+    penalty_applied: float = 0.0
+    fallback_used: bool = False
     created_at: datetime = Field(default_factory=utc_now)
 
     @model_validator(mode="before")

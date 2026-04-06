@@ -157,19 +157,32 @@ def build_default_service(event_bus: Any | None = None) -> EnrichmentService:
         max_retries=settings.grok_max_retries,
     )
 
-    if not settings.gemini_text_api_key:
-        raise ValueError("GEMINI_TEXT_API_KEY is required for enrichment extraction")
+    provider_mesh = None
+    if settings.provider_mesh_enabled:
+        from src.enrichment.provider_mesh import ProviderMeshFacade
 
-    gemini_client = GeminiTextClient(
-        api_key=settings.gemini_text_api_key,
-        model=settings.gemini_text_model,
-    )
+        provider_mesh = ProviderMeshFacade.from_settings(settings)
 
-    serp_client = SerpApiClient(
-        api_key=settings.serpapi_api_key,
-        max_results=settings.serpapi_max_results,
-        timeout=settings.serpapi_timeout,
-    )
+    gemini_client: Any
+    if provider_mesh is not None and provider_mesh.has_gemini_pool():
+        gemini_client = provider_mesh.build_gemini_client(cache_namespace="enrichment")
+    else:
+        if not settings.gemini_text_api_key:
+            raise ValueError("GEMINI_TEXT_API_KEY is required for enrichment extraction")
+        gemini_client = GeminiTextClient(
+            api_key=settings.gemini_text_api_key,
+            model=settings.gemini_text_model,
+        )
+
+    serp_client: Any
+    if provider_mesh is not None and provider_mesh.has_serp_pool():
+        serp_client = provider_mesh.build_serp_client()
+    else:
+        serp_client = SerpApiClient(
+            api_key=settings.serpapi_api_key,
+            max_results=settings.serpapi_max_results,
+            timeout=settings.serpapi_timeout,
+        )
     pytrends_adapter = PyTrendsAdapter(
         alpha_api_key=settings.google_trends_alpha_api_key,
         alpha_bearer_token=settings.google_trends_alpha_bearer_token,

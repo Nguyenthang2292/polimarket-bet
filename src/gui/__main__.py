@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import asyncio
 import os
 import threading
+from typing import Any
 
 from src.config import settings
 from src.events.schemas import utc_now
@@ -13,6 +15,25 @@ from src.paper_trading.event_helpers import publish_paper_log_line as _publish_p
 from src.paper_trading.event_helpers import publish_paper_status as _publish_paper_status
 
 MOCK_MODE = os.getenv("POLYMARKET_GUI_MOCK", "0") == "1"
+
+
+def _build_rotating_gemini_client(api_keys: str, model: str) -> object | None:
+    key_string = str(api_keys or "").strip()
+    if not key_string:
+        return None
+
+    from src.enrichment.rotating_gemini_client import RotatingGeminiClient
+
+    return RotatingGeminiClient.from_key_string(key_string, model=model)
+
+
+def _build_provider_mesh() -> Any | None:
+    if not settings.provider_mesh_enabled:
+        return None
+
+    from src.enrichment.provider_mesh import ProviderMeshFacade
+
+    return ProviderMeshFacade.from_settings(settings)
 
 
 class _PaperProgramScanController:
@@ -363,7 +384,6 @@ def main() -> None:
 
     from src.enrichment.data_gatherer import DataGatherer
     from src.enrichment.enrichment_service import EnrichmentService
-    from src.enrichment.gemini_text_client import GeminiTextClient
     from src.enrichment.grok_client import GrokClient
     from src.enrichment.pytrends_adapter import PyTrendsAdapter
     from src.enrichment.serp_client import SerpApiClient
@@ -426,6 +446,7 @@ def main() -> None:
     shared_gemini_client = None
     iching_llm_client = None
     shared_serp_client = None
+    shared_provider_mesh = None
     shared_enrichment_service = None
     if not MOCK_MODE:
         shared_grok_client = GrokClient(
@@ -434,25 +455,35 @@ def main() -> None:
             timeout=settings.grok_timeout,
             max_retries=settings.grok_max_retries,
         )
-        gemini_api_key = str(settings.gemini_text_api_key).strip()
-        if gemini_api_key:
-            from src.enrichment.rotating_gemini_client import RotatingGeminiClient
+        if settings.provider_mesh_enabled:
+            shared_provider_mesh = _build_provider_mesh()
+            if shared_provider_mesh is not None and shared_provider_mesh.has_gemini_pool():
+                shared_gemini_client = shared_provider_mesh.build_gemini_client(cache_namespace="shared")
+                iching_llm_client = shared_provider_mesh.build_gemini_client(cache_namespace="iching")
+            if shared_provider_mesh is not None and shared_provider_mesh.has_serp_pool():
+                shared_serp_client = shared_provider_mesh.build_serp_client()
 
-            # Enrichment/extractor dùng key đầu tiên (single-key client).
-            first_key = gemini_api_key.split(",")[0].strip()
-            shared_gemini_client = GeminiTextClient(
-                api_key=first_key,
-                model=str(settings.gemini_text_model),
+        if shared_gemini_client is None:
+            gemini_api_key = str(settings.gemini_text_api_key).strip()
+            if gemini_api_key:
+                # SIG/time-check/live verification/enrichment share the same rotating pool
+                # so repeated manual runs do not pile onto only the first API key.
+                shared_gemini_client = _build_rotating_gemini_client(
+                    gemini_api_key,
+                    str(settings.gemini_text_model),
+                )
+                iching_llm_client = _build_rotating_gemini_client(
+                    gemini_api_key,
+                    str(settings.gemini_text_model),
+                )
+
+        if shared_serp_client is None:
+            shared_serp_client = SerpApiClient(
+                api_key=settings.serpapi_api_key,
+                max_results=settings.serpapi_max_results,
+                timeout=settings.serpapi_timeout,
             )
-            # I-ching filter dùng rotating client (tất cả keys xoay vòng).
-            iching_llm_client = RotatingGeminiClient.from_key_string(
-                gemini_api_key, model=str(settings.gemini_text_model)
-            )
-        shared_serp_client = SerpApiClient(
-            api_key=settings.serpapi_api_key,
-            max_results=settings.serpapi_max_results,
-            timeout=settings.serpapi_timeout,
-        )
+
         if shared_gemini_client is not None:
             pytrends_adapter = PyTrendsAdapter(
                 alpha_api_key=settings.google_trends_alpha_api_key,
@@ -693,6 +724,17 @@ def main() -> None:
             position_sync_service.stop()
         if heartbeat_service is not None:
             heartbeat_service.stop()
+        if shared_provider_mesh is not None:
+            try:
+                _mesh_loop = getattr(manual_runner, "event_loop", None)
+                if _mesh_loop is not None and not _mesh_loop.is_closed():
+                    asyncio.run_coroutine_threadsafe(
+                        shared_provider_mesh.shutdown(), _mesh_loop
+                    ).result(timeout=3.0)
+                else:
+                    asyncio.run(shared_provider_mesh.shutdown())
+            except Exception:
+                pass
         log_capture.uninstall()
 
 

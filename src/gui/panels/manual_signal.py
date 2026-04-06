@@ -115,70 +115,96 @@ class ManualSignalPanel(BasePanel):
             dpg.add_text("", tag="ms_status_text", color=(160, 160, 160))
 
             with dpg.group():
-                with dpg.group(horizontal=True):
-                    dpg.add_button(
-                        label="Find Live Bets",
-                        tag=_TAG_LIVE_BETS_BTN,
-                        callback=self._on_find_live_bets,
-                        width=150,
-                    )
-                    dpg.bind_item_theme(_TAG_LIVE_BETS_BTN, "ms_btn_theme_orange")
-                    dpg.add_spacer(width=8)
-                    dpg.add_text("Min Elapsed %:")
-                    dpg.add_input_float(
-                        tag=_TAG_LIVE_BETS_MIN_ELAPSED_INPUT,
-                        default_value=_DEFAULT_LIVE_BETS_MIN_ELAPSED_PCT,
-                        min_value=0.0,
-                        max_value=100.0,
-                        min_clamped=True,
-                        max_clamped=True,
-                        width=100,
-                        step=0.0,
-                        format="%.0f",
-                    )
-                    dpg.add_text("Max Elapsed %:")
-                    dpg.add_input_float(
-                        tag=_TAG_LIVE_BETS_MAX_ELAPSED_INPUT,
-                        default_value=_DEFAULT_LIVE_BETS_MAX_ELAPSED_PCT,
-                        min_value=0.0,
-                        max_value=100.0,
-                        min_clamped=True,
-                        max_clamped=True,
-                        width=100,
-                        step=0.0,
-                        format="%.0f",
-                    )
-                    dpg.add_spacer(width=8)
-                    dpg.add_checkbox(
-                        label="Momentum",
-                        tag=_TAG_LIVE_BETS_MOMENTUM_ENABLED,
-                        default_value=True,
-                        callback=self._on_momentum_filter_toggle,
-                    )
-                    dpg.add_text("Min Momentum %:")
-                    dpg.add_input_float(
-                        tag=_TAG_LIVE_BETS_MIN_MOMENTUM_INPUT,
-                        default_value=_DEFAULT_LIVE_BETS_MIN_MOMENTUM_PCT,
-                        min_value=0.0,
-                        max_value=100.0,
-                        min_clamped=True,
-                        max_clamped=True,
-                        width=100,
-                        step=0.0,
-                        format="%.0f",
-                    )
-                    dpg.add_text("Max Momentum %:")
-                    dpg.add_input_float(
-                        tag=_TAG_LIVE_BETS_MAX_MOMENTUM_INPUT,
-                        default_value=_DEFAULT_LIVE_BETS_MAX_MOMENTUM_PCT,
-                        min_value=0.0,
-                        max_value=100.0,
-                        min_clamped=True,
-                        max_clamped=True,
-                        width=100,
-                        step=0.0,
-                        format="%.0f",
-                    )
+                with dpg.table(
+                    header_row=False,
+                    policy=dpg.mvTable_SizingStretchProp,
+                    borders_innerV=False,
+                    borders_outerH=False,
+                    borders_outerV=False,
+                    borders_innerH=False,
+                    row_background=False,
+                    width=-1,
+                ):
+                    dpg.add_table_column(init_width_or_weight=0.42)
+                    dpg.add_table_column(init_width_or_weight=0.34)
+                    dpg.add_table_column(init_width_or_weight=0.26)
+                    dpg.add_table_column(init_width_or_weight=0.34)
+                    dpg.add_table_column(init_width_or_weight=0.26)
+
+                    with dpg.table_row():
+                        with dpg.table_cell():
+                            dpg.add_button(
+                                label="Find Live Bets",
+                                tag=_TAG_LIVE_BETS_BTN,
+                                callback=self._on_find_live_bets,
+                                width=150,
+                            )
+                            dpg.bind_item_theme(_TAG_LIVE_BETS_BTN, "ms_btn_theme_orange")
+                        with dpg.table_cell():
+                            dpg.add_text("Min Elapsed %:")
+                        with dpg.table_cell():
+                            dpg.add_input_float(
+                                tag=_TAG_LIVE_BETS_MIN_ELAPSED_INPUT,
+                                default_value=_DEFAULT_LIVE_BETS_MIN_ELAPSED_PCT,
+                                min_value=0.0,
+                                max_value=100.0,
+                                min_clamped=True,
+                                max_clamped=True,
+                                width=100,
+                                step=0.0,
+                                format="%.0f",
+                            )
+                        with dpg.table_cell():
+                            dpg.add_text("Max Elapsed %:")
+                        with dpg.table_cell():
+                            dpg.add_input_float(
+                                tag=_TAG_LIVE_BETS_MAX_ELAPSED_INPUT,
+                                default_value=_DEFAULT_LIVE_BETS_MAX_ELAPSED_PCT,
+                                min_value=0.0,
+                                max_value=100.0,
+                                min_clamped=True,
+                                max_clamped=True,
+                                width=100,
+                                step=0.0,
+                                format="%.0f",
+                            )
+
+                    with dpg.table_row():
+                        with dpg.table_cell():
+                            dpg.add_checkbox(
+                                label="Using Momentum",
+                                tag=_TAG_LIVE_BETS_MOMENTUM_ENABLED,
+                                default_value=True,
+                                callback=self._on_momentum_filter_toggle,
+                            )
+                        with dpg.table_cell():
+                            dpg.add_text("Min Momentum %:")
+                        with dpg.table_cell():
+                            dpg.add_input_float(
+                                tag=_TAG_LIVE_BETS_MIN_MOMENTUM_INPUT,
+                                default_value=_DEFAULT_LIVE_BETS_MIN_MOMENTUM_PCT,
+                                min_value=0.0,
+                                max_value=100.0,
+                                min_clamped=True,
+                                max_clamped=True,
+                                width=100,
+                                step=0.0,
+                                format="%.0f",
+                            )
+                        with dpg.table_cell():
+                            dpg.add_text("Max Momentum %:")
+                        with dpg.table_cell():
+                            dpg.add_input_float(
+                                tag=_TAG_LIVE_BETS_MAX_MOMENTUM_INPUT,
+                                default_value=_DEFAULT_LIVE_BETS_MAX_MOMENTUM_PCT,
+                                min_value=0.0,
+                                max_value=100.0,
+                                min_clamped=True,
+                                max_clamped=True,
+                                width=100,
+                                step=0.0,
+                                format="%.0f",
+                            )
                 self._set_momentum_inputs_enabled(self._is_momentum_filter_enabled())
                 dpg.add_text("", tag=_TAG_LIVE_BETS_STATUS, color=(150, 150, 150))
                 dpg.add_text("", tag=_TAG_LIVE_BETS_LOG, color=(120, 120, 120), wrap=640)
@@ -417,11 +443,18 @@ class ManualSignalPanel(BasePanel):
                 "Please enter a valid polymarket.com market link",
             )
             return
+        is_running = getattr(self._runner, "is_running", None)
+        if callable(is_running) and bool(is_running()):
+            self._set_text_value("ms_status_text", "Analysis already running...")
+            return
         self._reset_display(reset_live_bets=False)
         self._set_text_value("ms_status_text", "Analyzing...")
         dpg.configure_item("ms_analyze_btn", enabled=False)
         try:
-            self._runner.run_in_thread(raw_input)
+            started = self._runner.run_in_thread(raw_input)
+            if started is False:
+                self._set_text_value("ms_status_text", "Analysis already running...")
+                dpg.configure_item("ms_analyze_btn", enabled=True)
         except Exception as exc:
             self._set_text_value("ms_status_text", f"Error: {exc}")
             dpg.configure_item("ms_analyze_btn", enabled=True)
@@ -483,7 +516,22 @@ class ManualSignalPanel(BasePanel):
 
     def _run_time_check(self, match_input: str) -> None:
         try:
-            result = asyncio.run(self._time_checker.check(match_input))
+            checker = self._time_checker
+            if checker is None:
+                error_result = TimeCheckResult(
+                    match_input=match_input,
+                    found=False,
+                    period=None,
+                    minutes_remaining=None,
+                    match_confidence=0.0,
+                    polymarket_confirmed=False,
+                    polymarket_market_id=None,
+                    error="TimeChecker not available",
+                )
+                self._bus.publish("MANUAL_SIGNAL_TIME_CHECK_RESULT", asdict(error_result))
+                return
+
+            result = asyncio.run(checker.check(match_input))
             self._bus.publish("MANUAL_SIGNAL_TIME_CHECK_RESULT", asdict(result))
         except Exception as exc:
             error_result = TimeCheckResult(
@@ -644,7 +692,7 @@ class ManualSignalPanel(BasePanel):
     ) -> None:
         try:
             if self._scanner is None:
-                payload = {
+                payload: dict[str, Any] = {
                     "candidates": [],
                     "diagnostics": {
                         "fetch_error": "Live scanner is not configured",
@@ -653,8 +701,10 @@ class ManualSignalPanel(BasePanel):
                 self._bus.publish("MANUAL_SIGNAL_LIVE_SCAN_RESULT", payload)
                 return
 
+            results: list[Any]
+            diagnostics: dict[str, Any]
             if hasattr(self._scanner, "scan_with_diagnostics"):
-                results, diagnostics = asyncio.run(
+                scan_result = asyncio.run(
                     self._scanner.scan_with_diagnostics(
                         min_elapsed_pct=min_elapsed_pct,
                         max_elapsed_pct=max_elapsed_pct,
@@ -662,8 +712,17 @@ class ManualSignalPanel(BasePanel):
                         max_momentum=max_momentum,
                     )
                 )
+                scan_tuple: tuple[Any, ...] = cast(tuple[Any, ...], scan_result) if isinstance(scan_result, tuple) else ()
+                if len(scan_tuple) == 2:
+                    raw_results = scan_tuple[0]
+                    raw_diagnostics = scan_tuple[1]
+                    results = cast(list[Any], raw_results) if isinstance(raw_results, list) else []
+                    diagnostics = cast(dict[str, Any], raw_diagnostics) if isinstance(raw_diagnostics, dict) else {}
+                else:
+                    results = []
+                    diagnostics = {"fetch_error": "Live scanner returned invalid diagnostics payload"}
             else:
-                results = asyncio.run(
+                scan_results = asyncio.run(
                     self._scanner.scan(
                         min_elapsed_pct=min_elapsed_pct,
                         max_elapsed_pct=max_elapsed_pct,
@@ -671,6 +730,7 @@ class ManualSignalPanel(BasePanel):
                         max_momentum=max_momentum,
                     )
                 )
+                results = cast(list[Any], scan_results) if isinstance(scan_results, list) else []
                 diagnostics = {
                     "fetched": None,
                     "binary": None,
@@ -791,7 +851,7 @@ class ManualSignalPanel(BasePanel):
     @staticmethod
     def _candidate_to_dict(candidate: Any) -> dict[str, Any]:
         if isinstance(candidate, dict):
-            return candidate
+            return cast(dict[str, Any], candidate)
         fields = (
             "market_id",
             "question",
@@ -810,14 +870,13 @@ class ManualSignalPanel(BasePanel):
     @staticmethod
     def _extract_live_scan_payload(payload: Any) -> tuple[list[Any], dict[str, Any]]:
         if isinstance(payload, list):
-            return payload, {}
+            return cast(list[Any], payload), {}
         if isinstance(payload, dict):
-            candidates = payload.get("candidates")
-            diagnostics = payload.get("diagnostics")
-            if not isinstance(candidates, list):
-                candidates = []
-            if not isinstance(diagnostics, dict):
-                diagnostics = {}
+            payload_dict = cast(dict[str, Any], payload)
+            candidates_raw = payload_dict.get("candidates")
+            diagnostics_raw = payload_dict.get("diagnostics")
+            candidates = cast(list[Any], candidates_raw) if isinstance(candidates_raw, list) else []
+            diagnostics = cast(dict[str, Any], diagnostics_raw) if isinstance(diagnostics_raw, dict) else {}
             return candidates, diagnostics
         return [], {}
 
@@ -861,8 +920,9 @@ class ManualSignalPanel(BasePanel):
 
         source_map = diagnostics.get("external_source_by_market")
         if isinstance(source_map, dict) and source_map:
+            source_map_typed = cast(dict[str, Any], source_map)
             counts: dict[str, int] = {}
-            for source in source_map.values():
+            for source in source_map_typed.values():
                 source_name = str(source or "").strip()
                 if not source_name:
                     continue
@@ -894,7 +954,8 @@ class ManualSignalPanel(BasePanel):
         market_id = str(candidate_data.get("market_id") or "").strip()
         source_map = diagnostics.get("external_source_by_market")
         if market_id and isinstance(source_map, dict):
-            source = source_map.get(market_id)
+            source_map_typed = cast(dict[str, Any], source_map)
+            source = source_map_typed.get(market_id)
             if source:
                 source_text = str(source).strip()
                 if source_text:
@@ -930,6 +991,7 @@ class ManualSignalPanel(BasePanel):
         source_map = diagnostics.get("external_source_by_market")
         if not isinstance(source_map, dict) or not source_map:
             return ""
+        source_map_typed = cast(dict[str, Any], source_map)
 
         by_source: dict[str, list[str]] = {}
         for candidate in candidates_raw:
@@ -937,7 +999,7 @@ class ManualSignalPanel(BasePanel):
             market_id = str(data.get("market_id") or "").strip()
             if not market_id:
                 continue
-            source = str(source_map.get(market_id) or "unknown").strip() or "unknown"
+            source = str(source_map_typed.get(market_id) or "unknown").strip() or "unknown"
             question = str(data.get("question") or "").strip()
             entry = f"{market_id}: {question}" if question else market_id
             by_source.setdefault(source, []).append(entry)
@@ -1037,7 +1099,7 @@ class ManualSignalPanel(BasePanel):
                     label=label,
                     tag=button_tag,
                     parent=_TAG_LIVE_BETS_LIST,
-                    callback=lambda s, a, u: self._populate_input(u),
+                    callback=self._on_populate_input_callback,
                     user_data=match_input_text,
                     width=-1,
                 )
@@ -1051,31 +1113,38 @@ class ManualSignalPanel(BasePanel):
                     if has_real_teams:
                         dpg.add_menu_item(
                             label=f"Copy teams: {home} vs {away} / {sport}",
-                            callback=lambda s, a, u: dpg.set_clipboard_text(u),
+                            callback=self._on_copy_user_data,
                             user_data=f"{home} vs {away} / {sport}",
                         )
                     if question_text:
                         dpg.add_menu_item(
                             label="Copy full question",
-                            callback=lambda s, a, u: dpg.set_clipboard_text(u),
+                            callback=self._on_copy_user_data,
                             user_data=question_text,
                         )
                     dpg.add_menu_item(
                         label=f"Copy market_id: {market_id}",
-                        callback=lambda s, a, u: dpg.set_clipboard_text(u),
+                        callback=self._on_copy_user_data,
                         user_data=market_id,
                     )
                     dpg.add_menu_item(
                         label="Copy Gamma API URL",
-                        callback=lambda s, a, u: dpg.set_clipboard_text(u),
+                        callback=self._on_copy_user_data,
                         user_data=f"https://gamma-api.polymarket.com/markets/{market_id}",
                     )
                     dpg.add_separator()
                     dpg.add_menu_item(
                         label="Populate input box",
-                        callback=lambda s, a, u: self._populate_input(u),
+                        callback=self._on_populate_input_callback,
                         user_data=match_input_text,
                     )
+
+    @staticmethod
+    def _on_copy_user_data(_sender: Any, _app_data: Any, user_data: Any) -> None:
+        dpg.set_clipboard_text(str(user_data or ""))
+
+    def _on_populate_input_callback(self, _sender: Any, _app_data: Any, user_data: Any) -> None:
+        self._populate_input(str(user_data or ""))
 
     def _populate_input(self, match_text: str) -> None:
         self._set_text_value("ms_match_input", match_text)
@@ -1089,9 +1158,11 @@ class ManualSignalPanel(BasePanel):
             try:
                 rect_size = dpg.get_item_rect_size("ms_iching_interp_box")
                 if isinstance(rect_size, (list, tuple)) and rect_size:
-                    width = int(rect_size[0])
-                    if width > 40:
-                        wrap_width = max(180, width - 24)
+                    first = cast(Any, rect_size[0])
+                    if isinstance(first, (int, float)):
+                        width = int(first)
+                        if width > 40:
+                            wrap_width = max(180, width - 24)
             except Exception:
                 pass
 

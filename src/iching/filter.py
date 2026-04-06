@@ -20,6 +20,18 @@ _CASINO_STEP_IDS: set[str] = {
     "tai-dong-sinh-nguoi-khac",
     "quan-huynh-cung-dong",
 }
+_LLM_RETRY_ATTEMPTS = 3
+_LLM_RETRY_BASE_DELAY_SECONDS = 0.5
+
+
+def _is_retryable_llm_error(exc: Exception) -> bool:
+    if isinstance(exc, (TimeoutError, asyncio.TimeoutError)):
+        return True
+
+    msg = str(exc).upper()
+    has_deadline = "DEADLINE_EXCEEDED" in msg or "DEADLINE EXCEEDED" in msg
+    has_timeout = "TIMEOUT" in msg or "TIMED OUT" in msg
+    return "504" in msg and (has_deadline or has_timeout)
 
 
 class _EventBusLike(Protocol):
@@ -38,6 +50,30 @@ class _NonStreamingRAGChain(RAGChain):
     def __init__(self, *, allowed_step_ids: set[str], **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self._allowed_step_ids = allowed_step_ids
+
+    async def _call_llm(self, prompt: str) -> str:
+        last_exc: Exception | None = None
+        for attempt in range(1, _LLM_RETRY_ATTEMPTS + 1):
+            try:
+                return await self.gemini.complete(prompt)
+            except Exception as exc:  # pragma: no cover - covered by integration-style tests
+                last_exc = exc
+                if attempt >= _LLM_RETRY_ATTEMPTS or not _is_retryable_llm_error(exc):
+                    raise
+
+                delay = _LLM_RETRY_BASE_DELAY_SECONDS * (2 ** (attempt - 1))
+                _log.warning(
+                    "I-Ching: LLM timeout/deadline (attempt %d/%d), retry sau %.1fs: %s",
+                    attempt,
+                    _LLM_RETRY_ATTEMPTS,
+                    delay,
+                    exc,
+                )
+                await asyncio.sleep(delay)
+
+        if last_exc is None:
+            raise RuntimeError("Unexpected LLM retry flow without captured exception")
+        raise last_exc
 
     async def run(self, iching_result: IChingResult) -> ChainResult:
         working_hexagram = self._ensure_structured_signals(iching_result)
@@ -59,7 +95,7 @@ class _NonStreamingRAGChain(RAGChain):
         _log.info("I-Ching [1/%d] Dang phan tich: %s ...", total, first_step.topic)
         first_docs = self.loader.load_topic(first_step.file)
         first_prompt = self._build_prompt(working_hexagram, first_docs, first_step, "")
-        first_response = await self.gemini.complete(first_prompt)
+        first_response = await self._call_llm(first_prompt)
         first_result = StepResult(first_step.step_id, first_step.topic, first_response)
         _log.info("I-Ching [1/%d] Hoan tat: %s", total, first_step.topic)
 
@@ -70,7 +106,7 @@ class _NonStreamingRAGChain(RAGChain):
             _log.info("I-Ching [%d/%d] Dang phan tich: %s ...", idx, total, step.topic)
             docs = self.loader.load_topic(step.file)
             prompt = self._build_prompt(working_hexagram, docs, step, shared_context)
-            response = await self.gemini.complete(prompt)
+            response = await self._call_llm(prompt)
             _log.info("I-Ching [%d/%d] Hoan tat: %s", idx, total, step.topic)
             return StepResult(step.step_id, step.topic, response)
 
@@ -137,7 +173,7 @@ class IChingFilter:
                 f"{final}\n\n"
                 "Chỉ trả lời đúng 1 từ: YES hoặc NO."
             )
-            raw = await chain.gemini.complete(verdict_prompt)
+            raw = await chain.complete(verdict_prompt)
             verdict = "YES" if "YES" in raw.upper() else "NO"
             _log.info(
                 "I-Ching: === PHAN QUYET = %s cho market_id=%s === (Nhat than: %s | Nguyet lenh: %s | Dong hao: %s)",

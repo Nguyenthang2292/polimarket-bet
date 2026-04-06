@@ -148,16 +148,23 @@ class EnrichmentService:
 
         try:
             signal = await self.extractor.extract(gathered_data=gathered, event=event)
+            confidence_score = signal.confidence_score
+            if gathered.penalty_applied > 0:
+                confidence_score = max(0.05, min(0.99, confidence_score - gathered.penalty_applied))
             return EnrichedSignalEvent(
                 market_id=event.market_id,
                 enrichment_status="success",
                 enrichment_source=gathered.source_used,
                 agreement_ratio=signal.agreement_ratio,
-                confidence_score=signal.confidence_score,
+                confidence_score=confidence_score,
                 predicted_yes_probability=signal.predicted_yes_probability,
                 source_quality=signal.source_quality,
                 raw_payload_ref=raw_payload_ref,
                 raw_analysis=raw_analysis,
+                degraded=gathered.degraded,
+                missing_sources=list(gathered.missing_sources),
+                penalty_applied=gathered.penalty_applied,
+                fallback_used=gathered.fallback_used,
             )
         except ExtractionFailedError:
             return EnrichedSignalEvent(
@@ -170,6 +177,10 @@ class EnrichmentService:
                 source_quality=None,
                 raw_payload_ref=raw_payload_ref,
                 raw_analysis=raw_analysis,
+                degraded=gathered.degraded,
+                missing_sources=list(gathered.missing_sources),
+                penalty_applied=gathered.penalty_applied,
+                fallback_used=gathered.fallback_used,
             )
 
     @staticmethod
@@ -219,6 +230,10 @@ class EnrichmentService:
                 "predicted_yes_probability": enriched.predicted_yes_probability,
                 "agreement_ratio": enriched.agreement_ratio,
                 "source_quality": enriched.source_quality,
+                "degraded": enriched.degraded,
+                "missing_sources": list(enriched.missing_sources),
+                "penalty_applied": enriched.penalty_applied,
+                "fallback_used": enriched.fallback_used,
                 "reasons": [],
                 "summary": summary,
                 "timestamp": utc_now().isoformat(),

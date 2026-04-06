@@ -69,7 +69,6 @@ class _FakeAioModels:
     async def list(self) -> _AsyncModelIterator:
         return _AsyncModelIterator(self.available_models)
 
-
 class _FakeAioClient:
     def __init__(self, models: _FakeAioModels) -> None:
         self.models = models

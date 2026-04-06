@@ -62,6 +62,9 @@ class _FakeChain:
             hexagram_context={},
         )
 
+    async def complete(self, prompt: str) -> str:
+        return await self.gemini.complete(prompt)
+
 
 @pytest.mark.anyio
 async def test_check_candidate_returns_true_on_yes(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -234,6 +237,22 @@ class _ParallelLLM:
         self._allow_parallel_finish.set()
 
 
+class _DeadlineThenSuccessLLM:
+    def __init__(self) -> None:
+        self.calls = 0
+
+    async def complete(self, prompt: str) -> str:
+        self.calls += 1
+        if self.calls == 1:
+            raise RuntimeError(
+                "504 DEADLINE_EXCEEDED. {'error': {'code': 504, 'status': 'DEADLINE_EXCEEDED'}}"
+            )
+
+        if "Tong hop tat ca cac luan doan tren thanh" in prompt:
+            return "tong-hop-cuoi"
+        return "resp-tong-quan"
+
+
 @pytest.mark.anyio
 async def test_non_streaming_chain_runs_first_step_then_parallel(tmp_path: Path) -> None:
     kb_dir = _write_betting_kb(tmp_path, include_extra_steps=True)
@@ -286,6 +305,25 @@ async def test_non_streaming_chain_handles_single_step(tmp_path: Path) -> None:
 
     chain_result = await chain.run(_result())
 
+    assert [step.step_id for step in chain_result.steps] == ["tong-quan"]
+    assert chain_result.steps[0].reasoning == "resp-tong-quan"
+    assert chain_result.final_interpretation == "tong-hop-cuoi"
+
+
+@pytest.mark.anyio
+async def test_non_streaming_chain_retries_deadline_exceeded(tmp_path: Path) -> None:
+    kb_dir = _write_betting_kb(tmp_path)
+    llm = _DeadlineThenSuccessLLM()
+    chain = filter_module._NonStreamingRAGChain(
+        knowledge_dir=kb_dir,
+        llm_client=llm,
+        base_knowledge_dir=kb_dir,
+        allowed_step_ids={"tong-quan"},
+    )
+
+    chain_result = await chain.run(_result())
+
+    assert llm.calls == 3
     assert [step.step_id for step in chain_result.steps] == ["tong-quan"]
     assert chain_result.steps[0].reasoning == "resp-tong-quan"
     assert chain_result.final_interpretation == "tong-hop-cuoi"

@@ -2,12 +2,19 @@ from __future__ import annotations
 
 import asyncio
 import re
+import structlog
 
 from src.enrichment.gemini_text_client import GeminiTextClient
+from src.enrichment.provider_mesh.models import DegradeMetadata
 from src.enrichment.grok_client import GrokClient
 from src.enrichment.serp_client import SerpApiClient
 from src.manual_signal.models import MatchInput, SourceResult
 
+
+logger = structlog.get_logger()
+
+# Bump this when _build_analysis_prompt changes to invalidate Gemini synth cache.
+_SERP_SYNTH_CACHE_V = "v1"
 
 # Multiple fallback patterns for WINNER field — Grok/Gemini may use markdown bold,
 # alternate casing, or Vietnamese labels when returning narrative responses.
@@ -176,6 +183,61 @@ def _parse_source_result(source: str, weight: float, raw: str, match: MatchInput
     )
 
 
+def _read_client_metadata(client: object | None) -> DegradeMetadata | None:
+    if client is None:
+        return None
+    metadata = getattr(client, "last_metadata", None)
+    if isinstance(metadata, DegradeMetadata):
+        return metadata
+    return None
+
+
+def _merge_metadata(*metadata_items: DegradeMetadata | None) -> DegradeMetadata | None:
+    valid = [item for item in metadata_items if item is not None]
+    if not valid:
+        return None
+
+    missing_sources: set[str] = set()
+    penalty = 0.0
+    fallback_used = False
+    degraded = False
+    for item in valid:
+        missing_sources.update(item.missing_sources)
+        penalty += item.penalty_applied
+        fallback_used = fallback_used or item.fallback_used
+        degraded = degraded or item.degraded
+
+    return DegradeMetadata(
+        degraded=degraded,
+        missing_sources=tuple(sorted(missing_sources)),
+        penalty_applied=min(penalty, 0.35),
+        fallback_used=fallback_used,
+        cache_state=valid[-1].cache_state,
+        selected_key=valid[-1].selected_key,
+        hedged=any(item.hedged for item in valid),
+        attempt_count=max(item.attempt_count for item in valid),
+        timeout_budget_remaining_ms=valid[-1].timeout_budget_remaining_ms,
+    )
+
+
+def _apply_metadata(result: SourceResult, metadata: DegradeMetadata | None) -> SourceResult:
+    if metadata is None:
+        return result
+    adjusted_confidence = max(0.0, min(1.0, result.confidence - metadata.penalty_applied))
+    return SourceResult(
+        source=result.source,
+        weight=result.weight,
+        predicted_winner=result.predicted_winner,
+        reasoning=result.reasoning,
+        confidence=adjusted_confidence,
+        error=result.error,
+        degraded=metadata.degraded,
+        missing_sources=list(metadata.missing_sources),
+        penalty_applied=metadata.penalty_applied,
+        fallback_used=metadata.fallback_used,
+    )
+
+
 class GrokSignalSource:
     def __init__(self, grok_client: GrokClient | None, weight: float = 0.60) -> None:
         self._client = grok_client
@@ -199,7 +261,8 @@ class GrokSignalSource:
                 messages=[{"role": "user", "content": prompt}],
                 tools=[{"type": "web_search"}, {"type": "x_search"}],
             )
-            return _parse_source_result("grok", self.weight, raw, match)
+            parsed = _parse_source_result("grok", self.weight, raw, match)
+            return _apply_metadata(parsed, _read_client_metadata(self._client))
         except Exception as exc:
             return SourceResult(
                 source="grok",
@@ -228,11 +291,9 @@ class GeminiSignalSource:
             )
         prompt = _build_analysis_prompt(match)
         try:
-            raw = await asyncio.wait_for(
-                self._client.complete_with_search(prompt),
-                timeout=30.0,
-            )
-            return _parse_source_result("gemini", self.weight, raw, match)
+            raw = await self._complete_with_search_failover(prompt)
+            parsed = _parse_source_result("gemini", self.weight, raw, match)
+            return _apply_metadata(parsed, _read_client_metadata(self._client))
         except Exception as exc:
             return SourceResult(
                 source="gemini",
@@ -242,6 +303,37 @@ class GeminiSignalSource:
                 confidence=0.0,
                 error=f"{type(exc).__name__}: {exc}",
             )
+
+    async def _complete_with_search_failover(self, prompt: str) -> str:
+        if self._client is None:
+            raise RuntimeError("Gemini client unavailable")
+
+        if hasattr(self._client, "last_metadata"):
+            return await self._client.complete_with_search(prompt)
+
+        last_exc: BaseException | None = None
+        max_attempts = 2
+        per_attempt_timeout = 35.0
+
+        for attempt in range(1, max_attempts + 1):
+            try:
+                return await asyncio.wait_for(
+                    self._client.complete_with_search(prompt),
+                    timeout=per_attempt_timeout,
+                )
+            except (asyncio.TimeoutError, TimeoutError) as exc:
+                last_exc = exc
+                logger.warning(
+                    "manual_signal.gemini_search_timeout",
+                    attempt=attempt,
+                    max_attempts=max_attempts,
+                    timeout_seconds=per_attempt_timeout,
+                )
+                if attempt >= max_attempts:
+                    break
+                await asyncio.sleep(0.25 * attempt)
+
+        raise TimeoutError(f"Gemini Search timed out after {max_attempts} attempts") from last_exc
 
 
 class SerpSignalSource:
@@ -277,15 +369,27 @@ class SerpSignalSource:
 
         query = f"{match.home_team} vs {match.away_team} {match.league} prediction"
         try:
-            results = await asyncio.wait_for(self._serp.search_news(query), timeout=20.0)
+            if hasattr(self._serp, "last_metadata"):
+                results = await self._serp.search_news(query)
+            else:
+                results = await asyncio.wait_for(self._serp.search_news(query), timeout=20.0)
             snippets = "\n".join(f"- {result.title}: {result.snippet}" for result in results[:5] if result.title or result.snippet)
             synthesis_prompt = (
                 f"Dua tren cac tin tuc sau ve tran dau {match.home_team} vs {match.away_team} ({match.league}):\n\n"
                 f"{snippets}\n\n"
                 f"{_build_analysis_prompt(match)}"
             )
-            raw = await asyncio.wait_for(self._gemini.complete(synthesis_prompt), timeout=15.0)
-            return _parse_source_result("serp", self.weight, raw, match)
+            if hasattr(self._gemini, "last_metadata"):
+                _hint = f"serp_synth:{match.home_team}|{match.away_team}|{match.league}:{_SERP_SYNTH_CACHE_V}"
+                raw = await self._gemini.complete(synthesis_prompt, cache_key_hint=_hint)
+            else:
+                raw = await asyncio.wait_for(self._gemini.complete(synthesis_prompt), timeout=15.0)
+            parsed = _parse_source_result("serp", self.weight, raw, match)
+            metadata = _merge_metadata(
+                _read_client_metadata(self._serp),
+                _read_client_metadata(self._gemini),
+            )
+            return _apply_metadata(parsed, metadata)
         except Exception as exc:
             return SourceResult(
                 source="serp",

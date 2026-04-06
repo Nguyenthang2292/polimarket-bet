@@ -23,6 +23,10 @@ class SourceResult:
     reasoning: str
     confidence: float
     error: str | None = None
+    degraded: bool = False
+    missing_sources: list[str] = field(default_factory=list)
+    penalty_applied: float = 0.0
+    fallback_used: bool = False
 
 
 @dataclass(slots=True)

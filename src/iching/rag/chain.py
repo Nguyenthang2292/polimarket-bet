@@ -151,6 +151,12 @@ class RAGChain:
         else:
             raise ValueError("Either llm_client or gemini_api_key is required for RAGChain.")
 
+    async def complete(self, prompt: str) -> str:
+        return await self._call_llm(prompt)
+
+    async def _call_llm(self, prompt: str) -> str:
+        return await self.gemini.complete(prompt)
+
     def _ensure_structured_signals(self, iching_result: IChingResult) -> IChingResult:
         if iching_result.structured_signals:
             return iching_result
@@ -196,7 +202,7 @@ class RAGChain:
         for step in steps_meta:
             docs = self.loader.load_topic(step.file)
             prompt = self._build_prompt(working_hexagram, docs, step, accumulated_context)
-            response = await self.gemini.complete(prompt)
+            response = await self._call_llm(prompt)
             results.append(StepResult(step.step_id, step.topic, response))
             accumulated_context += f"\n### {step.topic}\n{response}\n"
 
@@ -261,4 +267,4 @@ Duoi day la toan bo luan doan theo tung khia canh cua que:
 Tong hop tat ca cac luan doan tren thanh mot doan van hoan chinh, mach lac.
 Tra loi bang tieng Viet.
 """
-        return await self.gemini.complete(prompt)
+        return await self._call_llm(prompt)

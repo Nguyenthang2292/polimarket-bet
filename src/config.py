@@ -40,6 +40,7 @@ class Settings(BaseSettings):
 
     # SerpAPI
     serpapi_api_key: str = ""
+    serpapi_api_keys: str = ""
     serpapi_max_results: int = 10
     serpapi_timeout: float = 10.0
     serpapi_min_results_for_primary: int = 3
@@ -47,9 +48,34 @@ class Settings(BaseSettings):
 
     # Gemini text fallback
     gemini_text_api_key: str = ""
+    gemini_text_api_keys: str = ""
     gemini_text_model: str = "auto"
     google_trends_alpha_api_key: str = ""
     google_trends_alpha_bearer_token: str = ""
+
+    # Provider Mesh (Serp + Gemini fail-open)
+    provider_mesh_enabled: bool = False
+    provider_hedging_enabled: bool = True
+    provider_mesh_global_deadline_ms: int = 20_000
+    provider_mesh_headroom_ms: int = 2_000
+    provider_mesh_stage_serp_timeout_ms: int = 7_000
+    provider_mesh_stage_gemini_timeout_ms: int = 9_000
+    provider_mesh_serp_attempt1_timeout_ms: int = 3_000
+    provider_mesh_serp_attempt2_timeout_ms: int = 2_000
+    provider_mesh_gemini_attempt1_timeout_ms: int = 4_000
+    provider_mesh_gemini_attempt2_timeout_ms: int = 3_000
+    provider_mesh_serp_hedge_delay_ms: int = 350
+    provider_mesh_gemini_hedge_delay_ms: int = 500
+    provider_mesh_cache_serp_ttl_sec: int = 60
+    provider_mesh_cache_serp_stale_if_error_sec: int = 120
+    provider_mesh_cache_gemini_ttl_sec: int = 45
+    provider_mesh_cache_gemini_stale_if_error_sec: int = 90
+    provider_mesh_breaker_timeout_threshold: int = 5
+    provider_mesh_breaker_fail_rate_threshold: float = 0.35
+    provider_mesh_breaker_min_requests: int = 8
+    provider_mesh_breaker_window_seconds: int = 30
+    provider_mesh_breaker_open_cooldown_seconds: int = 20
+    provider_mesh_breaker_half_open_probe_requests: int = 2
 
     # Sportradar (true live state verification for Find Live Bets)
     sportradar_api_key: str = ""

@@ -157,6 +157,36 @@ def test_on_analyze_rejects_gamma_link(monkeypatch) -> None:
     assert "valid polymarket.com market link" in fake_dpg.values["ms_status_text"]
 
 
+def test_on_analyze_does_not_restart_when_runner_busy(monkeypatch) -> None:
+    fake_dpg = _FakeDPG()
+    _patch_fake_dpg(monkeypatch, fake_dpg)
+
+    class _BusyRunner:
+        def __init__(self) -> None:
+            self.calls: list[str] = []
+
+        def is_running(self) -> bool:
+            return True
+
+        def run_in_thread(self, raw_input: str) -> bool:
+            self.calls.append(raw_input)
+            return True
+
+    runner = _BusyRunner()
+    panel = manual_signal_module.ManualSignalPanel(bus=AppEventBus(), runner=runner)
+
+    fake_dpg.values["ms_match_input"] = "https://polymarket.com/esports/dota-2/premier-series/dota2-l1ga-pi-2026-04-06"
+    fake_dpg.values["ms_live_bets_status"] = "Found 3 live bets"
+    fake_dpg.values["ms_live_bets_log"] = "fetched=10 | returned=3"
+
+    panel._on_analyze(None, None)
+
+    assert runner.calls == []
+    assert fake_dpg.values["ms_status_text"] == "Analysis already running..."
+    assert fake_dpg.values["ms_live_bets_status"] == "Found 3 live bets"
+    assert fake_dpg.values["ms_live_bets_log"] == "fetched=10 | returned=3"
+
+
 def test_on_check_time_shows_error_when_input_empty(monkeypatch) -> None:
     fake_dpg = _FakeDPG()
     _patch_fake_dpg(monkeypatch, fake_dpg)

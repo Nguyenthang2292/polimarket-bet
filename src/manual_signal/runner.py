@@ -93,18 +93,27 @@ class ManualSignalRunner:
         self._loop: asyncio.AbstractEventLoop | None = None
         self._loop_thread: threading.Thread | None = None
 
-    def run_in_thread(self, raw_input: str) -> None:
+    def is_running(self) -> bool:
+        with self._lock:
+            return self._running
+
+    @property
+    def event_loop(self) -> asyncio.AbstractEventLoop | None:
+        loop = self._loop
+        return loop if loop is not None and not loop.is_closed() else None
+
+    def run_in_thread(self, raw_input: str) -> bool:
         raw = str(raw_input or "").strip()
         if not raw:
             self._bus.publish(
                 "MANUAL_SIGNAL_ERROR",
                 {"stage": "input", "error": "Input is empty"},
             )
-            return
+            return False
 
         with self._lock:
             if self._running:
-                return
+                return False
             self._running = True
 
         self._bus.publish("MANUAL_SIGNAL_STARTED", {"match_raw": raw})
@@ -112,6 +121,7 @@ class ManualSignalRunner:
             loop = self._ensure_async_loop()
             task = asyncio.run_coroutine_threadsafe(self._run(raw), loop)
             task.add_done_callback(self._on_task_done)
+            return True
         except Exception as exc:
             self._bus.publish(
                 "MANUAL_SIGNAL_ERROR",
@@ -119,6 +129,7 @@ class ManualSignalRunner:
             )
             with self._lock:
                 self._running = False
+            return False
 
     def _on_task_done(self, task: Future[Any]) -> None:
         try:
@@ -350,6 +361,10 @@ class ManualSignalRunner:
                         "confidence": result.confidence,
                         "reasoning": result.reasoning,
                         "error": result.error,
+                        "degraded": result.degraded,
+                        "missing_sources": list(result.missing_sources),
+                        "penalty_applied": result.penalty_applied,
+                        "fallback_used": result.fallback_used,
                     },
                 )
 
@@ -374,6 +389,10 @@ class ManualSignalRunner:
                     "confidence": timeout_result.confidence,
                     "reasoning": timeout_result.reasoning,
                     "error": timeout_result.error,
+                    "degraded": timeout_result.degraded,
+                    "missing_sources": list(timeout_result.missing_sources),
+                    "penalty_applied": timeout_result.penalty_applied,
+                    "fallback_used": timeout_result.fallback_used,
                 },
             )
 
@@ -493,15 +512,20 @@ class MockManualSignalRunner:
         self._lock = threading.Lock()
         self._running = False
 
-    def run_in_thread(self, raw_input: str) -> None:
+    def is_running(self) -> bool:
+        with self._lock:
+            return self._running
+
+    def run_in_thread(self, raw_input: str) -> bool:
         with self._lock:
             if self._running:
-                return
+                return False
             self._running = True
         raw = str(raw_input or "").strip()
         self._bus.publish("MANUAL_SIGNAL_STARTED", {"match_raw": raw})
         thread = threading.Thread(target=self._thread_entry, args=(raw,), daemon=True, name="manual-signal-mock")
         thread.start()
+        return True
 
     def _thread_entry(self, raw_input: str) -> None:
         try:
@@ -538,6 +562,10 @@ class MockManualSignalRunner:
                         "confidence": result.confidence,
                         "reasoning": result.reasoning,
                         "error": None,
+                        "degraded": result.degraded,
+                        "missing_sources": list(result.missing_sources),
+                        "penalty_applied": result.penalty_applied,
+                        "fallback_used": result.fallback_used,
                     },
                 )
             prediction = WeightedAggregator().aggregate(mock_sources)

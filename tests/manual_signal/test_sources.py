@@ -36,6 +36,18 @@ class _StubGeminiClient:
         return self._complete_response
 
 
+class _TimeoutThenSuccessGeminiClient:
+    def __init__(self) -> None:
+        self.search_calls = 0
+
+    async def complete_with_search(self, prompt: str) -> str:
+        assert "WINNER:" in prompt
+        self.search_calls += 1
+        if self.search_calls == 1:
+            raise asyncio.TimeoutError()
+        return "WINNER: Team Home\nCONFIDENCE: 0.71\nREASONING: Recovered on retry."
+
+
 class _StubSerpClient:
     async def search_news(self, query: str) -> list[SerpResult]:
         assert "prediction" in query
@@ -124,6 +136,18 @@ def test_gemini_signal_source_parses_response() -> None:
     assert result.error is None
     assert result.predicted_winner == "Team Away"
     assert result.confidence == 0.66
+
+
+def test_gemini_signal_source_retries_after_timeout() -> None:
+    gemini = _TimeoutThenSuccessGeminiClient()
+    source = GeminiSignalSource(gemini)
+
+    result = asyncio.run(source.predict(_match()))
+
+    assert gemini.search_calls == 2
+    assert result.error is None
+    assert result.predicted_winner == "Team Home"
+    assert result.confidence == 0.71
 
 
 def test_serp_signal_source_uses_serp_and_gemini_synthesis() -> None:
