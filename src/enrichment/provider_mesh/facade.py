@@ -241,8 +241,8 @@ class ProviderMeshFacade:
             attempt_timeouts_ms=self._serp_attempt_timeouts_ms,
         )
 
-        async def _call(key: str, _timeout_seconds: float) -> list[SerpResult]:
-            return await self._serp_clients[key].search_news(query)
+        async def _call(key: str, timeout_seconds: float) -> list[SerpResult]:
+            return await self._serp_clients[key].search_news(query, timeout=timeout_seconds)
 
         try:
             outcome = await self._serp_router.execute(

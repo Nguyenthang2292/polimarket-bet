@@ -25,7 +25,7 @@ class SerpApiClient:
         self.max_results = int(max_results)
         self.timeout = float(timeout)
 
-    async def search_news(self, query: str) -> list[SerpResult]:
+    async def search_news(self, query: str, timeout: float | None = None) -> list[SerpResult]:
         params = {
             "q": query,
             "tbm": "nws",
@@ -33,8 +33,9 @@ class SerpApiClient:
             "num": self.max_results,
         }
 
+        effective_timeout = timeout if timeout is not None else self.timeout
         try:
-            async with httpx.AsyncClient(timeout=self.timeout) as client:
+            async with httpx.AsyncClient(timeout=effective_timeout) as client:
                 response = await client.get(self.BASE_URL, params=params)
         except httpx.TimeoutException as exc:
             raise SerpAPIError("SerpAPI request timed out") from exc
