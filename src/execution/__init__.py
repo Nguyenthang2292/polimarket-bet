@@ -7,10 +7,13 @@ from typing import TYPE_CHECKING, Any
 from src.execution.clob_client import CLOBClient, CLOBError, OrderResult
 from src.execution.maker_execution_manager import MakerExecutionConfig, MakerExecutionManager
 from src.execution.order_builder import LimitOrderRequest, OrderBuilderError, SignedOrderBuilder
+from src.execution.market_close_executor import MarketCloseExecutor, PositionCloseResult
+from src.execution.position_take_profit_service import PositionTakeProfitService
 from src.execution.position_sync_service import PositionSyncService
 from src.execution.quote_resolver import PolymarketQuoteResolver, QuoteResolutionError
 from src.execution.trade_executor import ExecutionQuote, TradeExecutor
 from src.execution.trades_reader import TradesReader
+from src.execution.wallet_position_provider import WalletPosition, WalletPositionProvider
 
 if TYPE_CHECKING:
 	from src.execution.worker import ExecutionWorker
@@ -22,14 +25,19 @@ __all__ = [
 	"LimitOrderRequest",
 	"MakerExecutionConfig",
 	"MakerExecutionManager",
+	"MarketCloseExecutor",
 	"OrderBuilderError",
 	"OrderResult",
+	"PositionCloseResult",
+	"PositionTakeProfitService",
 	"PositionSyncService",
 	"PolymarketQuoteResolver",
 	"QuoteResolutionError",
 	"SignedOrderBuilder",
 	"TradeExecutor",
 	"TradesReader",
+	"WalletPosition",
+	"WalletPositionProvider",
 	"ExecutionWorker",
 	"build_default_worker",
 ]

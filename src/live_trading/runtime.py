@@ -166,7 +166,7 @@ class LiveTradingRuntime:
         self,
         *,
         bus: AppEventBus,
-        tp_cancelling: threading.Event | None = None,
+        tp_cancelling: Callable[[str], bool] | None = None,
         iching_filter: IChingFilterLike | None = None,
         dynamo_reader: DynamoReaderLike | None = None,
         market_client: MarketClientLike | None = None,
@@ -247,11 +247,6 @@ class LiveTradingRuntime:
             self._publish_live_status(engine_state="STOPPED", scan_state="STOPPED")
             return
 
-        if self._tp_cancelling is not None and self._tp_cancelling.is_set():
-            self._publish_live_status(engine_state="RUNNING", scan_state="IDLE")
-            logger.info("live.cycle_skipped_tp_cancelling")
-            return
-
         self._publish_live_status(engine_state="RUNNING", scan_state="SCANNING")
 
         try:
@@ -329,6 +324,10 @@ class LiveTradingRuntime:
         for candidate in candidates:
             if self._stop_event.is_set():
                 break
+
+            if self._tp_cancelling is not None and self._tp_cancelling(str(candidate.market_id)):
+                logger.info("live.candidate_skipped_tp_cancelling", market_id=candidate.market_id)
+                continue
 
             try:
                 signal = await self._enrichment_service.enrich_only(candidate)

@@ -26,7 +26,7 @@ class SerpApiClient:
         self.timeout = float(timeout)
 
     async def search_news(self, query: str, timeout: float | None = None) -> list[SerpResult]:
-        params = {
+        params: dict[str, str | int] = {
             "q": query,
             "tbm": "nws",
             "api_key": self.api_key,

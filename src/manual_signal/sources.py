@@ -383,8 +383,7 @@ class SerpSignalSource:
                 f"{_build_analysis_prompt(match)}"
             )
             if hasattr(self._gemini, "last_metadata"):
-                _hint = f"serp_synth:{match.home_team}|{match.away_team}|{match.league}:{_SERP_SYNTH_CACHE_V}"
-                raw = await self._gemini.complete(synthesis_prompt, cache_key_hint=_hint)
+                raw = await self._gemini.complete(synthesis_prompt)
             else:
                 raw = await asyncio.wait_for(self._gemini.complete(synthesis_prompt), timeout=15.0)
             parsed = _parse_source_result("serp", self.weight, raw, match)
@@ -420,9 +419,8 @@ class SerpSignalSource:
                 f"{trend_context.summary}\n\n"
                 f"{_build_analysis_prompt(match)}"
             )
-            _hint = f"serp_pytrends:{match.home_team}|{match.away_team}|{match.league}:{_SERP_SYNTH_CACHE_V}"
             if hasattr(self._gemini, "last_metadata"):
-                raw = await self._gemini.complete(synthesis_prompt, cache_key_hint=_hint)
+                raw = await self._gemini.complete(synthesis_prompt)
             else:
                 raw = await asyncio.wait_for(self._gemini.complete(synthesis_prompt), timeout=15.0)
             parsed = _parse_source_result("serp", self.weight, raw, match)

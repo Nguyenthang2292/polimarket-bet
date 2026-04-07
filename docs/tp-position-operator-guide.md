@@ -1,0 +1,88 @@
+# TP Position Tab - Operator Guide
+
+## 1) Scope
+
+- TP Position tab is for Live mode only.
+- In Paper mode, the scanner is disabled and no close order is sent.
+- Trigger formula is position-level only:
+  - current_usdc = best_bid * net_qty
+  - pnl_pct = (current_usdc / cost_usdc - 1) * 100
+  - close triggers when pnl_pct >= target_pct
+
+## 2) Configuration
+
+Default values:
+
+- tp_pos_enabled: false
+- tp_pos_target_pct: 10.0
+- tp_pos_slippage_pct: 2.0
+- tp_pos_scan_interval_sec: 5
+- tp_pos_retry_max: 3
+- tp_pos_retry_backoff_sec: 1.0
+
+These values persist in control_config.yaml.
+
+## 3) Standard Operation
+
+1. Open TP tab.
+2. Confirm Live mode is active.
+3. Set target/slippage/interval/retry.
+4. Click Apply config.
+5. Click Start engine.
+6. Monitor table columns:
+   - Quote Age (s)
+   - PnL %
+   - Will Trigger
+   - Last Action
+   - Last Error
+
+## 4) Common Failures and Actions
+
+### Case A: Last Error = STALE_QUOTE
+
+- Meaning: quote is too old.
+- Action:
+  - Verify CLOB/books endpoint availability.
+  - Verify network path from bot host.
+  - Keep scanner running only after quote freshness is restored.
+
+### Case B: Last Error = QUOTE_MISSING
+
+- Meaning: no usable bid/mark quote for token.
+- Action:
+  - Verify token exists in books response.
+  - Check market status and liquidity.
+
+### Case C: Last Action = FAILED
+
+- Meaning: close failed after retries.
+- Action:
+  - Review TP log lines in TP tab.
+  - Confirm slippage cap is not too strict.
+  - Increase retry/backoff if needed.
+  - Re-run with conservative position size.
+
+## 5) Fast Rollback to Dry-Run
+
+If live close behavior must be stopped immediately:
+
+1. Click Stop engine.
+2. Set DRY_RUN=true in runtime environment.
+3. Restart runtime process.
+4. Start TP engine again only after DRY_RUN is confirmed.
+
+Expected behavior in dry-run:
+
+- Trigger logic still runs.
+- UI updates still happen.
+- No live close order is sent.
+
+## 6) Suggested Metrics to Monitor
+
+- tp_scan_cycle_ms
+- tp_trigger_count
+- tp_close_success_count
+- tp_close_failure_count
+- tp_skip_reason_count
+
+These metrics should be collected from TP scanner logs/events and dashboarded for operations.

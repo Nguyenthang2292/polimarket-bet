@@ -1,14 +1,11 @@
 from __future__ import annotations
 
-from typing import Any, TYPE_CHECKING
+from typing import Any
 
 from src.config import settings
 from src.control.circuit_breaker import CircuitBreaker
 from src.control.kill_switch import KillSwitch
 from src.gui.models.config_store import ControlConfigStore
-
-if TYPE_CHECKING:
-    from src.execution.take_profit_monitor import TakeProfitMonitor
 
 
 class ControlProxy:
@@ -17,12 +14,10 @@ class ControlProxy:
         kill_switch: KillSwitch | None = None,
         circuit_breaker: CircuitBreaker | None = None,
         config_store: ControlConfigStore | None = None,
-        take_profit_monitor: TakeProfitMonitor | None = None,
     ) -> None:
         self._ks = kill_switch or KillSwitch()
         self._cb = circuit_breaker or CircuitBreaker()
         self._store = config_store or ControlConfigStore()
-        self._tp_monitor = take_profit_monitor
         self._load_persisted()
 
     def _load_persisted(self) -> None:
@@ -56,6 +51,37 @@ class ControlProxy:
             minimum=0,
             maximum=20,
         )
+        settings.tp_pos_enabled = bool(data.get("tp_pos_enabled", False))
+        settings.tp_pos_target_pct = self._normalize_float(
+            data.get("tp_pos_target_pct"),
+            default=10.0,
+            minimum=0.1,
+            maximum=1000.0,
+        )
+        settings.tp_pos_slippage_pct = self._normalize_float(
+            data.get("tp_pos_slippage_pct"),
+            default=2.0,
+            minimum=0.0,
+            maximum=100.0,
+        )
+        settings.tp_pos_scan_interval_sec = self._normalize_int(
+            data.get("tp_pos_scan_interval_sec"),
+            default=5,
+            minimum=1,
+            maximum=300,
+        )
+        settings.tp_pos_retry_max = self._normalize_int(
+            data.get("tp_pos_retry_max"),
+            default=3,
+            minimum=1,
+            maximum=20,
+        )
+        settings.tp_pos_retry_backoff_sec = self._normalize_float(
+            data.get("tp_pos_retry_backoff_sec"),
+            default=1.0,
+            minimum=0.1,
+            maximum=60.0,
+        )
 
     def _persist(self) -> None:
         self._store.save(
@@ -69,6 +95,12 @@ class ControlProxy:
                 "live_orders_refresh_sec": settings.live_orders_refresh_sec,
                 "maker_repost_timeout_sec": settings.maker_repost_timeout_sec,
                 "maker_reprice_ticks": settings.maker_reprice_ticks,
+                "tp_pos_enabled": settings.tp_pos_enabled,
+                "tp_pos_target_pct": settings.tp_pos_target_pct,
+                "tp_pos_slippage_pct": settings.tp_pos_slippage_pct,
+                "tp_pos_scan_interval_sec": settings.tp_pos_scan_interval_sec,
+                "tp_pos_retry_max": settings.tp_pos_retry_max,
+                "tp_pos_retry_backoff_sec": settings.tp_pos_retry_backoff_sec,
             }
         )
 
@@ -128,22 +160,83 @@ class ControlProxy:
         # Explicitly in-memory only: restart falls back to .env value.
         settings.iching_filter_enabled = value
 
-    def set_take_profit_enabled(self, value: bool) -> None:
-        if self._tp_monitor is not None:
-            self._tp_monitor.set_enabled(value)
-
-    def set_take_profit_pct(self, value: float) -> None:
-        if self._tp_monitor is not None:
-            self._tp_monitor.set_target_pct(value)
-
-    def get_take_profit_state(self) -> dict[str, float | bool | None]:
-        if self._tp_monitor is None:
-            return {"enabled": False, "target_pct": 10.0, "baseline": None}
+    def get_take_profit_positions_config(self) -> dict[str, bool | float | int]:
         return {
-            "enabled": self._tp_monitor.is_enabled,
-            "target_pct": self._tp_monitor.target_pct,
-            "baseline": self._tp_monitor.tp_baseline,
+            "tp_pos_enabled": bool(settings.tp_pos_enabled),
+            "tp_pos_target_pct": float(settings.tp_pos_target_pct),
+            "tp_pos_slippage_pct": float(settings.tp_pos_slippage_pct),
+            "tp_pos_scan_interval_sec": int(settings.tp_pos_scan_interval_sec),
+            "tp_pos_retry_max": int(settings.tp_pos_retry_max),
+            "tp_pos_retry_backoff_sec": float(settings.tp_pos_retry_backoff_sec),
         }
+
+    def apply_take_profit_positions_config(
+        self,
+        *,
+        enabled: bool | None = None,
+        target_pct: float | None = None,
+        slippage_pct: float | None = None,
+        scan_interval_sec: int | None = None,
+        retry_max: int | None = None,
+        retry_backoff_sec: float | None = None,
+    ) -> dict[str, bool | float | int]:
+        if enabled is not None:
+            settings.tp_pos_enabled = bool(enabled)
+        if target_pct is not None:
+            settings.tp_pos_target_pct = self._normalize_float(
+                target_pct,
+                default=10.0,
+                minimum=0.1,
+                maximum=1000.0,
+            )
+        if slippage_pct is not None:
+            settings.tp_pos_slippage_pct = self._normalize_float(
+                slippage_pct,
+                default=2.0,
+                minimum=0.0,
+                maximum=100.0,
+            )
+        if scan_interval_sec is not None:
+            settings.tp_pos_scan_interval_sec = self._normalize_int(
+                scan_interval_sec,
+                default=5,
+                minimum=1,
+                maximum=300,
+            )
+        if retry_max is not None:
+            settings.tp_pos_retry_max = self._normalize_int(
+                retry_max,
+                default=3,
+                minimum=1,
+                maximum=20,
+            )
+        if retry_backoff_sec is not None:
+            settings.tp_pos_retry_backoff_sec = self._normalize_float(
+                retry_backoff_sec,
+                default=1.0,
+                minimum=0.1,
+                maximum=60.0,
+            )
+        self._persist()
+        return self.get_take_profit_positions_config()
+
+    def set_tp_pos_enabled(self, value: bool) -> None:
+        self.apply_take_profit_positions_config(enabled=value)
+
+    def set_tp_pos_target_pct(self, value: float) -> None:
+        self.apply_take_profit_positions_config(target_pct=value)
+
+    def set_tp_pos_slippage_pct(self, value: float) -> None:
+        self.apply_take_profit_positions_config(slippage_pct=value)
+
+    def set_tp_pos_scan_interval_sec(self, value: int) -> None:
+        self.apply_take_profit_positions_config(scan_interval_sec=value)
+
+    def set_tp_pos_retry_max(self, value: int) -> None:
+        self.apply_take_profit_positions_config(retry_max=value)
+
+    def set_tp_pos_retry_backoff_sec(self, value: float) -> None:
+        self.apply_take_profit_positions_config(retry_backoff_sec=value)
 
     @staticmethod
     def _normalize_int(
@@ -157,6 +250,24 @@ class ControlProxy:
             parsed = int(value)
         except (TypeError, ValueError):
             parsed = int(default)
+        if parsed < minimum:
+            parsed = minimum
+        if maximum is not None and parsed > maximum:
+            parsed = maximum
+        return parsed
+
+    @staticmethod
+    def _normalize_float(
+        value: Any,
+        *,
+        default: float,
+        minimum: float,
+        maximum: float | None = None,
+    ) -> float:
+        try:
+            parsed = float(value)
+        except (TypeError, ValueError):
+            parsed = float(default)
         if parsed < minimum:
             parsed = minimum
         if maximum is not None and parsed > maximum:

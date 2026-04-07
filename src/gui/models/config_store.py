@@ -17,6 +17,12 @@ DEFAULTS: dict[str, Any] = {
     "live_orders_refresh_sec": 5,
     "maker_repost_timeout_sec": 60,
     "maker_reprice_ticks": 2,
+    "tp_pos_enabled": False,
+    "tp_pos_target_pct": 10.0,
+    "tp_pos_slippage_pct": 2.0,
+    "tp_pos_scan_interval_sec": 5,
+    "tp_pos_retry_max": 3,
+    "tp_pos_retry_backoff_sec": 1.0,
 }
 
 

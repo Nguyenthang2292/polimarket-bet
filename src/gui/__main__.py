@@ -3,12 +3,16 @@ from __future__ import annotations
 import asyncio
 import os
 import threading
-from typing import Any
+from typing import Any, cast
 
 from src.config import settings
+from src.enrichment.gemini_text_client import GeminiTextClient
 from src.events.schemas import utc_now
 from src.gui.app import App, PANEL_REGISTRY
 from src.gui.event_bus import AppEventBus
+from src.gui.models.dynamo_reader import DynamoReader
+from src.ingestion.polymarket_client import PolymarketClient
+from src.messaging.sqs import SQSPublisher
 from src.gui.poller import AWSReaderLike, BackgroundPoller, DynamoReaderLike
 from src.live_trading.runtime import LiveTradingRuntime
 from src.paper_trading.event_helpers import publish_paper_log_line as _publish_paper_log_line
@@ -17,14 +21,17 @@ from src.paper_trading.event_helpers import publish_paper_status as _publish_pap
 MOCK_MODE = os.getenv("POLYMARKET_GUI_MOCK", "0") == "1"
 
 
-def _build_rotating_gemini_client(api_keys: str, model: str) -> object | None:
+def _build_rotating_gemini_client(api_keys: str, model: str) -> GeminiTextClient | None:
     key_string = str(api_keys or "").strip()
     if not key_string:
         return None
 
     from src.enrichment.rotating_gemini_client import RotatingGeminiClient
 
-    return RotatingGeminiClient.from_key_string(key_string, model=model)
+    return cast(
+        GeminiTextClient,
+        RotatingGeminiClient.from_key_string(key_string, model=model),
+    )
 
 
 def _build_provider_mesh() -> Any | None:
@@ -173,13 +180,13 @@ class _LiveIngestionScanBackend:
         self,
         *,
         bus: AppEventBus,
-        publisher: object,
-        client: object | None = None,
+        publisher: SQSPublisher,
+        client: PolymarketClient | None = None,
         cycle_seconds: float,
     ) -> None:
         self._bus = bus
-        self._publisher = publisher
-        self._client = client
+        self._publisher: SQSPublisher = publisher
+        self._client: PolymarketClient | None = client
         self._cycle_seconds = max(float(cycle_seconds), 0.1)
         self._scan_enabled = False
         self._stop_event = threading.Event()
@@ -390,11 +397,12 @@ def main() -> None:
     from src.enrichment.signal_extractor import SignalExtractor
     from src.gui.models.control_proxy import ControlProxy
     from src.gui.models.open_orders_fetcher import OpenOrdersFetcher
-    from src.gui.panels import control, manual_signal, paper, pipeline
+    from src.gui.panels import control, manual_signal, paper, pipeline, take_profit_positions
     from src.manual_signal.live_scanner import LiveBetScanner
     from src.manual_signal.live_state import (
         ChainLiveStateVerifier,
         GeminiSearchLiveStateVerifier,
+        LiveStateVerifier,
         SportradarLiveStateVerifier,
     )
     from src.manual_signal.market_lookup import PolymarketMarketLookup
@@ -402,9 +410,12 @@ def main() -> None:
     from src.manual_signal.runner import ManualSignalRunner, MockManualSignalRunner
     from src.ingestion.polymarket_client import PolymarketClient
     from src.execution.clob_client import CLOBClient
+    from src.execution.market_close_executor import MarketCloseExecutor
     from src.execution.order_heartbeat_service import OrderHeartbeatService
+    from src.execution.order_builder import SignedOrderBuilder
+    from src.execution.position_take_profit_service import PositionTakeProfitService
     from src.execution.position_sync_service import PositionSyncService
-    from src.execution.take_profit_monitor import TakeProfitMonitor
+    from src.execution.positions_api_provider import PositionsApiProvider
     from src.execution.trades_reader import TradesReader
     from src.martingale.engine import MartingaleEngine
     from src.martingale.repository import MartingaleRepository
@@ -415,36 +426,11 @@ def main() -> None:
     from src.paper_trading.runtime import PaperTradingRuntime
     from src.paper_trading.session import PaperSessionManager
 
-    tp_monitor = TakeProfitMonitor(
-        event_bus=bus,
-        enabled=False,
-        target_pct=10.0,
-    )
-    tp_monitor.set_dynamo_reader(dynamo)
-
-    # FIX ISSUE-4: always inject a CLOBClient so enabling TP in MOCK_MODE
-    # produces a clean dry-run cancel instead of "CLOBClient not configured".
-    if MOCK_MODE:
-        tp_monitor.set_clob_client(_MockCLOBClient())
-    else:
-        tp_clob_client = CLOBClient(
-            host=settings.polymarket_host,
-            chain_id=settings.polymarket_chain_id,
-            private_key=settings.polymarket_private_key,
-            api_key=settings.polymarket_api_key,
-            api_secret=settings.polymarket_api_secret,
-            api_passphrase=settings.polymarket_api_passphrase,
-            funder_address=settings.polymarket_funder_address,
-            signature_type=settings.polymarket_signature_type,
-            dry_run=settings.dry_run,
-        )
-        tp_monitor.set_clob_client(tp_clob_client)
-
-    control_proxy = ControlProxy(take_profit_monitor=tp_monitor)
+    control_proxy = ControlProxy()
 
     shared_grok_client = None
-    shared_gemini_client = None
-    iching_llm_client = None
+    shared_gemini_client: GeminiTextClient | None = None
+    iching_llm_client: GeminiTextClient | None = None
     shared_serp_client = None
     shared_provider_mesh = None
     shared_enrichment_service = None
@@ -503,7 +489,7 @@ def main() -> None:
             shared_enrichment_service = EnrichmentService(
                 data_gatherer=data_gatherer,
                 extractor=extractor,
-                publisher=_NullPublisher(),
+                publisher=cast(SQSPublisher, _NullPublisher()),
                 table=None,
                 event_bus=None,
             )
@@ -536,12 +522,14 @@ def main() -> None:
     live_open_position_counter = None
     position_sync_service = None
     heartbeat_service = None
+    tp_position_service = None
+    tp_trades_reader = None
     if not MOCK_MODE:
         open_orders_fetcher = OpenOrdersFetcher.from_runtime_settings(settings)
         if open_orders_fetcher is not None:
             live_open_position_counter = open_orders_fetcher.fetch_open_order_count
+            tp_trades_reader = TradesReader.from_open_orders_fetcher(open_orders_fetcher)
             if not settings.paper_mode:
-                trades_reader = TradesReader.from_open_orders_fetcher(open_orders_fetcher)
                 martingale_manager = None
                 if settings.martingale_enabled:
                     martingale_repo = MartingaleRepository(prefix=settings.dynamodb_table_prefix)
@@ -554,8 +542,8 @@ def main() -> None:
                     )
                 position_sync_service = PositionSyncService(
                     open_orders_fetcher=open_orders_fetcher,
-                    trades_reader=trades_reader,
-                    dynamo_reader=dynamo,
+                    trades_reader=tp_trades_reader,
+                    dynamo_reader=cast(DynamoReader, dynamo),
                     martingale_manager=martingale_manager,
                     poll_seconds=settings.position_sync_interval_sec,
                 )
@@ -575,6 +563,53 @@ def main() -> None:
                         clob_client=heartbeat_client,
                         interval_sec=5.0,
                     )
+
+            if tp_trades_reader is not None and not settings.paper_mode:
+                tp_wallet_provider = PositionsApiProvider(
+                    user_address=settings.polymarket_funder_address,
+                    clob_host=settings.polymarket_host,
+                    quote_stale_seconds=10.0,
+                )
+                tp_clob_client = CLOBClient(
+                    host=settings.polymarket_host,
+                    chain_id=settings.polymarket_chain_id,
+                    private_key=settings.polymarket_private_key,
+                    api_key=settings.polymarket_api_key,
+                    api_secret=settings.polymarket_api_secret,
+                    api_passphrase=settings.polymarket_api_passphrase,
+                    funder_address=settings.polymarket_funder_address,
+                    signature_type=settings.polymarket_signature_type,
+                    dry_run=settings.dry_run,
+                )
+                tp_order_builder = SignedOrderBuilder(
+                    host=settings.polymarket_host,
+                    chain_id=settings.polymarket_chain_id,
+                    private_key=settings.polymarket_private_key,
+                    api_key=settings.polymarket_api_key,
+                    api_secret=settings.polymarket_api_secret,
+                    api_passphrase=settings.polymarket_api_passphrase,
+                    signature_type=settings.polymarket_signature_type,
+                    funder_address=settings.polymarket_funder_address,
+                )
+                tp_close_executor = MarketCloseExecutor(
+                    clob_client=tp_clob_client,
+                    order_builder=tp_order_builder,
+                    event_bus=bus,
+                    slippage_pct=float(settings.tp_pos_slippage_pct),
+                    max_retries=int(settings.tp_pos_retry_max),
+                    retry_backoff_sec=float(settings.tp_pos_retry_backoff_sec),
+                )
+                tp_position_service = PositionTakeProfitService(
+                    wallet_provider=tp_wallet_provider,
+                    close_executor=tp_close_executor,
+                    event_bus=bus,
+                    enabled=bool(settings.tp_pos_enabled),
+                    target_pct=float(settings.tp_pos_target_pct),
+                    slippage_pct=float(settings.tp_pos_slippage_pct),
+                    scan_interval_sec=int(settings.tp_pos_scan_interval_sec),
+                    retry_max=int(settings.tp_pos_retry_max),
+                    retry_backoff_sec=float(settings.tp_pos_retry_backoff_sec),
+                )
     iching_filter_instance = None
     if not MOCK_MODE and iching_llm_client is not None:
         from src.iching.filter import IChingFilter
@@ -583,7 +618,7 @@ def main() -> None:
     if not MOCK_MODE:
         live_scan_backend = LiveTradingRuntime(
             bus=bus,
-            tp_cancelling=tp_monitor.tp_cancelling_event,
+            tp_cancelling=tp_position_service.is_market_cancelling if tp_position_service is not None else None,
             iching_filter=iching_filter_instance,
             dynamo_reader=dynamo,
             open_position_counter=live_open_position_counter,
@@ -635,7 +670,7 @@ def main() -> None:
                 gemini_client=shared_gemini_client,
                 market_lookup=market_lookup,
             )
-        live_verifiers = []
+        live_verifiers: list[LiveStateVerifier] = []
         if shared_gemini_client is not None:
             live_verifiers.append(GeminiSearchLiveStateVerifier(shared_gemini_client))
         if settings.sportradar_api_key.strip():
@@ -647,7 +682,7 @@ def main() -> None:
                     timeout=settings.sportradar_timeout,
                 )
             )
-        live_state_verifier = None
+        live_state_verifier: LiveStateVerifier | None = None
         if len(live_verifiers) == 1:
             live_state_verifier = live_verifiers[0]
         elif live_verifiers:
@@ -658,6 +693,7 @@ def main() -> None:
             require_external_verification=True,
         )
 
+    manual_runner: ManualSignalRunner | MockManualSignalRunner
     if MOCK_MODE or shared_grok_client is None:
         manual_runner = MockManualSignalRunner(bus=bus)
     else:
@@ -681,6 +717,12 @@ def main() -> None:
         open_orders_fetcher=open_orders_fetcher,
     )
     PANEL_REGISTRY["pipeline"] = pipeline.PipelinePanel(bus=bus)
+    PANEL_REGISTRY["tp"] = take_profit_positions.TakeProfitPositionsPanel(
+        bus=bus,
+        proxy=control_proxy,
+        service=tp_position_service,
+        time_checker=time_checker,
+    )
     PANEL_REGISTRY["paper"] = paper.PaperPanel(
         bus=bus,
         repository=paper_repo,
@@ -721,7 +763,8 @@ def main() -> None:
         if paper_resolver is not None:
             paper_resolver.stop()
         live_scan_controller.shutdown()
-        tp_monitor.set_enabled(False)
+        if tp_position_service is not None:
+            tp_position_service.shutdown()
         if position_sync_service is not None:
             position_sync_service.stop()
         if heartbeat_service is not None:

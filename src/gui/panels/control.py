@@ -161,7 +161,6 @@ class ControlPanel(BasePanel):
         self._render_current_live_signal()
         self._render_latest_signals()
         self._render_session_info(self._live_session)
-        self._refresh_take_profit_state()
         self._render_open_positions(self._live_open_positions)
         self._render_closed_positions(self._live_closed_positions)
         self._render_replay_results(self._replay_results)
@@ -210,7 +209,7 @@ class ControlPanel(BasePanel):
             with dpg.group(horizontal=True):
                 dpg.add_text("Bankroll (USDC):")
                 dpg.add_spacer(width=8)
-                dpg.add_input_float(tag="pos_bankroll", default_value=0.0, width=100, step=0)
+                _dpg_any.add_input_float(tag="pos_bankroll", default_value=0.0, width=100, step=0)
 
     def _build_kill_switch_section(self) -> None:
         dpg.add_text("Kill Switch", color=(247, 37, 133))
@@ -378,7 +377,7 @@ class ControlPanel(BasePanel):
         dpg.add_text("Live Policy", color=(181, 228, 140))
         with dpg.group(horizontal=True):
             dpg.add_text("Horizon (h)")
-            dpg.add_input_int(
+            _dpg_any.add_input_int(
                 tag="live_cfg_horizon_hours",
                 width=80,
                 step=1,
@@ -389,7 +388,7 @@ class ControlPanel(BasePanel):
             )
             dpg.add_spacer(width=8)
             dpg.add_text("Refresh (s)")
-            dpg.add_input_int(
+            _dpg_any.add_input_int(
                 tag="live_cfg_refresh_sec",
                 width=80,
                 step=1,
@@ -400,7 +399,7 @@ class ControlPanel(BasePanel):
             )
             dpg.add_spacer(width=8)
             dpg.add_text("Repost (s)")
-            dpg.add_input_int(
+            _dpg_any.add_input_int(
                 tag="live_cfg_repost_timeout_sec",
                 width=80,
                 step=1,
@@ -411,7 +410,7 @@ class ControlPanel(BasePanel):
             )
             dpg.add_spacer(width=8)
             dpg.add_text("Ticks")
-            dpg.add_input_int(
+            _dpg_any.add_input_int(
                 tag="live_cfg_reprice_ticks",
                 width=70,
                 step=1,
@@ -420,8 +419,6 @@ class ControlPanel(BasePanel):
                 default_value=int(settings.maker_reprice_ticks),
                 callback=self._on_live_reprice_ticks_changed,
             )
-
-        self._build_take_profit_section()
 
         dpg.add_spacer(height=8)
         dpg.add_text("Current Signal", color=(255, 214, 10))
@@ -552,44 +549,6 @@ class ControlPanel(BasePanel):
             for label in ["Strategy", "Total PnL", "Max DD", "Win Rate", "Max Consec Loss"]:
                 dpg.add_table_column(label=label)
 
-    def _build_take_profit_section(self) -> None:
-        dpg.add_spacer(height=8)
-        dpg.add_separator()
-        dpg.add_spacer(height=4)
-        dpg.add_text("Take Profit", color=(123, 237, 159))
-
-        with dpg.group(horizontal=True):
-            dpg.add_checkbox(
-                label="Enable",
-                tag="tp_enabled_toggle",
-                default_value=False,
-                callback=self._on_tp_enabled_toggle,
-            )
-            dpg.add_spacer(width=16)
-            dpg.add_text("Target %:")
-            dpg.add_input_float(
-                tag="tp_target_pct_input",
-                default_value=10.0,
-                min_value=0.1,
-                max_value=1000.0,
-                min_clamped=True,
-                max_clamped=True,
-                width=130,
-                step=0.0,
-                format="%.1f",
-                callback=self._on_tp_target_pct_changed,
-            )
-
-        dpg.add_spacer(height=4)
-        with dpg.group(horizontal=True):
-            dpg.add_text("Baseline (USDC):")
-            dpg.add_spacer(width=6)
-            dpg.add_text("-", tag="tp_baseline_display")
-            dpg.add_spacer(width=20)
-            dpg.add_text("Session PnL%:")
-            dpg.add_spacer(width=6)
-            dpg.add_text("-", tag="tp_pnl_display")
-
     def _build_logs_section(self) -> None:
         dpg.add_separator()
         dpg.add_spacer(height=8)
@@ -717,26 +676,28 @@ class ControlPanel(BasePanel):
         ):
             return
 
+        mv_theme_col_text = getattr(_dpg_any, "mvThemeCol_Text", 0)
+
         with dpg.theme() as self._active_risk_theme:
             with dpg.theme_component(dpg.mvButton):
                 dpg.add_theme_color(dpg.mvThemeCol_Button, (76, 201, 240, 255))
                 dpg.add_theme_color(dpg.mvThemeCol_ButtonHovered, (100, 220, 255, 255))
                 dpg.add_theme_color(dpg.mvThemeCol_ButtonActive, (56, 181, 214, 255))
-                dpg.add_theme_color(dpg.mvThemeCol_Text, (0, 0, 0, 255))
+                dpg.add_theme_color(mv_theme_col_text, (0, 0, 0, 255))
 
         with dpg.theme() as self._inactive_risk_theme:
             with dpg.theme_component(dpg.mvButton):
                 dpg.add_theme_color(dpg.mvThemeCol_Button, (50, 50, 60, 255))
                 dpg.add_theme_color(dpg.mvThemeCol_ButtonHovered, (70, 70, 80, 255))
                 dpg.add_theme_color(dpg.mvThemeCol_ButtonActive, (90, 90, 100, 255))
-                dpg.add_theme_color(dpg.mvThemeCol_Text, (150, 150, 150, 255))
+                dpg.add_theme_color(mv_theme_col_text, (150, 150, 150, 255))
 
         with dpg.theme() as self._log_inactive_theme:
             with dpg.theme_component(dpg.mvButton):
                 dpg.add_theme_color(dpg.mvThemeCol_Button, (50, 50, 60, 255))
                 dpg.add_theme_color(dpg.mvThemeCol_ButtonHovered, (70, 70, 80, 255))
                 dpg.add_theme_color(dpg.mvThemeCol_ButtonActive, (90, 90, 100, 255))
-                dpg.add_theme_color(dpg.mvThemeCol_Text, (150, 150, 150, 255))
+                dpg.add_theme_color(mv_theme_col_text, (150, 150, 150, 255))
 
         self._log_active_level_themes.clear()
         for level in LOG_LEVELS:
@@ -746,7 +707,7 @@ class ControlPanel(BasePanel):
                     dpg.add_theme_color(dpg.mvThemeCol_Button, palette["button"])
                     dpg.add_theme_color(dpg.mvThemeCol_ButtonHovered, palette["hovered"])
                     dpg.add_theme_color(dpg.mvThemeCol_ButtonActive, palette["active"])
-                    dpg.add_theme_color(dpg.mvThemeCol_Text, palette["text"])
+                    dpg.add_theme_color(mv_theme_col_text, palette["text"])
             self._log_active_level_themes[level] = theme
 
     def _make_risk_profile_callback(self, profile: str) -> Callable[[Any, Any], None]:
@@ -819,14 +780,6 @@ class ControlPanel(BasePanel):
         if dpg.does_item_exist("live_cfg_reprice_ticks"):
             dpg.set_value("live_cfg_reprice_ticks", int(settings.maker_reprice_ticks))
         self._refresh_summary(None)
-
-    def _on_tp_enabled_toggle(self, _sender: Any, app_data: Any) -> None:
-        self._proxy.set_take_profit_enabled(bool(app_data))
-        self._refresh_take_profit_state()
-
-    def _on_tp_target_pct_changed(self, _sender: Any, app_data: Any) -> None:
-        self._proxy.set_take_profit_pct(float(app_data))
-        self._refresh_take_profit_state()
 
     def _on_kill_switch(self, *_args: object) -> None:
         with dpg.window(label="Confirm", modal=True, tag="ks_confirm_modal", width=360, height=120):
@@ -1017,49 +970,7 @@ class ControlPanel(BasePanel):
         self._set_text_value("sum_live_refresh", f"{int(settings.live_orders_refresh_sec)}s")
         self._set_text_value("sum_live_repost", f"{int(settings.maker_repost_timeout_sec)}s")
         self._set_text_value("sum_live_ticks", str(int(settings.maker_reprice_ticks)))
-        self._refresh_take_profit_state()
         self._apply_live_mode_state()
-
-    def _refresh_take_profit_state(self) -> None:
-        state = self._proxy.get_take_profit_state()
-        enabled = bool(state.get("enabled", False))
-
-        target_pct_raw = state.get("target_pct", 10.0)
-        try:
-            target_pct = float(target_pct_raw) if target_pct_raw is not None else 10.0
-        except (TypeError, ValueError):
-            target_pct = 10.0
-
-        baseline_raw = state.get("baseline")
-        try:
-            baseline = float(baseline_raw) if baseline_raw is not None else None
-        except (TypeError, ValueError):
-            baseline = None
-
-        if dpg.does_item_exist("tp_enabled_toggle"):
-            dpg.set_value("tp_enabled_toggle", enabled)
-        if dpg.does_item_exist("tp_target_pct_input"):
-            dpg.set_value("tp_target_pct_input", target_pct)
-
-        baseline_text = f"{baseline:.2f}" if baseline is not None else "-"
-        if dpg.does_item_exist("tp_baseline_display"):
-            dpg.set_value("tp_baseline_display", baseline_text)
-
-        current_balance = None
-        if isinstance(self._live_session, dict):
-            current_balance = self._first_float(
-                self._live_session,
-                "account_balance",
-                "clob_balance",
-                "current_bankroll",
-                "bankroll",
-            )
-        pnl_text = "-"
-        if baseline is not None and baseline > 0 and current_balance is not None:
-            pnl_pct = ((current_balance - baseline) / baseline) * 100.0
-            pnl_text = f"{pnl_pct:+.2f}%"
-        if dpg.does_item_exist("tp_pnl_display"):
-            dpg.set_value("tp_pnl_display", pnl_text)
 
     def _on_ctrl_log_line(self, payload: dict[str, Any] | None) -> None:
         self._append_log_payload(payload)
@@ -1157,19 +1068,19 @@ class ControlPanel(BasePanel):
         if not isinstance(payload, dict):
             payload = {"message": str(payload)}
 
-        entries: list[dict[str, Any]] = []
+        normalized_entries: list[dict[str, Any]] = []
         if any(key in payload for key in ("message", "summary", "event", "level", "timestamp", "created_at", "updated_at")):
             entry = self._normalize_log_record(payload)
             if entry is not None:
-                entries.append(entry)
+                normalized_entries.append(entry)
 
         for nested_key in ("logs", "log_lines", "records", "events"):
             nested = payload.get(nested_key)
             if isinstance(nested, list):
                 for item in nested:
-                    entries.extend(self._extract_log_entries(item))
+                    normalized_entries.extend(self._extract_log_entries(item))
 
-        return entries
+        return normalized_entries
 
     def _redraw_logs(self) -> None:
         visible = [
@@ -1186,7 +1097,12 @@ class ControlPanel(BasePanel):
         if not data:
             return
 
-        state = dict(self._live_status)
+        state: LiveStatusState = {
+            "engine_state": self._live_status["engine_state"],
+            "scan_state": self._live_status["scan_state"],
+            "grok_status": self._live_status["grok_status"],
+            "gemini_status": self._live_status["gemini_status"],
+        }
         if any(key in data for key in ("engine_state", "state", "status", "running", "active")):
             state["engine_state"] = self._normalize_engine_state(data, fallback=state["engine_state"])
         if any(key in data for key in ("scan_state", "phase")):
@@ -1300,7 +1216,6 @@ class ControlPanel(BasePanel):
             merged.update(account_balance)
             self._live_session = merged
             self._render_session_info(self._live_session)
-        self._refresh_take_profit_state()
 
         live_exposure_rows: list[dict[str, Any]] | None = None
         raw_live_rows = data.get("live_exposure_rows")
@@ -1339,7 +1254,12 @@ class ControlPanel(BasePanel):
             self._render_replay_results(self._replay_results)
 
     def _render_live_status(self, payload: dict[str, Any] | None = None) -> None:
-        state = dict(self._live_status)
+        state: LiveStatusState = {
+            "engine_state": self._live_status["engine_state"],
+            "scan_state": self._live_status["scan_state"],
+            "grok_status": self._live_status["grok_status"],
+            "gemini_status": self._live_status["gemini_status"],
+        }
         if isinstance(payload, dict):
             if "engine_state" in payload or "state" in payload or "status" in payload or "running" in payload or "active" in payload:
                 state["engine_state"] = self._normalize_engine_state(payload, fallback=state["engine_state"])
@@ -1380,7 +1300,7 @@ class ControlPanel(BasePanel):
             return
         for signal in reversed(signals):
             with dpg.table_row(parent="live_latest_signals_table"):
-                dpg.add_selectable(
+                _dpg_any.add_selectable(
                     label=str(signal.get("display_time", "-")),
                     callback=self._on_signal_row_clicked,
                     user_data=signal,
@@ -1423,7 +1343,7 @@ class ControlPanel(BasePanel):
         #   3. Session's starting_bankroll (configured plan)
         #   4. account_balance fallback
         clob_for_bankroll = clob_balance if (clob_balance is not None and clob_balance > 0) else None
-        effective_bankroll = (
+        effective_bankroll: float | None = (
             clob_for_bankroll
             if clob_for_bankroll is not None
             else (bankroll_value if bankroll_value is not None else starting_bankroll)
@@ -2045,8 +1965,6 @@ class ControlPanel(BasePanel):
             "live_cfg_refresh_sec",
             "live_cfg_repost_timeout_sec",
             "live_cfg_reprice_ticks",
-            "tp_enabled_toggle",
-            "tp_target_pct_input",
         ):
             if dpg.does_item_exist(tag):
                 dpg.configure_item(tag, enabled=live_enabled)

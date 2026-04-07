@@ -71,13 +71,13 @@ class EnrichmentService:
         self,
         data_gatherer: DataGatherer,
         extractor: SignalExtractor,
-        publisher: SQSPublisher,
+        publisher: Any,
         table: Any | None = None,
         event_bus: Any | None = None,
     ):
-        self.data_gatherer = data_gatherer
+        self.data_gatherer: Any = data_gatherer
         self.extractor = extractor
-        self.publisher = publisher
+        self.publisher: Any = publisher
         self.table = table
         self._event_bus = event_bus
 

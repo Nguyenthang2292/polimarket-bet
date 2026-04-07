@@ -90,7 +90,6 @@ class ManualSignalPanel(BasePanel):
         self._scanner = scanner
         self._time_checker = time_checker
         self._subscriptions_bound = False
-        self._live_session: dict[str, Any] | None = None
         self._bind_subscriptions()
 
     def build(self, visible: bool = True) -> None:
@@ -213,7 +212,6 @@ class ManualSignalPanel(BasePanel):
                     with dpg.group(tag=_TAG_LIVE_BETS_LIST):
                         pass
 
-            self._build_take_profit_section()
             self._build_time_check_section()
 
             dpg.add_spacer(height=10)
@@ -351,42 +349,6 @@ class ManualSignalPanel(BasePanel):
         _create_theme(_LIVE_VERIFIED_THEME_GEMINI, (76, 201, 240, 255))
         _create_theme(_LIVE_VERIFIED_THEME_SPORTRADAR, (123, 237, 159, 255))
 
-    def _build_take_profit_section(self) -> None:
-        dpg.add_separator()
-        dpg.add_text("Take Profit", color=(123, 237, 159))
-
-        with dpg.group(horizontal=True):
-            dpg.add_checkbox(
-                label="Enable",
-                tag="ms_tp_enabled_toggle",
-                default_value=False,
-                callback=self._on_tp_enabled_toggle,
-            )
-            dpg.add_spacer(width=16)
-            dpg.add_text("Target %:")
-            dpg.add_input_float(
-                tag="ms_tp_target_pct_input",
-                default_value=10.0,
-                min_value=0.1,
-                max_value=1000.0,
-                min_clamped=True,
-                max_clamped=True,
-                width=130,
-                step=0.0,
-                format="%.1f",
-                callback=self._on_tp_target_pct_changed,
-            )
-
-        dpg.add_spacer(height=4)
-        with dpg.group(horizontal=True):
-            dpg.add_text("Baseline (USDC):")
-            dpg.add_spacer(width=6)
-            dpg.add_text("-", tag="ms_tp_baseline_display")
-            dpg.add_spacer(width=20)
-            dpg.add_text("Session PnL%:")
-            dpg.add_spacer(width=6)
-            dpg.add_text("-", tag="ms_tp_pnl_display")
-
     def _build_time_check_section(self) -> None:
         dpg.add_separator()
         dpg.add_button(
@@ -429,7 +391,6 @@ class ManualSignalPanel(BasePanel):
         self._bus.subscribe("MANUAL_SIGNAL_TIME_CHECK_RESULT", self._on_time_check_result)
         self._bus.subscribe("MANUAL_SIGNAL_COMPLETE", self._on_complete)
         self._bus.subscribe("MANUAL_SIGNAL_ERROR", self._on_error)
-        self._bus.subscribe("DATA_UPDATED", self._on_data_updated)
         self._subscriptions_bound = True
 
     def _on_analyze(self, _sender: Any, _app_data: Any) -> None:
@@ -1207,112 +1168,6 @@ class ManualSignalPanel(BasePanel):
         self._set_text_value("ms_mg_stake", f"Stake: {martingale:.2f} USDC")
         self._set_text_value("ms_risk_warning", warning)
 
-    def _on_data_updated(self, payload: dict[str, Any] | None) -> None:
-        data = self._payload_dict(payload)
-        if not data:
-            return
-
-        session = self._extract_session_payload(data)
-        if session is not None:
-            self._live_session = self._merge_session_payload(session)
-
-        account_balance = data.get("account_balance")
-        if isinstance(account_balance, dict):
-            account_balance_dict = cast(dict[str, Any], account_balance)
-            merged = dict(self._live_session) if isinstance(self._live_session, dict) else {}
-            merged.update(account_balance_dict)
-            self._live_session = merged
-
-        self._refresh_take_profit_state()
-
-    def _on_tp_enabled_toggle(self, _sender: Any, app_data: Any) -> None:
-        if self._proxy is None:
-            return
-        self._proxy.set_take_profit_enabled(bool(app_data))
-        self._refresh_take_profit_state()
-
-    def _on_tp_target_pct_changed(self, _sender: Any, app_data: Any) -> None:
-        if self._proxy is None:
-            return
-        self._proxy.set_take_profit_pct(float(app_data))
-        self._refresh_take_profit_state()
-
-    def _refresh_take_profit_state(self) -> None:
-        if self._proxy is None:
-            state: dict[str, float | bool | None] = {"enabled": False, "target_pct": 10.0, "baseline": None}
-        else:
-            state = self._proxy.get_take_profit_state()
-
-        enabled = bool(state.get("enabled", False))
-
-        target_pct_raw = state.get("target_pct", 10.0)
-        try:
-            target_pct = float(target_pct_raw) if target_pct_raw is not None else 10.0
-        except (TypeError, ValueError):
-            target_pct = 10.0
-
-        baseline_raw = state.get("baseline")
-        try:
-            baseline = float(baseline_raw) if baseline_raw is not None else None
-        except (TypeError, ValueError):
-            baseline = None
-
-        if dpg.does_item_exist("ms_tp_enabled_toggle"):
-            dpg.set_value("ms_tp_enabled_toggle", enabled)
-            dpg.configure_item("ms_tp_enabled_toggle", enabled=self._proxy is not None)
-        if dpg.does_item_exist("ms_tp_target_pct_input"):
-            dpg.set_value("ms_tp_target_pct_input", target_pct)
-            dpg.configure_item("ms_tp_target_pct_input", enabled=self._proxy is not None)
-
-        baseline_text = f"{baseline:.2f}" if baseline is not None else "-"
-        if dpg.does_item_exist("ms_tp_baseline_display"):
-            dpg.set_value("ms_tp_baseline_display", baseline_text)
-
-        current_balance = None
-        if isinstance(self._live_session, dict):
-            current_balance = self._first_float(
-                self._live_session,
-                "account_balance",
-                "clob_balance",
-                "current_bankroll",
-                "bankroll",
-            )
-        pnl_text = "-"
-        if baseline is not None and baseline > 0 and current_balance is not None:
-            pnl_pct = ((current_balance - baseline) / baseline) * 100.0
-            pnl_text = f"{pnl_pct:+.2f}%"
-        if dpg.does_item_exist("ms_tp_pnl_display"):
-            dpg.set_value("ms_tp_pnl_display", pnl_text)
-
-    def _merge_session_payload(self, incoming: dict[str, Any]) -> dict[str, Any]:
-        if not isinstance(self._live_session, dict):
-            return dict(incoming)
-        merged = dict(self._live_session)
-        for key, value in incoming.items():
-            if value is not None:
-                merged[key] = value
-        return merged
-
-    @staticmethod
-    def _extract_session_payload(data: dict[str, Any]) -> dict[str, Any] | None:
-        for key in ("session", "session_info", "active_session", "live_session", "martingale_session"):
-            value = data.get(key)
-            if isinstance(value, dict):
-                return cast(dict[str, Any], value)
-        if any(key in data for key in ("starting_bankroll", "current_bankroll", "bankroll", "total_trades", "wins", "losses", "total_pnl")):
-            return data
-        return None
-
-    @staticmethod
-    def _first_float(data: dict[str, Any], *keys: str) -> float | None:
-        for key in keys:
-            if key in data and data[key] is not None:
-                try:
-                    return float(data[key])
-                except Exception:
-                    continue
-        return None
-
     def _on_complete(self, payload: dict[str, Any] | None) -> None:
         data = self._payload_dict(payload)
         team = data.get("recommended_team", "--")
@@ -1395,7 +1250,10 @@ class ManualSignalPanel(BasePanel):
             if dpg.does_item_exist(_TAG_LIVE_BETS_BTN):
                 dpg.configure_item(_TAG_LIVE_BETS_BTN, enabled=True)
 
-        self._refresh_take_profit_state()
+
+
+
+
 
 
 

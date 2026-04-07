@@ -101,6 +101,12 @@ class Settings(BaseSettings):
     live_orders_refresh_sec: int = 5
     maker_repost_timeout_sec: int = 60
     maker_reprice_ticks: int = 2
+    tp_pos_enabled: bool = False
+    tp_pos_target_pct: float = 10.0
+    tp_pos_slippage_pct: float = 2.0
+    tp_pos_scan_interval_sec: int = 5
+    tp_pos_retry_max: int = 3
+    tp_pos_retry_backoff_sec: float = 1.0
 
     # Martingale
     martingale_strategy: str = "CLASSIC"

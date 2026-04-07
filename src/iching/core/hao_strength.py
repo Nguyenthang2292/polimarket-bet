@@ -459,7 +459,8 @@ def _compute_l2(
     if stage_at_day in ("truong_sinh", "de_vuong") or stage_at_month in ("truong_sinh", "de_vuong"):
         active_stage = stage_at_day if stage_at_day in ("truong_sinh", "de_vuong") else stage_at_month
         delta += 2
-        flags.append(active_stage)
+        if active_stage is not None:
+            flags.append(active_stage)
 
     # Nhập mộ (mo): -3 nếu hưu tù; 0 nếu vượng/tướng
     if stage_at_day == "mo" or stage_at_month == "mo":

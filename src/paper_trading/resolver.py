@@ -343,7 +343,7 @@ class PaperMarketResolver:
                         "current_bankroll": session.current_bankroll,
                     },
                 )
-                _publish_paper_log_line(
+                publish_paper_log_line(
                     self._event_bus,
                     source="resolver",
                     message="paper position resolved",

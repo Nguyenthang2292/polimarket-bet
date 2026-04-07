@@ -1,0 +1,771 @@
+from __future__ import annotations
+
+import asyncio
+from collections import deque
+from dataclasses import asdict
+from datetime import datetime, timezone
+import threading
+from typing import Any, cast
+
+import dearpygui.dearpygui as dpg
+
+from src.config import settings
+from src.gui.event_bus import AppEventBus
+from src.gui.models.control_proxy import ControlProxy
+from src.gui.panels.base import BasePanel
+from src.manual_signal.models import TimeCheckResult
+from src.manual_signal.polymarket_link import is_supported_polymarket_link
+from src.manual_signal.time_checker import TimeChecker
+
+MAX_LOG_LINES = 400
+TABLE_COLUMNS = 13
+_TABLE_TAG = "tp_pos_table"
+_dpg_any = cast(Any, dpg)
+_TAG_TIME_CHECK_BTN = "tp_time_check_btn"
+_TAG_TIME_CHECK_RESULT_BOX = "tp_time_check_result_box"
+_TAG_TIME_CHECK_PERIOD = "tp_time_check_period"
+_TAG_TIME_CHECK_MINUTES = "tp_time_check_minutes"
+_TAG_TIME_CHECK_CONFIDENCE = "tp_time_check_confidence"
+_TAG_TIME_CHECK_ERROR = "tp_time_check_error"
+
+
+class TakeProfitPositionsPanel(BasePanel):
+    """Panel hien thi va dieu khien TP position-level engine."""
+
+    def __init__(
+        self,
+        bus: AppEventBus,
+        proxy: ControlProxy,
+        service: object | None = None,
+        time_checker: TimeChecker | None = None,
+    ) -> None:
+        super().__init__(bus, tag="panel_tp")
+        self._proxy = proxy
+        self._service = service
+        self._time_checker = time_checker
+        self._subscriptions_bound = False
+        self._engine_state = "STOPPED"
+        self._engine_reason = "-"
+        self._positions: list[dict[str, Any]] = []
+        self._expanded_rows: set[str] = set()
+        self._logs: deque[str] = deque(maxlen=MAX_LOG_LINES)
+
+    def build(self, visible: bool = True) -> None:
+        with dpg.child_window(tag=self._tag, show=visible, border=False):
+            dpg.add_text("TAKE PROFIT POSITIONS", color=(123, 237, 159))
+            dpg.add_separator()
+            dpg.add_spacer(height=6)
+
+            dpg.add_text("Enter Polymarket market link")
+            with dpg.group(horizontal=True):
+                dpg.add_input_text(
+                    tag="tp_match_input",
+                    width=560,
+                    default_value="",
+                    hint="https://polymarket.com/...",
+                )
+                dpg.add_button(
+                    label="Check Time Left",
+                    tag=_TAG_TIME_CHECK_BTN,
+                    callback=self._on_check_time,
+                    width=140,
+                )
+
+            with dpg.group(tag=_TAG_TIME_CHECK_RESULT_BOX, show=False):
+                dpg.add_spacer(height=6)
+                with dpg.child_window(border=True, width=-1, height=90):
+                    dpg.add_text("Period: --", tag=_TAG_TIME_CHECK_PERIOD)
+                    dpg.add_text("Minutes remaining: --", tag=_TAG_TIME_CHECK_MINUTES)
+                    dpg.add_text("Match confidence: --", tag=_TAG_TIME_CHECK_CONFIDENCE)
+                    dpg.add_text(
+                        "",
+                        tag=_TAG_TIME_CHECK_ERROR,
+                        color=(247, 37, 133),
+                        show=False,
+                        wrap=420,
+                    )
+
+            dpg.add_spacer(height=6)
+
+            with dpg.group(horizontal=True):
+                dpg.add_checkbox(label="Enable Auto TP", tag="tp_pos_enabled_input", default_value=False)
+                dpg.add_spacer(width=12)
+                dpg.add_text("Target %")
+                _dpg_any.add_input_float(
+                    tag="tp_pos_target_pct_input",
+                    default_value=10.0,
+                    min_value=0.1,
+                    max_value=1000.0,
+                    min_clamped=True,
+                    max_clamped=True,
+                    width=100,
+                    step=0.0,
+                    format="%.2f",
+                )
+                dpg.add_spacer(width=8)
+                dpg.add_text("Slippage %")
+                _dpg_any.add_input_float(
+                    tag="tp_pos_slippage_pct_input",
+                    default_value=2.0,
+                    min_value=0.0,
+                    max_value=100.0,
+                    min_clamped=True,
+                    max_clamped=True,
+                    width=100,
+                    step=0.0,
+                    format="%.2f",
+                )
+
+            dpg.add_spacer(height=6)
+            with dpg.group(horizontal=True):
+                dpg.add_text("Interval (s)")
+                _dpg_any.add_input_int(
+                    tag="tp_pos_interval_sec_input",
+                    default_value=5,
+                    min_value=1,
+                    max_value=300,
+                    min_clamped=True,
+                    max_clamped=True,
+                    width=90,
+                    step=1,
+                )
+                dpg.add_spacer(width=8)
+                dpg.add_text("Retry")
+                _dpg_any.add_input_int(
+                    tag="tp_pos_retry_max_input",
+                    default_value=3,
+                    min_value=1,
+                    max_value=20,
+                    min_clamped=True,
+                    max_clamped=True,
+                    width=90,
+                    step=1,
+                )
+                dpg.add_spacer(width=8)
+                dpg.add_text("Backoff (s)")
+                _dpg_any.add_input_float(
+                    tag="tp_pos_retry_backoff_input",
+                    default_value=1.0,
+                    min_value=0.1,
+                    max_value=60.0,
+                    min_clamped=True,
+                    max_clamped=True,
+                    width=100,
+                    step=0.0,
+                    format="%.2f",
+                )
+                dpg.add_spacer(width=12)
+                dpg.add_button(label="Start", tag="tp_pos_start_btn", width=90, callback=self._on_start)
+                dpg.add_button(label="Stop", tag="tp_pos_stop_btn", width=90, callback=self._on_stop)
+                dpg.add_button(label="Apply", tag="tp_pos_apply_btn", width=90, callback=self._on_apply)
+
+            dpg.add_spacer(height=6)
+            with dpg.group(horizontal=True):
+                dpg.add_text("Engine:", color=(76, 201, 240))
+                dpg.add_text(self._engine_state, tag="tp_pos_engine_state")
+                dpg.add_spacer(width=10)
+                dpg.add_text("Reason:", color=(76, 201, 240))
+                dpg.add_text(self._engine_reason, tag="tp_pos_engine_reason")
+            dpg.add_text("", tag="tp_pos_mode_notice", color=(255, 159, 67), wrap=-1)
+
+            dpg.add_spacer(height=8)
+            with dpg.table(
+                tag=_TABLE_TAG,
+                header_row=True,
+                borders_innerH=True,
+                borders_outerH=True,
+                borders_innerV=True,
+                borders_outerV=True,
+                row_background=True,
+                resizable=True,
+                width=-1,
+                policy=dpg.mvTable_SizingStretchProp,
+            ):
+                for label, weight in (
+                    ("", 0.25),
+                    ("Market", 1.95),
+                    ("Outcome", 0.8),
+                    ("Qty", 0.6),
+                    ("Avg Entry", 0.7),
+                    ("Cost (USDC)", 0.8),
+                    ("Current (USDC)", 0.8),
+                    ("Quote Age (s)", 0.7),
+                    ("PnL (USDC)", 0.7),
+                    ("PnL %", 0.6),
+                    ("Threshold", 0.6),
+                    ("Will Trigger", 0.7),
+                    ("Last Action", 0.8),
+                ):
+                    dpg.add_table_column(label=label, init_width_or_weight=weight)
+
+            dpg.add_spacer(height=8)
+            dpg.add_text("TP Logs", color=(255, 214, 10))
+            dpg.add_input_text(
+                tag="tp_pos_log_output",
+                default_value="",
+                multiline=True,
+                readonly=True,
+                width=-1,
+                height=220,
+            )
+
+        self._bind_subscriptions()
+        self._sync_controls_from_settings()
+        self._render_engine_status()
+        self._apply_mode_state()
+        self._render_positions()
+        self._render_logs()
+
+    def _bind_subscriptions(self) -> None:
+        if self._subscriptions_bound:
+            return
+        self._bus.subscribe("CONTROL_STATUS", self._on_control_status)
+        self._bus.subscribe("TP_ENGINE_STATUS", self._on_engine_status)
+        self._bus.subscribe("TP_POSITIONS_UPDATED", self._on_positions_updated)
+        self._bus.subscribe("TP_POSITION_TRIGGERED", self._on_position_triggered)
+        self._bus.subscribe("TP_POSITION_CLOSE_RESULT", self._on_position_close_result)
+        self._bus.subscribe("TP_TIME_CHECK_RESULT", self._on_time_check_result)
+        self._bus.subscribe("LOG_LINE", self._on_log_line)
+        self._subscriptions_bound = True
+
+    def _on_check_time(self, _sender: Any, _app_data: Any) -> None:
+        raw_input = str(dpg.get_value("tp_match_input") or "").strip()
+        if not raw_input:
+            self._on_time_check_result(
+                {
+                    "match_input": "",
+                    "found": False,
+                    "period": None,
+                    "minutes_remaining": None,
+                    "match_confidence": 0.0,
+                    "polymarket_confirmed": False,
+                    "polymarket_market_id": None,
+                    "error": "Vui long nhap link Polymarket de kiem tra thoi gian",
+                }
+            )
+            return
+
+        if not is_supported_polymarket_link(raw_input):
+            self._on_time_check_result(
+                {
+                    "match_input": raw_input,
+                    "found": False,
+                    "period": None,
+                    "minutes_remaining": None,
+                    "match_confidence": 0.0,
+                    "polymarket_confirmed": False,
+                    "polymarket_market_id": None,
+                    "error": "Link khong hop le. Vui long nhap link polymarket.com",
+                }
+            )
+            return
+
+        dpg.configure_item(_TAG_TIME_CHECK_BTN, enabled=False, label="Checking...")
+        dpg.configure_item(_TAG_TIME_CHECK_RESULT_BOX, show=False)
+        if self._time_checker is None:
+            self._on_time_check_result(
+                {
+                    "match_input": raw_input,
+                    "found": False,
+                    "period": None,
+                    "minutes_remaining": None,
+                    "match_confidence": 0.0,
+                    "polymarket_confirmed": False,
+                    "polymarket_market_id": None,
+                    "error": "TimeChecker not available",
+                }
+            )
+            return
+
+        threading.Thread(
+            target=self._run_time_check,
+            args=(raw_input,),
+            daemon=True,
+            name="tp-time-check",
+        ).start()
+
+    def _run_time_check(self, match_input: str) -> None:
+        try:
+            checker = self._time_checker
+            if checker is None:
+                error_result = TimeCheckResult(
+                    match_input=match_input,
+                    found=False,
+                    period=None,
+                    minutes_remaining=None,
+                    match_confidence=0.0,
+                    polymarket_confirmed=False,
+                    polymarket_market_id=None,
+                    error="TimeChecker not available",
+                )
+                self._bus.publish("TP_TIME_CHECK_RESULT", asdict(error_result))
+                return
+
+            result = asyncio.run(checker.check(match_input))
+            self._bus.publish("TP_TIME_CHECK_RESULT", asdict(result))
+        except Exception as exc:
+            error_result = TimeCheckResult(
+                match_input=match_input,
+                found=False,
+                period=None,
+                minutes_remaining=None,
+                match_confidence=0.0,
+                polymarket_confirmed=False,
+                polymarket_market_id=None,
+                error=f"Unexpected error: {exc}",
+            )
+            self._bus.publish("TP_TIME_CHECK_RESULT", asdict(error_result))
+
+    def _on_time_check_result(self, payload: Any) -> None:
+        if isinstance(payload, TimeCheckResult):
+            data = payload
+        else:
+            raw = self._payload_dict(payload)
+            data = TimeCheckResult(
+                match_input=str(raw.get("match_input") or ""),
+                found=bool(raw.get("found")),
+                period=str(raw.get("period")).strip() if raw.get("period") else None,
+                minutes_remaining=int(raw["minutes_remaining"]) if raw.get("minutes_remaining") is not None else None,
+                match_confidence=float(raw.get("match_confidence") or 0.0),
+                polymarket_confirmed=bool(raw.get("polymarket_confirmed")),
+                polymarket_market_id=str(raw.get("polymarket_market_id")).strip()
+                if raw.get("polymarket_market_id")
+                else None,
+                error=str(raw.get("error")).strip() if raw.get("error") else None,
+            )
+
+        dpg.configure_item(_TAG_TIME_CHECK_BTN, enabled=True, label="Check Time Left")
+        dpg.configure_item(_TAG_TIME_CHECK_RESULT_BOX, show=True)
+
+        has_error = bool(data.error or not data.found)
+        dpg.configure_item(_TAG_TIME_CHECK_PERIOD, show=not has_error)
+        dpg.configure_item(_TAG_TIME_CHECK_MINUTES, show=not has_error)
+        dpg.configure_item(_TAG_TIME_CHECK_CONFIDENCE, show=not has_error)
+
+        if has_error:
+            dpg.configure_item(_TAG_TIME_CHECK_ERROR, show=True)
+            self._set_text_value(_TAG_TIME_CHECK_ERROR, f"WARNING: {data.error or 'Khong tim thay tran dau dang dien ra'}")
+            return
+
+        dpg.configure_item(_TAG_TIME_CHECK_ERROR, show=False)
+        self._set_text_value(_TAG_TIME_CHECK_PERIOD, f"Period: {data.period or 'N/A'}")
+        minutes_text = "N/A" if data.minutes_remaining is None else f"{data.minutes_remaining} min"
+        self._set_text_value(_TAG_TIME_CHECK_MINUTES, f"Minutes remaining: {minutes_text}")
+        self._set_text_value(_TAG_TIME_CHECK_CONFIDENCE, f"Match confidence: {data.match_confidence:.0%}")
+
+    def _on_control_status(self, _payload: Any) -> None:
+        self._apply_mode_state()
+
+    def _on_apply(self, *_args: object) -> None:
+        config = self._proxy.apply_take_profit_positions_config(
+            enabled=bool(dpg.get_value("tp_pos_enabled_input")),
+            target_pct=float(dpg.get_value("tp_pos_target_pct_input")),
+            slippage_pct=float(dpg.get_value("tp_pos_slippage_pct_input")),
+            scan_interval_sec=int(dpg.get_value("tp_pos_interval_sec_input")),
+            retry_max=int(dpg.get_value("tp_pos_retry_max_input")),
+            retry_backoff_sec=float(dpg.get_value("tp_pos_retry_backoff_input")),
+        )
+        self._apply_config_to_controls(config)
+        pushed = self._push_config_to_service(config)
+        if pushed:
+            self._append_log("Applied TP config and pushed to service.")
+        else:
+            self._append_log("Applied TP config locally.")
+
+    def _on_start(self, *_args: object) -> None:
+        if bool(settings.paper_mode):
+            self._append_log("TP engine blocked: Paper Mode is ON.", level="warning")
+            self._apply_mode_state()
+            return
+        self._on_apply()
+        if self._set_service_enabled(True):
+            self._append_log("TP engine start requested.")
+            return
+        self._append_log("TP engine unavailable: service is not ready.", level="warning")
+
+    def _on_stop(self, *_args: object) -> None:
+        if self._set_service_enabled(False):
+            self._append_log("TP engine stop requested.")
+            return
+        self._append_log("TP engine unavailable: service is not ready.", level="warning")
+
+    def _set_service_enabled(self, enabled: bool) -> bool:
+        service = self._service
+        if service is None:
+            return False
+
+        for name in ("set_enabled", "set_scan_enabled"):
+            method = getattr(service, name, None)
+            if callable(method):
+                try:
+                    method(bool(enabled))
+                    return True
+                except Exception as exc:
+                    self._append_log(f"TP service {name} failed: {exc}", level="warning")
+                    return False
+
+        method_names = ("start", "start_engine") if enabled else ("stop", "stop_engine", "shutdown")
+        for name in method_names:
+            method = getattr(service, name, None)
+            if callable(method):
+                try:
+                    method()
+                    return True
+                except Exception as exc:
+                    self._append_log(f"TP service {name} failed: {exc}", level="warning")
+                    return False
+        return False
+
+    def _push_config_to_service(self, config: dict[str, bool | float | int]) -> bool:
+        service = self._service
+        if service is None:
+            return False
+
+        payload: dict[str, Any] = {
+            "enabled": bool(config["tp_pos_enabled"]),
+            "target_pct": float(config["tp_pos_target_pct"]),
+            "slippage_pct": float(config["tp_pos_slippage_pct"]),
+            "scan_interval_sec": int(config["tp_pos_scan_interval_sec"]),
+            "retry_max": int(config["tp_pos_retry_max"]),
+            "retry_backoff_sec": float(config["tp_pos_retry_backoff_sec"]),
+        }
+        for name in ("apply_config", "update_config", "set_config", "configure"):
+            method = getattr(service, name, None)
+            if not callable(method):
+                continue
+            try:
+                method(payload)
+                return True
+            except TypeError:
+                try:
+                    method(**payload)
+                    return True
+                except Exception as exc:
+                    self._append_log(f"TP service {name} failed: {exc}", level="warning")
+                    return False
+            except Exception as exc:
+                self._append_log(f"TP service {name} failed: {exc}", level="warning")
+                return False
+        return False
+
+    def _on_engine_status(self, payload: Any) -> None:
+        data = self._payload_dict(payload)
+        if not data:
+            return
+        if isinstance(data.get("running"), bool):
+            self._engine_state = "RUNNING" if data["running"] else "STOPPED"
+        else:
+            state = data.get("state", data.get("status", self._engine_state))
+            self._engine_state = str(state).upper()
+        reason = data.get("reason")
+        if reason is not None:
+            self._engine_reason = str(reason)
+        self._render_engine_status()
+        self._apply_mode_state()
+
+    def _on_positions_updated(self, payload: Any) -> None:
+        rows: list[Any]
+        if isinstance(payload, list):
+            rows = cast(list[Any], payload)
+        elif isinstance(payload, dict):
+            payload_dict = cast(dict[str, Any], payload)
+            candidate = payload_dict.get("positions", payload_dict.get("rows", []))
+            if isinstance(candidate, list):
+                rows = cast(list[Any], candidate)
+            else:
+                rows = []
+        else:
+            rows = []
+
+        self._positions = [
+            normalized
+            for item in rows
+            for normalized in [self._normalize_position_row(item)]
+            if normalized is not None
+        ]
+        valid_row_ids = {str(row.get("_row_id", "")) for row in self._positions}
+        self._expanded_rows.intersection_update(valid_row_ids)
+        self._render_positions()
+
+    def _on_toggle_detail(self, _sender: Any, _app_data: Any, user_data: Any) -> None:
+        row_id = str(user_data or "").strip()
+        if not row_id:
+            return
+        if row_id in self._expanded_rows:
+            self._expanded_rows.remove(row_id)
+        else:
+            self._expanded_rows.add(row_id)
+        self._render_positions()
+
+    def _on_position_close_result(self, payload: Any) -> None:
+        data = self._payload_dict(payload)
+        if not data:
+            return
+        success = bool(data.get("success"))
+        market = str(data.get("market", data.get("market_id", "-")))
+        action = str(data.get("action", data.get("last_action", "CLOSE")))
+        error = str(data.get("error", data.get("last_error", ""))).strip()
+        if success:
+            self._append_log(f"{action} success for {market}.")
+            return
+        if error:
+            self._append_log(f"{action} failed for {market}: {error}", level="warning")
+            return
+        self._append_log(f"{action} failed for {market}.", level="warning")
+
+    def _on_position_triggered(self, payload: Any) -> None:
+        data = self._payload_dict(payload)
+        if not data:
+            return
+        market = str(data.get("market", data.get("market_id", "-")))
+        pnl_pct = self._to_float(data.get("pnl_pct"), default=None)
+        threshold_pct = self._to_float(data.get("threshold_pct"), default=None)
+        self._append_log(
+            f"TRIGGER {market}: pnl={self._format_percent(pnl_pct)} threshold={self._format_percent(threshold_pct)}"
+        )
+
+    def _on_log_line(self, payload: Any) -> None:
+        data = self._payload_dict(payload)
+        if not data:
+            return
+        scope = str(data.get("scope") or "").strip().lower()
+        if scope != "take_profit_position":
+            return
+        level = str(data.get("level") or "info").lower()
+        message = str(data.get("message") or "").strip()
+        if not message:
+            return
+        self._append_log(message, level=level, timestamp=data.get("timestamp"))
+
+    def _sync_controls_from_settings(self) -> None:
+        self._apply_config_to_controls(self._proxy.get_take_profit_positions_config())
+
+    def _apply_config_to_controls(self, config: dict[str, bool | float | int]) -> None:
+        if dpg.does_item_exist("tp_pos_enabled_input"):
+            dpg.set_value("tp_pos_enabled_input", bool(config["tp_pos_enabled"]))
+        if dpg.does_item_exist("tp_pos_target_pct_input"):
+            dpg.set_value("tp_pos_target_pct_input", float(config["tp_pos_target_pct"]))
+        if dpg.does_item_exist("tp_pos_slippage_pct_input"):
+            dpg.set_value("tp_pos_slippage_pct_input", float(config["tp_pos_slippage_pct"]))
+        if dpg.does_item_exist("tp_pos_interval_sec_input"):
+            dpg.set_value("tp_pos_interval_sec_input", int(config["tp_pos_scan_interval_sec"]))
+        if dpg.does_item_exist("tp_pos_retry_max_input"):
+            dpg.set_value("tp_pos_retry_max_input", int(config["tp_pos_retry_max"]))
+        if dpg.does_item_exist("tp_pos_retry_backoff_input"):
+            dpg.set_value("tp_pos_retry_backoff_input", float(config["tp_pos_retry_backoff_sec"]))
+
+    def _render_engine_status(self) -> None:
+        self._set_text_value("tp_pos_engine_state", self._engine_state)
+        self._set_text_color("tp_pos_engine_state", self._status_color(self._engine_state))
+        self._set_text_value("tp_pos_engine_reason", self._engine_reason)
+
+    def _apply_mode_state(self) -> None:
+        service_ready = self._service is not None
+        paper_mode = bool(settings.paper_mode)
+        engine_running = str(self._engine_state).upper() == "RUNNING"
+        controls_enabled = (not paper_mode) and (not engine_running)
+
+        for tag in (
+            "tp_pos_enabled_input",
+            "tp_pos_target_pct_input",
+            "tp_pos_slippage_pct_input",
+            "tp_pos_interval_sec_input",
+            "tp_pos_retry_max_input",
+            "tp_pos_retry_backoff_input",
+            "tp_pos_apply_btn",
+        ):
+            if dpg.does_item_exist(tag):
+                dpg.configure_item(tag, enabled=controls_enabled)
+
+        if dpg.does_item_exist("tp_pos_start_btn"):
+            dpg.configure_item("tp_pos_start_btn", enabled=controls_enabled and service_ready)
+        if dpg.does_item_exist("tp_pos_stop_btn"):
+            dpg.configure_item("tp_pos_stop_btn", enabled=(not paper_mode) and engine_running and service_ready)
+
+        notice = ""
+        if paper_mode:
+            notice = "TP engine is disabled while Paper Mode is ON."
+        elif engine_running:
+            notice = "TP engine is RUNNING. Stop engine to edit configuration."
+        elif not service_ready:
+            notice = "TP engine service is unavailable. Waiting for backend hook."
+        self._set_text_value("tp_pos_mode_notice", notice)
+
+    def _render_positions(self) -> None:
+        if not dpg.does_item_exist(_TABLE_TAG):
+            return
+        dpg.delete_item(_TABLE_TAG, children_only=True, slot=1)
+
+        if not self._positions:
+            with dpg.table_row(parent=_TABLE_TAG):
+                dpg.add_text("No open positions")
+                for _ in range(TABLE_COLUMNS - 1):
+                    dpg.add_text("")
+            return
+
+        for row in self._positions:
+            row_id = str(row.get("_row_id", ""))
+            expanded = row_id in self._expanded_rows
+            expand_icon = "▼" if expanded else "▶"
+            trigger = str(row["will_trigger"])
+            trigger_color = (220, 220, 220)
+            if trigger == "YES":
+                trigger_color = (123, 237, 159)
+            elif trigger == "STALE":
+                trigger_color = (255, 214, 10)
+            elif trigger == "NO":
+                trigger_color = (160, 160, 160)
+
+            pnl_abs_color = self._pnl_color(self._to_float(row.get("_pnl_abs_value"), default=None))
+            pnl_pct_color = self._pnl_color(self._to_float(row.get("_pnl_pct_value"), default=None))
+
+            with dpg.table_row(parent=_TABLE_TAG):
+                dpg.add_button(
+                    label=f"{expand_icon}##tp_pos_expand_{row_id}",
+                    width=24,
+                    callback=self._on_toggle_detail,
+                    user_data=row_id,
+                )
+                dpg.add_text(self._truncate_text(str(row["market"]), 56))
+                dpg.add_text(row["outcome"])
+                dpg.add_text(row["qty"])
+                dpg.add_text(row["avg_entry"])
+                dpg.add_text(row["cost"])
+                dpg.add_text(row["current"])
+                dpg.add_text(row["quote_age"])
+                dpg.add_text(row["pnl_abs"], color=pnl_abs_color)
+                dpg.add_text(row["pnl_pct"], color=pnl_pct_color)
+                dpg.add_text(row["threshold"])
+                dpg.add_text(trigger, color=trigger_color)
+                dpg.add_text(row["last_action"])
+
+            if expanded:
+                detail = self._build_detail_line(row)
+                with dpg.table_row(parent=_TABLE_TAG):
+                    dpg.add_text("")
+                    dpg.add_text(detail, color=(170, 170, 170))
+                    for _ in range(TABLE_COLUMNS - 2):
+                        dpg.add_text("")
+
+    def _render_logs(self) -> None:
+        self._set_text_value("tp_pos_log_output", "\n".join(self._logs))
+
+    def _append_log(self, message: str, *, level: str = "info", timestamp: Any = None) -> None:
+        ts_value = timestamp if timestamp is not None else datetime.now(timezone.utc)
+        ts_text = self._format_timestamp(ts_value)
+        level_text = str(level or "info").upper()
+        self._logs.append(f"{ts_text} [{level_text}] {message}")
+        self._render_logs()
+
+    def _normalize_position_row(self, payload: Any) -> dict[str, Any] | None:
+        if hasattr(payload, "model_dump"):
+            try:
+                payload = payload.model_dump()  # type: ignore[call-arg]
+            except Exception:
+                return None
+        if not isinstance(payload, dict):
+            return None
+
+        data = cast(dict[str, Any], payload)
+
+        target = self._to_float(data.get("threshold_pct"), default=float(settings.tp_pos_target_pct))
+        quote_age = self._to_float(data.get("quote_age_sec", data.get("quote_age")), default=None)
+        pnl_pct = self._to_float(data.get("pnl_pct"), default=None)
+        will_trigger = data.get("will_trigger")
+        stale = bool(data.get("is_stale")) or (quote_age is not None and quote_age > 10.0)
+        trigger_text = self._normalize_trigger_text(will_trigger, pnl_pct=pnl_pct, target=target, stale=stale)
+        pnl_abs = self._to_float(data.get("pnl_abs_usdc", data.get("pnl_usdc")), default=None)
+
+        return {
+            "_row_id": self._to_text(data.get("token_id"), "")
+            or self._to_text(data.get("market", data.get("market_id")), "-")
+            + ":"
+            + self._to_text(data.get("outcome", data.get("side")), "-"),
+            "market": self._to_text(data.get("market", data.get("market_id", data.get("question"))), "-"),
+            "outcome": self._to_text(data.get("outcome", data.get("side")), "-"),
+            "qty": self._format_number(data.get("qty", data.get("net_qty", data.get("size"))), 4),
+            "avg_entry": self._format_number(
+                data.get("avg_entry", data.get("avg_entry_price", data.get("entry_price"))),
+                4,
+            ),
+            "cost": self._format_number(data.get("cost_usdc", data.get("cost")), 2),
+            "current": self._format_number(data.get("current_usdc", data.get("current")), 2),
+            "quote_age": self._format_number(quote_age, 1),
+            "pnl_abs": self._format_number(pnl_abs, 2),
+            "pnl_pct": self._format_percent(pnl_pct),
+            "_pnl_abs_value": pnl_abs,
+            "_pnl_pct_value": pnl_pct,
+            "threshold": self._format_percent(target),
+            "will_trigger": trigger_text,
+            "last_action": self._to_text(data.get("last_action", data.get("action")), "-"),
+            "last_error": self._to_text(data.get("last_error", data.get("error")), ""),
+            "updated_at": self._format_timestamp(data.get("updated_at", data.get("timestamp"))),
+        }
+
+    @staticmethod
+    def _truncate_text(value: str, max_len: int) -> str:
+        if len(value) <= max_len:
+            return value
+        return value[: max_len - 3] + "..."
+
+    @staticmethod
+    def _build_detail_line(row: dict[str, Any]) -> str:
+        market = str(row.get("market", "-"))
+        last_error = str(row.get("last_error", "")).strip() or "-"
+        updated_at = str(row.get("updated_at", "-")).strip() or "-"
+        return f"Market: {market} | Last Error: {last_error} | Updated: {updated_at}"
+
+    @staticmethod
+    def _normalize_trigger_text(value: Any, *, pnl_pct: float | None, target: float | None, stale: bool) -> str:
+        if stale:
+            return "STALE"
+        if isinstance(value, bool):
+            return "YES" if value else "NO"
+        text = str(value or "").strip().upper()
+        if text in {"YES", "NO", "STALE"}:
+            return text
+        if pnl_pct is None or target is None:
+            return "NO"
+        return "YES" if pnl_pct >= target else "NO"
+
+    @staticmethod
+    def _to_text(value: Any, default: str) -> str:
+        text = str(value).strip() if value is not None else ""
+        return text if text else default
+
+    @staticmethod
+    def _to_float(value: Any, *, default: float | None) -> float | None:
+        if value is None:
+            return default
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return default
+
+    @staticmethod
+    def _format_number(value: Any, precision: int) -> str:
+        if value is None:
+            return "-"
+        try:
+            return f"{float(value):.{precision}f}"
+        except (TypeError, ValueError):
+            return "-"
+
+    @staticmethod
+    def _format_percent(value: Any) -> str:
+        if value is None:
+            return "-"
+        try:
+            return f"{float(value):.2f}%"
+        except (TypeError, ValueError):
+            return "-"
+
+    @staticmethod
+    def _pnl_color(value: float | None) -> tuple[int, int, int]:
+        if value is None:
+            return (220, 220, 220)
+        if value > 0:
+            return (123, 237, 159)
+        if value < 0:
+            return (255, 107, 107)
+        return (220, 220, 220)
