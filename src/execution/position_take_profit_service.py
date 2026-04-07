@@ -61,6 +61,8 @@ class PositionTakeProfitService:
         self._tp_cancelling_event = threading.Event()
 
         self._position_state: dict[str, dict[str, str]] = {}
+        self._target_pct_overrides: dict[str, float] = {}
+        self._override_lock = threading.RLock()
         self._trigger_count = 0
         self._close_success_count = 0
         self._close_failure_count = 0
@@ -122,6 +124,49 @@ class PositionTakeProfitService:
 
     def set_enabled(self, enabled: bool) -> None:
         self.set_scan_enabled(enabled)
+
+    def set_target_pct_override(self, token_id: str, target_pct: float) -> None:
+        token_key = str(token_id or "").strip()
+        if not token_key:
+            return
+        normalized_target = self._normalize_float(
+            target_pct,
+            default=self._target_pct,
+            minimum=0.1,
+            maximum=1000.0,
+        )
+        with self._override_lock:
+            self._target_pct_overrides[token_key] = float(normalized_target)
+        self._wake_event.set()
+
+    def clear_target_pct_override(self, token_id: str) -> bool:
+        token_key = str(token_id or "").strip()
+        if not token_key:
+            return False
+        removed = False
+        with self._override_lock:
+            if token_key in self._target_pct_overrides:
+                del self._target_pct_overrides[token_key]
+                removed = True
+        self._wake_event.set()
+        return removed
+
+    def get_target_pct_override(self, token_id: str) -> float | None:
+        token_key = str(token_id or "").strip()
+        if not token_key:
+            return None
+        with self._override_lock:
+            return self._target_pct_overrides.get(token_key)
+
+    def prune_target_pct_overrides(self, active_token_ids: set[str]) -> None:
+        with self._override_lock:
+            stale_tokens = [
+                token_id
+                for token_id in self._target_pct_overrides
+                if token_id not in active_token_ids
+            ]
+            for token_id in stale_tokens:
+                del self._target_pct_overrides[token_id]
 
     def apply_config(
         self,
@@ -224,6 +269,25 @@ class PositionTakeProfitService:
 
         self._publish_engine_status("RUNNING", reason="scanning")
         positions = self._wallet_provider.sync_positions()
+        last_sync_error = getattr(self._wallet_provider, "last_sync_error", None)
+        if last_sync_error:
+            self._publish_log(
+                f"Skip TP scan cycle: sync_positions failed ({last_sync_error})",
+                level="warning",
+            )
+            self._publish_metrics((time.perf_counter() - cycle_started) * 1000.0)
+            return
+
+        active_token_ids = {str(position.token_id or "").strip() for position in positions if str(position.token_id or "").strip()}
+        self.prune_target_pct_overrides(active_token_ids)
+        stale_position_state = [
+            token_id
+            for token_id in self._position_state
+            if token_id not in active_token_ids
+        ]
+        for token_id in stale_position_state:
+            del self._position_state[token_id]
+
         rows: list[dict[str, Any]] = []
 
         for position in positions:
@@ -298,6 +362,17 @@ class PositionTakeProfitService:
         pnl_pct = None
         will_trigger = "NO"
 
+        with self._override_lock:
+            override_threshold_pct = self._target_pct_overrides.get(token_id)
+            if override_threshold_pct is None:
+                effective_threshold_pct = float(self._target_pct)
+                threshold_source = "global"
+                has_override = False
+            else:
+                effective_threshold_pct = float(override_threshold_pct)
+                threshold_source = "override"
+                has_override = True
+
         if position.net_qty <= _DUST_QTY:
             will_trigger = "NO"
             last_action = "SKIPPED"
@@ -337,7 +412,7 @@ class PositionTakeProfitService:
         else:
             pnl_abs = current_usdc - position.cost_usdc
             pnl_pct = (current_usdc / position.cost_usdc - 1.0) * 100.0
-            if pnl_pct >= self._target_pct:
+            if pnl_pct >= effective_threshold_pct:
                 will_trigger = "YES"
                 last_action = "TRIGGERED"
                 last_error = ""
@@ -354,7 +429,11 @@ class PositionTakeProfitService:
             "quote_age_sec": position.quote_age_seconds,
             "pnl_abs_usdc": pnl_abs,
             "pnl_pct": pnl_pct,
-            "threshold_pct": float(self._target_pct),
+            "threshold_pct": effective_threshold_pct,
+            "base_threshold_pct": float(self._target_pct),
+            "override_threshold_pct": override_threshold_pct,
+            "threshold_source": threshold_source,
+            "has_override": has_override,
             "will_trigger": will_trigger,
             "last_action": last_action,
             "last_error": last_error,
@@ -429,6 +508,8 @@ class PositionTakeProfitService:
                 "outcome": position.outcome,
                 "pnl_pct": row.get("pnl_pct"),
                 "threshold_pct": row.get("threshold_pct"),
+                "threshold_source": row.get("threshold_source"),
+                "base_threshold_pct": row.get("base_threshold_pct"),
                 "current_usdc": row.get("current_usdc"),
                 "cost_usdc": row.get("cost_usdc"),
             },

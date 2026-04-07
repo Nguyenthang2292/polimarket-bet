@@ -15,9 +15,15 @@ from src.gui.models.control_proxy import ControlProxy
 from src.gui.panels.base import BasePanel
 from src.manual_signal.models import TimeCheckResult
 from src.manual_signal.polymarket_link import is_supported_polymarket_link
-from src.manual_signal.time_checker import TimeChecker
+from src.manual_signal.time_checker import EARLY_MATCH_THRESHOLD, TimeChecker
 
 MAX_LOG_LINES = 400
+_LOG_COLORS: dict[str, tuple[int, int, int]] = {
+    "debug": (150, 150, 150),
+    "info": (0, 255, 65),
+    "warning": (255, 214, 10),
+    "error": (247, 37, 133),
+}
 TABLE_COLUMNS = 13
 _TABLE_TAG = "tp_pos_table"
 _dpg_any = cast(Any, dpg)
@@ -26,11 +32,14 @@ _TAG_TIME_CHECK_RESULT_BOX = "tp_time_check_result_box"
 _TAG_TIME_CHECK_PERIOD = "tp_time_check_period"
 _TAG_TIME_CHECK_MINUTES = "tp_time_check_minutes"
 _TAG_TIME_CHECK_CONFIDENCE = "tp_time_check_confidence"
+_TAG_TIME_CHECK_ELAPSED = "tp_time_check_elapsed_pct"
+_TAG_TIME_CHECK_WARN_EARLY = "tp_time_check_warn_early"
 _TAG_TIME_CHECK_ERROR = "tp_time_check_error"
+_OVERRIDE_THRESHOLD_COLOR = (247, 37, 133)
 
 
 class TakeProfitPositionsPanel(BasePanel):
-    """Panel hien thi va dieu khien TP position-level engine."""
+    """Panel to display and control the TP position-level engine."""
 
     def __init__(
         self,
@@ -48,9 +57,39 @@ class TakeProfitPositionsPanel(BasePanel):
         self._engine_reason = "-"
         self._positions: list[dict[str, Any]] = []
         self._expanded_rows: set[str] = set()
-        self._logs: deque[str] = deque(maxlen=MAX_LOG_LINES)
+        self._logs: deque[tuple[str, tuple[int, int, int]]] = deque(maxlen=MAX_LOG_LINES)
+
+    def _ensure_button_themes(self) -> None:
+        if dpg.does_item_exist("tp_btn_theme_orange"):
+            return
+        mv_text = getattr(dpg, "mvThemeCol_Text", 0)
+        with dpg.theme(tag="tp_btn_theme_orange"):
+            with dpg.theme_component(dpg.mvButton):
+                dpg.add_theme_color(dpg.mvThemeCol_Button, (255, 140, 0, 255))
+                dpg.add_theme_color(dpg.mvThemeCol_ButtonHovered, (255, 165, 0, 255))
+                dpg.add_theme_color(dpg.mvThemeCol_ButtonActive, (200, 100, 0, 255))
+                dpg.add_theme_color(mv_text, (0, 0, 0, 255))
+        with dpg.theme(tag="tp_btn_theme_green"):
+            with dpg.theme_component(dpg.mvButton):
+                dpg.add_theme_color(dpg.mvThemeCol_Button, (39, 174, 96, 255))
+                dpg.add_theme_color(dpg.mvThemeCol_ButtonHovered, (46, 204, 113, 255))
+                dpg.add_theme_color(dpg.mvThemeCol_ButtonActive, (30, 150, 80, 255))
+                dpg.add_theme_color(mv_text, (0, 0, 0, 255))
+        with dpg.theme(tag="tp_btn_theme_red"):
+            with dpg.theme_component(dpg.mvButton):
+                dpg.add_theme_color(dpg.mvThemeCol_Button, (200, 40, 90, 255))
+                dpg.add_theme_color(dpg.mvThemeCol_ButtonHovered, (230, 55, 110, 255))
+                dpg.add_theme_color(dpg.mvThemeCol_ButtonActive, (165, 28, 72, 255))
+                dpg.add_theme_color(mv_text, (255, 255, 255, 255))
+        with dpg.theme(tag="tp_btn_theme_cyan"):
+            with dpg.theme_component(dpg.mvButton):
+                dpg.add_theme_color(dpg.mvThemeCol_Button, (56, 181, 214, 255))
+                dpg.add_theme_color(dpg.mvThemeCol_ButtonHovered, (76, 201, 240, 255))
+                dpg.add_theme_color(dpg.mvThemeCol_ButtonActive, (40, 160, 190, 255))
+                dpg.add_theme_color(mv_text, (0, 0, 0, 255))
 
     def build(self, visible: bool = True) -> None:
+        self._ensure_button_themes()
         with dpg.child_window(tag=self._tag, show=visible, border=False):
             dpg.add_text("TAKE PROFIT POSITIONS", color=(123, 237, 159))
             dpg.add_separator()
@@ -73,10 +112,18 @@ class TakeProfitPositionsPanel(BasePanel):
 
             with dpg.group(tag=_TAG_TIME_CHECK_RESULT_BOX, show=False):
                 dpg.add_spacer(height=6)
-                with dpg.child_window(border=True, width=-1, height=90):
+                with dpg.child_window(border=True, width=-1, height=115):
                     dpg.add_text("Period: --", tag=_TAG_TIME_CHECK_PERIOD)
                     dpg.add_text("Minutes remaining: --", tag=_TAG_TIME_CHECK_MINUTES)
                     dpg.add_text("Match confidence: --", tag=_TAG_TIME_CHECK_CONFIDENCE)
+                    dpg.add_text("", tag=_TAG_TIME_CHECK_ELAPSED, show=False)
+                    dpg.add_text(
+                        "",
+                        tag=_TAG_TIME_CHECK_WARN_EARLY,
+                        color=(255, 159, 67),
+                        show=False,
+                        wrap=420,
+                    )
                     dpg.add_text(
                         "",
                         tag=_TAG_TIME_CHECK_ERROR,
@@ -200,14 +247,12 @@ class TakeProfitPositionsPanel(BasePanel):
 
             dpg.add_spacer(height=8)
             dpg.add_text("TP Logs", color=(255, 214, 10))
-            dpg.add_input_text(
-                tag="tp_pos_log_output",
-                default_value="",
-                multiline=True,
-                readonly=True,
-                width=-1,
-                height=220,
-            )
+            dpg.add_child_window(tag="tp_pos_log_container", width=-1, height=220, border=True)
+
+        dpg.bind_item_theme(_TAG_TIME_CHECK_BTN, "tp_btn_theme_orange")
+        dpg.bind_item_theme("tp_pos_start_btn", "tp_btn_theme_green")
+        dpg.bind_item_theme("tp_pos_stop_btn", "tp_btn_theme_red")
+        dpg.bind_item_theme("tp_pos_apply_btn", "tp_btn_theme_cyan")
 
         self._bind_subscriptions()
         self._sync_controls_from_settings()
@@ -240,7 +285,7 @@ class TakeProfitPositionsPanel(BasePanel):
                     "match_confidence": 0.0,
                     "polymarket_confirmed": False,
                     "polymarket_market_id": None,
-                    "error": "Vui long nhap link Polymarket de kiem tra thoi gian",
+                    "error": "Please enter a Polymarket link to check the remaining time",
                 }
             )
             return
@@ -255,7 +300,7 @@ class TakeProfitPositionsPanel(BasePanel):
                     "match_confidence": 0.0,
                     "polymarket_confirmed": False,
                     "polymarket_market_id": None,
-                    "error": "Link khong hop le. Vui long nhap link polymarket.com",
+                    "error": "Invalid link. Please enter a polymarket.com link",
                 }
             )
             return
@@ -321,6 +366,7 @@ class TakeProfitPositionsPanel(BasePanel):
             data = payload
         else:
             raw = self._payload_dict(payload)
+            elapsed_pct = self._to_float(raw.get("elapsed_pct"), default=None)
             data = TimeCheckResult(
                 match_input=str(raw.get("match_input") or ""),
                 found=bool(raw.get("found")),
@@ -332,6 +378,8 @@ class TakeProfitPositionsPanel(BasePanel):
                 if raw.get("polymarket_market_id")
                 else None,
                 error=str(raw.get("error")).strip() if raw.get("error") else None,
+                elapsed_pct=elapsed_pct,
+                elapsed_pct_estimated=bool(raw.get("elapsed_pct_estimated")),
             )
 
         dpg.configure_item(_TAG_TIME_CHECK_BTN, enabled=True, label="Check Time Left")
@@ -344,7 +392,9 @@ class TakeProfitPositionsPanel(BasePanel):
 
         if has_error:
             dpg.configure_item(_TAG_TIME_CHECK_ERROR, show=True)
-            self._set_text_value(_TAG_TIME_CHECK_ERROR, f"WARNING: {data.error or 'Khong tim thay tran dau dang dien ra'}")
+            self._set_text_value(_TAG_TIME_CHECK_ERROR, f"WARNING: {data.error or 'No currently active match found'}")
+            dpg.configure_item(_TAG_TIME_CHECK_ELAPSED, show=False)
+            dpg.configure_item(_TAG_TIME_CHECK_WARN_EARLY, show=False)
             return
 
         dpg.configure_item(_TAG_TIME_CHECK_ERROR, show=False)
@@ -352,6 +402,25 @@ class TakeProfitPositionsPanel(BasePanel):
         minutes_text = "N/A" if data.minutes_remaining is None else f"{data.minutes_remaining} min"
         self._set_text_value(_TAG_TIME_CHECK_MINUTES, f"Minutes remaining: {minutes_text}")
         self._set_text_value(_TAG_TIME_CHECK_CONFIDENCE, f"Match confidence: {data.match_confidence:.0%}")
+
+        if data.elapsed_pct is not None:
+            elapsed_text = f"Elapsed: {data.elapsed_pct:.0%}"
+            if data.elapsed_pct_estimated:
+                elapsed_text += "  (est.)"
+            self._set_text_value(_TAG_TIME_CHECK_ELAPSED, elapsed_text)
+            dpg.configure_item(_TAG_TIME_CHECK_ELAPSED, show=True)
+
+            if data.elapsed_pct < EARLY_MATCH_THRESHOLD:
+                warning_text = "CAUTION: Match < 60% elapsed - not recommended to place orders"
+                if data.elapsed_pct_estimated:
+                    warning_text += " (estimated data)"
+                self._set_text_value(_TAG_TIME_CHECK_WARN_EARLY, warning_text)
+                dpg.configure_item(_TAG_TIME_CHECK_WARN_EARLY, show=True)
+            else:
+                dpg.configure_item(_TAG_TIME_CHECK_WARN_EARLY, show=False)
+        else:
+            dpg.configure_item(_TAG_TIME_CHECK_ELAPSED, show=False)
+            dpg.configure_item(_TAG_TIME_CHECK_WARN_EARLY, show=False)
 
     def _on_control_status(self, _payload: Any) -> None:
         self._apply_mode_state()
@@ -520,8 +589,10 @@ class TakeProfitPositionsPanel(BasePanel):
         market = str(data.get("market", data.get("market_id", "-")))
         pnl_pct = self._to_float(data.get("pnl_pct"), default=None)
         threshold_pct = self._to_float(data.get("threshold_pct"), default=None)
+        threshold_source = str(data.get("threshold_source") or "global").strip().lower()
+        threshold_suffix = " OVERRIDE" if threshold_source == "override" else ""
         self._append_log(
-            f"TRIGGER {market}: pnl={self._format_percent(pnl_pct)} threshold={self._format_percent(threshold_pct)}"
+            f"TRIGGER {market}: pnl={self._format_percent(pnl_pct)} threshold={self._format_percent(threshold_pct)}{threshold_suffix}"
         )
 
     def _on_log_line(self, payload: Any) -> None:
@@ -563,22 +634,31 @@ class TakeProfitPositionsPanel(BasePanel):
         service_ready = self._service is not None
         paper_mode = bool(settings.paper_mode)
         engine_running = str(self._engine_state).upper() == "RUNNING"
-        controls_enabled = (not paper_mode) and (not engine_running)
+
+        # Fields that can be hot-reloaded while engine is running
+        hotreload_enabled = not paper_mode
+        # Fields that require stopping the engine to change (affect scan loop structure)
+        restart_required_enabled = (not paper_mode) and (not engine_running)
 
         for tag in (
             "tp_pos_enabled_input",
             "tp_pos_target_pct_input",
             "tp_pos_slippage_pct_input",
-            "tp_pos_interval_sec_input",
-            "tp_pos_retry_max_input",
-            "tp_pos_retry_backoff_input",
             "tp_pos_apply_btn",
         ):
             if dpg.does_item_exist(tag):
-                dpg.configure_item(tag, enabled=controls_enabled)
+                dpg.configure_item(tag, enabled=hotreload_enabled)
+
+        for tag in (
+            "tp_pos_interval_sec_input",
+            "tp_pos_retry_max_input",
+            "tp_pos_retry_backoff_input",
+        ):
+            if dpg.does_item_exist(tag):
+                dpg.configure_item(tag, enabled=restart_required_enabled)
 
         if dpg.does_item_exist("tp_pos_start_btn"):
-            dpg.configure_item("tp_pos_start_btn", enabled=controls_enabled and service_ready)
+            dpg.configure_item("tp_pos_start_btn", enabled=restart_required_enabled and service_ready)
         if dpg.does_item_exist("tp_pos_stop_btn"):
             dpg.configure_item("tp_pos_stop_btn", enabled=(not paper_mode) and engine_running and service_ready)
 
@@ -586,7 +666,7 @@ class TakeProfitPositionsPanel(BasePanel):
         if paper_mode:
             notice = "TP engine is disabled while Paper Mode is ON."
         elif engine_running:
-            notice = "TP engine is RUNNING. Stop engine to edit configuration."
+            notice = "TP engine is RUNNING. Interval/Retry/Backoff locked - stop engine to change."
         elif not service_ready:
             notice = "TP engine service is unavailable. Waiting for backend hook."
         self._set_text_value("tp_pos_mode_notice", notice)
@@ -606,7 +686,7 @@ class TakeProfitPositionsPanel(BasePanel):
         for row in self._positions:
             row_id = str(row.get("_row_id", ""))
             expanded = row_id in self._expanded_rows
-            expand_icon = "▼" if expanded else "▶"
+            expand_icon = "v" if expanded else ">"
             trigger = str(row["will_trigger"])
             trigger_color = (220, 220, 220)
             if trigger == "YES":
@@ -635,26 +715,140 @@ class TakeProfitPositionsPanel(BasePanel):
                 dpg.add_text(row["quote_age"])
                 dpg.add_text(row["pnl_abs"], color=pnl_abs_color)
                 dpg.add_text(row["pnl_pct"], color=pnl_pct_color)
-                dpg.add_text(row["threshold"])
+                threshold_color = _OVERRIDE_THRESHOLD_COLOR if bool(row.get("has_override")) else (220, 220, 220)
+                dpg.add_text(row["threshold"], color=threshold_color)
                 dpg.add_text(trigger, color=trigger_color)
                 dpg.add_text(row["last_action"])
 
             if expanded:
                 detail = self._build_detail_line(row)
+                token_id = str(row.get("token_id", "")).strip()
+                input_tag = f"tp_override_input_{token_id}"
                 with dpg.table_row(parent=_TABLE_TAG):
                     dpg.add_text("")
-                    dpg.add_text(detail, color=(170, 170, 170))
+                    with dpg.group(horizontal=False):
+                        dpg.add_text(detail, color=(170, 170, 170))
+                        with dpg.group(horizontal=True):
+                            dpg.add_text("TP Override %", color=(255, 214, 10))
+                            override_default = float(row.get("override_input_default") or 10.0)
+                            if dpg.does_item_exist(input_tag):
+                                dpg.set_value(input_tag, override_default)
+                            else:
+                                _dpg_any.add_input_float(
+                                    tag=input_tag,
+                                    default_value=override_default,
+                                    min_value=0.1,
+                                    max_value=1000.0,
+                                    min_clamped=True,
+                                    max_clamped=True,
+                                    width=110,
+                                    step=0.0,
+                                    format="%.2f",
+                                )
+                            dpg.add_button(
+                                label="Set",
+                                tag=f"tp_override_set_btn_{token_id}",
+                                callback=self._on_set_row_tp_override,
+                                user_data={"token_id": token_id, "input_tag": input_tag},
+                                width=64,
+                            )
+                            dpg.add_button(
+                                label="Clear",
+                                tag=f"tp_override_clear_btn_{token_id}",
+                                callback=self._on_clear_row_tp_override,
+                                user_data={"token_id": token_id, "input_tag": input_tag},
+                                width=64,
+                            )
                     for _ in range(TABLE_COLUMNS - 2):
                         dpg.add_text("")
 
+    def _on_set_row_tp_override(self, _sender: Any, _app_data: Any, user_data: Any) -> None:
+        data = self._payload_dict(user_data)
+        token_id = str(data.get("token_id") or "").strip()
+        input_tag = str(data.get("input_tag") or "").strip()
+        if not token_id:
+            self._append_log("Cannot set TP override: token_id missing.", level="warning")
+            return
+        if not input_tag or (not dpg.does_item_exist(input_tag)):
+            self._append_log(f"Cannot set TP override for {token_id}: input field unavailable.", level="warning")
+            return
+
+        raw_value = dpg.get_value(input_tag)
+        normalized_value = self._normalize_override_value(raw_value)
+        if normalized_value is None:
+            self._append_log(
+                f"Invalid TP override input for token={token_id}. Please enter a numeric value.",
+                level="warning",
+            )
+            return
+        dpg.set_value(input_tag, normalized_value)
+
+        service = self._service
+        if service is None:
+            self._append_log(f"TP override service unavailable for token={token_id}.", level="warning")
+            return
+
+        set_method = getattr(service, "set_target_pct_override", None)
+        if not callable(set_method):
+            self._append_log("TP override is not supported by current service.", level="warning")
+            return
+
+        try:
+            set_method(token_id, normalized_value)
+        except Exception as exc:
+            self._append_log(f"Failed to set TP override for token={token_id}: {exc}", level="warning")
+            return
+
+        self._append_log(f"Set TP override token={token_id} target={normalized_value:.2f}%")
+
+    def _on_clear_row_tp_override(self, _sender: Any, _app_data: Any, user_data: Any) -> None:
+        data = self._payload_dict(user_data)
+        token_id = str(data.get("token_id") or "").strip()
+        input_tag = str(data.get("input_tag") or "").strip()
+        if not token_id:
+            self._append_log("Cannot clear TP override: token_id missing.", level="warning")
+            return
+
+        service = self._service
+        if service is None:
+            self._append_log(f"TP override service unavailable for token={token_id}.", level="warning")
+            return
+
+        clear_method = getattr(service, "clear_target_pct_override", None)
+        if not callable(clear_method):
+            self._append_log("TP override is not supported by current service.", level="warning")
+            return
+
+        try:
+            removed = bool(clear_method(token_id))
+        except Exception as exc:
+            self._append_log(f"Failed to clear TP override for token={token_id}: {exc}", level="warning")
+            return
+
+        if input_tag and dpg.does_item_exist(input_tag):
+            default_threshold = self._to_float(self._proxy.get_take_profit_positions_config().get("tp_pos_target_pct"), default=10.0)
+            dpg.set_value(input_tag, float(default_threshold or 10.0))
+
+        if removed:
+            self._append_log(f"Cleared TP override for token={token_id}")
+        else:
+            self._append_log(f"No TP override found for token={token_id}", level="warning")
+
     def _render_logs(self) -> None:
-        self._set_text_value("tp_pos_log_output", "\n".join(self._logs))
+        if not dpg.does_item_exist("tp_pos_log_container"):
+            return
+        dpg.delete_item("tp_pos_log_container", children_only=True)
+        for text, color in self._logs:
+            dpg.add_text(text, parent="tp_pos_log_container", color=color, wrap=0)
+        dpg.set_y_scroll("tp_pos_log_container", -1.0)
 
     def _append_log(self, message: str, *, level: str = "info", timestamp: Any = None) -> None:
         ts_value = timestamp if timestamp is not None else datetime.now(timezone.utc)
         ts_text = self._format_timestamp(ts_value)
-        level_text = str(level or "info").upper()
-        self._logs.append(f"{ts_text} [{level_text}] {message}")
+        level_key = str(level or "info").lower()
+        level_text = level_key.upper()
+        color = _LOG_COLORS.get(level_key, _LOG_COLORS["info"])
+        self._logs.append((f"{ts_text} [{level_text}] {message}", color))
         self._render_logs()
 
     def _normalize_position_row(self, payload: Any) -> dict[str, Any] | None:
@@ -669,6 +863,10 @@ class TakeProfitPositionsPanel(BasePanel):
         data = cast(dict[str, Any], payload)
 
         target = self._to_float(data.get("threshold_pct"), default=float(settings.tp_pos_target_pct))
+        base_threshold_pct = self._to_float(data.get("base_threshold_pct"), default=float(settings.tp_pos_target_pct))
+        override_threshold_pct = self._to_float(data.get("override_threshold_pct"), default=None)
+        threshold_source = str(data.get("threshold_source") or "global").strip().lower()
+        has_override = bool(data.get("has_override")) or (threshold_source == "override")
         quote_age = self._to_float(data.get("quote_age_sec", data.get("quote_age")), default=None)
         pnl_pct = self._to_float(data.get("pnl_pct"), default=None)
         will_trigger = data.get("will_trigger")
@@ -676,11 +874,17 @@ class TakeProfitPositionsPanel(BasePanel):
         trigger_text = self._normalize_trigger_text(will_trigger, pnl_pct=pnl_pct, target=target, stale=stale)
         pnl_abs = self._to_float(data.get("pnl_abs_usdc", data.get("pnl_usdc")), default=None)
 
+        token_id = self._to_text(data.get("token_id"), "")
+        threshold_text = self._format_percent(target)
+        if has_override:
+            threshold_text = f"{threshold_text} OVERRIDE"
+
         return {
-            "_row_id": self._to_text(data.get("token_id"), "")
+            "_row_id": token_id
             or self._to_text(data.get("market", data.get("market_id")), "-")
             + ":"
             + self._to_text(data.get("outcome", data.get("side")), "-"),
+            "token_id": token_id,
             "market": self._to_text(data.get("market", data.get("market_id", data.get("question"))), "-"),
             "outcome": self._to_text(data.get("outcome", data.get("side")), "-"),
             "qty": self._format_number(data.get("qty", data.get("net_qty", data.get("size"))), 4),
@@ -695,7 +899,10 @@ class TakeProfitPositionsPanel(BasePanel):
             "pnl_pct": self._format_percent(pnl_pct),
             "_pnl_abs_value": pnl_abs,
             "_pnl_pct_value": pnl_pct,
-            "threshold": self._format_percent(target),
+            "threshold": threshold_text,
+            "threshold_source": threshold_source,
+            "has_override": has_override,
+            "override_input_default": override_threshold_pct if override_threshold_pct is not None else base_threshold_pct,
             "will_trigger": trigger_text,
             "last_action": self._to_text(data.get("last_action", data.get("action")), "-"),
             "last_error": self._to_text(data.get("last_error", data.get("error")), ""),
@@ -714,6 +921,14 @@ class TakeProfitPositionsPanel(BasePanel):
         last_error = str(row.get("last_error", "")).strip() or "-"
         updated_at = str(row.get("updated_at", "-")).strip() or "-"
         return f"Market: {market} | Last Error: {last_error} | Updated: {updated_at}"
+
+    @staticmethod
+    def _normalize_override_value(value: Any) -> float | None:
+        try:
+            parsed = float(value)
+        except (TypeError, ValueError):
+            return None
+        return max(0.1, min(parsed, 1000.0))
 
     @staticmethod
     def _normalize_trigger_text(value: Any, *, pnl_pct: float | None, target: float | None, stale: bool) -> str:

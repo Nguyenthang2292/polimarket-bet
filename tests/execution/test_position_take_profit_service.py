@@ -4,6 +4,7 @@ from dataclasses import dataclass
 import time
 from typing import Any, cast
 
+import pytest
 from pytest import MonkeyPatch
 
 from src.execution.market_close_executor import PositionCloseResult
@@ -15,6 +16,7 @@ from src.gui.event_bus import AppEventBus
 @dataclass
 class StubProvider:
     positions: list[WalletPosition]
+    last_sync_error: str | None = None
 
     def sync_positions(self) -> list[WalletPosition]:
         return list(self.positions)
@@ -37,6 +39,15 @@ class RaisingExecutor(StubExecutor):
     async def close_position(self, _position: WalletPosition) -> PositionCloseResult:
         self.calls += 1
         raise RuntimeError("close failed")
+
+
+@dataclass
+class FailingSyncProvider:
+    positions: list[WalletPosition]
+    last_sync_error: str | None = "sync failed"
+
+    def sync_positions(self) -> list[WalletPosition]:
+        return list(self.positions)
 
 
 def _position(
@@ -298,3 +309,172 @@ def test_manual_wallet_position_is_detected_and_closed(monkeypatch: MonkeyPatch)
     close_result = cast(dict[str, Any], seen_events["close"])
     assert close_result["token_id"] == "manual-token-1"
     assert close_result["success"] is True
+
+
+def test_effective_threshold_falls_back_to_global_when_no_override(monkeypatch: MonkeyPatch) -> None:
+    monkeypatch.setattr("src.execution.position_take_profit_service.settings.paper_mode", False)
+
+    service = PositionTakeProfitService(
+        wallet_provider=StubProvider(positions=[]),  # type: ignore[arg-type]
+        close_executor=StubExecutor(PositionCloseResult(token_id="token-1", success=True, retry_count=1)),  # type: ignore[arg-type]
+        event_bus=AppEventBus(),
+        enabled=True,
+        target_pct=11.0,
+        scan_interval_sec=1,
+    )
+
+    row = cast(Any, service)._build_row(_position(token_id="token-1", mark_price=0.55, best_bid=0.55))
+    assert row["threshold_pct"] == pytest.approx(11.0)
+    assert row["base_threshold_pct"] == pytest.approx(11.0)
+    assert row["override_threshold_pct"] is None
+    assert row["threshold_source"] == "global"
+    assert row["has_override"] is False
+
+
+def test_effective_threshold_uses_override_and_trigger_logic(monkeypatch: MonkeyPatch) -> None:
+    monkeypatch.setattr("src.execution.position_take_profit_service.settings.paper_mode", False)
+
+    bus = AppEventBus()
+    seen_events: dict[str, object] = {}
+    bus.subscribe("TP_POSITIONS_UPDATED", lambda payload: seen_events.__setitem__("positions", payload))
+
+    provider = StubProvider(positions=[_position(token_id="token-1", mark_price=0.55, best_bid=0.55, cost_usdc=5.0, net_qty=10.0)])
+    executor = StubExecutor(PositionCloseResult(token_id="token-1", success=True, retry_count=1))
+    service = PositionTakeProfitService(
+        wallet_provider=provider,  # type: ignore[arg-type]
+        close_executor=executor,  # type: ignore[arg-type]
+        event_bus=bus,
+        enabled=True,
+        target_pct=20.0,
+        scan_interval_sec=1,
+    )
+
+    service.set_target_pct_override("token-1", 10.0)
+    cast(Any, service)._run_scan_cycle()
+    bus.drain()
+
+    positions_payload = cast(dict[str, Any], seen_events["positions"])
+    rows = cast(list[dict[str, Any]], positions_payload.get("positions", []))
+    assert rows
+    assert rows[0]["threshold_pct"] == pytest.approx(10.0)
+    assert rows[0]["base_threshold_pct"] == pytest.approx(20.0)
+    assert rows[0]["override_threshold_pct"] == pytest.approx(10.0)
+    assert rows[0]["threshold_source"] == "override"
+    assert rows[0]["has_override"] is True
+    assert rows[0]["last_action"] == "CLOSED"
+
+
+def test_clear_override_reverts_row_to_global_threshold(monkeypatch: MonkeyPatch) -> None:
+    monkeypatch.setattr("src.execution.position_take_profit_service.settings.paper_mode", False)
+
+    service = PositionTakeProfitService(
+        wallet_provider=StubProvider(positions=[]),  # type: ignore[arg-type]
+        close_executor=StubExecutor(PositionCloseResult(token_id="token-1", success=True, retry_count=1)),  # type: ignore[arg-type]
+        event_bus=AppEventBus(),
+        enabled=True,
+        target_pct=15.0,
+        scan_interval_sec=1,
+    )
+
+    service.set_target_pct_override("token-1", 9.0)
+    assert service.get_target_pct_override("token-1") == pytest.approx(9.0)
+    assert service.clear_target_pct_override("token-1") is True
+    assert service.get_target_pct_override("token-1") is None
+    assert service.clear_target_pct_override("token-1") is False
+
+    row = cast(Any, service)._build_row(_position(token_id="token-1", mark_price=0.55, best_bid=0.55))
+    assert row["threshold_pct"] == pytest.approx(15.0)
+    assert row["threshold_source"] == "global"
+
+
+def test_prune_removes_override_and_position_state_for_inactive_tokens(monkeypatch: MonkeyPatch) -> None:
+    monkeypatch.setattr("src.execution.position_take_profit_service.settings.paper_mode", False)
+
+    provider = StubProvider(positions=[_position(token_id="token-1")])
+    service = PositionTakeProfitService(
+        wallet_provider=provider,  # type: ignore[arg-type]
+        close_executor=StubExecutor(PositionCloseResult(token_id="token-1", success=True, retry_count=1)),  # type: ignore[arg-type]
+        event_bus=AppEventBus(),
+        enabled=True,
+        target_pct=10.0,
+        scan_interval_sec=1,
+    )
+
+    service.set_target_pct_override("stale-token", 8.0)
+    cast(Any, service)._position_state["stale-token"] = {"last_action": "TRIGGERED", "last_error": ""}
+
+    cast(Any, service)._run_scan_cycle()
+
+    assert service.get_target_pct_override("stale-token") is None
+    assert "stale-token" not in cast(Any, service)._position_state
+
+
+def test_set_and_clear_override_wake_scan_event(monkeypatch: MonkeyPatch) -> None:
+    monkeypatch.setattr("src.execution.position_take_profit_service.settings.paper_mode", False)
+
+    service = PositionTakeProfitService(
+        wallet_provider=StubProvider(positions=[]),  # type: ignore[arg-type]
+        close_executor=StubExecutor(PositionCloseResult(token_id="token-1", success=True, retry_count=1)),  # type: ignore[arg-type]
+        event_bus=AppEventBus(),
+        enabled=True,
+        target_pct=10.0,
+        scan_interval_sec=1,
+    )
+
+    wake_event = cast(Any, service)._wake_event
+    wake_event.clear()
+    service.set_target_pct_override("token-1", 9.5)
+    assert wake_event.is_set() is True
+
+    wake_event.clear()
+    service.clear_target_pct_override("token-1")
+    assert wake_event.is_set() is True
+
+
+def test_sync_failure_guard_skips_prune(monkeypatch: MonkeyPatch) -> None:
+    monkeypatch.setattr("src.execution.position_take_profit_service.settings.paper_mode", False)
+
+    provider = FailingSyncProvider(positions=[])
+    service = PositionTakeProfitService(
+        wallet_provider=provider,  # type: ignore[arg-type]
+        close_executor=StubExecutor(PositionCloseResult(token_id="token-1", success=True, retry_count=1)),  # type: ignore[arg-type]
+        event_bus=AppEventBus(),
+        enabled=True,
+        target_pct=10.0,
+        scan_interval_sec=1,
+    )
+
+    service.set_target_pct_override("token-keep", 7.5)
+    cast(Any, service)._position_state["token-keep"] = {"last_action": "TRIGGERED", "last_error": ""}
+
+    cast(Any, service)._run_scan_cycle()
+
+    assert service.get_target_pct_override("token-keep") == pytest.approx(7.5)
+    assert "token-keep" in cast(Any, service)._position_state
+
+
+def test_trigger_event_includes_threshold_source_and_base(monkeypatch: MonkeyPatch) -> None:
+    monkeypatch.setattr("src.execution.position_take_profit_service.settings.paper_mode", False)
+
+    bus = AppEventBus()
+    seen_events: dict[str, object] = {}
+    bus.subscribe("TP_POSITION_TRIGGERED", lambda payload: seen_events.__setitem__("triggered", payload))
+
+    provider = StubProvider(positions=[_position(token_id="token-1", mark_price=0.55, best_bid=0.55, cost_usdc=5.0, net_qty=10.0)])
+    service = PositionTakeProfitService(
+        wallet_provider=provider,  # type: ignore[arg-type]
+        close_executor=StubExecutor(PositionCloseResult(token_id="token-1", success=True, retry_count=1)),  # type: ignore[arg-type]
+        event_bus=bus,
+        enabled=True,
+        target_pct=20.0,
+        scan_interval_sec=1,
+    )
+
+    service.set_target_pct_override("token-1", 10.0)
+    cast(Any, service)._run_scan_cycle()
+    bus.drain()
+
+    payload = cast(dict[str, Any], seen_events["triggered"])
+    assert payload["threshold_pct"] == pytest.approx(10.0)
+    assert payload["threshold_source"] == "override"
+    assert payload["base_threshold_pct"] == pytest.approx(20.0)

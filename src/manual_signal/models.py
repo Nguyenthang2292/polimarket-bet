@@ -73,6 +73,8 @@ class TimeCheckResult:
     polymarket_confirmed: bool
     polymarket_market_id: str | None
     error: str | None = None
+    elapsed_pct: float | None = None
+    elapsed_pct_estimated: bool = False
 
 
 @dataclass(slots=True)

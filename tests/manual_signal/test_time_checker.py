@@ -45,6 +45,7 @@ class _StubLinkResolver:
             closed=False,
             game_start_time=now - timedelta(minutes=20),
             end_time=now + timedelta(minutes=100),
+            estimated_duration_minutes=150,
         )
 
 
@@ -64,6 +65,7 @@ class _FutureLinkResolver:
             closed=False,
             game_start_time=now + timedelta(days=7),
             end_time=None,
+            estimated_duration_minutes=150,
         )
 
 
@@ -77,7 +79,7 @@ async def test_time_checker_check_returns_live_result_for_valid_match() -> None:
           "period": "2nd Half",
           "minutes_remaining": 32,
           "match_name": "Team Home vs Team Away",
-          "league": "League",
+                    "league": "Premier League",
           "confidence": 0.85,
           "reason": "Live match found"
         }
@@ -92,6 +94,8 @@ async def test_time_checker_check_returns_live_result_for_valid_match() -> None:
     assert result.period == "2nd Half"
     assert result.minutes_remaining == 32
     assert result.match_confidence == pytest.approx(0.85)
+    assert result.elapsed_pct == pytest.approx((45 + (45 - 32)) / 90)
+    assert result.elapsed_pct_estimated is False
     assert result.polymarket_confirmed is True
     assert result.polymarket_market_id == "mkt-1"
     gemini_client.complete_with_search.assert_awaited_once()
@@ -219,6 +223,9 @@ async def test_time_checker_check_uses_link_resolver_without_gemini_search() -> 
 
     assert result.found is True
     assert result.period == "3/3"
+    assert result.elapsed_pct is not None
+    assert 0.0 <= result.elapsed_pct <= 1.0
+    assert result.elapsed_pct_estimated is False
     assert result.polymarket_market_id == "1881444"
     assert result.polymarket_confirmed is True
     gemini_client.complete_with_search.assert_not_called()
@@ -244,3 +251,116 @@ async def test_time_checker_check_returns_not_found_for_future_link_start_time()
     assert result.polymarket_market_id == "1881444"
     gemini_client.complete_with_search.assert_not_called()
     assert market_lookup.calls == []
+
+
+def test_parse_period_index_supports_multiple_formats() -> None:
+    checker = TimeChecker(gemini_client=AsyncMock(), market_lookup=_StubMarketLookup())
+
+    assert checker._parse_period_index("1st Half") == (1, 2)
+    assert checker._parse_period_index("Q3") == (3, 4)
+    assert checker._parse_period_index("Set 2") == (2, None)
+    assert checker._parse_period_index("Map 3") == (3, None)
+    assert checker._parse_period_index("Half Time") == (1, 2)
+    assert checker._parse_period_index("Extra Time") is None
+
+
+def test_compute_elapsed_from_gemini_exact_path_for_soccer() -> None:
+    checker = TimeChecker(gemini_client=AsyncMock(), market_lookup=_StubMarketLookup())
+
+    elapsed_pct, estimated = checker._compute_elapsed_from_gemini(
+        period="2nd Half",
+        minutes_remaining=30,
+        league="Premier League",
+    )
+
+    assert elapsed_pct == pytest.approx(2 / 3)
+    assert estimated is False
+
+
+def test_compute_elapsed_from_gemini_heuristic_path_when_structure_unknown() -> None:
+    checker = TimeChecker(gemini_client=AsyncMock(), market_lookup=_StubMarketLookup())
+
+    elapsed_pct, estimated = checker._compute_elapsed_from_gemini(
+        period="Q3",
+        minutes_remaining=None,
+        league="Unknown League",
+    )
+
+    assert elapsed_pct == pytest.approx(0.625)
+    assert estimated is True
+
+
+def test_compute_elapsed_from_gemini_overtime_marks_full_regulation_elapsed() -> None:
+    checker = TimeChecker(gemini_client=AsyncMock(), market_lookup=_StubMarketLookup())
+
+    elapsed_pct, estimated = checker._compute_elapsed_from_gemini(
+        period="OT",
+        minutes_remaining=None,
+        league="NBA",
+    )
+
+    assert elapsed_pct == pytest.approx(1.0)
+    assert estimated is False
+
+
+def test_compute_elapsed_from_gemini_returns_none_when_period_missing() -> None:
+    checker = TimeChecker(gemini_client=AsyncMock(), market_lookup=_StubMarketLookup())
+
+    elapsed_pct, estimated = checker._compute_elapsed_from_gemini(
+        period=None,
+        minutes_remaining=10,
+        league="NBA",
+    )
+
+    assert elapsed_pct is None
+    assert estimated is False
+
+
+def test_compute_elapsed_from_link_prefers_minutes_remaining() -> None:
+    checker = TimeChecker(gemini_client=AsyncMock(), market_lookup=_StubMarketLookup())
+    now = datetime.now(timezone.utc)
+    linked_market = PolymarketLinkMarket(
+        input_link="https://polymarket.com/soccer/test",
+        slug="test",
+        market_id="mkt-1",
+        question="A vs B",
+        home_team="A",
+        away_team="B",
+        league="Premier League",
+        period="2nd Half",
+        is_live=True,
+        closed=False,
+        game_start_time=now - timedelta(minutes=20),
+        end_time=now + timedelta(minutes=50),
+        estimated_duration_minutes=100,
+    )
+
+    elapsed_pct, estimated = checker._compute_elapsed_from_link(linked_market, 25, now)
+
+    assert elapsed_pct == pytest.approx(0.75)
+    assert estimated is False
+
+
+def test_compute_elapsed_from_link_falls_back_to_start_time() -> None:
+    checker = TimeChecker(gemini_client=AsyncMock(), market_lookup=_StubMarketLookup())
+    now = datetime.now(timezone.utc)
+    linked_market = PolymarketLinkMarket(
+        input_link="https://polymarket.com/soccer/test",
+        slug="test",
+        market_id="mkt-1",
+        question="A vs B",
+        home_team="A",
+        away_team="B",
+        league="Premier League",
+        period="1st Half",
+        is_live=True,
+        closed=False,
+        game_start_time=now - timedelta(minutes=30),
+        end_time=None,
+        estimated_duration_minutes=120,
+    )
+
+    elapsed_pct, estimated = checker._compute_elapsed_from_link(linked_market, None, now)
+
+    assert elapsed_pct == pytest.approx(0.25)
+    assert estimated is False
