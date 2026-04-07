@@ -432,7 +432,7 @@ class ManualSignalPanel(BasePanel):
                     "match_confidence": 0.0,
                     "polymarket_confirmed": False,
                     "polymarket_market_id": None,
-                    "error": "Vui long nhap link Polymarket de kiem tra thoi gian",
+                    "error": "Please enter a Polymarket link to check time",
                 }
             )
             return
@@ -446,7 +446,7 @@ class ManualSignalPanel(BasePanel):
                     "match_confidence": 0.0,
                     "polymarket_confirmed": False,
                     "polymarket_market_id": None,
-                    "error": "Link khong hop le. Vui long nhap link polymarket.com",
+                    "error": "Invalid link. Please enter a polymarket.com link",
                 }
             )
             return

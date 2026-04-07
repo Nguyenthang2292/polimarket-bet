@@ -12,6 +12,7 @@ from src.manual_signal.market_lookup import PolymarketMarketLookup
 from src.manual_signal.models import TimeCheckResult, parse_match_input
 from src.manual_signal.polymarket_link import (
     PolymarketLinkResolver,
+    _SPORT_DURATION_MINUTES,
     is_supported_polymarket_link,
 )
 
@@ -19,6 +20,22 @@ logger = structlog.get_logger()
 
 _NOT_FOUND_ERROR = "Khong tim thay tran dau dang dien ra"
 _MAX_FUTURE_START_BUFFER = timedelta(minutes=30)
+_SPORT_PERIOD_MINUTES: dict[str, list[int]] = {
+    "soccer": [45, 45],
+    "football": [45, 45],
+    "nba": [12, 12, 12, 12],
+    "basketball": [12, 12, 12, 12],
+    "ncaab": [20, 20],
+    "nfl": [15, 15, 15, 15],
+    "ncaaf": [15, 15, 15, 15],
+}
+_ORDINAL_PERIOD_RE = re.compile(
+    r"\b(\d+)(?:st|nd|rd|th)?\s*(half|quarter|period|set|map|game)\b",
+    re.IGNORECASE,
+)
+_KEYWORD_NUMBER_PERIOD_RE = re.compile(r"\b(half|quarter|period|set|map|game)\s*(\d+)\b", re.IGNORECASE)
+_Q_PATTERN_RE = re.compile(r"\bQ(\d+)\b", re.IGNORECASE)
+EARLY_MATCH_THRESHOLD = 0.60
 
 
 class _GeminiSearchClientLike(Protocol):
@@ -78,6 +95,11 @@ class TimeChecker:
             match = parse_match_input(normalized_input)
             lookup_result = await self._market_lookup.lookup(match)
             polymarket_market_id = lookup_result.market_id
+            elapsed_pct, elapsed_estimated = self._compute_elapsed_from_gemini(
+                period=period,
+                minutes_remaining=minutes_remaining,
+                league=self._coerce_optional_text(parsed.get("league")),
+            )
             result = TimeCheckResult(
                 match_input=normalized_input,
                 found=True,
@@ -87,6 +109,8 @@ class TimeChecker:
                 polymarket_confirmed=polymarket_market_id is not None,
                 polymarket_market_id=polymarket_market_id,
                 error=None,
+                elapsed_pct=elapsed_pct,
+                elapsed_pct_estimated=elapsed_estimated,
             )
             logger.info(
                 "time_checker.completed",
@@ -175,6 +199,12 @@ class TimeChecker:
                 error=_NOT_FOUND_ERROR,
             )
 
+        elapsed_pct, elapsed_estimated = self._compute_elapsed_from_link(
+            linked_market=linked_market,
+            minutes_remaining=minutes_remaining,
+            now=now,
+        )
+
         return TimeCheckResult(
             match_input=market_link,
             found=True,
@@ -184,7 +214,157 @@ class TimeChecker:
             polymarket_confirmed=True,
             polymarket_market_id=linked_market.market_id,
             error=None,
+            elapsed_pct=elapsed_pct,
+            elapsed_pct_estimated=elapsed_estimated,
         )
+
+    def _compute_elapsed_from_link(
+        self,
+        linked_market: Any,
+        minutes_remaining: int | None,
+        now: datetime,
+    ) -> tuple[float | None, bool]:
+        total = linked_market.estimated_duration_minutes
+        if not total:
+            return None, False
+
+        if minutes_remaining is not None:
+            elapsed_min = total - minutes_remaining
+            return max(0.0, min(1.0, elapsed_min / total)), False
+
+        if linked_market.game_start_time is not None:
+            elapsed_min = (now - linked_market.game_start_time).total_seconds() / 60.0
+            return max(0.0, min(1.0, elapsed_min / total)), False
+
+        return None, False
+
+    def _compute_elapsed_from_gemini(
+        self,
+        period: str | None,
+        minutes_remaining: int | None,
+        league: str | None,
+    ) -> tuple[float | None, bool]:
+        if period is None:
+            return None, False
+
+        upper = period.strip().upper()
+        if self._is_regulation_complete_period(upper):
+            return 1.0, False
+
+        sport_hint = self._infer_sport_from_league(league)
+        period_structure = _SPORT_PERIOD_MINUTES.get(sport_hint or "", [])
+        parsed = self._parse_period_index(period)
+
+        if parsed is not None and period_structure:
+            period_idx, _ = parsed
+            period_idx = max(1, min(period_idx, len(period_structure)))
+            completed_mins = sum(period_structure[: period_idx - 1])
+            current_period_dur = period_structure[period_idx - 1]
+            mins_remaining_in_period = minutes_remaining if minutes_remaining is not None else 0
+            elapsed_in_current = max(0, current_period_dur - mins_remaining_in_period)
+            total_elapsed = completed_mins + elapsed_in_current
+            total_duration = sum(period_structure)
+            if total_duration <= 0:
+                return None, False
+            return max(0.0, min(1.0, total_elapsed / total_duration)), False
+
+        if parsed is not None:
+            period_idx, total_periods = parsed
+            if total_periods:
+                heuristic = (period_idx - 0.5) / total_periods
+                return max(0.0, min(1.0, heuristic)), True
+
+        return None, False
+
+    @staticmethod
+    def _infer_sport_from_league(league: str | None) -> str | None:
+        if not league:
+            return None
+
+        text = league.strip().lower()
+        for keyword in _SPORT_DURATION_MINUTES:
+            if keyword in text:
+                return keyword
+
+        if any(
+            keyword in text
+            for keyword in (
+                "premier league",
+                "la liga",
+                "bundesliga",
+                "serie a",
+                "ligue 1",
+                "champions league",
+            )
+        ):
+            return "soccer"
+
+        if any(
+            keyword in text
+            for keyword in (
+                "lck",
+                "lpl",
+                "lec",
+                "lcs",
+                "league of legends",
+                "dota",
+                "cct",
+                "blast",
+                "iem",
+            )
+        ):
+            return "esports"
+
+        return None
+
+    @staticmethod
+    def _is_regulation_complete_period(period_text: str) -> bool:
+        upper = period_text.upper()
+        if any(term in upper for term in ("EXTRA TIME", "OVERTIME", "PENALTIES", "PENALTY")):
+            return True
+        return re.search(r"\bOT\b", upper) is not None
+
+    @staticmethod
+    def _parse_period_index(period: str) -> tuple[int, int | None] | None:
+        text = period.strip()
+        if not text:
+            return None
+
+        upper = text.upper()
+        if TimeChecker._is_regulation_complete_period(upper):
+            return None
+
+        if "HALF TIME" in upper or "HALFTIME" in upper:
+            return (1, 2)
+
+        q_match = _Q_PATTERN_RE.search(text)
+        if q_match:
+            idx = int(q_match.group(1))
+            return (idx, 4)
+
+        ordinal_match = _ORDINAL_PERIOD_RE.search(text)
+        if ordinal_match:
+            idx = int(ordinal_match.group(1))
+            keyword = ordinal_match.group(2).lower()
+            if keyword == "half":
+                return (idx, 2)
+            if keyword == "quarter":
+                return (idx, 4)
+            if keyword in {"set", "map", "game", "period"}:
+                return (idx, None)
+
+        keyword_number_match = _KEYWORD_NUMBER_PERIOD_RE.search(text)
+        if keyword_number_match:
+            keyword = keyword_number_match.group(1).lower()
+            idx = int(keyword_number_match.group(2))
+            if keyword == "half":
+                return (idx, 2)
+            if keyword == "quarter":
+                return (idx, 4)
+            if keyword in {"set", "map", "game", "period"}:
+                return (idx, None)
+
+        return None
 
     @staticmethod
     def _build_prompt(match_input: str) -> str:

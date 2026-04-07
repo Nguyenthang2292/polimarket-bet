@@ -208,6 +208,10 @@ class WalletPositionProvider:
             return [replace(position) for position in self._cached_positions]
 
     def sync_positions(self) -> list[WalletPosition]:
+        # Reset at the start of each attempt so a previous error does not persist
+        # into a successful cycle. _fetch_trades() will set _last_sync_error on
+        # failure; if the fetch succeeds, it leaves _last_sync_error as None.
+        self._last_sync_error = None
         trades = self._fetch_trades()
         normalized = self._normalize_trades(trades)
 
@@ -221,7 +225,9 @@ class WalletPositionProvider:
         with self._lock:
             self._cached_positions = [replace(position) for position in positions_with_quotes]
             self._last_sync_at = datetime.now(timezone.utc)
-            self._last_sync_error = None
+            # _last_sync_error is intentionally NOT cleared here; it is managed
+            # entirely by _fetch_trades() so callers can reliably inspect it
+            # after sync_positions() returns.
         return positions_with_quotes
 
     def _fetch_trades(self) -> list[dict[str, Any]]:
