@@ -5,6 +5,8 @@ from typing import Any
 
 import yaml
 
+from src.hedge.runtime_config import default_hedge_runtime_config_payload
+
 CONTROL_CONFIG_PATH = Path("control_config.yaml")
 
 DEFAULTS: dict[str, Any] = {
@@ -23,6 +25,7 @@ DEFAULTS: dict[str, Any] = {
     "tp_pos_scan_interval_sec": 5,
     "tp_pos_retry_max": 3,
     "tp_pos_retry_backoff_sec": 1.0,
+    "hedge": default_hedge_runtime_config_payload(),
 }
 
 

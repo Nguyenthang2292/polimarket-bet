@@ -397,7 +397,14 @@ def main() -> None:
     from src.enrichment.signal_extractor import SignalExtractor
     from src.gui.models.control_proxy import ControlProxy
     from src.gui.models.open_orders_fetcher import OpenOrdersFetcher
-    from src.gui.panels import control, manual_signal, paper, pipeline, take_profit_positions
+    from src.gui.panels import control, hedge, manual_signal, paper, pipeline, take_profit_positions
+    from src.hedge import (
+        HedgeCalculator,
+        HedgeExecutionService,
+        HedgeResearchOrchestrator,
+        HedgeResolver,
+        QuickHedgeOrchestrator,
+    )
     from src.manual_signal.live_scanner import LiveBetScanner
     from src.manual_signal.live_state import (
         ChainLiveStateVerifier,
@@ -427,6 +434,8 @@ def main() -> None:
     from src.paper_trading.session import PaperSessionManager
 
     control_proxy = ControlProxy()
+    control_config = control_proxy.get_control_config()
+    hedge_runtime_payload = control_config.get("hedge") if isinstance(control_config, dict) else None
 
     shared_grok_client = None
     shared_gemini_client: GeminiTextClient | None = None
@@ -709,6 +718,71 @@ def main() -> None:
             market_lookup=market_lookup,
         )
 
+    hedge_resolver = HedgeResolver(timeout=10.0)
+    hedge_research_orchestrator = HedgeResearchOrchestrator(
+        bus=bus,
+        grok_client=shared_grok_client,
+        gemini_client=shared_gemini_client,
+        serp_client=shared_serp_client,
+        runtime_config_payload=cast(dict[str, object] | None, hedge_runtime_payload),
+    )
+    hedge_clob_client = None
+    hedge_order_builder = None
+    if not MOCK_MODE:
+        hedge_clob_client = CLOBClient(
+            host=settings.polymarket_host,
+            chain_id=settings.polymarket_chain_id,
+            private_key=settings.polymarket_private_key,
+            api_key=settings.polymarket_api_key,
+            api_secret=settings.polymarket_api_secret,
+            api_passphrase=settings.polymarket_api_passphrase,
+            funder_address=settings.polymarket_funder_address,
+            signature_type=settings.polymarket_signature_type,
+            dry_run=settings.dry_run,
+        )
+        hedge_order_builder = SignedOrderBuilder(
+            host=settings.polymarket_host,
+            chain_id=settings.polymarket_chain_id,
+            private_key=settings.polymarket_private_key,
+            api_key=settings.polymarket_api_key,
+            api_secret=settings.polymarket_api_secret,
+            api_passphrase=settings.polymarket_api_passphrase,
+            signature_type=settings.polymarket_signature_type,
+            funder_address=settings.polymarket_funder_address,
+        )
+    hedge_metrics = None
+    if not MOCK_MODE:
+        try:
+            from src.observability.metrics import MetricsPublisher
+
+            hedge_metrics = MetricsPublisher()
+        except Exception:
+            hedge_metrics = None
+
+    hedge_calculator = HedgeCalculator(
+        clob_host=settings.polymarket_host,
+        fee_client=hedge_clob_client,
+        bus=bus,
+        metrics_publisher=hedge_metrics,
+        runtime_config_payload=cast(dict[str, object] | None, hedge_runtime_payload),
+        slippage_reserve_pct=float(settings.tp_pos_slippage_pct),
+    )
+    hedge_execution_service = HedgeExecutionService(
+        bus=bus,
+        calculator=hedge_calculator,
+        metrics_publisher=hedge_metrics,
+        clob_client=hedge_clob_client,
+        order_builder=hedge_order_builder,
+        slippage_cap_pct=float(settings.tp_pos_slippage_pct),
+    )
+    hedge_quick_orchestrator = QuickHedgeOrchestrator(
+        bus=bus,
+        resolver=hedge_resolver,
+        research=hedge_research_orchestrator,
+        calculator=hedge_calculator,
+        execution=hedge_execution_service,
+    )
+
     PANEL_REGISTRY["control"] = control.ControlPanel(
         bus=bus,
         proxy=control_proxy,
@@ -735,6 +809,16 @@ def main() -> None:
         bus=bus,
         runner=manual_runner,
         proxy=control_proxy,
+        scanner=live_bet_scanner,
+        time_checker=time_checker,
+    )
+    PANEL_REGISTRY["hedge"] = hedge.HedgePanel(
+        bus=bus,
+        resolver=hedge_resolver,
+        research_orchestrator=hedge_research_orchestrator,
+        calculator=hedge_calculator,
+        execution_service=hedge_execution_service,
+        quick_orchestrator=hedge_quick_orchestrator,
         scanner=live_bet_scanner,
         time_checker=time_checker,
     )
@@ -785,4 +869,5 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
 

@@ -9,12 +9,13 @@ _log = logging.getLogger(__name__)
 
 
 _AUTO_MODEL_VALUES = {"", "auto", "latest"}
+_SEARCH_AUTO_MODEL = "gemini-flash-latest"
 
 # Fallback models dùng khi auto-discovery (models.list) thất bại (timeout, firewall, v.v.)
 _FALLBACK_MODELS = [
+    "gemini-flash-latest",
     "gemini-2.5-flash",
     "gemini-2.5-flash-lite",
-    "gemini-flash-latest",
 ]
 
 
@@ -32,7 +33,30 @@ class GeminiTextClient:
         self.model = self._requested_model or "auto"
         self._client = client or self._build_client(api_key)
         self._resolved_model: str | None = None
-        self._resolve_lock = asyncio.Lock()
+        self._resolved_search_model: str | None = None
+        # NOTE: Lock được tạo lazily bên trong async context, KHÔNG tạo tại __init__.
+        # asyncio.Lock() tạo ở init bị bind với event loop đầu tiên; khi loop đó
+        # đóng (asyncio.run() kết thúc) và lần analyze tiếp theo mở loop mới,
+        # lock cũ báo "Event loop is closed".
+        self._resolve_lock: asyncio.Lock | None = None
+
+    def _get_or_create_lock(self) -> asyncio.Lock:
+        """Trả về lock, tạo mới nếu chưa có hoặc bị stale từ event loop cũ.
+
+        asyncio.Lock() không nên được tạo ở __init__ vì mỗi asyncio.run() tạo
+        một event loop mới; lock từ loop trước sẽ báo 'Event loop is closed'.
+        Tạo lazily trong async context đảm bảo lock luôn thuộc loop đang chạy.
+        """
+        lock = self._resolve_lock
+        if lock is not None:
+            # Trong Python < 3.10 Lock lưu loop nội bộ; kiểm tra để tránh dùng lock cũ.
+            stored_loop = getattr(lock, "_loop", None)
+            if stored_loop is not None and stored_loop.is_closed():
+                lock = None
+        if lock is None:
+            lock = asyncio.Lock()
+            self._resolve_lock = lock
+        return lock
 
     @staticmethod
     def _build_client(api_key: str) -> Any:
@@ -59,14 +83,22 @@ class GeminiTextClient:
         return self._parse_response(response)
 
     async def complete_with_search(self, prompt: str) -> str:
+        search_model = await self._resolve_search_model_name()
         response = await self._generate_content(
             prompt,
             config=self._build_google_search_config(),
+            model_override=search_model,
         )
         return self._parse_response(response)
 
-    async def _generate_content(self, prompt: str, *, config: Any | None = None) -> Any:
-        model = await self._resolve_model_name()
+    async def _generate_content(
+        self,
+        prompt: str,
+        *,
+        config: Any | None = None,
+        model_override: str | None = None,
+    ) -> Any:
+        model = model_override or await self._resolve_model_name()
         kwargs: dict[str, Any] = {
             "model": model,
             "contents": prompt,
@@ -86,9 +118,12 @@ class GeminiTextClient:
                     exc,
                     fallback,
                 )
-                async with self._resolve_lock:
-                    self._resolved_model = fallback
-                    self.model = fallback
+                async with self._get_or_create_lock():
+                    if model_override is None:
+                        self._resolved_model = fallback
+                        self.model = fallback
+                    elif self._requested_model.lower() in _AUTO_MODEL_VALUES:
+                        self._resolved_search_model = fallback
                 kwargs["model"] = fallback
                 return await self._client.aio.models.generate_content(**kwargs)
             raise
@@ -104,7 +139,7 @@ class GeminiTextClient:
             return self._resolved_model
 
         # Dùng lock để tránh race condition: nhiều coroutine cùng gọi models.list() lúc khởi động.
-        async with self._resolve_lock:
+        async with self._get_or_create_lock():
             # Double-check sau khi giành được lock
             if self._resolved_model is not None:
                 return self._resolved_model
@@ -123,6 +158,22 @@ class GeminiTextClient:
 
             self.model = self._resolved_model
             return self._resolved_model
+
+    async def _resolve_search_model_name(self) -> str:
+        if self._resolved_search_model is not None:
+            return self._resolved_search_model
+
+        requested_model = self._requested_model.lower()
+        if requested_model not in _AUTO_MODEL_VALUES:
+            self._resolved_search_model = self._requested_model
+            return self._resolved_search_model
+
+        async with self._get_or_create_lock():
+            if self._resolved_search_model is not None:
+                return self._resolved_search_model
+
+            self._resolved_search_model = _SEARCH_AUTO_MODEL
+            return self._resolved_search_model
 
     async def _discover_latest_model(self) -> str:
         candidates: list[str] = []

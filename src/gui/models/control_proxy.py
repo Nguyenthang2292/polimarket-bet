@@ -238,6 +238,9 @@ class ControlProxy:
     def set_tp_pos_retry_backoff_sec(self, value: float) -> None:
         self.apply_take_profit_positions_config(retry_backoff_sec=value)
 
+    def get_control_config(self) -> dict[str, Any]:
+        return dict(self._store.load())
+
     @staticmethod
     def _normalize_int(
         value: Any,

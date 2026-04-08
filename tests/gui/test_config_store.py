@@ -1,19 +1,31 @@
 from __future__ import annotations
 
 from pathlib import Path
+from uuid import uuid4
 
 import yaml
 
 from src.gui.models.config_store import ControlConfigStore, DEFAULTS
+from src.hedge.runtime_config import default_hedge_runtime_config_payload
 
 
-def test_load_missing_returns_defaults(tmp_path: Path) -> None:
+def _new_temp_dir() -> Path:
+    base = Path("tmp_test_kb")
+    base.mkdir(parents=True, exist_ok=True)
+    path = base / f"control-config-{uuid4().hex}"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def test_load_missing_returns_defaults() -> None:
+    tmp_path = _new_temp_dir()
     store = ControlConfigStore(path=tmp_path / "control_config.yaml")
 
     assert store.load() == DEFAULTS
 
 
-def test_save_writes_only_control_keys(tmp_path: Path) -> None:
+def test_save_writes_only_control_keys() -> None:
+    tmp_path = _new_temp_dir()
     path = tmp_path / "control_config.yaml"
     store = ControlConfigStore(path=path)
 
@@ -42,4 +54,11 @@ def test_save_writes_only_control_keys(tmp_path: Path) -> None:
         "live_orders_refresh_sec": 10,
         "maker_repost_timeout_sec": 45,
         "maker_reprice_ticks": 3,
+        "tp_pos_enabled": False,
+        "tp_pos_target_pct": 10.0,
+        "tp_pos_slippage_pct": 2.0,
+        "tp_pos_scan_interval_sec": 5,
+        "tp_pos_retry_max": 3,
+        "tp_pos_retry_backoff_sec": 1.0,
+        "hedge": default_hedge_runtime_config_payload(),
     }

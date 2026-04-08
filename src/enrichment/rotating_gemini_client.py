@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+import asyncio
 import itertools
+
+
+_SEARCH_HEDGE_DELAY_SECONDS = 5.0
 
 
 class RotatingGeminiClient:
@@ -47,12 +51,70 @@ class RotatingGeminiClient:
     # LLMClient protocol — mirrors GeminiTextClient public interface
     # ------------------------------------------------------------------
 
+    def _pick_index(self) -> int:
+        return next(self._counter) % len(self._clients)
+
     def _pick(self):  # type: ignore[return]
-        idx = next(self._counter) % len(self._clients)
-        return self._clients[idx]
+        return self._clients[self._pick_index()]
+
+    def _ordered_clients(self):  # type: ignore[return]
+        start_idx = self._pick_index()
+        return [
+            self._clients[(start_idx + offset) % len(self._clients)]
+            for offset in range(len(self._clients))
+        ]
 
     async def complete(self, prompt: str) -> str:
         return await self._pick().complete(prompt)
 
     async def complete_with_search(self, prompt: str) -> str:
-        return await self._pick().complete_with_search(prompt)
+        ordered_clients = self._ordered_clients()
+        if len(ordered_clients) == 1:
+            return await ordered_clients[0].complete_with_search(prompt)
+        return await self._complete_with_search_hedged(prompt, ordered_clients)
+
+    async def _complete_with_search_hedged(self, prompt: str, clients: list[object]) -> str:
+        active_tasks: set[asyncio.Task[str]] = set()
+        remaining_clients = list(clients)
+        errors: list[Exception] = []
+
+        def _start_next_client() -> bool:
+            if not remaining_clients:
+                return False
+            client = remaining_clients.pop(0)
+            task = asyncio.create_task(client.complete_with_search(prompt))
+            active_tasks.add(task)
+            return True
+
+        _start_next_client()
+        try:
+            done, pending = await asyncio.wait(active_tasks, timeout=_SEARCH_HEDGE_DELAY_SECONDS)
+            active_tasks = set(pending)
+            for task in done:
+                try:
+                    return task.result()
+                except Exception as exc:
+                    errors.append(exc)
+
+            if not active_tasks:
+                if not _start_next_client():
+                    raise errors[-1]
+            else:
+                _start_next_client()
+
+            while active_tasks:
+                done, pending = await asyncio.wait(active_tasks, return_when=asyncio.FIRST_COMPLETED)
+                active_tasks = set(pending)
+                for task in done:
+                    try:
+                        return task.result()
+                    except Exception as exc:
+                        errors.append(exc)
+                        _start_next_client()
+
+            raise errors[-1]
+        finally:
+            for task in active_tasks:
+                task.cancel()
+            if active_tasks:
+                await asyncio.gather(*active_tasks, return_exceptions=True)
