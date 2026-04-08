@@ -36,6 +36,15 @@ _TAG_TIME_CHECK_ELAPSED = "tp_time_check_elapsed_pct"
 _TAG_TIME_CHECK_WARN_EARLY = "tp_time_check_warn_early"
 _TAG_TIME_CHECK_ERROR = "tp_time_check_error"
 _OVERRIDE_THRESHOLD_COLOR = (247, 37, 133)
+_MATRIX_TEXT_COLOR = (0, 255, 65)
+
+
+def _dpg_int(name: str, default: int = 0) -> int:
+    value = getattr(_dpg_any, name, default)
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
 
 
 class TakeProfitPositionsPanel(BasePanel):
@@ -60,33 +69,48 @@ class TakeProfitPositionsPanel(BasePanel):
         self._logs: deque[tuple[str, tuple[int, int, int]]] = deque(maxlen=MAX_LOG_LINES)
 
     def _ensure_button_themes(self) -> None:
-        if dpg.does_item_exist("tp_btn_theme_orange"):
-            return
-        mv_text = getattr(dpg, "mvThemeCol_Text", 0)
-        with dpg.theme(tag="tp_btn_theme_orange"):
-            with dpg.theme_component(dpg.mvButton):
-                dpg.add_theme_color(dpg.mvThemeCol_Button, (255, 140, 0, 255))
-                dpg.add_theme_color(dpg.mvThemeCol_ButtonHovered, (255, 165, 0, 255))
-                dpg.add_theme_color(dpg.mvThemeCol_ButtonActive, (200, 100, 0, 255))
-                dpg.add_theme_color(mv_text, (0, 0, 0, 255))
-        with dpg.theme(tag="tp_btn_theme_green"):
-            with dpg.theme_component(dpg.mvButton):
-                dpg.add_theme_color(dpg.mvThemeCol_Button, (39, 174, 96, 255))
-                dpg.add_theme_color(dpg.mvThemeCol_ButtonHovered, (46, 204, 113, 255))
-                dpg.add_theme_color(dpg.mvThemeCol_ButtonActive, (30, 150, 80, 255))
-                dpg.add_theme_color(mv_text, (0, 0, 0, 255))
-        with dpg.theme(tag="tp_btn_theme_red"):
-            with dpg.theme_component(dpg.mvButton):
-                dpg.add_theme_color(dpg.mvThemeCol_Button, (200, 40, 90, 255))
-                dpg.add_theme_color(dpg.mvThemeCol_ButtonHovered, (230, 55, 110, 255))
-                dpg.add_theme_color(dpg.mvThemeCol_ButtonActive, (165, 28, 72, 255))
-                dpg.add_theme_color(mv_text, (255, 255, 255, 255))
-        with dpg.theme(tag="tp_btn_theme_cyan"):
-            with dpg.theme_component(dpg.mvButton):
-                dpg.add_theme_color(dpg.mvThemeCol_Button, (56, 181, 214, 255))
-                dpg.add_theme_color(dpg.mvThemeCol_ButtonHovered, (76, 201, 240, 255))
-                dpg.add_theme_color(dpg.mvThemeCol_ButtonActive, (40, 160, 190, 255))
-                dpg.add_theme_color(mv_text, (0, 0, 0, 255))
+        mv_button = _dpg_int("mvButton")
+        mv_text = _dpg_int("mvThemeCol_Text")
+        if not dpg.does_item_exist("tp_btn_theme_orange"):
+            with dpg.theme(tag="tp_btn_theme_orange"):
+                with dpg.theme_component(mv_button):
+                    dpg.add_theme_color(dpg.mvThemeCol_Button, (255, 140, 0, 255))
+                    dpg.add_theme_color(dpg.mvThemeCol_ButtonHovered, (255, 165, 0, 255))
+                    dpg.add_theme_color(dpg.mvThemeCol_ButtonActive, (200, 100, 0, 255))
+                    dpg.add_theme_color(mv_text, (0, 0, 0, 255))
+        if not dpg.does_item_exist("tp_btn_theme_green"):
+            with dpg.theme(tag="tp_btn_theme_green"):
+                with dpg.theme_component(mv_button):
+                    dpg.add_theme_color(dpg.mvThemeCol_Button, (39, 174, 96, 255))
+                    dpg.add_theme_color(dpg.mvThemeCol_ButtonHovered, (46, 204, 113, 255))
+                    dpg.add_theme_color(dpg.mvThemeCol_ButtonActive, (30, 150, 80, 255))
+                    dpg.add_theme_color(mv_text, (0, 0, 0, 255))
+        if not dpg.does_item_exist("tp_btn_theme_red"):
+            with dpg.theme(tag="tp_btn_theme_red"):
+                with dpg.theme_component(mv_button):
+                    dpg.add_theme_color(dpg.mvThemeCol_Button, (200, 40, 90, 255))
+                    dpg.add_theme_color(dpg.mvThemeCol_ButtonHovered, (230, 55, 110, 255))
+                    dpg.add_theme_color(dpg.mvThemeCol_ButtonActive, (165, 28, 72, 255))
+                    dpg.add_theme_color(mv_text, (255, 255, 255, 255))
+        if not dpg.does_item_exist("tp_btn_theme_cyan"):
+            with dpg.theme(tag="tp_btn_theme_cyan"):
+                with dpg.theme_component(mv_button):
+                    dpg.add_theme_color(dpg.mvThemeCol_Button, (56, 181, 214, 255))
+                    dpg.add_theme_color(dpg.mvThemeCol_ButtonHovered, (76, 201, 240, 255))
+                    dpg.add_theme_color(dpg.mvThemeCol_ButtonActive, (40, 160, 190, 255))
+                    dpg.add_theme_color(mv_text, (0, 0, 0, 255))
+        if not dpg.does_item_exist("tp_input_theme_dark"):
+            mv_input_float = _dpg_int("mvInputFloat", _dpg_int("mvAll", 0))
+            mv_frame_bg = _dpg_int("mvThemeCol_FrameBg")
+            mv_frame_bg_hovered = _dpg_int("mvThemeCol_FrameBgHovered")
+            mv_frame_bg_active = _dpg_int("mvThemeCol_FrameBgActive")
+            mv_border = _dpg_int("mvThemeCol_Border")
+            with dpg.theme(tag="tp_input_theme_dark"):
+                with dpg.theme_component(mv_input_float):
+                    dpg.add_theme_color(mv_frame_bg, (36, 40, 48, 255))
+                    dpg.add_theme_color(mv_frame_bg_hovered, (44, 49, 58, 255))
+                    dpg.add_theme_color(mv_frame_bg_active, (52, 57, 67, 255))
+                    dpg.add_theme_color(mv_border, (98, 106, 122, 255))
 
     def build(self, visible: bool = True) -> None:
         self._ensure_button_themes()
@@ -247,7 +271,7 @@ class TakeProfitPositionsPanel(BasePanel):
 
             dpg.add_spacer(height=8)
             dpg.add_text("TP Logs", color=(255, 214, 10))
-            dpg.add_child_window(tag="tp_pos_log_container", width=-1, height=220, border=True)
+            _dpg_any.add_child_window(tag="tp_pos_log_container", width=-1, height=220, border=True)
 
         dpg.bind_item_theme(_TAG_TIME_CHECK_BTN, "tp_btn_theme_orange")
         dpg.bind_item_theme("tp_pos_start_btn", "tp_btn_theme_green")
@@ -721,13 +745,19 @@ class TakeProfitPositionsPanel(BasePanel):
                 dpg.add_text(row["last_action"])
 
             if expanded:
-                detail = self._build_detail_line(row)
+                detail_line_1, detail_line_2, detail_line_3 = self._build_detail_lines(row)
                 token_id = str(row.get("token_id", "")).strip()
                 input_tag = f"tp_override_input_{token_id}"
+                dec_tag = f"tp_override_dec_btn_{token_id}"
+                inc_tag = f"tp_override_inc_btn_{token_id}"
+                set_tag = f"tp_override_set_btn_{token_id}"
+                clear_tag = f"tp_override_clear_btn_{token_id}"
                 with dpg.table_row(parent=_TABLE_TAG):
                     dpg.add_text("")
                     with dpg.group(horizontal=False):
-                        dpg.add_text(detail, color=(170, 170, 170))
+                        dpg.add_text(detail_line_1, color=_MATRIX_TEXT_COLOR)
+                        dpg.add_text(detail_line_2, color=_MATRIX_TEXT_COLOR)
+                        dpg.add_text(detail_line_3, color=_MATRIX_TEXT_COLOR)
                         with dpg.group(horizontal=True):
                             dpg.add_text("TP Override %", color=(255, 214, 10))
                             override_default = float(row.get("override_input_default") or 10.0)
@@ -741,26 +771,72 @@ class TakeProfitPositionsPanel(BasePanel):
                                     max_value=1000.0,
                                     min_clamped=True,
                                     max_clamped=True,
-                                    width=110,
+                                    width=88,
                                     step=0.0,
                                     format="%.2f",
                                 )
+                            dpg.bind_item_theme(input_tag, "tp_input_theme_dark")
+                            dpg.add_spacer(width=2)
+                            dpg.add_button(
+                                label="+",
+                                tag=inc_tag,
+                                callback=self._on_adjust_row_tp_override,
+                                user_data={"token_id": token_id, "input_tag": input_tag, "delta": 5.0},
+                                width=28,
+                            )
+                            dpg.bind_item_theme(inc_tag, "tp_btn_theme_orange")
+                            dpg.add_button(
+                                label="-",
+                                tag=dec_tag,
+                                callback=self._on_adjust_row_tp_override,
+                                user_data={"token_id": token_id, "input_tag": input_tag, "delta": -5.0},
+                                width=28,
+                            )
+                            dpg.bind_item_theme(dec_tag, "tp_btn_theme_orange")
+                            dpg.add_spacer(width=4)
                             dpg.add_button(
                                 label="Set",
-                                tag=f"tp_override_set_btn_{token_id}",
+                                tag=set_tag,
                                 callback=self._on_set_row_tp_override,
                                 user_data={"token_id": token_id, "input_tag": input_tag},
-                                width=64,
+                                width=56,
                             )
+                            dpg.bind_item_theme(set_tag, "tp_btn_theme_orange")
                             dpg.add_button(
                                 label="Clear",
-                                tag=f"tp_override_clear_btn_{token_id}",
+                                tag=clear_tag,
                                 callback=self._on_clear_row_tp_override,
                                 user_data={"token_id": token_id, "input_tag": input_tag},
-                                width=64,
+                                width=56,
                             )
+                            dpg.bind_item_theme(clear_tag, "tp_btn_theme_orange")
                     for _ in range(TABLE_COLUMNS - 2):
                         dpg.add_text("")
+
+    def _on_adjust_row_tp_override(self, _sender: Any, _app_data: Any, user_data: Any) -> None:
+        data = self._payload_dict(user_data)
+        token_id = str(data.get("token_id") or "").strip()
+        input_tag = str(data.get("input_tag") or "").strip()
+        delta = self._to_float(data.get("delta"), default=0.0) or 0.0
+        if not token_id:
+            self._append_log("Cannot adjust TP override: token_id missing.", level="warning")
+            return
+        if not input_tag or (not dpg.does_item_exist(input_tag)):
+            self._append_log(f"Cannot adjust TP override for {token_id}: input field unavailable.", level="warning")
+            return
+
+        current_value = self._normalize_override_value(dpg.get_value(input_tag))
+        if current_value is None:
+            global_default = self._to_float(
+                self._proxy.get_take_profit_positions_config().get("tp_pos_target_pct"),
+                default=10.0,
+            )
+            current_value = float(global_default or 10.0)
+        next_value = self._normalize_override_value(current_value + delta)
+        if next_value is None:
+            return
+        dpg.set_value(input_tag, next_value)
+        self._on_set_row_tp_override(_sender, _app_data, {"token_id": token_id, "input_tag": input_tag})
 
     def _on_set_row_tp_override(self, _sender: Any, _app_data: Any, user_data: Any) -> None:
         data = self._payload_dict(user_data)
@@ -840,7 +916,7 @@ class TakeProfitPositionsPanel(BasePanel):
         dpg.delete_item("tp_pos_log_container", children_only=True)
         for text, color in self._logs:
             dpg.add_text(text, parent="tp_pos_log_container", color=color, wrap=0)
-        dpg.set_y_scroll("tp_pos_log_container", -1.0)
+        _dpg_any.set_y_scroll("tp_pos_log_container", -1.0)
 
     def _append_log(self, message: str, *, level: str = "info", timestamp: Any = None) -> None:
         ts_value = timestamp if timestamp is not None else datetime.now(timezone.utc)
@@ -916,11 +992,28 @@ class TakeProfitPositionsPanel(BasePanel):
         return value[: max_len - 3] + "..."
 
     @staticmethod
-    def _build_detail_line(row: dict[str, Any]) -> str:
-        market = str(row.get("market", "-"))
+    def _build_detail_lines(row: dict[str, Any]) -> tuple[str, str, str]:
+        market_raw = str(row.get("market", "-")).strip() or "-"
+        market_name, series_name = TakeProfitPositionsPanel._split_market_series(market_raw)
         last_error = str(row.get("last_error", "")).strip() or "-"
         updated_at = str(row.get("updated_at", "-")).strip() or "-"
-        return f"Market: {market} | Last Error: {last_error} | Updated: {updated_at}"
+        return (
+            f"Market: {market_name}",
+            f"Series: {series_name}",
+            f"Last Error: {last_error} | Updated: {updated_at}",
+        )
+
+    @staticmethod
+    def _split_market_series(market: str) -> tuple[str, str]:
+        text = str(market or "").strip()
+        if not text:
+            return "-", "-"
+        if " - " not in text:
+            return text, "-"
+        market_name, series_name = text.rsplit(" - ", 1)
+        normalized_market = market_name.strip() or text
+        normalized_series = series_name.strip() or "-"
+        return normalized_market, normalized_series
 
     @staticmethod
     def _normalize_override_value(value: Any) -> float | None:
