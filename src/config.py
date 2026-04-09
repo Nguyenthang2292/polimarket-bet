@@ -107,6 +107,8 @@ class Settings(BaseSettings):
     tp_pos_scan_interval_sec: int = 5
     tp_pos_retry_max: int = 3
     tp_pos_retry_backoff_sec: float = 1.0
+    hedge_source_timeout_seconds: float = 120.0
+    hedge_judge_timeout_seconds: float = 60.0
 
     # Martingale
     martingale_strategy: str = "CLASSIC"

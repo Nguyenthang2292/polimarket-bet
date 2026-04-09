@@ -14,6 +14,8 @@ class HedgeMonteCarloStats:
     expected_roi: float
     prob_profit: float
     prob_breakeven_or_better: float
+    high_prob_win_prob_breakeven_or_better: float
+    high_prob_win_p50_pnl: float
     p5_pnl: float
     p50_pnl: float
     p95_pnl: float
@@ -70,6 +72,7 @@ class HedgeMonteCarloEngine:
                 p_model_a=p_model_a,
                 p_mkt_a=p_mkt_a,
                 hrs=hrs,
+                high_prob_leg=high_prob_leg,
                 delta_cap=delta_cap,
             )
             objective = self._objective_score(
@@ -106,6 +109,7 @@ class HedgeMonteCarloEngine:
         p_model_a: float,
         p_mkt_a: float,
         hrs: float,
+        high_prob_leg: str,
         delta_cap: float,
     ) -> HedgeMonteCarloStats:
         paths = max(int(self._config.monte_carlo.interactive_paths), 100)
@@ -118,6 +122,7 @@ class HedgeMonteCarloEngine:
         p_ceil = _clamp(float(p_mkt_a) + delta_cap, 0.0, 1.0)
 
         pnl_values: list[float] = []
+        high_prob_win_pnl_values: list[float] = []
         for _ in range(paths):
             # Truncated normal via rejection sampling (max 50 attempts before clamp fallback).
             p_true_a = _clamp(p_floor, 0.0, 1.0)
@@ -159,13 +164,22 @@ class HedgeMonteCarloEngine:
                 stake_a * (effective_fee_a + effective_slip_a)
                 + stake_b * (effective_fee_b + effective_slip_b)
             )
-            pnl_values.append(payout - total_capital - reserve_total)
+            pnl = payout - total_capital - reserve_total
+            pnl_values.append(pnl)
+            high_prob_leg_wins = outcome_a_wins if high_prob_leg == "a" else not outcome_a_wins
+            if high_prob_leg_wins:
+                high_prob_win_pnl_values.append(pnl)
 
         pnl_sorted = sorted(pnl_values)
+        high_prob_win_sorted = sorted(high_prob_win_pnl_values) if high_prob_win_pnl_values else pnl_sorted
         expected_pnl = mean(pnl_values)
         expected_roi = expected_pnl / total_capital
         prob_profit = sum(1 for value in pnl_values if value > 0.0) / len(pnl_values)
         prob_breakeven_or_better = sum(1 for value in pnl_values if value >= 0.0) / len(pnl_values)
+        high_prob_win_prob_breakeven_or_better = (
+            sum(1 for value in high_prob_win_sorted if value >= 0.0) / len(high_prob_win_sorted)
+        )
+        high_prob_win_p50_pnl = _quantile(high_prob_win_sorted, 0.50)
         p5 = _quantile(pnl_sorted, 0.05)
         p50 = _quantile(pnl_sorted, 0.50)
         p95 = _quantile(pnl_sorted, 0.95)
@@ -186,6 +200,8 @@ class HedgeMonteCarloEngine:
             expected_roi=expected_roi,
             prob_profit=prob_profit,
             prob_breakeven_or_better=prob_breakeven_or_better,
+            high_prob_win_prob_breakeven_or_better=high_prob_win_prob_breakeven_or_better,
+            high_prob_win_p50_pnl=high_prob_win_p50_pnl,
             p5_pnl=p5,
             p50_pnl=p50,
             p95_pnl=p95,
@@ -211,9 +227,15 @@ class HedgeMonteCarloEngine:
 
         if resolved_mode == "safestest":
             high_weight = weight_a if high_prob_leg == "a" else (1.0 - weight_a)
-            median_near_flat_penalty = abs(stats.p50_pnl) / total_capital
+            conditional_prob_breakeven = getattr(
+                stats,
+                "high_prob_win_prob_breakeven_or_better",
+                stats.prob_breakeven_or_better,
+            )
+            conditional_p50_pnl = getattr(stats, "high_prob_win_p50_pnl", stats.p50_pnl)
+            median_near_flat_penalty = abs(conditional_p50_pnl) / total_capital
             return (
-                stats.prob_breakeven_or_better
+                conditional_prob_breakeven
                 - (0.25 * median_near_flat_penalty)
                 + (0.05 * high_weight)
             )

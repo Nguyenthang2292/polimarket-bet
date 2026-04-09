@@ -1,5 +1,6 @@
 ﻿from __future__ import annotations
 
+import asyncio
 from types import SimpleNamespace
 
 import pytest
@@ -187,3 +188,120 @@ def test_probability_normalization_and_anchor_clamp_by_hrs() -> None:
     assert high_hrs_a == pytest.approx(0.70)
     assert high_hrs_b == pytest.approx(0.30)
     assert high_note is not None
+
+
+@pytest.mark.asyncio
+async def test_run_sources_raises_gemini_inner_timeout_before_global_timeout() -> None:
+    class _Grok:
+        async def chat_complete_with_tools(self, **_kwargs: object) -> str:
+            await asyncio.sleep(0.01)
+            return "grok-ok"
+
+    class _Gemini:
+        async def complete_with_search(self, _prompt: str) -> str:
+            await asyncio.sleep(5.0)
+            return "gemini-ok"
+
+    class _Serp:
+        async def search_news(self, _query: str) -> list[SimpleNamespace]:
+            await asyncio.sleep(0.01)
+            return []
+
+    orchestrator = HedgeResearchOrchestrator(
+        bus=AppEventBus(),
+        grok_client=_Grok(),
+        gemini_client=_Gemini(),
+        serp_client=_Serp(),
+        source_timeout_seconds=1.3,
+    )
+
+    with pytest.raises(
+        HedgeResearchError,
+        match=r"Research source 'gemini_search' failed: Gemini Search timed out after",
+    ):
+        await orchestrator._run_sources(_market())
+
+
+@pytest.mark.asyncio
+async def test_run_sources_uses_gemini_fallback_when_search_times_out() -> None:
+    class _Grok:
+        async def chat_complete_with_tools(self, **_kwargs: object) -> str:
+            await asyncio.sleep(0.01)
+            return "grok-ok"
+
+    class _Gemini:
+        def __init__(self) -> None:
+            self.search_calls = 0
+            self.complete_calls = 0
+
+        async def complete_with_search(self, _prompt: str) -> str:
+            self.search_calls += 1
+            await asyncio.sleep(5.0)
+            return "gemini-search-ok"
+
+        async def complete(self, _prompt: str) -> str:
+            self.complete_calls += 1
+            await asyncio.sleep(0.01)
+            return "gemini-fallback-ok"
+
+    class _Serp:
+        async def search_news(self, _query: str) -> list[SimpleNamespace]:
+            await asyncio.sleep(0.01)
+            return []
+
+    gemini = _Gemini()
+    orchestrator = HedgeResearchOrchestrator(
+        bus=AppEventBus(),
+        grok_client=_Grok(),
+        gemini_client=gemini,
+        serp_client=_Serp(),
+        source_timeout_seconds=1.3,
+    )
+
+    outputs = await orchestrator._run_sources(_market())
+
+    assert outputs["grok"] == "grok-ok"
+    assert outputs["gemini_search"] == "gemini-fallback-ok"
+    assert gemini.search_calls >= 1
+    assert gemini.complete_calls == 1
+
+
+@pytest.mark.asyncio
+async def test_run_sources_uses_gemini_fallback_when_search_errors() -> None:
+    class _Grok:
+        async def chat_complete_with_tools(self, **_kwargs: object) -> str:
+            await asyncio.sleep(0.01)
+            return "grok-ok"
+
+    class _Gemini:
+        def __init__(self) -> None:
+            self.search_calls = 0
+            self.complete_calls = 0
+
+        async def complete_with_search(self, _prompt: str) -> str:
+            self.search_calls += 1
+            raise RuntimeError("search pipeline failed")
+
+        async def complete(self, _prompt: str) -> str:
+            self.complete_calls += 1
+            return "gemini-fallback-ok"
+
+    class _Serp:
+        async def search_news(self, _query: str) -> list[SimpleNamespace]:
+            await asyncio.sleep(0.01)
+            return []
+
+    gemini = _Gemini()
+    orchestrator = HedgeResearchOrchestrator(
+        bus=AppEventBus(),
+        grok_client=_Grok(),
+        gemini_client=gemini,
+        serp_client=_Serp(),
+        source_timeout_seconds=1.3,
+    )
+
+    outputs = await orchestrator._run_sources(_market())
+
+    assert outputs["gemini_search"] == "gemini-fallback-ok"
+    assert gemini.search_calls >= 1
+    assert gemini.complete_calls == 1

@@ -102,15 +102,15 @@ class HedgeSizingStrategyEngine:
                 weights.add(round(candidate, 6))
         elif resolved_mode == "aggressive":
             tilt_cfg = self._config.sizing.aggressive
-            tilt_values = [
-                _clamp(tilt_cfg.base_tilt + i * 0.02, tilt_cfg.tilt_min, tilt_cfg.tilt_max)
-                for i in range(-steps, steps + 1)
-            ]
-            for tilt in tilt_values:
-                if low_prob_leg == "a":
-                    weights.add(round(_clamp(0.5 + tilt, 0.0, 1.0), 6))
-                else:
-                    weights.add(round(_clamp(0.5 - tilt, 0.0, 1.0), 6))
+            if low_prob_leg == "a":
+                lower_bound = _clamp(0.5 + tilt_cfg.tilt_min, 0.0, 1.0)
+                upper_bound = _clamp(0.5 + tilt_cfg.tilt_max, 0.0, 1.0)
+            else:
+                lower_bound = _clamp(0.5 - tilt_cfg.tilt_max, 0.0, 1.0)
+                upper_bound = _clamp(0.5 - tilt_cfg.tilt_min, 0.0, 1.0)
+            for i in range(-steps, steps + 1):
+                candidate = _clamp(float(base_weight_a) + (i * 0.02), lower_bound, upper_bound)
+                weights.add(round(candidate, 6))
         else:
             safest = self._config.sizing.safestest
             lower = safest.min_high_prob_weight

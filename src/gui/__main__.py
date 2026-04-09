@@ -725,6 +725,8 @@ def main() -> None:
         gemini_client=shared_gemini_client,
         serp_client=shared_serp_client,
         runtime_config_payload=cast(dict[str, object] | None, hedge_runtime_payload),
+        source_timeout_seconds=float(settings.hedge_source_timeout_seconds),
+        judge_timeout_seconds=float(settings.hedge_judge_timeout_seconds),
     )
     hedge_clob_client = None
     hedge_order_builder = None

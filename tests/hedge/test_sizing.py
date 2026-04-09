@@ -44,6 +44,32 @@ def test_aggressive_tilt_to_low_probability_leg_with_bounds() -> None:
     assert result.weight_b == pytest.approx(0.35)
 
 
+def test_aggressive_candidate_grid_scans_around_deterministic_target() -> None:
+    engine = _engine()
+    result = engine.compute(
+        market_prob_a=0.20,
+        market_prob_b=0.80,
+        entry_price_a=0.20,
+        entry_price_b=0.80,
+        fee_rate_a=0.0,
+        fee_rate_b=0.0,
+        slippage_rate_a=0.0,
+        slippage_rate_b=0.0,
+        total_capital=20.0,
+        mode="aggressive",
+    )
+
+    grid = engine.candidate_weight_grid(
+        base_weight_a=result.weight_a,
+        mode=result.mode,
+        low_prob_leg=result.low_prob_leg,
+        high_prob_leg=result.high_prob_leg,
+    )
+
+    assert result.weight_a == pytest.approx(0.70)
+    assert grid == pytest.approx([0.62, 0.64, 0.66, 0.68, 0.70])
+
+
 @pytest.mark.parametrize("mode", ["balanced", "aggressive", "safestest"])
 def test_total_capital_kept_constant_across_modes(mode: str) -> None:
     result = _compute(mode)

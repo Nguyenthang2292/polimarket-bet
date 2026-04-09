@@ -197,7 +197,7 @@ class HedgePanel(BasePanel):
         dpg.add_separator()
         dpg.add_text("Find Live Bets", color=(255, 214, 10))
         with dpg.group(horizontal=True):
-            dpg.add_input_float(tag="hg_elapsed_input", default_value=60.0, width=120, step=0, format="%.1f")
+            dpg.add_input_float(tag="hg_elapsed_input", default_value=20.0, width=120, step=0, format="%.1f")
             dpg.add_input_float(tag="hg_momentum_input", default_value=60.0, width=120, step=0, format="%.1f")
             dpg.add_button(label="Scan", tag=_TAG_SCAN_BTN, width=90, callback=self._on_scan)
         dpg.add_text("Elapsed% / Momentum% thresholds", color=(160, 160, 160))
@@ -427,9 +427,9 @@ class HedgePanel(BasePanel):
                 raw = asyncio.run(
                     self._scanner.scan_with_diagnostics(
                         min_elapsed_pct=min_elapsed,
-                        max_elapsed_pct=0.99,
+                        max_elapsed_pct=0.80,
                         min_momentum=min_momentum,
-                        max_momentum=0.99,
+                        max_momentum=0.80,
                     )
                 )
                 if isinstance(raw, tuple) and len(raw) == 2:
@@ -440,9 +440,9 @@ class HedgePanel(BasePanel):
                 candidates_raw = asyncio.run(
                     self._scanner.scan(
                         min_elapsed_pct=min_elapsed,
-                        max_elapsed_pct=0.99,
+                        max_elapsed_pct=0.80,
                         min_momentum=min_momentum,
-                        max_momentum=0.99,
+                        max_momentum=0.80,
                     )
                 )
                 diagnostics = {}

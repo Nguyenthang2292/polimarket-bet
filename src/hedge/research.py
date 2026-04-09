@@ -15,6 +15,9 @@ logger = structlog.get_logger()
 _REQUIRED_SOURCES = ("grok", "gemini_search", "serpapi")
 _GEMINI_SEARCH_MAX_ATTEMPTS = 2
 _GEMINI_SEARCH_RETRY_BACKOFF_SECONDS = 0.25
+_GEMINI_SEARCH_DEADLINE_GUARD_SECONDS = 0.1
+_GEMINI_SEARCH_FALLBACK_MAX_TIMEOUT_SECONDS = 20.0
+_GEMINI_SEARCH_FALLBACK_RESERVE_SECONDS = 8.0
 
 
 class HedgeResearchError(RuntimeError):
@@ -341,19 +344,49 @@ class HedgeResearchOrchestrator:
         method = getattr(client, "complete_with_search", None)
         if not callable(method):
             raise HedgeResearchError("Gemini client missing complete_with_search")
+        fallback_method = getattr(client, "complete", None)
+        fallback_available = callable(fallback_method)
         prompt = self._build_source_prompt(market=market, source_name="gemini_search")
         if hasattr(client, "last_metadata"):
             response = await method(prompt)
             return str(response or "").strip()
 
         last_exc: BaseException | None = None
-        per_attempt_timeout = max(
-            1.0,
-            min(45.0, self._source_timeout_seconds * 0.75),
-        )
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self._source_timeout_seconds
+        attempts_run = 0
 
         for attempt in range(1, _GEMINI_SEARCH_MAX_ATTEMPTS + 1):
+            remaining_seconds = deadline - loop.time()
+            if remaining_seconds <= _GEMINI_SEARCH_DEADLINE_GUARD_SECONDS:
+                break
+
+            fallback_reserve_seconds = 0.0
+            if fallback_available:
+                fallback_reserve_seconds = min(
+                    _GEMINI_SEARCH_FALLBACK_RESERVE_SECONDS,
+                    _GEMINI_SEARCH_FALLBACK_MAX_TIMEOUT_SECONDS,
+                    max(0.0, remaining_seconds * 0.5),
+                )
+            remaining_backoff_seconds = sum(
+                _GEMINI_SEARCH_RETRY_BACKOFF_SECONDS * float(backoff_step)
+                for backoff_step in range(attempt, _GEMINI_SEARCH_MAX_ATTEMPTS)
+            )
+            available_for_attempt = (
+                remaining_seconds
+                - remaining_backoff_seconds
+                - _GEMINI_SEARCH_DEADLINE_GUARD_SECONDS
+                - fallback_reserve_seconds
+            )
+            if available_for_attempt <= 0.0:
+                break
+            per_attempt_timeout = min(
+                45.0,
+                max(0.1, available_for_attempt),
+            )
+
             try:
+                attempts_run = attempt
                 response = await asyncio.wait_for(method(prompt), timeout=per_attempt_timeout)
                 return str(response or "").strip()
             except (asyncio.TimeoutError, TimeoutError) as exc:
@@ -367,10 +400,71 @@ class HedgeResearchOrchestrator:
                 )
                 if attempt >= _GEMINI_SEARCH_MAX_ATTEMPTS:
                     break
-                await asyncio.sleep(_GEMINI_SEARCH_RETRY_BACKOFF_SECONDS * attempt)
 
+                sleep_seconds = _GEMINI_SEARCH_RETRY_BACKOFF_SECONDS * float(attempt)
+                remaining_after_timeout = deadline - loop.time()
+                if remaining_after_timeout <= _GEMINI_SEARCH_DEADLINE_GUARD_SECONDS:
+                    break
+                sleep_budget = remaining_after_timeout - _GEMINI_SEARCH_DEADLINE_GUARD_SECONDS
+                if sleep_budget <= 0.0:
+                    break
+                await asyncio.sleep(min(sleep_seconds, sleep_budget))
+            except Exception as exc:
+                last_exc = exc
+                logger.warning(
+                    "hedge.gemini_search_error",
+                    market_id=market.market_id,
+                    attempt=attempt,
+                    max_attempts=_GEMINI_SEARCH_MAX_ATTEMPTS,
+                    error=_format_exception_message(exc),
+                )
+                if attempt >= _GEMINI_SEARCH_MAX_ATTEMPTS:
+                    break
+
+                sleep_seconds = _GEMINI_SEARCH_RETRY_BACKOFF_SECONDS * float(attempt)
+                remaining_after_error = deadline - loop.time()
+                if remaining_after_error <= _GEMINI_SEARCH_DEADLINE_GUARD_SECONDS:
+                    break
+                sleep_budget = remaining_after_error - _GEMINI_SEARCH_DEADLINE_GUARD_SECONDS
+                if sleep_budget <= 0.0:
+                    break
+                await asyncio.sleep(min(sleep_seconds, sleep_budget))
+
+        if fallback_available:
+            fallback_remaining_seconds = deadline - loop.time()
+            fallback_budget = fallback_remaining_seconds - _GEMINI_SEARCH_DEADLINE_GUARD_SECONDS
+            if fallback_budget > 0.0:
+                fallback_timeout = min(
+                    _GEMINI_SEARCH_FALLBACK_MAX_TIMEOUT_SECONDS,
+                    fallback_budget,
+                )
+                logger.warning(
+                    "hedge.gemini_search_fallback_started",
+                    market_id=market.market_id,
+                    timeout_seconds=fallback_timeout,
+                )
+                try:
+                    fallback_response = await asyncio.wait_for(fallback_method(prompt), timeout=fallback_timeout)
+                    fallback_text = str(fallback_response or "").strip()
+                    if fallback_text:
+                        logger.warning(
+                            "hedge.gemini_search_fallback_succeeded",
+                            market_id=market.market_id,
+                        )
+                        return fallback_text
+                    last_exc = HedgeResearchError("Gemini fallback returned an empty response")
+                except Exception as exc:
+                    last_exc = exc
+                    logger.warning(
+                        "hedge.gemini_search_fallback_failed",
+                        market_id=market.market_id,
+                        error=_format_exception_message(exc),
+                    )
+
+        attempts_label = attempts_run
+        attempts_word = "attempt" if attempts_label == 1 else "attempts"
         raise HedgeResearchError(
-            f"Gemini Search timed out after {_GEMINI_SEARCH_MAX_ATTEMPTS} attempts",
+            f"Gemini Search timed out after {attempts_label} {attempts_word}",
         ) from last_exc
 
     async def _run_serpapi(self, market: HedgeMarket) -> tuple[str, dict[str, Any]]:

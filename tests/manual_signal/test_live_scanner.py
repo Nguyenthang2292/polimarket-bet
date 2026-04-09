@@ -56,30 +56,34 @@ def test_is_not_binary_draw_in_question() -> None:
 
 
 def test_elapsed_60_percent() -> None:
+    # NFL duration = 210 min. 2.1h ago = 126 min → 126/210 = 60%.
     scanner = LiveBetScanner(polymarket_client=MagicMock())
-    market = _make_market(start_hours_ago=6.0, end_hours_from_now=4.0)
+    market = _make_market(sport="nfl", start_hours_ago=2.1)
     pct = scanner._calculate_elapsed_pct(market)
     assert 0.58 <= pct <= 0.62
 
 
 def test_elapsed_clamped_to_zero() -> None:
+    # start_hours_ago=-1.0 → game_start is 1h in the future → elapsed < 0 → clamped.
     scanner = LiveBetScanner(polymarket_client=MagicMock())
-    market = _make_market(start_hours_ago=-1.0, end_hours_from_now=5.0)
+    market = _make_market(start_hours_ago=-1.0)
     pct = scanner._calculate_elapsed_pct(market)
     assert pct == 0.0
 
 
 def test_elapsed_clamped_to_one() -> None:
+    # NFL 210 min. Started 5h (300 min) ago → 300/210 = 1.43 → clamped to 1.0.
     scanner = LiveBetScanner(polymarket_client=MagicMock())
-    market = _make_market(start_hours_ago=5.0, end_hours_from_now=-1.0)
+    market = _make_market(sport="nfl", start_hours_ago=5.0)
     pct = scanner._calculate_elapsed_pct(market)
     assert pct == 1.0
 
 
 @pytest.mark.asyncio
 async def test_scan_returns_binary_markets_above_threshold() -> None:
+    # NFL 210 min. 2.5h ago = 150 min → 71.4% — between min=60% and max=80%.
     mock_client = AsyncMock()
-    markets = [_make_market(start_hours_ago=7.0, end_hours_from_now=3.0, implied_prob_yes=0.72)]
+    markets = [_make_market(start_hours_ago=2.5, implied_prob_yes=0.72)]
     mock_client.fetch_sports_markets = AsyncMock(return_value=markets)
 
     scanner = LiveBetScanner(polymarket_client=mock_client)
@@ -97,8 +101,7 @@ async def test_scan_excludes_draw_markets() -> None:
         _make_market(
             question="Will Arsenal vs Chelsea end in a draw?",
             implied_prob_yes=0.72,
-            start_hours_ago=7.0,
-            end_hours_from_now=3.0,
+            start_hours_ago=2.5,
         )
     ]
     mock_client.fetch_sports_markets = AsyncMock(return_value=markets)
@@ -111,30 +114,32 @@ async def test_scan_excludes_draw_markets() -> None:
 
 @pytest.mark.asyncio
 async def test_scan_results_sorted_by_leading_odds_desc() -> None:
+    # NFL 210 min. 2.5h = 150 min → 71.4% — passes defaults (min=20%, max=80%).
     mock_client = AsyncMock()
     markets = [
-        _make_market("mkt-1", implied_prob_yes=0.65, start_hours_ago=7.0, end_hours_from_now=3.0),
-        _make_market("mkt-2", implied_prob_yes=0.80, start_hours_ago=7.0, end_hours_from_now=3.0),
-        _make_market("mkt-3", implied_prob_yes=0.70, start_hours_ago=7.0, end_hours_from_now=3.0),
+        _make_market("mkt-1", implied_prob_yes=0.65, start_hours_ago=2.5),
+        _make_market("mkt-2", implied_prob_yes=0.79, start_hours_ago=2.5),
+        _make_market("mkt-3", implied_prob_yes=0.70, start_hours_ago=2.5),
     ]
     mock_client.fetch_sports_markets = AsyncMock(return_value=markets)
 
     scanner = LiveBetScanner(polymarket_client=mock_client)
     results = await scanner.scan()
 
-    assert results[0].leading_odds == pytest.approx(0.80)
+    assert results[0].leading_odds == pytest.approx(0.79)
     assert results[1].leading_odds == pytest.approx(0.70)
     assert results[2].leading_odds == pytest.approx(0.65)
 
 
 @pytest.mark.asyncio
 async def test_scan_with_diagnostics_counts_filters() -> None:
+    # NFL 210 min. 2.5h = 71.4% → passes elapsed(60%, 80%). 0.5h = 14.3% → fails min=60%.
     mock_client = AsyncMock()
     markets = [
-        _make_market("pass", implied_prob_yes=0.72, start_hours_ago=7.0, end_hours_from_now=3.0),
-        _make_market("low-momentum", implied_prob_yes=0.55, start_hours_ago=7.0, end_hours_from_now=3.0),
-        _make_market("too-early", implied_prob_yes=0.80, start_hours_ago=1.0, end_hours_from_now=9.0),
-        _make_market("draw", question="Will Arsenal vs Chelsea end in a draw?", implied_prob_yes=0.80, start_hours_ago=7.0, end_hours_from_now=3.0),
+        _make_market("pass", implied_prob_yes=0.72, start_hours_ago=2.5),
+        _make_market("low-momentum", implied_prob_yes=0.55, start_hours_ago=2.5),
+        _make_market("too-early", implied_prob_yes=0.80, start_hours_ago=0.5),
+        _make_market("draw", question="Will Arsenal vs Chelsea end in a draw?", implied_prob_yes=0.80, start_hours_ago=2.5),
     ]
     mock_client.fetch_sports_markets = AsyncMock(return_value=markets)
 
@@ -150,81 +155,67 @@ async def test_scan_with_diagnostics_counts_filters() -> None:
     assert diagnostics["fetch_error"] is None
 
 
-# --- Fallback duration-per-sport (Option B) ---
+# --- elapsed_pct calculation: formula alignment with TimeChecker ---
 
-def test_fallback_nfl_resolves_3h30_before_end() -> None:
-    """NFL typical duration 3.5h: game started 2h ago means resolve_time is 1.5h away."""
+def test_elapsed_returns_zero_when_game_start_time_missing() -> None:
+    """Markets without gameStartTime return 0.0 — aligned with TimeChecker behavior."""
     scanner = LiveBetScanner(polymarket_client=MagicMock())
-    market = _make_market(sport="nfl", start_hours_ago=2.0, end_hours_from_now=1.5, game_start_time=None)
-    pct = scanner._calculate_elapsed_pct(market)
-    # start = resolve - 3.5h = (now+1.5h) - 3.5h = now - 2h  → elapsed=2h, total=3.5h ≈ 0.57
-    assert 0.54 <= pct <= 0.60
-
-
-def test_fallback_soccer_resolves_0h_before_end() -> None:
-    """Soccer typical 2h: if game ends in 0.5h → started 1.5h ago → elapsed=1.5/2=0.75."""
-    scanner = LiveBetScanner(polymarket_client=MagicMock())
-    market = _make_market(sport="soccer", game_start_time=None, end_hours_from_now=0.5)
-    pct = scanner._calculate_elapsed_pct(market)
-    assert 0.70 <= pct <= 0.80
-
-
-def test_fallback_unknown_sport_uses_default_duration() -> None:
-    """Unknown sport falls back to a default duration (2.5h)."""
-    scanner = LiveBetScanner(polymarket_client=MagicMock())
-    market = _make_market(sport="curling", game_start_time=None, end_hours_from_now=1.0)
-    pct = scanner._calculate_elapsed_pct(market)
-    # default 2.5h: started 1.5h ago → 1.5/2.5 = 0.60
-    assert 0.55 <= pct <= 0.65
-
-
-def test_fallback_returns_zero_when_game_not_started_yet() -> None:
-    """If estimated start is in the future, elapsed = 0.0."""
-    scanner = LiveBetScanner(polymarket_client=MagicMock())
-    # NFL 3.5h duration, resolve is 4h away → estimated start = now+0.5h (future)
-    market = _make_market(sport="nfl", game_start_time=None, end_hours_from_now=4.0)
+    market = _make_market(game_start_time=None)
     pct = scanner._calculate_elapsed_pct(market)
     assert pct == 0.0
 
 
-def test_fallback_returns_one_when_past_end() -> None:
-    """If now > resolve_time, elapsed = 1.0."""
+def test_elapsed_uses_sport_specific_duration() -> None:
+    """elapsed% uses sport-specific typical duration as denominator (not a resolve-time window)."""
     scanner = LiveBetScanner(polymarket_client=MagicMock())
-    market = _make_market(sport="nfl", game_start_time=None, end_hours_from_now=-0.5)
+    # Soccer: 110 min. Started 55 min ago → 55/110 = 50%.
+    market = _make_market(sport="soccer", start_hours_ago=55.0 / 60.0)
+    pct = scanner._calculate_elapsed_pct(market)
+    assert 0.48 <= pct <= 0.52
+
+
+def test_elapsed_uses_default_duration_for_unknown_sport() -> None:
+    """Unknown sports fall back to the default duration (150 min)."""
+    scanner = LiveBetScanner(polymarket_client=MagicMock())
+    # 75 min ago, unknown sport (150 min default) → 75/150 = 50%.
+    market = _make_market(sport="curling", start_hours_ago=75.0 / 60.0)
+    pct = scanner._calculate_elapsed_pct(market)
+    assert 0.48 <= pct <= 0.52
+
+
+def test_elapsed_clamped_to_one_when_past_full_duration() -> None:
+    """When now > game_start + typical_duration, elapsed is clamped to 1.0."""
+    scanner = LiveBetScanner(polymarket_client=MagicMock())
+    # NFL 210 min. Started 240 min (4h) ago → 240/210 = 1.14 → clamped.
+    market = _make_market(sport="nfl", start_hours_ago=4.0)
     pct = scanner._calculate_elapsed_pct(market)
     assert pct == 1.0
 
 
-def test_elapsed_caps_live_window_when_resolve_time_is_far_after_match() -> None:
-    """Use a sport-based live window when Gamma endDate settles long after the game should be over."""
+def test_elapsed_resolve_time_does_not_affect_calculation() -> None:
+    """resolve_time has no effect; only game_start_time and sport duration matter."""
     scanner = LiveBetScanner(polymarket_client=MagicMock())
-    market = _make_market(
-        sport="tennis",
-        start_hours_ago=8.0,
-        end_hours_from_now=18.0,
-        implied_prob_yes=0.72,
-    )
-
-    pct = scanner._calculate_elapsed_pct(market)
-
-    # Tennis max live window = 2.5h * 4 = 10h, so 8h elapsed => 80%
-    assert 0.75 <= pct <= 0.85
+    # Tennis (150 min). Started 75 min ago → 50%, regardless of when market resolves.
+    market_near = _make_market(sport="tennis", start_hours_ago=1.25, end_hours_from_now=0.5)
+    market_far = _make_market(sport="tennis", start_hours_ago=1.25, end_hours_from_now=48.0)
+    pct_near = scanner._calculate_elapsed_pct(market_near)
+    pct_far = scanner._calculate_elapsed_pct(market_far)
+    assert 0.48 <= pct_near <= 0.52
+    assert abs(pct_near - pct_far) < 0.01
 
 
 @pytest.mark.asyncio
-async def test_scan_includes_market_without_game_start_time_via_fallback() -> None:
-    """Markets without gameStartTime are still included if fallback elapsed passes filter."""
+async def test_scan_excludes_market_without_game_start_time() -> None:
+    """Markets without gameStartTime yield elapsed=0.0, excluded by any positive min_elapsed."""
     mock_client = AsyncMock()
-    # NFL 3.5h game, ends in 1h → started ~2.5h ago → elapsed=2.5/3.5≈71% → PASS 60%
     market = _make_market("nfl-no-gst", sport="nfl", game_start_time=None,
                           end_hours_from_now=1.0, implied_prob_yes=0.72)
     mock_client.fetch_sports_markets = AsyncMock(return_value=[market])
 
     scanner = LiveBetScanner(polymarket_client=mock_client)
-    results = await scanner.scan(min_elapsed_pct=0.60, min_momentum=0.60)
+    results = await scanner.scan(min_elapsed_pct=0.20, min_momentum=0.60)
 
-    assert len(results) == 1
-    assert results[0].elapsed_pct >= 0.60
+    assert results == []
 
 
 @pytest.mark.asyncio
@@ -279,14 +270,15 @@ def test_parse_teams_strips_map_winner_suffix() -> None:
 @pytest.mark.asyncio
 async def test_scan_excludes_single_entity_prediction_markets() -> None:
     """'Will X win the title/finals/award?' markets have no opponent → excluded as no_matchup."""
+    # NFL 210 min, 2.5h = 71.4% — passes elapsed(60%, 80%).
     mock_client = AsyncMock()
     markets = [
         _make_market("award", question="Will the Charlotte Hornets win the 2026 NBA Finals?",
-                     start_hours_ago=7.0, end_hours_from_now=3.0, implied_prob_yes=0.72),
+                     start_hours_ago=2.5, implied_prob_yes=0.72),
         _make_market("relegation", question="Will Fulham be relegated from the Premier League?",
-                     start_hours_ago=7.0, end_hours_from_now=3.0, implied_prob_yes=0.72),
+                     start_hours_ago=2.5, implied_prob_yes=0.72),
         _make_market("matchup", question="Will Chiefs beat Ravens?",
-                     start_hours_ago=7.0, end_hours_from_now=3.0, implied_prob_yes=0.72),
+                     start_hours_ago=2.5, implied_prob_yes=0.72),
     ]
     mock_client.fetch_sports_markets = AsyncMock(return_value=markets)
 
@@ -301,22 +293,21 @@ async def test_scan_excludes_single_entity_prediction_markets() -> None:
 @pytest.mark.asyncio
 async def test_scan_excludes_non_match_winner_submarkets() -> None:
     """Head-to-head sub-markets (map handicap, totals, props) are excluded."""
+    # CS2 (150 min). 1.5h = 90 min → 60% — passes min=20%, < max=80%.
     mock_client = AsyncMock()
     markets = [
         _make_market(
             "submarket",
             question="Map Handicap: FaZe (-1.5) vs BIG (+1.5)",
             sport="cs2",
-            start_hours_ago=2.0,
-            end_hours_from_now=2.0,
+            start_hours_ago=1.5,
             implied_prob_yes=0.58,
         ),
         _make_market(
             "winner",
             question="FaZe vs BIG",
             sport="cs2",
-            start_hours_ago=2.0,
-            end_hours_from_now=2.0,
+            start_hours_ago=1.5,
             implied_prob_yes=0.58,
         ),
     ]
@@ -331,11 +322,11 @@ async def test_scan_excludes_non_match_winner_submarkets() -> None:
 
 
 @pytest.mark.asyncio
-async def test_scan_excludes_games_past_resolve_time() -> None:
-    """elapsed >= max_elapsed_pct (default 0.99) → game already ended, must be excluded."""
+async def test_scan_excludes_games_past_max_elapsed() -> None:
+    """elapsed >= max_elapsed_pct (0.80) → game too far along, must be excluded."""
     mock_client = AsyncMock()
-    # end_hours_from_now=-0.5 → elapsed clamped to 1.0 (past resolve time)
-    market = _make_market(start_hours_ago=3.0, end_hours_from_now=-0.5, implied_prob_yes=0.72)
+    # NFL 210 min. 3h = 180 min → 180/210 = 85.7% >= 80% → too_late.
+    market = _make_market(sport="nfl", start_hours_ago=3.0, implied_prob_yes=0.72)
     mock_client.fetch_sports_markets = AsyncMock(return_value=[market])
 
     scanner = LiveBetScanner(polymarket_client=mock_client)
@@ -346,10 +337,10 @@ async def test_scan_excludes_games_past_resolve_time() -> None:
 
 @pytest.mark.asyncio
 async def test_scan_excludes_near_certain_markets() -> None:
-    """leading_odds >= 0.99 → outcome effectively settled (e.g. clinched title), must be excluded."""
+    """leading_odds >= 0.99 → outcome effectively settled, must be excluded."""
     mock_client = AsyncMock()
-    # Game still in progress (70% elapsed) but odds are 100% → already known winner
-    market = _make_market(start_hours_ago=7.0, end_hours_from_now=3.0, implied_prob_yes=0.99)
+    # NFL 2.5h = 71.4% — in progress, but odds already at 99%.
+    market = _make_market(sport="nfl", start_hours_ago=2.5, implied_prob_yes=0.99)
     mock_client.fetch_sports_markets = AsyncMock(return_value=[market])
 
     scanner = LiveBetScanner(polymarket_client=mock_client)
@@ -362,7 +353,8 @@ async def test_scan_excludes_near_certain_markets() -> None:
 async def test_scan_excludes_markets_above_max_momentum() -> None:
     """Markets above max_momentum are filtered out, even if they are not near-certain."""
     mock_client = AsyncMock()
-    market = _make_market(start_hours_ago=7.0, end_hours_from_now=3.0, implied_prob_yes=0.85)
+    # NFL 2.5h = 71.4% — in progress; odds=0.85 > max_momentum=0.60.
+    market = _make_market(sport="nfl", start_hours_ago=2.5, implied_prob_yes=0.85)
     mock_client.fetch_sports_markets = AsyncMock(return_value=[market])
 
     scanner = LiveBetScanner(polymarket_client=mock_client)
@@ -382,12 +374,12 @@ async def test_scan_with_diagnostics_tracks_too_late_and_too_certain() -> None:
     """too_late and too_certain counters are reported correctly in diagnostics."""
     mock_client = AsyncMock()
     markets = [
-        # good: 70% elapsed, 72% odds → PASS
-        _make_market("good", start_hours_ago=7.0, end_hours_from_now=3.0, implied_prob_yes=0.72),
-        # too_late: already past resolve_time
-        _make_market("late", start_hours_ago=3.0, end_hours_from_now=-0.5, implied_prob_yes=0.72),
-        # too_certain: game in progress but odds already at 99%
-        _make_market("certain", start_hours_ago=7.0, end_hours_from_now=3.0, implied_prob_yes=0.99),
+        # good: NFL 2.5h = 71.4%, 72% odds → PASS
+        _make_market("good", sport="nfl", start_hours_ago=2.5, implied_prob_yes=0.72),
+        # too_late: NFL 3h = 85.7% >= max_elapsed 80%
+        _make_market("late", sport="nfl", start_hours_ago=3.0, implied_prob_yes=0.72),
+        # too_certain: NFL 2.5h = 71.4% in progress, but odds already at 99%
+        _make_market("certain", sport="nfl", start_hours_ago=2.5, implied_prob_yes=0.99),
     ]
     mock_client.fetch_sports_markets = AsyncMock(return_value=markets)
 
@@ -401,8 +393,8 @@ async def test_scan_with_diagnostics_tracks_too_late_and_too_certain() -> None:
 
 
 @pytest.mark.asyncio
-async def test_scan_excludes_stale_match_when_resolve_time_is_far_after_expected_end() -> None:
-    """A stale sports market should not look live just because Gamma settles it much later."""
+async def test_scan_excludes_stale_match_when_game_started_long_ago() -> None:
+    """A game that started 30h ago (well past typical 2.5h tennis) is excluded as too_late."""
     mock_client = AsyncMock()
     market = _make_market(
         market_id="stale-tennis",
@@ -424,10 +416,11 @@ async def test_scan_excludes_stale_match_when_resolve_time_is_far_after_expected
 
 @pytest.mark.asyncio
 async def test_scan_with_external_live_state_verifier_keeps_only_verified_live_markets() -> None:
+    # Tennis (150 min). 1.5h = 90 min → 60% — passes min=60%, < max=80%.
     mock_client = AsyncMock()
     markets = [
-        _make_market("live", question="Tomas Barrios vs Iker Velasco", sport="tennis", implied_prob_yes=0.86, start_hours_ago=8.0, end_hours_from_now=18.0),
-        _make_market("stale", question="Other Player vs Another Player", sport="tennis", implied_prob_yes=0.84, start_hours_ago=8.0, end_hours_from_now=18.0),
+        _make_market("live", question="Tomas Barrios vs Iker Velasco", sport="tennis", implied_prob_yes=0.72, start_hours_ago=1.5),
+        _make_market("stale", question="Other Player vs Another Player", sport="tennis", implied_prob_yes=0.70, start_hours_ago=1.5),
     ]
     mock_client.fetch_sports_markets = AsyncMock(return_value=markets)
 
@@ -455,7 +448,7 @@ async def test_scan_with_external_live_state_verifier_keeps_only_verified_live_m
 @pytest.mark.asyncio
 async def test_scan_with_external_live_state_verifier_fails_closed_on_verifier_error() -> None:
     mock_client = AsyncMock()
-    market = _make_market("live", question="Tomas Barrios vs Iker Velasco", sport="tennis", implied_prob_yes=0.86, start_hours_ago=8.0, end_hours_from_now=18.0)
+    market = _make_market("live", question="Tomas Barrios vs Iker Velasco", sport="tennis", implied_prob_yes=0.72, start_hours_ago=1.5)
     mock_client.fetch_sports_markets = AsyncMock(return_value=[market])
 
     verifier = MagicMock()
@@ -477,9 +470,8 @@ async def test_scan_requires_external_verification_when_enabled() -> None:
         "live",
         question="Tomas Barrios vs Iker Velasco",
         sport="tennis",
-        implied_prob_yes=0.86,
-        start_hours_ago=8.0,
-        end_hours_from_now=18.0,
+        implied_prob_yes=0.72,
+        start_hours_ago=1.5,
     )
     mock_client.fetch_sports_markets = AsyncMock(return_value=[market])
 

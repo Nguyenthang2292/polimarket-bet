@@ -11,6 +11,10 @@ from src.events.schemas import MarketCandidateEvent
 from src.ingestion.polymarket_client import PolymarketClient
 from src.manual_signal.live_state import LiveStateVerifier
 from src.manual_signal.models import LiveBetCandidate
+from src.manual_signal.polymarket_link import (
+    _DEFAULT_ESTIMATED_DURATION_MINUTES,
+    _SPORT_DURATION_MINUTES,
+)
 
 logger = structlog.get_logger()
 
@@ -51,28 +55,6 @@ _NON_MATCH_WINNER_KEYWORDS = frozenset(
     }
 )
 
-# Typical event durations in hours, keyed by Polymarket sport slug.
-# Used as fallback when gameStartTime is absent from the API response.
-_SPORT_DURATION_HOURS: dict[str, float] = {
-    "nfl":          3.5,
-    "ncaaf":        3.5,
-    "mlb":          3.0,
-    "combat":       3.0,   # UFC / MMA / boxing
-    "cricket":      4.0,   # T20 format
-    "formula1":     2.0,
-    "nba":          2.5,
-    "ncaab":        2.5,
-    "nhl":          2.5,
-    "tennis":       2.5,
-    "soccer":       2.0,
-    "wnba":         2.0,
-    "esports":      1.5,
-    "esport":       1.5,
-    "golf":         5.0,
-    "horse-racing": 0.5,
-}
-_DEFAULT_DURATION_HOURS: float = 2.5
-_LIVE_WINDOW_MULTIPLIER: float = 4.0
 
 
 @dataclass(slots=True)
@@ -94,10 +76,10 @@ class LiveScanDiagnostics:
     external_source_by_market: dict[str, str] = field(default_factory=dict)
     external_error: str | None = None
     returned: int = 0
-    min_elapsed_pct: float = 0.60
-    max_elapsed_pct: float = 0.99
+    min_elapsed_pct: float = 0.20
+    max_elapsed_pct: float = 0.80
     min_momentum: float = 0.60
-    max_momentum: float = 0.99
+    max_momentum: float = 0.80
     fetch_error: str | None = None
 
 
@@ -116,10 +98,10 @@ class LiveBetScanner:
 
     async def scan(
         self,
-        min_elapsed_pct: float = 0.60,
-        max_elapsed_pct: float = 0.99,
+        min_elapsed_pct: float = 0.20,
+        max_elapsed_pct: float = 0.80,
         min_momentum: float = 0.60,
-        max_momentum: float = 0.99,
+        max_momentum: float = 0.80,
         max_results: int = 10,
     ) -> list[LiveBetCandidate]:
         results, _diagnostics = await self.scan_with_diagnostics(
@@ -133,10 +115,10 @@ class LiveBetScanner:
 
     async def scan_with_diagnostics(
         self,
-        min_elapsed_pct: float = 0.60,
-        max_elapsed_pct: float = 0.99,
+        min_elapsed_pct: float = 0.20,
+        max_elapsed_pct: float = 0.80,
         min_momentum: float = 0.60,
-        max_momentum: float = 0.99,
+        max_momentum: float = 0.80,
         max_results: int = 10,
     ) -> tuple[list[LiveBetCandidate], dict[str, Any]]:
         diagnostics = LiveScanDiagnostics(
@@ -299,66 +281,19 @@ class LiveBetScanner:
         return not any(keyword in question for keyword in _DRAW_KEYWORDS)
 
     def _calculate_elapsed_pct(self, market: MarketCandidateEvent) -> float:
-        now = datetime.now(timezone.utc)
-
-        # Prefer gameStartTime (actual kick-off). Fall back to estimating start
-        # from typical sport duration when the API doesn't provide the field.
-        start_time = market.game_start_time or self._estimate_start_from_sport(market)
-        end_time = self._effective_end_time(market, start_time)
-
-        if start_time is None or end_time is None or end_time <= start_time:
-            return 0.0
-
-        if start_time.tzinfo is None:
-            start_time = start_time.replace(tzinfo=timezone.utc)
-        if end_time.tzinfo is None:
-            end_time = end_time.replace(tzinfo=timezone.utc)
-
-        total = (end_time - start_time).total_seconds()
-        elapsed = (now - start_time).total_seconds()
-        if total <= 0:
-            return 0.0
-        return max(0.0, min(1.0, elapsed / total))
-
-    def _effective_end_time(
-        self,
-        market: MarketCandidateEvent,
-        start_time: datetime | None,
-    ) -> datetime | None:
+        start_time = market.game_start_time
         if start_time is None:
-            return market.resolve_time
+            return 0.0
 
-        resolve_time = market.resolve_time
-        if resolve_time is None:
-            return None
-
+        now = datetime.now(timezone.utc)
         if start_time.tzinfo is None:
             start_time = start_time.replace(tzinfo=timezone.utc)
-        if resolve_time.tzinfo is None:
-            resolve_time = resolve_time.replace(tzinfo=timezone.utc)
 
-        from datetime import timedelta
-
-        max_live_window = timedelta(hours=self._max_live_window_hours(market))
-        return min(resolve_time, start_time + max_live_window)
-
-    def _max_live_window_hours(self, market: MarketCandidateEvent) -> float:
-        typical_duration = _SPORT_DURATION_HOURS.get(market.sport.lower(), _DEFAULT_DURATION_HOURS)
-        return typical_duration * _LIVE_WINDOW_MULTIPLIER
-
-    def _estimate_start_from_sport(self, market: MarketCandidateEvent) -> datetime | None:
-        """Estimate game start as resolve_time minus typical sport duration.
-
-        Returns None only if resolve_time itself is missing (should never happen
-        given the schema, but guards against future model changes).
-        """
-        end_time = market.resolve_time
-        if end_time is None:
-            return None
-
-        duration_h = _SPORT_DURATION_HOURS.get(market.sport.lower(), _DEFAULT_DURATION_HOURS)
-        from datetime import timedelta
-        return end_time - timedelta(hours=duration_h)
+        duration_min = float(
+            _SPORT_DURATION_MINUTES.get(market.sport.lower(), _DEFAULT_ESTIMATED_DURATION_MINUTES)
+        )
+        elapsed_min = (now - start_time).total_seconds() / 60.0
+        return max(0.0, min(1.0, elapsed_min / duration_min))
 
     @staticmethod
     def _extract_odds(market: MarketCandidateEvent) -> tuple[float | None, float | None]:
