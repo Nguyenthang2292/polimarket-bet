@@ -7,10 +7,11 @@ import dearpygui.dearpygui as dpg
 
 from src.gui.event_bus import AppEventBus
 
-PANELS = ["control", "tp", "manual_signal", "hedge", "pipeline", "paper"]
+PANELS = ["control", "tp", "iching", "manual_signal", "hedge", "pipeline", "paper"]
 PANEL_LABELS = {
     "control": "CTRL",
     "tp": "TP",
+    "iching": "IQUE",
     "pipeline": "PIPE",
     "paper": "PAPER",
     "manual_signal": "SIG",
@@ -24,6 +25,8 @@ def _pick_font_path() -> str | None:
     env_font = os.getenv("POLYMARKET_GUI_FONT_PATH")
     candidates: list[str] = [
         "C:/Windows/Fonts/segoeui.ttf",
+        "C:/Windows/Fonts/arial.ttf",
+        "C:/Windows/Fonts/tahoma.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
         "/System/Library/Fonts/SFNS.ttf",
     ]
@@ -68,6 +71,14 @@ class App:
             with dpg.font(font_path, font_size, tag="global_ui_font"):
                 dpg.add_font_range_hint(dpg.mvFontRangeHint_Default)
                 dpg.add_font_range_hint(dpg.mvFontRangeHint_Vietnamese)
+                # Bổ sung các dải ký tự hay gặp trong output LLM để tránh hiện "?".
+                dpg.add_font_range(0x2000, 0x206F)  # General punctuation
+                dpg.add_font_range(0x2190, 0x21FF)  # Arrows
+                dpg.add_font_range(0x2200, 0x22FF)  # Math operators
+                dpg.add_font_range(0x2500, 0x257F)  # Box drawing
+                dpg.add_font_range(0x25A0, 0x25FF)  # Geometric symbols
+                dpg.add_font_range(0x2600, 0x26FF)  # Misc symbols
+                dpg.add_font_range(0x2B00, 0x2BFF)  # Misc arrows/symbols
         dpg.bind_font("global_ui_font")
 
     def _build_sidebar(self) -> None:

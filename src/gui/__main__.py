@@ -397,7 +397,7 @@ def main() -> None:
     from src.enrichment.signal_extractor import SignalExtractor
     from src.gui.models.control_proxy import ControlProxy
     from src.gui.models.open_orders_fetcher import OpenOrdersFetcher
-    from src.gui.panels import control, hedge, manual_signal, paper, pipeline, take_profit_positions
+    from src.gui.panels import control, hedge, iching, manual_signal, paper, pipeline, take_profit_positions
     from src.hedge import (
         HedgeCalculator,
         HedgeExecutionService,
@@ -798,6 +798,12 @@ def main() -> None:
         proxy=control_proxy,
         service=tp_position_service,
         time_checker=time_checker,
+    )
+    PANEL_REGISTRY["iching"] = iching.IChingPanel(
+        bus=bus,
+        gemini_client=iching_llm_client,
+        grok_client=shared_grok_client,
+        market_lookup=market_lookup,
     )
     PANEL_REGISTRY["paper"] = paper.PaperPanel(
         bus=bus,
