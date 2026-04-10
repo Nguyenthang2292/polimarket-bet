@@ -48,25 +48,25 @@ _COLOR_VERDICT_NO = (255, 80, 80)
 _COLOR_VERDICT_UNKNOWN = (255, 215, 0)
 
 _VS_LABEL: dict[str, str] = {
-    "vuong": "Vuong",
-    "tuong": "Tuong",
-    "huu": "Huu",
-    "tu": "Tu",
-    "tu_": "Tu",
+    "vuong": "Vượng",
+    "tuong": "Tướng",
+    "huu": "Hưu",
+    "tu": "Tù",
+    "tu_": "Tử",
 }
 _TS_LABEL: dict[str, str] = {
     "truong_sinh": "T.Sinh",
-    "moc_duc": "M.Duc",
-    "quan_dai": "Q.Doi",
+    "moc_duc": "M.Dục",
+    "quan_dai": "Q.Đới",
     "lam_quan": "L.Quan",
-    "de_vuong": "D.Vuong",
+    "de_vuong": "Đ.Vượng",
     "suy": "Suy",
-    "benh": "Benh",
-    "tu_dia": "Tu",
-    "mo": "Mo",
-    "tuyet": "Tuyet",
+    "benh": "Bệnh",
+    "tu_dia": "Tử",
+    "mo": "Mộ",
+    "tuyet": "Tuyệt",
     "thai": "Thai",
-    "duong": "Duong",
+    "duong": "Dưỡng",
 }
 
 _HAO_TO_GROUP: dict[tuple[int, bool], str] = {
@@ -211,22 +211,22 @@ class IChingPanel(BasePanel):
             dpg.add_separator()
             with dpg.group(horizontal=True):
                 with dpg.child_window(width=350, height=270, border=False):
-                    dpg.add_text("QUE PHAI", color=(200, 200, 255))
+                    dpg.add_text("QUẺ PHẢI", color=(200, 200, 255))
                     dpg.add_image("iq_tex_phai", tag="iq_img_phai", width=_IMG_W, height=_IMG_H)
                     dpg.add_text("", tag="iq_lbl_phai_cung", color=(100, 180, 255))
                     dpg.add_text("", tag="iq_lbl_phai_xunghop", color=(100, 180, 255))
                 with dpg.child_window(width=-1, height=270, border=False):
-                    dpg.add_text("QUE TRAI", color=(200, 200, 255))
+                    dpg.add_text("QUẺ TRÁI", color=(200, 200, 255))
                     dpg.add_image("iq_tex_trai", tag="iq_img_trai", width=_IMG_W, height=_IMG_H)
                     dpg.add_text("", tag="iq_lbl_trai_cung", color=(100, 180, 255))
                     dpg.add_text("", tag="iq_lbl_trai_xunghop", color=(100, 180, 255))
 
             with dpg.group(horizontal=True):
-                dpg.add_text("Nhat than: --", tag="iq_lbl_nhat_than", color=(150, 220, 150))
+                dpg.add_text("Nhật thần: --", tag="iq_lbl_nhat_than", color=(150, 220, 150))
                 dpg.add_spacer(width=24)
-                dpg.add_text("Nguyet lenh: --", tag="iq_lbl_nguyet_lenh", color=(130, 200, 220))
+                dpg.add_text("Nguyệt lệnh: --", tag="iq_lbl_nguyet_lenh", color=(130, 200, 220))
                 dpg.add_spacer(width=24)
-                dpg.add_text("Ngan: --", tag="iq_lbl_ngan", color=(255, 160, 50))
+                dpg.add_text("Ngăn: --", tag="iq_lbl_ngan", color=(255, 160, 50))
 
             with dpg.group(horizontal=True):
                 with dpg.child_window(width=560, height=220, border=True):
@@ -283,11 +283,11 @@ class IChingPanel(BasePanel):
             row_background=True,
             width=-1,
         ):
-            dpg.add_table_column(label="Hao", width_fixed=True, init_width_or_weight=42)
-            dpg.add_table_column(label="T.U", width_fixed=True, init_width_or_weight=64)
-            dpg.add_table_column(label="Luc Than", width_fixed=True, init_width_or_weight=96)
+            dpg.add_table_column(label="Hào", width_fixed=True, init_width_or_weight=42)
+            dpg.add_table_column(label="T/Ứ", width_fixed=True, init_width_or_weight=64)
+            dpg.add_table_column(label="Lục Thần", width_fixed=True, init_width_or_weight=96)
             dpg.add_table_column(label="Can Chi", width_fixed=True, init_width_or_weight=130)
-            dpg.add_table_column(label="P.Than", width_fixed=True, init_width_or_weight=80)
+            dpg.add_table_column(label="P.Thần", width_fixed=True, init_width_or_weight=80)
             dpg.add_table_column(label="T.K", width_fixed=True, init_width_or_weight=42)
             for display_hao in range(6, 0, -1):
                 i = display_hao - 1
@@ -310,11 +310,11 @@ class IChingPanel(BasePanel):
             row_background=True,
             width=-1,
         ):
-            dpg.add_table_column(label="Luc Than", width_fixed=True, init_width_or_weight=96)
+            dpg.add_table_column(label="Lục Thần", width_fixed=True, init_width_or_weight=96)
             dpg.add_table_column(label="Can Chi", width_fixed=True, init_width_or_weight=130)
-            dpg.add_table_column(label="Luc Thu", width_fixed=True, init_width_or_weight=96)
+            dpg.add_table_column(label="Lục Thú", width_fixed=True, init_width_or_weight=96)
             dpg.add_table_column(label="T.K", width_fixed=True, init_width_or_weight=42)
-            dpg.add_table_column(label="Hao", width_fixed=True, init_width_or_weight=42)
+            dpg.add_table_column(label="Hào", width_fixed=True, init_width_or_weight=42)
             for display_hao in range(6, 0, -1):
                 i = display_hao - 1
                 with dpg.table_row():
@@ -412,9 +412,9 @@ class IChingPanel(BasePanel):
         self._current_right_image_path = ""
         if dpg.does_item_exist("iq_hexagram_section"):
             dpg.configure_item("iq_hexagram_section", show=False)
-        self._set_text_value("iq_lbl_nhat_than", "Nhat than: --")
-        self._set_text_value("iq_lbl_nguyet_lenh", "Nguyet lenh: --")
-        self._set_text_value("iq_lbl_ngan", "Ngan: --")
+        self._set_text_value("iq_lbl_nhat_than", "Nhật thần: --")
+        self._set_text_value("iq_lbl_nguyet_lenh", "Nguyệt lệnh: --")
+        self._set_text_value("iq_lbl_ngan", "Ngăn: --")
         self._set_text_value("iq_lbl_phai_cung", "")
         self._set_text_value("iq_lbl_phai_xunghop", "")
         self._set_text_value("iq_lbl_trai_cung", "")
@@ -828,9 +828,9 @@ class IChingPanel(BasePanel):
         self._set_text_color(tag, _COLOR_VERDICT_UNKNOWN)
 
     def _render_result(self, result: IChingResult) -> None:
-        self._set_text_value("iq_lbl_nhat_than", f"Nhat than: {result.nhat_than}")
-        self._set_text_value("iq_lbl_nguyet_lenh", f"Nguyet lenh: {result.nguyet_lenh}")
-        self._set_text_value("iq_lbl_ngan", f"Ngan: {(result.ngan_label or '').upper()}")
+        self._set_text_value("iq_lbl_nhat_than", f"Nhật thần: {result.nhat_than}")
+        self._set_text_value("iq_lbl_nguyet_lenh", f"Nguyệt lệnh: {result.nguyet_lenh}")
+        self._set_text_value("iq_lbl_ngan", f"Ngăn: {(result.ngan_label or '').upper()}")
         self._set_text_value("iq_lbl_phai_cung", result.que_phai_cung_label or "")
         self._set_text_value("iq_lbl_phai_xunghop", result.que_phai_xung_label or result.que_phai_hop_label or "")
         self._set_text_value("iq_lbl_trai_cung", result.que_trai_cung_label or "")
@@ -843,9 +843,9 @@ class IChingPanel(BasePanel):
             i = hao.hao - 1
             the_ung = ""
             if result.the_vi_tri is not None and hao.hao == result.the_vi_tri:
-                the_ung = "The"
+                the_ung = "★ Thế"
             elif result.ung_vi_tri is not None and hao.hao == result.ung_vi_tri:
-                the_ung = "Ung"
+                the_ung = "★ Ứng"
 
             self._set_text_value(f"iq_p_{i}_hao", str(hao.hao))
             self._set_text_value(f"iq_p_{i}_the_ung", the_ung)
