@@ -539,21 +539,21 @@ class MockManualSignalRunner:
                     source="grok",
                     weight=0.60,
                     predicted_winner=match.home_team,
-                    reasoning="Mock: Grok nghieng ve doi chu nha.",
+                    reasoning="Mock: Grok nghiêng về đội chủ nhà.",
                     confidence=0.78,
                 ),
                 SourceResult(
                     source="gemini",
                     weight=0.20,
                     predicted_winner=match.home_team,
-                    reasoning="Mock: Gemini danh gia phong do doi chu nha tot hon.",
+                    reasoning="Mock: Gemini đánh giá phong độ đội chủ nhà tốt hơn.",
                     confidence=0.66,
                 ),
                 SourceResult(
                     source="serp",
                     weight=0.20,
                     predicted_winner=match.away_team,
-                    reasoning="Mock: Tin tuc gan day cho thay doi khach co the gay bat ngo.",
+                    reasoning="Mock: Tin tức gần đây cho thấy đội khách có thể gây bất ngờ.",
                     confidence=0.55,
                 ),
             ]
@@ -585,7 +585,7 @@ class MockManualSignalRunner:
                 "MANUAL_SIGNAL_ICHING",
                 {
                     "verdict": "YES",
-                    "interpretation": "Mock: Que cho thay kha nang thuan loi.",
+                    "interpretation": "Mock: Quẻ cho thấy khả năng thuận lợi.",
                 },
             )
             sizing = ManualSizingAdvice(
@@ -594,7 +594,7 @@ class MockManualSignalRunner:
                 martingale_strategy="DALEMBERT",
                 martingale_stake=35.0,
                 martingale_step=1,
-                strategy_rationale="Mock: Dong thuan nguon cao, uu tien tiep can than trong.",
+                strategy_rationale="Mock: Đồng thuận nguồn cao, ưu tiên tiếp cận thận trọng.",
                 risk_warning="NONE",
             )
             self._bus.publish("MANUAL_SIGNAL_SIZING", asdict(sizing))

@@ -378,7 +378,7 @@ class SerpSignalSource:
                 results = await asyncio.wait_for(self._serp.search_news(query), timeout=20.0)
             snippets = "\n".join(f"- {result.title}: {result.snippet}" for result in results[:5] if result.title or result.snippet)
             synthesis_prompt = (
-                f"Dua tren cac tin tuc sau ve tran dau {match.home_team} vs {match.away_team} ({match.league}):\n\n"
+                f"Dựa trên các tin tức sau về trận đấu {match.home_team} vs {match.away_team} ({match.league}):\n\n"
                 f"{snippets}\n\n"
                 f"{_build_analysis_prompt(match)}"
             )
@@ -414,7 +414,7 @@ class SerpSignalSource:
             if trend_context.is_empty:
                 return None
             synthesis_prompt = (
-                f"Dua tren du lieu Google Trends ve tran dau "
+                f"Dựa trên dữ liệu Google Trends về trận đấu "
                 f"{match.home_team} vs {match.away_team} ({match.league}):\n\n"
                 f"{trend_context.summary}\n\n"
                 f"{_build_analysis_prompt(match)}"

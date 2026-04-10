@@ -18,7 +18,7 @@ from src.manual_signal.polymarket_link import (
 
 logger = structlog.get_logger()
 
-_NOT_FOUND_ERROR = "Khong tim thay tran dau dang dien ra"
+_NOT_FOUND_ERROR = "Không tìm thấy trận đấu đang diễn ra"
 _MAX_FUTURE_START_BUFFER = timedelta(minutes=30)
 _SPORT_PERIOD_MINUTES: dict[str, list[int]] = {
     "soccer": [45, 45],

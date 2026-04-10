@@ -66,27 +66,27 @@ class GeminiSizingAdvisor:
             )
 
         prompt = (
-            "Ban la chuyen gia quan ly von cuoc the thao. Hay dua ra loi khuyen dat cuoc.\n\n"
-            "THONG TIN:\n"
-            f"- So du tai khoan hien tai: {balance_usdc:.2f} USDC\n"
-            f"- Tin hieu AI du doan {winner_prediction.recommended_team} voi do tin cay {winner_prediction.weighted_score:.0%}\n"
-            f"- Do dong thuan nguon: {winner_prediction.sources_agreement}\n"
-            f"- I-Ching phan quyet: {iching_verdict} ({iching_interpretation[:220]})\n"
-            f"- Buoc Martingale hien tai (so lan stake da leo thang): {martingale_step}\n"
-            f"- So lan thua lien tiep thuc su (ke ca STEP_HELD): {consecutive_losses}\n\n"
-            "CAC CHIEN LUOC MARTINGALE KHA DUNG:\n"
+            "Bạn là chuyên gia quản lý vốn cược thể thao. Hãy đưa ra lời khuyên đặt cược.\n\n"
+            "THÔNG TIN:\n"
+            f"- Số dư tài khoản hiện tại: {balance_usdc:.2f} USDC\n"
+            f"- Tín hiệu AI dự đoán {winner_prediction.recommended_team} với độ tin cậy {winner_prediction.weighted_score:.0%}\n"
+            f"- Độ đồng thuận nguồn: {winner_prediction.sources_agreement}\n"
+            f"- I-Ching phán quyết: {iching_verdict} ({iching_interpretation[:220]})\n"
+            f"- Bước Martingale hiện tại (số lần stake đã leo thang): {martingale_step}\n"
+            f"- Số lần thua liên tiếp thực sự (kể cả STEP_HELD): {consecutive_losses}\n\n"
+            "CÁC CHIẾN LƯỢC MARTINGALE KHẢ DỤNG:\n"
             "CLASSIC, FIBONACCI, ANTI, DALEMBERT, LABOUCHERE, PAROLI, OSCARS_GRIND\n\n"
-            "YEU CAU:\n"
-            "1. GOI Y SO TIEN CO BAN cho keo nay (an toan, khong qua 5% bankroll tru khi I-Ching YES va dong thuan cao)\n"
-            "2. CHIEN LUOC MARTINGALE PHU HOP NHAT cho tinh huong nay va ly do\n"
-            "3. SO TIEN MARTINGALE (de cover cac lenh lo truoc neu co)\n"
-            "4. CANH BAO RUI RO neu can\n\n"
-            "Format bat buoc:\n"
-            "BASE_STAKE: [so USDC]\n"
-            "MARTINGALE_STRATEGY: [ten chien luoc]\n"
-            "MARTINGALE_STAKE: [so USDC]\n"
-            "STRATEGY_RATIONALE: [ly do 2-3 cau]\n"
-            'RISK_WARNING: [canh bao hoac "NONE"]\n'
+            "YÊU CẦU:\n"
+            "1. GỢI Ý SỐ TIỀN CƠ BẢN cho kèo này (an toàn, không quá 5% bankroll trừ khi I-Ching YES và đồng thuận cao)\n"
+            "2. CHIẾN LƯỢC MARTINGALE PHÙ HỢP NHẤT cho tình huống này và lý do\n"
+            "3. SỐ TIỀN MARTINGALE (để cover các lệnh lỗ trước nếu có)\n"
+            "4. CẢNH BÁO RỦI RO nếu cần\n\n"
+            "Format bắt buộc:\n"
+            "BASE_STAKE: [số USDC]\n"
+            "MARTINGALE_STRATEGY: [tên chiến lược]\n"
+            "MARTINGALE_STAKE: [số USDC]\n"
+            "STRATEGY_RATIONALE: [lý do 2-3 câu]\n"
+            'RISK_WARNING: [cảnh báo hoặc "NONE"]\n'
         )
 
         try:

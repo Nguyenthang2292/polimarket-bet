@@ -221,50 +221,50 @@ class RAGChain:
         prior_context: str,
     ) -> str:
         hao_dong = [h for h in hexagram.que_phai if h.is_dong]
-        hao_dong_str = ", ".join(f"Hao {h.hao}" for h in hao_dong) or "Khong co hao dong"
+        hao_dong_str = ", ".join(f"Hào {h.hao}" for h in hao_dong) or "Không có hào động"
 
-        prior_section = prior_context.strip() or "(Chua co, day la buoc dau tien)"
+        prior_section = prior_context.strip() or "(Chưa có, đây là bước đầu tiên)"
         reference_section = (
-            f"=== KIEN THUC NEN (THAM KHAO) ===\n{self._reference}\n\n" if self._reference else ""
+            f"=== KIẾN THỨC NỀN (THAM KHẢO) ===\n{self._reference}\n\n" if self._reference else ""
         )
         strength_section = (
-            f"=== DO MANH/YEU HAO (SPINE + MODIFIERS) ===\n{self._strength_knowledge}\n\n"
+            f"=== ĐỘ MẠNH/YẾU HÀO (SPINE + MODIFIERS) ===\n{self._strength_knowledge}\n\n"
             if self._strength_knowledge
             else ""
         )
         structured_block = self._structured_prompt_block(hexagram)
 
         return f"""\
-Ban dang luan doan que theo tung khia canh.
+Bạn đang luận đoán quẻ theo từng khía cạnh.
 
-{reference_section}{strength_section}=== THONG TIN QUE ===
-Nhat than: {hexagram.nhat_than}
-Nguyet lenh: {hexagram.nguyet_lenh}
-Hao dong: {hao_dong_str}
-The hao: Hao {hexagram.the_vi_tri}
-Ung hao: Hao {hexagram.ung_vi_tri}
+{reference_section}{strength_section}=== THÔNG TIN QUẺ ===
+Nhật thần: {hexagram.nhat_than}
+Nguyệt lệnh: {hexagram.nguyet_lenh}
+Hào động: {hao_dong_str}
+Thế hào: Hào {hexagram.the_vi_tri}
+Ứng hào: Hào {hexagram.ung_vi_tri}
 
-{structured_block}=== KIEN THUC ({step.topic}) ===
+{structured_block}=== KIẾN THỨC ({step.topic}) ===
 {topic_docs}
 
-=== LUAN DOAN DA CO ===
+=== LUẬN ĐOÁN ĐÃ CÓ ===
 {prior_section}
 
-=== NHIEM VU ===
-Luan doan {step.topic} cua que nay dua tren kien thuc tren.
-Ket hop voi luan doan da co de tao goc nhin nhat quan.
-Tra loi bang tieng Viet, suc tich va chinh xac.
+=== NHIỆM VỤ ===
+Luận đoán {step.topic} của quẻ này dựa trên kiến thức trên.
+Kết hợp với luận đoán đã có để tạo góc nhìn nhất quán.
+Trả lời bằng tiếng Việt, súc tích và chính xác.
 """
 
     async def _synthesize(self, hexagram: IChingResult, accumulated_context: str) -> str:
         structured_block = self._structured_prompt_block(hexagram)
         prompt = f"""\
-Duoi day la toan bo luan doan theo tung khia canh cua que:
+Dưới đây là toàn bộ luận đoán theo từng khía cạnh của quẻ:
 
 {accumulated_context}
 
-{structured_block}=== NHIEM VU ===
-Tong hop tat ca cac luan doan tren thanh mot doan van hoan chinh, mach lac.
-Tra loi bang tieng Viet.
+{structured_block}=== NHIỆM VỤ ===
+Tổng hợp tất cả các luận đoán trên thành một đoạn văn hoàn chỉnh, mạch lạc.
+Trả lời bằng tiếng Việt.
 """
         return await self._call_llm(prompt)

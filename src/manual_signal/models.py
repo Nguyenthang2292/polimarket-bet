@@ -104,7 +104,7 @@ def parse_match_input(raw_input: str) -> MatchInput:
     """
     raw = str(raw_input or "").strip()
     if not raw:
-        raise ValueError("Vui long nhap tran dau theo dinh dang: Team A vs Team B / League")
+        raise ValueError("Vui lòng nhập trận đấu theo định dạng: Team A vs Team B / League")
 
     if "/" not in raw:
         raise ValueError("Thieu league. Dinh dang dung: Team A vs Team B / League")
