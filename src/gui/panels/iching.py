@@ -151,7 +151,7 @@ class IChingPanel(BasePanel):
     def build(self, visible: bool = True) -> None:
         self._ensure_textures()
         with dpg.child_window(tag=self._tag, show=visible, border=False):
-            dpg.add_text("I CHING - BOI QUE TRAN DAU", color=(123, 237, 159))
+            dpg.add_text("I CHING - BÓI QUẺ TRẬN ĐẤU", color=(123, 237, 159))
             dpg.add_separator()
             self._build_match_section()
             dpg.add_spacer(height=8)
@@ -165,7 +165,7 @@ class IChingPanel(BasePanel):
         self._update_fetch_button_state()
 
     def _build_match_section(self) -> None:
-        dpg.add_text("TRAN DAU", color=(255, 214, 10))
+        dpg.add_text("TRẬN ĐẤU", color=(255, 214, 10))
         with dpg.group(horizontal=True):
             dpg.add_input_text(
                 tag="iq_link_input",
@@ -174,12 +174,12 @@ class IChingPanel(BasePanel):
                 callback=self._on_market_link_changed,
             )
             dpg.add_button(
-                label="Lay tran",
+                label="Lấy trận",
                 tag="iq_fetch_btn",
                 callback=self._on_fetch_market_clicked,
                 width=120,
             )
-        dpg.add_text("Status: Chua co tran", tag="iq_match_status", color=_COLOR_INFO)
+        dpg.add_text("Status: Chưa có trận", tag="iq_match_status", color=_COLOR_INFO)
 
         with dpg.group(horizontal=True):
             dpg.add_checkbox(
@@ -196,10 +196,10 @@ class IChingPanel(BasePanel):
                 callback=self._on_away_team_toggled,
             )
 
-        dpg.add_text("Context: (khong co)", tag="iq_context_preview", color=_COLOR_INFO)
+        dpg.add_text("Context: (không có)", tag="iq_context_preview", color=_COLOR_INFO)
         with dpg.group(horizontal=True):
             dpg.add_button(
-                label="An Que",
+                label="An Quẻ",
                 tag="iq_an_que_btn",
                 callback=self._on_an_que_clicked,
                 width=140,
@@ -244,7 +244,7 @@ class IChingPanel(BasePanel):
         with dpg.group(tag="iq_rag_section", show=False):
             dpg.add_separator()
             dpg.add_text("PHAN TICH", color=(255, 214, 10))
-            dpg.add_text("Context: (khong co)", tag="iq_rag_context", color=_COLOR_INFO)
+            dpg.add_text("Context: (không có)", tag="iq_rag_context", color=_COLOR_INFO)
 
             with dpg.table(
                 header_row=False,
@@ -262,13 +262,13 @@ class IChingPanel(BasePanel):
                     with dpg.table_cell():
                         dpg.add_text("GEMINI", color=(123, 237, 159))
                         dpg.add_text("Status: Idle", tag="iq_gemini_status", color=_COLOR_INFO)
-                        dpg.add_text("KHONG XAC DINH", tag="iq_gemini_verdict", color=_COLOR_VERDICT_UNKNOWN)
+                        dpg.add_text("KHÔNG XÁC ĐỊNH", tag="iq_gemini_verdict", color=_COLOR_VERDICT_UNKNOWN)
                         with dpg.child_window(tag="iq_gemini_text_box", height=260, border=True):
                             dpg.add_text("", tag="iq_gemini_text", wrap=480)
                     with dpg.table_cell():
                         dpg.add_text("GROK", color=(123, 237, 159))
                         dpg.add_text("Status: Idle", tag="iq_grok_status", color=_COLOR_INFO)
-                        dpg.add_text("KHONG XAC DINH", tag="iq_grok_verdict", color=_COLOR_VERDICT_UNKNOWN)
+                        dpg.add_text("KHÔNG XÁC ĐỊNH", tag="iq_grok_verdict", color=_COLOR_VERDICT_UNKNOWN)
                         with dpg.child_window(tag="iq_grok_text_box", height=260, border=True):
                             dpg.add_text("", tag="iq_grok_text", wrap=480)
 
@@ -395,10 +395,10 @@ class IChingPanel(BasePanel):
         self._home_team = ""
         self._away_team = ""
         self._selected_team = ""
-        self._set_text_value("iq_match_status", "Status: Chua co tran")
+        self._set_text_value("iq_match_status", "Status: Chưa có trận")
         self._set_text_color("iq_match_status", _COLOR_INFO)
-        self._set_text_value("iq_context_preview", "Context: (khong co)")
-        self._set_text_value("iq_rag_context", "Context: (khong co)")
+        self._set_text_value("iq_context_preview", "Context: (không có)")
+        self._set_text_value("iq_rag_context", "Context: (không có)")
         self._set_text_value("iq_team_home", False)
         self._set_text_value("iq_team_away", False)
         if dpg.does_item_exist("iq_team_home"):
@@ -460,13 +460,13 @@ class IChingPanel(BasePanel):
             self._update_fetch_button_state()
             return
         if not is_supported_polymarket_link(link):
-            self._set_text_value("iq_match_status", "Status: Link khong hop le")
+            self._set_text_value("iq_match_status", "Status: Link không hợp lệ")
             self._set_text_color("iq_match_status", _COLOR_WARN)
             self._update_fetch_button_state()
             return
 
         self._is_fetching_market = True
-        self._set_text_value("iq_match_status", "Status: Dang lay thong tin tran dau...")
+        self._set_text_value("iq_match_status", "Status: Đang lấy thông tin trận đấu...")
         self._set_text_color("iq_match_status", _COLOR_BUSY)
         self._update_fetch_button_state()
 
@@ -508,14 +508,14 @@ class IChingPanel(BasePanel):
         if dpg.does_item_exist("iq_team_away"):
             dpg.configure_item("iq_team_away", label=self._away_team or "Team B", enabled=bool(self._away_team))
 
-        self._set_text_value("iq_match_status", "Status: Da lay duoc tran dau")
+        self._set_text_value("iq_match_status", "Status: Đã lấy được trận đấu")
         self._set_text_color("iq_match_status", _COLOR_OK)
-        self._set_text_value("iq_context_preview", "Context: (chua chon doi)")
-        self._set_text_value("iq_rag_context", "Context: (chua chon doi)")
+        self._set_text_value("iq_context_preview", "Context: (chưa chọn đội)")
+        self._set_text_value("iq_rag_context", "Context: (chưa chọn đội)")
 
     def _on_market_fetch_error(self, payload: Any) -> None:
         data = self._payload_dict(payload)
-        error = str(data.get("error") or "Khong the lay thong tin tran dau")
+        error = str(data.get("error") or "Không thể lấy thông tin trận đấu")
         self._set_text_value("iq_match_status", f"Status: Loi - {error}")
         self._set_text_color("iq_match_status", _COLOR_ERR)
 
@@ -561,23 +561,23 @@ class IChingPanel(BasePanel):
             self._set_text_value("iq_context_preview", f"Context: {context}")
             self._set_text_value("iq_rag_context", f"Context: {context}")
         elif self._home_team and self._away_team:
-            self._set_text_value("iq_context_preview", "Context: (chua chon doi)")
-            self._set_text_value("iq_rag_context", "Context: (chua chon doi)")
+            self._set_text_value("iq_context_preview", "Context: (chưa chọn đội)")
+            self._set_text_value("iq_rag_context", "Context: (chưa chọn đội)")
         else:
-            self._set_text_value("iq_context_preview", "Context: (khong co)")
-            self._set_text_value("iq_rag_context", "Context: (khong co)")
+            self._set_text_value("iq_context_preview", "Context: (không có)")
+            self._set_text_value("iq_rag_context", "Context: (không có)")
 
     def _build_match_context(self) -> str:
         if not self._home_team or not self._away_team or not self._selected_team:
             return ""
-        return f"Tran: {self._home_team} vs {self._away_team}. Doi phan tich: {self._selected_team}."
+        return f"Trận: {self._home_team} vs {self._away_team}. Đội phân tích: {self._selected_team}."
 
     def _on_an_que_clicked(self, _sender: Any, _app_data: Any) -> None:
         if self._is_analyzing:
             return
         self._is_analyzing = True
         dpg.configure_item("iq_an_que_btn", enabled=False)
-        self._set_text_value("iq_match_status", "Status: Dang an que...")
+        self._set_text_value("iq_match_status", "Status: Đang an quẻ...")
         self._set_text_color("iq_match_status", _COLOR_BUSY)
         self.reset_hexagram_section()
         self.reset_rag_section()
@@ -702,9 +702,9 @@ class IChingPanel(BasePanel):
         final_interpretation: str,
         match_context: str,
     ) -> str:
-        context_part = f" cho tran {match_context}" if match_context else ""
+        context_part = f" cho trận {match_context}" if match_context else ""
         verdict_prompt = (
-            "Dua tren phan tich que I Ching duoi day"
+            "Dựa trên phân tích quẻ I Ching dưới đây"
             f"{context_part}, hay dua ra ket luan CUOI CUNG:\n\n"
             f"{final_interpretation}\n\n"
             "Chi tra loi dung 1 tu: YES hoac NO."
@@ -731,7 +731,7 @@ class IChingPanel(BasePanel):
         self._render_result(result)
         dpg.configure_item("iq_hexagram_section", show=True)
         dpg.configure_item("iq_rag_section", show=True)
-        self._set_text_value("iq_match_status", "Status: Da an que, dang phan tich...")
+        self._set_text_value("iq_match_status", "Status: Đã an quẻ, đang phân tích...")
         self._set_text_color("iq_match_status", _COLOR_BUSY)
 
         match_context = str(data.get("match_context") or "")
@@ -739,27 +739,27 @@ class IChingPanel(BasePanel):
             self._set_text_value("iq_rag_context", f"Context: {match_context}")
             self._set_text_value("iq_context_preview", f"Context: {match_context}")
         else:
-            self._set_text_value("iq_rag_context", "Context: (khong co)")
-            self._set_text_value("iq_context_preview", "Context: (khong co)")
+            self._set_text_value("iq_rag_context", "Context: (không có)")
+            self._set_text_value("iq_context_preview", "Context: (không có)")
 
         if self._gemini_client is None:
-            self._set_text_value("iq_gemini_status", "Status: Chua cau hinh Gemini API")
+            self._set_text_value("iq_gemini_status", "Status: Chưa cấu hình Gemini API")
             self._set_text_color("iq_gemini_status", _COLOR_WARN)
-            self._set_text_value("iq_gemini_text", "Chua cau hinh Gemini API.")
+            self._set_text_value("iq_gemini_text", "Chưa cấu hình Gemini API.")
             self._render_verdict("gemini", "UNKNOWN")
         else:
-            self._set_text_value("iq_gemini_status", "Status: Dang chay pipeline...")
+            self._set_text_value("iq_gemini_status", "Status: Đang chạy pipeline...")
             self._set_text_color("iq_gemini_status", _COLOR_BUSY)
             self._set_text_value("iq_gemini_text", "")
             self._render_verdict("gemini", "UNKNOWN")
 
         if self._grok_client is None:
-            self._set_text_value("iq_grok_status", "Status: Chua cau hinh Grok API")
+            self._set_text_value("iq_grok_status", "Status: Chưa cấu hình Grok API")
             self._set_text_color("iq_grok_status", _COLOR_WARN)
-            self._set_text_value("iq_grok_text", "Chua cau hinh Grok API.")
+            self._set_text_value("iq_grok_text", "Chưa cấu hình Grok API.")
             self._render_verdict("grok", "UNKNOWN")
         else:
-            self._set_text_value("iq_grok_status", "Status: Dang chay pipeline...")
+            self._set_text_value("iq_grok_status", "Status: Đang chạy pipeline...")
             self._set_text_color("iq_grok_status", _COLOR_BUSY)
             self._set_text_value("iq_grok_text", "")
             self._render_verdict("grok", "UNKNOWN")
@@ -789,19 +789,19 @@ class IChingPanel(BasePanel):
 
     def _on_llm_unavailable(self, _payload: Any) -> None:
         dpg.configure_item("iq_rag_section", show=True)
-        self._set_text_value("iq_gemini_status", "Status: Chua cau hinh LLM")
-        self._set_text_value("iq_grok_status", "Status: Chua cau hinh LLM")
+        self._set_text_value("iq_gemini_status", "Status: Chưa cấu hình LLM")
+        self._set_text_value("iq_grok_status", "Status: Chưa cấu hình LLM")
         self._set_text_color("iq_gemini_status", _COLOR_WARN)
         self._set_text_color("iq_grok_status", _COLOR_WARN)
-        self._set_text_value("iq_gemini_text", "He thong chua cau hinh Gemini/Grok.")
-        self._set_text_value("iq_grok_text", "He thong chua cau hinh Gemini/Grok.")
+        self._set_text_value("iq_gemini_text", "Hệ thống chưa cấu hình Gemini/Grok.")
+        self._set_text_value("iq_grok_text", "Hệ thống chưa cấu hình Gemini/Grok.")
         self._render_verdict("gemini", "UNKNOWN")
         self._render_verdict("grok", "UNKNOWN")
 
     def _on_analysis_error(self, payload: Any) -> None:
         data = self._payload_dict(payload)
         stage = str(data.get("stage") or "an_que")
-        error = str(data.get("error") or "Khong xac dinh")
+        error = str(data.get("error") or "Không xác định")
         self._set_text_value("iq_match_status", f"Status: Loi {stage} - {error}")
         self._set_text_color("iq_match_status", _COLOR_ERR)
 
@@ -810,21 +810,21 @@ class IChingPanel(BasePanel):
         if dpg.does_item_exist("iq_an_que_btn"):
             dpg.configure_item("iq_an_que_btn", enabled=True)
         if not self._current_result and dpg.does_item_exist("iq_match_status"):
-            self._set_text_value("iq_match_status", "Status: Chua co ket qua")
+            self._set_text_value("iq_match_status", "Status: Chưa có kết quả")
             self._set_text_color("iq_match_status", _COLOR_INFO)
 
     def _render_verdict(self, model: str, verdict: str) -> None:
         tag = f"iq_{model}_verdict"
         normalized = verdict.upper()
         if normalized == "YES":
-            self._set_text_value(tag, "NEN DAT CUOC")
+            self._set_text_value(tag, "NÊN ĐẶT CƯỢC")
             self._set_text_color(tag, _COLOR_VERDICT_YES)
             return
         if normalized == "NO":
-            self._set_text_value(tag, "KHONG NEN DAT CUOC")
+            self._set_text_value(tag, "KHÔNG NÊN ĐẶT CƯỢC")
             self._set_text_color(tag, _COLOR_VERDICT_NO)
             return
-        self._set_text_value(tag, "KHONG XAC DINH")
+        self._set_text_value(tag, "KHÔNG XÁC ĐỊNH")
         self._set_text_color(tag, _COLOR_VERDICT_UNKNOWN)
 
     def _render_result(self, result: IChingResult) -> None:
