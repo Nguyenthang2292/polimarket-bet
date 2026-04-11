@@ -1,10 +1,10 @@
-from src.gui.panels import control, hedge, iching, manual_signal, paper, pipeline, take_profit_positions
+from src.gui.panels import btc_auto, control, hedge, iching, paper, pipeline, take_profit_positions
 
 __all__ = [
+    "btc_auto",
     "control",
     "hedge",
     "iching",
-    "manual_signal",
     "paper",
     "pipeline",
     "take_profit_positions",

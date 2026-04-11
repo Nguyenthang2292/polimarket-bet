@@ -4,8 +4,8 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 
-from src.manual_signal.market_lookup import PolymarketMarketLookup
-from src.manual_signal.models import MatchInput
+from src.iching.weighted_agents.market_lookup import PolymarketMarketLookup
+from src.iching.weighted_agents.models import MatchInput
 
 
 def _make_match(home: str = "Chiefs", away: str = "Ravens", league: str = "NFL") -> MatchInput:
@@ -73,7 +73,7 @@ def test_score_no_match() -> None:
 @pytest.mark.asyncio
 async def test_lookup_returns_not_found_on_empty_response() -> None:
     lookup = PolymarketMarketLookup()
-    with patch("src.manual_signal.market_lookup.httpx.AsyncClient") as mock_client_cls:
+    with patch("src.iching.weighted_agents.market_lookup.httpx.AsyncClient") as mock_client_cls:
         mock_client = AsyncMock()
         mock_client.__aenter__ = AsyncMock(return_value=mock_client)
         mock_client.__aexit__ = AsyncMock(return_value=False)
@@ -101,7 +101,7 @@ async def test_lookup_returns_block_when_odds_low() -> None:
         "outcomes": '["Chiefs", "Ravens"]',
         "outcomePrices": '["0.30", "0.70"]',
     }
-    with patch("src.manual_signal.market_lookup.httpx.AsyncClient") as mock_client_cls:
+    with patch("src.iching.weighted_agents.market_lookup.httpx.AsyncClient") as mock_client_cls:
         mock_client = AsyncMock()
         mock_client.__aenter__ = AsyncMock(return_value=mock_client)
         mock_client.__aexit__ = AsyncMock(return_value=False)
@@ -118,3 +118,4 @@ async def test_lookup_returns_block_when_odds_low() -> None:
 
     assert result.odds_filter == "BLOCK"
     assert result.home_odds == pytest.approx(0.30)
+

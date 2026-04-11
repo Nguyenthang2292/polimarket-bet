@@ -6,7 +6,7 @@ from typing import Any, cast
 import httpx
 
 from src.hedge.models import HedgeMarket
-from src.manual_signal.polymarket_link import (
+from src.iching.weighted_agents.polymarket_link import (
     GAMMA_BASE,
     PolymarketLinkResolver,
     is_supported_polymarket_link,
@@ -124,8 +124,11 @@ class HedgeResolver:
             return []
         values: list[float] = []
         for item in cast(list[object], data):
+            if not isinstance(item, (int, float, str)):
+                return []
             try:
                 values.append(float(item))
             except (TypeError, ValueError):
                 return []
         return values
+

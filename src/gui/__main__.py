@@ -397,7 +397,7 @@ def main() -> None:
     from src.enrichment.signal_extractor import SignalExtractor
     from src.gui.models.control_proxy import ControlProxy
     from src.gui.models.open_orders_fetcher import OpenOrdersFetcher
-    from src.gui.panels import control, hedge, iching, manual_signal, paper, pipeline, take_profit_positions
+    from src.gui.panels import btc_auto, control, hedge, iching, paper, pipeline, take_profit_positions
     from src.hedge import (
         HedgeCalculator,
         HedgeExecutionService,
@@ -405,16 +405,8 @@ def main() -> None:
         HedgeResolver,
         QuickHedgeOrchestrator,
     )
-    from src.manual_signal.live_scanner import LiveBetScanner
-    from src.manual_signal.live_state import (
-        ChainLiveStateVerifier,
-        GeminiSearchLiveStateVerifier,
-        LiveStateVerifier,
-        SportradarLiveStateVerifier,
-    )
-    from src.manual_signal.market_lookup import PolymarketMarketLookup
-    from src.manual_signal.time_checker import TimeChecker
-    from src.manual_signal.runner import ManualSignalRunner, MockManualSignalRunner
+    from src.iching.weighted_agents.market_lookup import PolymarketMarketLookup
+    from src.iching.weighted_agents.runner import WeightedAgentsRunner
     from src.ingestion.polymarket_client import PolymarketClient
     from src.execution.clob_client import CLOBClient
     from src.execution.market_close_executor import MarketCloseExecutor
@@ -674,48 +666,19 @@ def main() -> None:
     live_bet_scanner = None
     if not MOCK_MODE:
         market_lookup = PolymarketMarketLookup(timeout=10.0)
-        if shared_gemini_client is not None:
-            time_checker = TimeChecker(
-                gemini_client=shared_gemini_client,
-                market_lookup=market_lookup,
-            )
-        live_verifiers: list[LiveStateVerifier] = []
-        if shared_gemini_client is not None:
-            live_verifiers.append(GeminiSearchLiveStateVerifier(shared_gemini_client))
-        if settings.sportradar_api_key.strip():
-            live_verifiers.append(
-                SportradarLiveStateVerifier(
-                    api_key=settings.sportradar_api_key,
-                    access_level=settings.sportradar_access_level,
-                    language=settings.sportradar_language,
-                    timeout=settings.sportradar_timeout,
-                )
-            )
-        live_state_verifier: LiveStateVerifier | None = None
-        if len(live_verifiers) == 1:
-            live_state_verifier = live_verifiers[0]
-        elif live_verifiers:
-            live_state_verifier = ChainLiveStateVerifier(live_verifiers)
-        live_bet_scanner = LiveBetScanner(
-            polymarket_client=PolymarketClient(timeout=10.0),
-            live_state_verifier=live_state_verifier,
-            require_external_verification=True,
-        )
 
-    manual_runner: ManualSignalRunner | MockManualSignalRunner
-    if MOCK_MODE or shared_grok_client is None:
-        manual_runner = MockManualSignalRunner(bus=bus)
-    else:
-        manual_runner = ManualSignalRunner(
+    wa_runner: WeightedAgentsRunner | None = None
+    if (
+        shared_grok_client is not None
+        and shared_gemini_client is not None
+        and shared_serp_client is not None
+    ):
+        wa_runner = WeightedAgentsRunner(
             bus=bus,
             grok_client=shared_grok_client,
             gemini_client=shared_gemini_client,
             serp_client=shared_serp_client,
             pytrends_adapter=pytrends_adapter,
-            iching_filter=iching_filter_instance,
-            dynamo_reader=dynamo,
-            martingale_repo=MartingaleRepository(prefix=settings.dynamodb_table_prefix),
-            market_lookup=market_lookup,
         )
 
     hedge_resolver = HedgeResolver(timeout=10.0)
@@ -804,6 +767,21 @@ def main() -> None:
         gemini_client=iching_llm_client,
         grok_client=shared_grok_client,
         market_lookup=market_lookup,
+        wa_runner=wa_runner,
+    )
+    PANEL_REGISTRY["btc_auto"] = btc_auto.BTCAutoPanel(
+        bus=bus,
+        clob_client=None if MOCK_MODE else CLOBClient(
+            host=settings.polymarket_host,
+            chain_id=settings.polymarket_chain_id,
+            private_key=settings.polymarket_private_key,
+            api_key=settings.polymarket_api_key,
+            api_secret=settings.polymarket_api_secret,
+            api_passphrase=settings.polymarket_api_passphrase,
+            funder_address=settings.polymarket_funder_address,
+            signature_type=settings.polymarket_signature_type,
+            dry_run=settings.dry_run,
+        ),
     )
     PANEL_REGISTRY["paper"] = paper.PaperPanel(
         bus=bus,
@@ -812,13 +790,6 @@ def main() -> None:
         replay_engine=paper_replay_engine,
         scan_controller=paper_scan_controller,
         enabled=settings.paper_mode,
-    )
-    PANEL_REGISTRY["manual_signal"] = manual_signal.ManualSignalPanel(
-        bus=bus,
-        runner=manual_runner,
-        proxy=control_proxy,
-        scanner=live_bet_scanner,
-        time_checker=time_checker,
     )
     PANEL_REGISTRY["hedge"] = hedge.HedgePanel(
         bus=bus,
@@ -863,13 +834,7 @@ def main() -> None:
             heartbeat_service.stop()
         if shared_provider_mesh is not None:
             try:
-                _mesh_loop = getattr(manual_runner, "event_loop", None)
-                if _mesh_loop is not None and not _mesh_loop.is_closed():
-                    asyncio.run_coroutine_threadsafe(
-                        shared_provider_mesh.shutdown(), _mesh_loop
-                    ).result(timeout=3.0)
-                else:
-                    asyncio.run(shared_provider_mesh.shutdown())
+                asyncio.run(shared_provider_mesh.shutdown())
             except Exception:
                 pass
         log_capture.uninstall()
@@ -877,5 +842,6 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
 
 

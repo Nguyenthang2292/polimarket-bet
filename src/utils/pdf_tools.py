@@ -148,7 +148,7 @@ def _emit_progress(progress_callback: ProgressCallback | None, processed: int, t
 def _detect_vram_gb() -> float:
     """Trả về VRAM GPU đầu tiên (GB). Trả 0.0 nếu không có GPU hoặc torch lỗi."""
     try:
-        import torch  # noqa: PLC0415
+        import torch  # type: ignore[import-not-found]  # noqa: PLC0415
 
         if torch.cuda.is_available():
             return torch.cuda.get_device_properties(0).total_memory / (1024**3)

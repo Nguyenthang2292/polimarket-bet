@@ -3,8 +3,8 @@ from __future__ import annotations
 import asyncio
 
 from src.enrichment.serp_client import SerpResult
-from src.manual_signal.models import MatchInput
-from src.manual_signal.sources import (
+from src.iching.weighted_agents.models import MatchInput
+from src.iching.weighted_agents.sources import (
     GeminiSignalSource,
     GrokSignalSource,
     SerpSignalSource,
@@ -164,7 +164,7 @@ def test_serp_signal_source_uses_serp_and_gemini_synthesis() -> None:
 
 
 def test_market_lookup_result_importable() -> None:
-    from src.manual_signal.models import MarketLookupResult
+    from src.iching.weighted_agents.models import MarketLookupResult
 
     result = MarketLookupResult(
         market_id="abc123",
@@ -176,3 +176,4 @@ def test_market_lookup_result_importable() -> None:
         warning=None,
     )
     assert result.odds_filter == "PASS"
+

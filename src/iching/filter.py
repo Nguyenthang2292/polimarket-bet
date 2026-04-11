@@ -25,12 +25,24 @@ _LLM_RETRY_BASE_DELAY_SECONDS = 0.5
 
 
 def _is_retryable_llm_error(exc: Exception) -> bool:
+    # 1. isinstance check — covers asyncio.TimeoutError, concurrent.futures.TimeoutError
     if isinstance(exc, (TimeoutError, asyncio.TimeoutError)):
         return True
 
+    # 2. httpx timeout types (ReadTimeout, ConnectTimeout, WriteTimeout, PoolTimeout)
+    #    KHÔNG kế thừa từ TimeoutError; str() thường rỗng nên phải check theo tên class.
+    exc_type_name = type(exc).__name__
+    if exc_type_name in {"ReadTimeout", "ConnectTimeout", "WriteTimeout", "PoolTimeout"}:
+        return True
+
+    # 3. String-based check (DEADLINE_EXCEEDED, 504 Gateway Timeout, v.v.)
     msg = str(exc).upper()
+    if not msg:
+        return False
     has_deadline = "DEADLINE_EXCEEDED" in msg or "DEADLINE EXCEEDED" in msg
     has_timeout = "TIMEOUT" in msg or "TIMED OUT" in msg
+    if has_timeout or has_deadline:
+        return True
     return "504" in msg and (has_deadline or has_timeout)
 
 
@@ -132,6 +144,10 @@ class _NonStreamingRAGChain(RAGChain):
         )
 
 
+class NonStreamingRAGChain(_NonStreamingRAGChain):
+    """Public wrapper for non-streaming RAG chain usage across modules."""
+
+
 class IChingFilter:
     def __init__(self, *, llm_client: Any, bus: _EventBusLike) -> None:
         self._llm_client = llm_client
@@ -158,7 +174,7 @@ class IChingFilter:
                 dong_str,
             )
 
-            chain = _NonStreamingRAGChain(
+            chain = NonStreamingRAGChain(
                 knowledge_dir=_BETTING_KNOWLEDGE_DIR,
                 llm_client=self._llm_client,
                 base_knowledge_dir=KNOWLEDGE_DIR,

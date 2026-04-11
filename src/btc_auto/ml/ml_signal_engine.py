@@ -1,0 +1,246 @@
+from __future__ import annotations
+
+import logging
+import threading
+from collections import deque
+from dataclasses import dataclass
+from pathlib import Path
+from time import perf_counter
+from typing import Any
+
+import numpy as np
+
+from src.btc_auto import MLConfig
+from src.btc_auto.ml import FeatureVector, MLSignalResult
+from src.btc_auto.ml.ensemble import WeightedEnsemble
+from src.btc_auto.ml.models import BayesianMLModel, LSTMMLModel, XGBoostMLModel
+
+
+_LOGGER = logging.getLogger(__name__)
+
+
+@dataclass(slots=True)
+class _TradeRecord:
+    values: np.ndarray
+    sequence: np.ndarray
+    won: bool
+
+
+class MLSignalEngine:
+    def __init__(self, config: MLConfig) -> None:
+        self._config = config
+        self._xgb = XGBoostMLModel()
+        self._lstm = LSTMMLModel(seq_len=config.sequence_length)
+        self._lstm_enabled = self._lstm.backend == "torch"
+        self._bayesian = BayesianMLModel()
+        self._ensemble = WeightedEnsemble(config.ensemble_weights)
+        self._live_buffer: deque[_TradeRecord] = deque(maxlen=500)
+        self._models_loaded = False
+        self._last_error: str | None = None
+        self._lock = threading.Lock()
+        self._update_thread: threading.Thread | None = None
+
+        if not self._lstm_enabled:
+            _LOGGER.warning("PyTorch unavailable; LSTM model disabled, using XGBoost+Bayesian only")
+
+    @property
+    def models_loaded(self) -> bool:
+        return self._models_loaded
+
+    @property
+    def last_error(self) -> str | None:
+        return self._last_error
+
+    def load_models(self) -> bool:
+        model_dir = Path(self._config.model_dir)
+        xgb_path = model_dir / "xgboost.pkl"
+        lstm_path = model_dir / "lstm_state.pt"
+        bayes_path = model_dir / "bayesian_buckets.pkl"
+        try:
+            required_paths = [xgb_path, bayes_path]
+            if self._lstm_enabled:
+                required_paths.append(lstm_path)
+
+            if any(not path.exists() for path in required_paths):
+                self._models_loaded = False
+                self._last_error = "missing model artifacts"
+                _LOGGER.warning("ML models not loaded: %s", self._last_error)
+                return False
+            self._xgb.load(xgb_path)
+            if self._lstm_enabled:
+                self._lstm.load(lstm_path)
+            self._bayesian.load(bayes_path)
+            self._models_loaded = True
+            self._last_error = None
+            _LOGGER.info("ML models loaded successfully (lstm_enabled=%s)", self._lstm_enabled)
+            return True
+        except Exception as exc:
+            self._models_loaded = False
+            self._last_error = str(exc)
+            _LOGGER.warning("ML models failed to load: %s", exc)
+            return False
+
+    def predict(self, feature_vector: FeatureVector) -> MLSignalResult:
+        if not self._models_loaded:
+            _LOGGER.debug("ML cold start: models are not loaded")
+            return MLSignalResult(
+                probability=0.5,
+                xgb_prob=0.5,
+                lstm_prob=0.5,
+                bayesian_prob=0.5,
+                passes_gate=True,
+                is_cold_start=True,
+            )
+
+        total_t0 = perf_counter()
+
+        xgb_t0 = perf_counter()
+        try:
+            xgb_prob = self._xgb.predict_proba(feature_vector.values)
+        except Exception as exc:
+            _LOGGER.warning("XGBoost predict failed; falling back to 0.5: %s", exc)
+            self._last_error = f"xgboost_predict_failed: {exc}"
+            xgb_prob = 0.5
+        xgb_ms = (perf_counter() - xgb_t0) * 1000.0
+
+        lstm_t0 = perf_counter()
+        if self._lstm_enabled:
+            try:
+                lstm_prob = self._lstm.predict_proba(feature_vector.sequence)
+            except Exception as exc:
+                _LOGGER.warning("LSTM predict failed; falling back to 0.5: %s", exc)
+                self._last_error = f"lstm_predict_failed: {exc}"
+                lstm_prob = 0.5
+        else:
+            lstm_prob = 0.5
+        lstm_ms = (perf_counter() - lstm_t0) * 1000.0
+
+        bayes_t0 = perf_counter()
+        try:
+            bayes_prob = self._bayesian.predict_proba(feature_vector.values)
+        except Exception as exc:
+            _LOGGER.warning("Bayesian predict failed; falling back to 0.5: %s", exc)
+            self._last_error = f"bayesian_predict_failed: {exc}"
+            bayes_prob = 0.5
+        bayes_ms = (perf_counter() - bayes_t0) * 1000.0
+
+        result = self._ensemble.predict(
+            xgb_prob=xgb_prob,
+            lstm_prob=lstm_prob,
+            bayesian_prob=bayes_prob,
+            threshold=self._config.probability_threshold,
+            is_cold_start=False,
+        )
+        total_ms = (perf_counter() - total_t0) * 1000.0
+        _LOGGER.debug(
+            "ML predict latency total=%.2fms xgb=%.2fms lstm=%.2fms bayes=%.2fms pass=%s prob=%.4f",
+            total_ms,
+            xgb_ms,
+            lstm_ms,
+            bayes_ms,
+            result.passes_gate,
+            result.probability,
+        )
+        return result
+
+    def on_trade_result(
+        self,
+        feature_vector: FeatureVector,
+        signal_direction: str,
+        won: bool,
+    ) -> None:
+        _ = signal_direction
+        record = _TradeRecord(
+            values=np.asarray(feature_vector.values, dtype=np.float32),
+            sequence=np.asarray(feature_vector.sequence, dtype=np.float32),
+            won=bool(won),
+        )
+
+        self._bayesian.update(record.values, record.won)
+
+        with self._lock:
+            self._live_buffer.append(record)
+            should_trigger = (len(self._live_buffer) % int(self._config.online_update_batch_size)) == 0
+
+        if should_trigger:
+            _LOGGER.debug("ML online update triggered at trade_count=%s", len(self._live_buffer))
+            self._start_online_update_thread()
+
+    def _start_online_update_thread(self) -> None:
+        thread = self._update_thread
+        if thread is not None and thread.is_alive():
+            return
+        self._update_thread = threading.Thread(target=self._trigger_online_update, daemon=True, name="btc-ml-online-update")
+        self._update_thread.start()
+
+    def _trigger_online_update(self) -> None:
+        _LOGGER.info("ML online update started")
+        with self._lock:
+            if not self._live_buffer:
+                return
+            live_values = np.asarray([item.values for item in self._live_buffer], dtype=np.float32)
+            live_sequences = np.asarray([item.sequence for item in self._live_buffer], dtype=np.float32)
+            live_labels = np.asarray([1 if item.won else 0 for item in self._live_buffer], dtype=np.int8)
+
+        try:
+            X_hist, y_hist = self._load_backtester_window()
+            if X_hist.size > 0:
+                X_update = np.vstack([X_hist, live_values])
+                y_update = np.concatenate([y_hist, live_labels])
+            else:
+                X_update = live_values
+                y_update = live_labels
+
+            self._xgb.update(X_update, y_update)
+            if self._lstm_enabled:
+                self._lstm.update(live_sequences, live_labels)
+
+            model_dir = Path(self._config.model_dir)
+            model_dir.mkdir(parents=True, exist_ok=True)
+            self._xgb.save(model_dir / "xgboost.pkl")
+            if self._lstm_enabled:
+                self._lstm.save(model_dir / "lstm_state.pt")
+            self._bayesian.save(model_dir / "bayesian_buckets.pkl")
+            self._models_loaded = True
+            self._last_error = None
+            _LOGGER.info("ML online update success")
+        except Exception as exc:
+            self._last_error = str(exc)
+            _LOGGER.warning("ML online update failed: %s", exc)
+
+    def _load_backtester_window(self) -> tuple[np.ndarray, np.ndarray]:
+        model_dir = Path(self._config.model_dir)
+        parquet_path = model_dir / "backtester_data.parquet"
+        if parquet_path.exists():
+            try:
+                import pandas as pd  # type: ignore[import-untyped]
+
+                df = pd.read_parquet(parquet_path)
+                feature_cols = [col for col in df.columns if str(col).startswith("feature_")]
+                if not feature_cols:
+                    return np.empty((0, 32), dtype=np.float32), np.empty((0,), dtype=np.int8)
+                if len(df) > 5000:
+                    df = df.iloc[-5000:]
+                X = np.asarray(df[feature_cols].to_numpy(), dtype=np.float32)
+                y = np.asarray(df["label"].to_numpy(), dtype=np.int8)
+                return X, y
+            except Exception:
+                pass
+
+        json_path = model_dir / "backtester_data.json"
+        if json_path.exists():
+            try:
+                import json
+
+                payload = json.loads(json_path.read_text(encoding="utf-8"))
+                feature_cols = sorted([key for key in payload.keys() if str(key).startswith("feature_")], key=lambda item: int(str(item).split("_")[1]))
+                X = np.column_stack([np.asarray(payload[name], dtype=np.float32) for name in feature_cols]).astype(np.float32)
+                y = np.asarray(payload.get("label", []), dtype=np.int8)
+                if X.shape[0] > 5000:
+                    X = X[-5000:]
+                    y = y[-5000:]
+                return X, y
+            except Exception:
+                pass
+
+        return np.empty((0, 32), dtype=np.float32), np.empty((0,), dtype=np.int8)

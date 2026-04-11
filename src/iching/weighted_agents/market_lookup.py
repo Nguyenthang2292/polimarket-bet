@@ -7,7 +7,7 @@ from typing import Any, Literal, cast
 import httpx
 import structlog
 
-from src.manual_signal.models import MatchInput, MarketLookupResult
+from src.iching.weighted_agents.models import MatchInput, MarketLookupResult
 
 logger = structlog.get_logger()
 
@@ -189,3 +189,4 @@ class PolymarketMarketLookup:
             odds_filter="PASS",
             warning=None,
         )
+

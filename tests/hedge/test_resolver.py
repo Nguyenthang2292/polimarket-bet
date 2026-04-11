@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, Mock, patch
 import pytest
 
 from src.hedge.resolver import HedgeResolver, HedgeResolverError
-from src.manual_signal.polymarket_link import PolymarketLinkMarket
+from src.iching.weighted_agents.polymarket_link import PolymarketLinkMarket
 
 
 def _linked_market() -> PolymarketLinkMarket:
@@ -113,4 +113,5 @@ async def test_resolver_token_mapping_not_by_display_order() -> None:
 
     assert market.token_for_outcome("YES") == "tok-yes"
     assert market.token_for_outcome("NO") == "tok-no"
+
 

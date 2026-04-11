@@ -18,24 +18,33 @@ def _settings_namespace() -> SimpleNamespace:
         maker_repost_timeout_sec=60,
         maker_reprice_ticks=2,
         iching_filter_enabled=False,
+        tp_pos_enabled=False,
+        tp_pos_target_pct=10.0,
+        tp_pos_slippage_pct=2.0,
+        tp_pos_scan_interval_sec=5,
+        tp_pos_retry_max=3,
+        tp_pos_retry_backoff_sec=1.0,
     )
 
 
-class _DummyTakeProfitMonitor:
-    def __init__(self) -> None:
-        self.enabled = False
-        self.target_pct = 10.0
-        self.tp_baseline: float | None = None
-
-    @property
-    def is_enabled(self) -> bool:
-        return self.enabled
-
-    def set_enabled(self, value: bool) -> None:
-        self.enabled = bool(value)
-
-    def set_target_pct(self, value: float) -> None:
-        self.target_pct = float(value)
+def _expected_persist_payload(settings_ns: SimpleNamespace) -> dict[str, object]:
+    return {
+        "risk_profile": settings_ns.risk_profile,
+        "dry_run": settings_ns.dry_run,
+        "martingale_enabled": settings_ns.martingale_enabled,
+        "paper_mode": settings_ns.paper_mode,
+        "martingale_strategy": settings_ns.martingale_strategy,
+        "sports_max_horizon_hours": settings_ns.sports_max_horizon_hours,
+        "live_orders_refresh_sec": settings_ns.live_orders_refresh_sec,
+        "maker_repost_timeout_sec": settings_ns.maker_repost_timeout_sec,
+        "maker_reprice_ticks": settings_ns.maker_reprice_ticks,
+        "tp_pos_enabled": settings_ns.tp_pos_enabled,
+        "tp_pos_target_pct": settings_ns.tp_pos_target_pct,
+        "tp_pos_slippage_pct": settings_ns.tp_pos_slippage_pct,
+        "tp_pos_scan_interval_sec": settings_ns.tp_pos_scan_interval_sec,
+        "tp_pos_retry_max": settings_ns.tp_pos_retry_max,
+        "tp_pos_retry_backoff_sec": settings_ns.tp_pos_retry_backoff_sec,
+    }
 
 
 def test_activate_kill_switch() -> None:
@@ -123,19 +132,7 @@ def test_set_risk_profile() -> None:
         proxy.set_risk_profile("LIGHT")
 
     assert settings_ns.risk_profile == "LIGHT"
-    store.save.assert_called_once_with(
-        {
-            "risk_profile": "LIGHT",
-            "dry_run": True,
-            "martingale_enabled": False,
-            "paper_mode": False,
-            "martingale_strategy": "CLASSIC",
-            "sports_max_horizon_hours": 24,
-            "live_orders_refresh_sec": 5,
-            "maker_repost_timeout_sec": 60,
-            "maker_reprice_ticks": 2,
-        }
-    )
+    store.save.assert_called_once_with(_expected_persist_payload(settings_ns))
 
 
 def test_set_dry_run() -> None:
@@ -148,19 +145,7 @@ def test_set_dry_run() -> None:
         proxy.set_dry_run(False)
 
     assert settings_ns.dry_run is False
-    store.save.assert_called_once_with(
-        {
-            "risk_profile": "AGGRESSIVE",
-            "dry_run": False,
-            "martingale_enabled": False,
-            "paper_mode": False,
-            "martingale_strategy": "CLASSIC",
-            "sports_max_horizon_hours": 24,
-            "live_orders_refresh_sec": 5,
-            "maker_repost_timeout_sec": 60,
-            "maker_reprice_ticks": 2,
-        }
-    )
+    store.save.assert_called_once_with(_expected_persist_payload(settings_ns))
 
 
 def test_set_martingale_enabled() -> None:
@@ -173,19 +158,7 @@ def test_set_martingale_enabled() -> None:
         proxy.set_martingale_enabled(True)
 
     assert settings_ns.martingale_enabled is True
-    store.save.assert_called_once_with(
-        {
-            "risk_profile": "AGGRESSIVE",
-            "dry_run": True,
-            "martingale_enabled": True,
-            "paper_mode": False,
-            "martingale_strategy": "CLASSIC",
-            "sports_max_horizon_hours": 24,
-            "live_orders_refresh_sec": 5,
-            "maker_repost_timeout_sec": 60,
-            "maker_reprice_ticks": 2,
-        }
-    )
+    store.save.assert_called_once_with(_expected_persist_payload(settings_ns))
 
 
 def test_set_martingale_strategy() -> None:
@@ -198,19 +171,7 @@ def test_set_martingale_strategy() -> None:
         proxy.set_martingale_strategy("FIBONACCI")
 
     assert settings_ns.martingale_strategy == "FIBONACCI"
-    store.save.assert_called_once_with(
-        {
-            "risk_profile": "AGGRESSIVE",
-            "dry_run": True,
-            "martingale_enabled": False,
-            "paper_mode": False,
-            "martingale_strategy": "FIBONACCI",
-            "sports_max_horizon_hours": 24,
-            "live_orders_refresh_sec": 5,
-            "maker_repost_timeout_sec": 60,
-            "maker_reprice_ticks": 2,
-        }
-    )
+    store.save.assert_called_once_with(_expected_persist_payload(settings_ns))
 
 
 def test_set_paper_mode() -> None:
@@ -223,19 +184,7 @@ def test_set_paper_mode() -> None:
         proxy.set_paper_mode(True)
 
     assert settings_ns.paper_mode is True
-    store.save.assert_called_once_with(
-        {
-            "risk_profile": "AGGRESSIVE",
-            "dry_run": True,
-            "martingale_enabled": False,
-            "paper_mode": True,
-            "martingale_strategy": "CLASSIC",
-            "sports_max_horizon_hours": 24,
-            "live_orders_refresh_sec": 5,
-            "maker_repost_timeout_sec": 60,
-            "maker_reprice_ticks": 2,
-        }
-    )
+    store.save.assert_called_once_with(_expected_persist_payload(settings_ns))
 
 
 def test_set_sports_max_horizon_hours() -> None:
@@ -248,19 +197,7 @@ def test_set_sports_max_horizon_hours() -> None:
         proxy.set_sports_max_horizon_hours(48)
 
     assert settings_ns.sports_max_horizon_hours == 48
-    store.save.assert_called_once_with(
-        {
-            "risk_profile": "AGGRESSIVE",
-            "dry_run": True,
-            "martingale_enabled": False,
-            "paper_mode": False,
-            "martingale_strategy": "CLASSIC",
-            "sports_max_horizon_hours": 48,
-            "live_orders_refresh_sec": 5,
-            "maker_repost_timeout_sec": 60,
-            "maker_reprice_ticks": 2,
-        }
-    )
+    store.save.assert_called_once_with(_expected_persist_payload(settings_ns))
 
 
 def test_set_live_orders_refresh_sec_clamps_to_minimum() -> None:
@@ -273,19 +210,7 @@ def test_set_live_orders_refresh_sec_clamps_to_minimum() -> None:
         proxy.set_live_orders_refresh_sec(0)
 
     assert settings_ns.live_orders_refresh_sec == 1
-    store.save.assert_called_once_with(
-        {
-            "risk_profile": "AGGRESSIVE",
-            "dry_run": True,
-            "martingale_enabled": False,
-            "paper_mode": False,
-            "martingale_strategy": "CLASSIC",
-            "sports_max_horizon_hours": 24,
-            "live_orders_refresh_sec": 1,
-            "maker_repost_timeout_sec": 60,
-            "maker_reprice_ticks": 2,
-        }
-    )
+    store.save.assert_called_once_with(_expected_persist_payload(settings_ns))
 
 
 def test_set_maker_repost_timeout_sec() -> None:
@@ -298,19 +223,7 @@ def test_set_maker_repost_timeout_sec() -> None:
         proxy.set_maker_repost_timeout_sec(120)
 
     assert settings_ns.maker_repost_timeout_sec == 120
-    store.save.assert_called_once_with(
-        {
-            "risk_profile": "AGGRESSIVE",
-            "dry_run": True,
-            "martingale_enabled": False,
-            "paper_mode": False,
-            "martingale_strategy": "CLASSIC",
-            "sports_max_horizon_hours": 24,
-            "live_orders_refresh_sec": 5,
-            "maker_repost_timeout_sec": 120,
-            "maker_reprice_ticks": 2,
-        }
-    )
+    store.save.assert_called_once_with(_expected_persist_payload(settings_ns))
 
 
 def test_set_maker_reprice_ticks() -> None:
@@ -323,19 +236,7 @@ def test_set_maker_reprice_ticks() -> None:
         proxy.set_maker_reprice_ticks(4)
 
     assert settings_ns.maker_reprice_ticks == 4
-    store.save.assert_called_once_with(
-        {
-            "risk_profile": "AGGRESSIVE",
-            "dry_run": True,
-            "martingale_enabled": False,
-            "paper_mode": False,
-            "martingale_strategy": "CLASSIC",
-            "sports_max_horizon_hours": 24,
-            "live_orders_refresh_sec": 5,
-            "maker_repost_timeout_sec": 60,
-            "maker_reprice_ticks": 4,
-        }
-    )
+    store.save.assert_called_once_with(_expected_persist_payload(settings_ns))
 
 
 def test_set_iching_filter_enabled_is_in_memory_only() -> None:
@@ -352,46 +253,56 @@ def test_set_iching_filter_enabled_is_in_memory_only() -> None:
     store.save.assert_not_called()
 
 
-def test_take_profit_methods_forward_to_monitor_and_remain_in_memory() -> None:
-    store = MagicMock()
-    store.load.return_value = dict(DEFAULTS)
-    settings_ns = _settings_namespace()
-    tp_monitor = _DummyTakeProfitMonitor()
-
-    with patch("src.gui.models.control_proxy.settings", settings_ns):
-        proxy = ControlProxy(config_store=store, take_profit_monitor=tp_monitor)
-        store.save.reset_mock()
-        proxy.set_take_profit_enabled(True)
-        proxy.set_take_profit_pct(12.5)
-
-    assert tp_monitor.is_enabled is True
-    assert tp_monitor.target_pct == 12.5
-    store.save.assert_not_called()
-
-
-def test_get_take_profit_state_defaults_without_monitor() -> None:
+def test_set_tp_pos_enabled_persists() -> None:
     store = MagicMock()
     store.load.return_value = dict(DEFAULTS)
     settings_ns = _settings_namespace()
 
     with patch("src.gui.models.control_proxy.settings", settings_ns):
         proxy = ControlProxy(config_store=store)
-        state = proxy.get_take_profit_state()
+        store.save.reset_mock()
+        proxy.set_tp_pos_enabled(True)
 
-    assert state == {"enabled": False, "target_pct": 10.0, "baseline": None}
+    assert settings_ns.tp_pos_enabled is True
+    store.save.assert_called_once_with(_expected_persist_payload(settings_ns))
 
 
-def test_get_take_profit_state_reads_monitor_values() -> None:
+def test_set_tp_pos_target_pct_persists() -> None:
     store = MagicMock()
     store.load.return_value = dict(DEFAULTS)
     settings_ns = _settings_namespace()
-    tp_monitor = _DummyTakeProfitMonitor()
-    tp_monitor.enabled = True
-    tp_monitor.target_pct = 7.5
-    tp_monitor.tp_baseline = 1234.56
 
     with patch("src.gui.models.control_proxy.settings", settings_ns):
-        proxy = ControlProxy(config_store=store, take_profit_monitor=tp_monitor)
-        state = proxy.get_take_profit_state()
+        proxy = ControlProxy(config_store=store)
+        store.save.reset_mock()
+        proxy.set_tp_pos_target_pct(12.5)
 
-    assert state == {"enabled": True, "target_pct": 7.5, "baseline": 1234.56}
+    assert settings_ns.tp_pos_target_pct == 12.5
+    store.save.assert_called_once_with(_expected_persist_payload(settings_ns))
+
+
+def test_get_take_profit_positions_config_reads_settings() -> None:
+    store = MagicMock()
+    store.load.return_value = {
+        **dict(DEFAULTS),
+        "tp_pos_enabled": True,
+        "tp_pos_target_pct": 7.5,
+        "tp_pos_slippage_pct": 1.25,
+        "tp_pos_scan_interval_sec": 9,
+        "tp_pos_retry_max": 5,
+        "tp_pos_retry_backoff_sec": 2.25,
+    }
+    settings_ns = _settings_namespace()
+
+    with patch("src.gui.models.control_proxy.settings", settings_ns):
+        proxy = ControlProxy(config_store=store)
+        state = proxy.get_take_profit_positions_config()
+
+    assert state == {
+        "tp_pos_enabled": True,
+        "tp_pos_target_pct": 7.5,
+        "tp_pos_slippage_pct": 1.25,
+        "tp_pos_scan_interval_sec": 9,
+        "tp_pos_retry_max": 5,
+        "tp_pos_retry_backoff_sec": 2.25,
+    }

@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Sequence
 
-from src.manual_signal.models import SourceResult, WinnerPrediction
+from src.iching.weighted_agents.models import SourceResult, WinnerPrediction
 
 
 class WeightedAggregator:
@@ -48,3 +48,4 @@ class WeightedAggregator:
             sources=all_sources,
             sources_agreement=agreement,
         )
+

@@ -2,9 +2,16 @@ from __future__ import annotations
 
 import asyncio
 import itertools
+from typing import Protocol
 
 
 _SEARCH_HEDGE_DELAY_SECONDS = 5.0
+
+
+class _GeminiClientProtocol(Protocol):
+    async def complete(self, prompt: str) -> str: ...
+
+    async def complete_with_search(self, prompt: str) -> str: ...
 
 
 class RotatingGeminiClient:
@@ -26,7 +33,9 @@ class RotatingGeminiClient:
 
         if not api_keys:
             raise ValueError("RotatingGeminiClient requires at least one API key")
-        self._clients = [GeminiTextClient(api_key=k, model=model) for k in api_keys]
+        self._clients: list[_GeminiClientProtocol] = [
+            GeminiTextClient(api_key=k, model=model) for k in api_keys
+        ]
         self._counter = itertools.count()
 
     # ------------------------------------------------------------------
@@ -73,7 +82,7 @@ class RotatingGeminiClient:
             return await ordered_clients[0].complete_with_search(prompt)
         return await self._complete_with_search_hedged(prompt, ordered_clients)
 
-    async def _complete_with_search_hedged(self, prompt: str, clients: list[object]) -> str:
+    async def _complete_with_search_hedged(self, prompt: str, clients: list[_GeminiClientProtocol]) -> str:
         active_tasks: set[asyncio.Task[str]] = set()
         remaining_clients = list(clients)
         errors: list[Exception] = []

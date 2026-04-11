@@ -13,9 +13,8 @@ from src.config import settings
 from src.gui.event_bus import AppEventBus
 from src.gui.models.control_proxy import ControlProxy
 from src.gui.panels.base import BasePanel
-from src.manual_signal.models import TimeCheckResult
-from src.manual_signal.polymarket_link import is_supported_polymarket_link
-from src.manual_signal.time_checker import EARLY_MATCH_THRESHOLD, TimeChecker
+from src.iching.weighted_agents.models import TimeCheckResult
+from src.iching.weighted_agents.polymarket_link import is_supported_polymarket_link
 
 MAX_LOG_LINES = 400
 _LOG_COLORS: dict[str, tuple[int, int, int]] = {
@@ -37,6 +36,7 @@ _TAG_TIME_CHECK_WARN_EARLY = "tp_time_check_warn_early"
 _TAG_TIME_CHECK_ERROR = "tp_time_check_error"
 _OVERRIDE_THRESHOLD_COLOR = (247, 37, 133)
 _MATRIX_TEXT_COLOR = (0, 255, 65)
+EARLY_MATCH_THRESHOLD = 0.60
 
 
 def _dpg_int(name: str, default: int = 0) -> int:
@@ -55,7 +55,7 @@ class TakeProfitPositionsPanel(BasePanel):
         bus: AppEventBus,
         proxy: ControlProxy,
         service: object | None = None,
-        time_checker: TimeChecker | None = None,
+        time_checker: Any | None = None,
     ) -> None:
         super().__init__(bus, tag="panel_tp")
         self._proxy = proxy
@@ -1077,3 +1077,4 @@ class TakeProfitPositionsPanel(BasePanel):
         if value < 0:
             return (255, 107, 107)
         return (220, 220, 220)
+

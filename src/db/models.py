@@ -209,4 +209,29 @@ TABLE_DEFINITIONS: dict[str, DynamoTableDefinition] = {
             ),
         ),
     ),
+    "btc_auto_sessions": DynamoTableDefinition(
+        logical_name="btc_auto_sessions",
+        gsis=(
+            DynamoGlobalSecondaryIndexDefinition(
+                name="gsi_status",
+                partition_key="status",
+                sort_key="started_at",
+            ),
+        ),
+    ),
+    "btc_auto_trades": DynamoTableDefinition(
+        logical_name="btc_auto_trades",
+        gsis=(
+            DynamoGlobalSecondaryIndexDefinition(
+                name="gsi_session_id",
+                partition_key="session_id",
+                sort_key="placed_at",
+            ),
+            DynamoGlobalSecondaryIndexDefinition(
+                name="gsi_status",
+                partition_key="status",
+                sort_key="placed_at",
+            ),
+        ),
+    ),
 }

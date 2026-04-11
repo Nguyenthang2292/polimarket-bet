@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, cast
 
 import dearpygui.dearpygui as dpg
 
@@ -29,7 +29,9 @@ class BasePanel(ABC):
     @staticmethod
     def _payload_dict(payload: Any) -> dict[str, Any]:
         if isinstance(payload, dict):
-            return payload
+            # Normalize keys to string so return type is always dict[str, Any].
+            raw_payload = cast(dict[Any, Any], payload)
+            return {str(key): value for key, value in raw_payload.items()}
         return {}
 
     @staticmethod
@@ -159,7 +161,8 @@ class BasePanel(ABC):
         if isinstance(reasons, str):
             values = [reasons]
         elif isinstance(reasons, (list, tuple)):
-            values = [str(item) for item in reasons if str(item).strip()]
+            items = list(cast(list[Any] | tuple[Any, ...], reasons))
+            values = [str(item) for item in items if str(item).strip()]
         else:
             values = [str(reasons)]
         values = [value.strip() for value in values if value.strip()]

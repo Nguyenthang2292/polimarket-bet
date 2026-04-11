@@ -29,6 +29,7 @@ build/
 control_config.yaml
 models/*
 !models/.gitkeep
+models/btc_ml/
 
 # Small PDF AWS local config
 small_pdf_helpers/aws/aws_config.json

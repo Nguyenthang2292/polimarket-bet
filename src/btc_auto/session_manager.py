@@ -1,0 +1,244 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from decimal import Decimal
+from typing import Any, Literal, cast
+
+from src.db.engine import get_table
+
+# Fix 5: Fixed primary key used to store a "latest session" pointer item.
+# Reading the latest session requires two cheap get_item calls instead of a
+# full table scan, which is unbounded in cost as history grows.
+_LATEST_PK = "BTC_SESSION_LATEST"
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _to_decimal(value: Any) -> Any:
+    if isinstance(value, float):
+        return Decimal(str(value))
+    if isinstance(value, dict):
+        return {str(key): _to_decimal(inner) for key, inner in value.items()}
+    if isinstance(value, list):
+        return [_to_decimal(item) for item in value]
+    return value
+
+
+def _to_plain(value: Any) -> Any:
+    if isinstance(value, Decimal):
+        return float(value)
+    if isinstance(value, dict):
+        return {str(key): _to_plain(inner) for key, inner in value.items()}
+    if isinstance(value, list):
+        return [_to_plain(item) for item in value]
+    return value
+
+
+@dataclass(slots=True)
+class SessionState:
+    session_id: str = ""
+    status: Literal["IDLE", "RUNNING", "STOPPED"] = "IDLE"
+    capital_initial: float = 0.0
+    capital_current: float = 0.0
+    pnl_pct: float = 0.0
+    tp_target_pct: float = 0.0
+    sl_floor_pct: float = 0.0
+    trades_won: int = 0
+    trades_lost: int = 0
+    active_position: dict[str, Any] | None = None
+    started_at: datetime | None = None
+    stopped_reason: str | None = None
+
+
+class BTCSessionManager:
+    def __init__(
+        self,
+        *,
+        table_prefix: str | None = None,
+        table: Any | None = None,
+    ) -> None:
+        self._table = table or get_table("btc_auto_sessions", prefix=table_prefix)
+        self._storage_available = True
+        self._state = SessionState()
+        self._load_latest()
+
+    def get_state(self) -> SessionState:
+        return self._state
+
+    def start_session(
+        self,
+        capital: float,
+        tp_pct: float,
+        sl_pct: float,
+        *,
+        config_snapshot: dict[str, Any] | None = None,
+    ) -> None:
+        now = _utc_now()
+        self._state = SessionState(
+            session_id=f"btc_{int(now.timestamp())}",
+            status="RUNNING",
+            capital_initial=float(capital),
+            capital_current=float(capital),
+            pnl_pct=0.0,
+            tp_target_pct=float(tp_pct),
+            sl_floor_pct=float(sl_pct),
+            trades_won=0,
+            trades_lost=0,
+            active_position=None,
+            started_at=now,
+            stopped_reason=None,
+        )
+        self._persist(config_snapshot=config_snapshot)
+        self._persist_latest_pointer()
+
+    def stop_session(self, reason: str) -> None:
+        if self._state.status == "IDLE":
+            return
+        self._state.status = "STOPPED"
+        self._state.stopped_reason = str(reason)
+        self._persist()
+
+    def set_active_position(self, position: dict[str, Any]) -> None:
+        self._state.active_position = dict(position)
+        self._persist()
+
+    def clear_active_position(self) -> None:
+        self._state.active_position = None
+        self._persist()
+
+    def on_trade_result(self, pnl_usdc: float) -> str | None:
+        pnl_value = float(pnl_usdc)
+        self._state.capital_current += pnl_value
+        if pnl_value >= 0:
+            self._state.trades_won += 1
+        else:
+            self._state.trades_lost += 1
+        self._state.pnl_pct = self._compute_pnl_pct()
+        stop_reason = self._check_tp_sl()
+        if stop_reason:
+            self._state.status = "STOPPED"
+            self._state.stopped_reason = stop_reason
+        self._persist()
+        return stop_reason
+
+    def _compute_pnl_pct(self) -> float:
+        if self._state.capital_initial <= 0:
+            return 0.0
+        return (
+            (self._state.capital_current - self._state.capital_initial) / self._state.capital_initial
+        ) * 100.0
+
+    def _check_tp_sl(self) -> str | None:
+        pnl_pct = self._compute_pnl_pct()
+        if pnl_pct >= self._state.tp_target_pct:
+            return "TP_HIT"
+        if pnl_pct <= -self._state.sl_floor_pct:
+            return "SL_HIT"
+        return None
+
+    def _persist_latest_pointer(self) -> None:
+        """Write a fixed-key pointer so _load_latest can use get_item instead of scan."""
+        if not self._storage_available or not self._state.session_id:
+            return
+        try:
+            self._table.put_item(Item={
+                "pk": _LATEST_PK,
+                "sk": "META",
+                "session_id": self._state.session_id,
+                "updated_at": _utc_now().isoformat(),
+            })
+        except Exception:
+            pass
+
+    def _persist(self, *, config_snapshot: dict[str, Any] | None = None) -> None:
+        if not self._storage_available:
+            return
+        if not self._state.session_id:
+            return
+        item = {
+            "pk": f"BTC_SESSION#{self._state.session_id}",
+            "sk": "META",
+            "session_id": self._state.session_id,
+            "status": self._state.status,
+            "capital_initial": self._state.capital_initial,
+            "capital_current": self._state.capital_current,
+            "pnl_pct": self._state.pnl_pct,
+            "tp_target_pct": self._state.tp_target_pct,
+            "sl_floor_pct": self._state.sl_floor_pct,
+            "trades_won": self._state.trades_won,
+            "trades_lost": self._state.trades_lost,
+            "active_position": self._state.active_position,
+            "started_at": self._state.started_at.isoformat() if self._state.started_at else None,
+            "updated_at": _utc_now().isoformat(),
+            "stopped_reason": self._state.stopped_reason,
+            "config_snapshot": config_snapshot,
+        }
+        try:
+            self._table.put_item(Item={key: _to_decimal(value) for key, value in item.items() if value is not None})
+        except Exception as exc:
+            self._storage_available = False
+            if "ResourceNotFoundException" in str(exc):
+                return
+            return
+
+    def _load_latest(self) -> None:
+        # Fix 5: Use two cheap get_item calls via the latest-pointer pattern instead
+        # of an unbounded table.scan() that grows in cost with every session stored.
+        if not self._storage_available:
+            return
+
+        # Step 1: read the pointer to find the most recent session_id.
+        try:
+            pointer_response = self._table.get_item(Key={"pk": _LATEST_PK, "sk": "META"})
+        except Exception as exc:
+            self._storage_available = False
+            if "ResourceNotFoundException" in str(exc):
+                return
+            return
+
+        pointer = pointer_response.get("Item")
+        if not isinstance(pointer, dict):
+            return
+        session_id = str(_to_plain(pointer).get("session_id") or "")
+        if not session_id:
+            return
+
+        # Step 2: fetch the actual session item by its primary key.
+        try:
+            session_response = self._table.get_item(
+                Key={"pk": f"BTC_SESSION#{session_id}", "sk": "META"}
+            )
+        except Exception:
+            return
+
+        raw_item = session_response.get("Item")
+        if not isinstance(raw_item, dict):
+            return
+        latest = cast(dict[str, Any], _to_plain(raw_item))
+
+        self._state = SessionState(
+            session_id=str(latest.get("session_id") or ""),
+            status=str(latest.get("status") or "IDLE").upper(),  # type: ignore[arg-type]
+            capital_initial=float(latest.get("capital_initial") or 0.0),
+            capital_current=float(latest.get("capital_current") or 0.0),
+            pnl_pct=float(latest.get("pnl_pct") or 0.0),
+            tp_target_pct=float(latest.get("tp_target_pct") or 0.0),
+            sl_floor_pct=float(latest.get("sl_floor_pct") or 0.0),
+            trades_won=int(latest.get("trades_won") or 0),
+            trades_lost=int(latest.get("trades_lost") or 0),
+            active_position=latest.get("active_position") if isinstance(latest.get("active_position"), dict) else None,
+            started_at=_parse_iso(latest.get("started_at")),
+            stopped_reason=str(latest.get("stopped_reason")) if latest.get("stopped_reason") else None,
+        )
+
+
+def _parse_iso(value: Any) -> datetime | None:
+    if value is None:
+        return None
+    try:
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None

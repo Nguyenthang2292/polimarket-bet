@@ -1,0 +1,299 @@
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any, Literal
+
+IndicatorKey = Literal["rsi", "ema_cross", "macd", "volume", "bollinger"]
+INDICATOR_KEYS: tuple[IndicatorKey, ...] = ("rsi", "ema_cross", "macd", "volume", "bollinger")
+
+PRESET_WEIGHTS: dict[str, dict[IndicatorKey, float]] = {
+    "momentum": {
+        "rsi": 30.0,
+        "ema_cross": 25.0,
+        "macd": 20.0,
+        "volume": 25.0,
+        "bollinger": 0.0,
+    },
+    "trend": {
+        "rsi": 15.0,
+        "ema_cross": 35.0,
+        "macd": 30.0,
+        "volume": 5.0,
+        "bollinger": 15.0,
+    },
+    "volatility": {
+        "rsi": 20.0,
+        "ema_cross": 10.0,
+        "macd": 15.0,
+        "volume": 20.0,
+        "bollinger": 35.0,
+    },
+}
+
+
+def _coerce_float(value: Any, default: float) -> float:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return float(default)
+
+
+def _coerce_int(value: Any, default: int) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return int(default)
+
+
+def _as_mapping(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _normalize_weights(raw: dict[str, Any] | None, profile: str) -> dict[IndicatorKey, float]:
+    base = PRESET_WEIGHTS.get(profile, PRESET_WEIGHTS["momentum"])
+    merged: dict[IndicatorKey, float] = dict(base)
+    if raw:
+        for key in INDICATOR_KEYS:
+            if key in raw:
+                merged[key] = max(0.0, _coerce_float(raw[key], merged[key]))
+
+    total = sum(merged.values())
+    if total <= 0:
+        merged = dict(PRESET_WEIGHTS["momentum"])
+        total = sum(merged.values())
+    normalized: dict[IndicatorKey, float] = {}
+    for key in INDICATOR_KEYS:
+        normalized[key] = merged[key] / total
+    return normalized
+
+
+@dataclass(slots=True)
+class BTCSignalConfig:
+    ccxt_exchange: str = "binance"
+    symbol: str = "BTC/USDT"
+    timeframe: str = "1m"
+    candles_lookback: int = 50
+    poll_interval_sec: int = 30
+    score_threshold: int = 65
+    preset_profile: str = "momentum"
+    weights: dict[IndicatorKey, float] = field(
+        default_factory=lambda: _normalize_weights(None, "momentum")
+    )
+
+
+@dataclass(slots=True)
+class BTCEntryConfig:
+    poly_ratio_min: float = 52.0
+    poly_ratio_max: float = 75.0
+
+
+@dataclass(slots=True)
+class BTCSizingConfig:
+    mode: Literal["fixed", "kelly"] = "fixed"
+    fixed_amount_usdc: float = 10.0
+    kelly_fraction: float = 0.5
+    max_single_bet_usdc: float = 100.0
+
+
+@dataclass(slots=True)
+class BTCSessionConfig:
+    tp_pct: float = 10.0
+    sl_pct: float = 15.0
+
+
+@dataclass(slots=True)
+class EnsembleWeights:
+    xgboost: float = 0.50
+    lstm: float = 0.35
+    bayesian: float = 0.15
+
+    def normalized(self) -> "EnsembleWeights":
+        total = float(self.xgboost + self.lstm + self.bayesian)
+        if total <= 0.0:
+            return EnsembleWeights()
+        return EnsembleWeights(
+            xgboost=float(self.xgboost) / total,
+            lstm=float(self.lstm) / total,
+            bayesian=float(self.bayesian) / total,
+        )
+
+
+@dataclass(slots=True)
+class MLBacktesterConfig:
+    months_history: int = 6
+    symbol: str = "BTC/USDT"
+    timeframe: str = "1m"
+
+
+@dataclass(slots=True)
+class MLConfig:
+    enabled: bool = False
+    probability_threshold: float = 0.60
+    sequence_length: int = 20
+    online_update_batch_size: int = 10
+    ensemble_weights: EnsembleWeights = field(default_factory=EnsembleWeights)
+    model_dir: str = "models/btc_ml"
+    backtester: MLBacktesterConfig = field(default_factory=MLBacktesterConfig)
+
+
+@dataclass(slots=True)
+class BTCAutoConfig:
+    enabled: bool = False
+    signal: BTCSignalConfig = field(default_factory=BTCSignalConfig)
+    entry: BTCEntryConfig = field(default_factory=BTCEntryConfig)
+    sizing: BTCSizingConfig = field(default_factory=BTCSizingConfig)
+    session: BTCSessionConfig = field(default_factory=BTCSessionConfig)
+    ml: MLConfig = field(default_factory=MLConfig)
+
+    @classmethod
+    def from_mapping(cls, raw: dict[str, Any] | None) -> "BTCAutoConfig":
+        payload = raw or {}
+        signal_raw = _as_mapping(payload.get("signal"))
+        entry_raw = _as_mapping(payload.get("entry"))
+        sizing_raw = _as_mapping(payload.get("sizing"))
+        session_raw = _as_mapping(payload.get("session"))
+        ml_raw = _as_mapping(payload.get("ml"))
+
+        profile = str(signal_raw.get("preset_profile", "momentum")).strip().lower() or "momentum"
+        if profile not in PRESET_WEIGHTS and profile != "custom":
+            profile = "momentum"
+        if profile == "custom":
+            profile_for_default = "momentum"
+        else:
+            profile_for_default = profile
+
+        score_threshold = _coerce_int(signal_raw.get("score_threshold"), 65)
+        score_threshold = min(max(score_threshold, 1), 99)
+
+        signal = BTCSignalConfig(
+            ccxt_exchange=str(signal_raw.get("ccxt_exchange", "binance")),
+            symbol=str(signal_raw.get("symbol", "BTC/USDT")),
+            timeframe=str(signal_raw.get("timeframe", "1m")),
+            candles_lookback=max(20, _coerce_int(signal_raw.get("candles_lookback"), 50)),
+            poll_interval_sec=max(5, _coerce_int(signal_raw.get("poll_interval_sec"), 30)),
+            score_threshold=score_threshold,
+            preset_profile=profile,
+            weights=_normalize_weights(
+                signal_raw.get("weights") if isinstance(signal_raw.get("weights"), dict) else None,
+                profile_for_default,
+            ),
+        )
+        entry = BTCEntryConfig(
+            poly_ratio_min=max(0.0, min(100.0, _coerce_float(entry_raw.get("poly_ratio_min"), 52.0))),
+            poly_ratio_max=max(0.0, min(100.0, _coerce_float(entry_raw.get("poly_ratio_max"), 75.0))),
+        )
+        if entry.poly_ratio_min > entry.poly_ratio_max:
+            entry.poly_ratio_min, entry.poly_ratio_max = entry.poly_ratio_max, entry.poly_ratio_min
+
+        sizing_mode_raw = str(sizing_raw.get("mode", "fixed")).strip().lower()
+        sizing_mode: Literal["fixed", "kelly"] = "fixed"
+        if sizing_mode_raw == "kelly":
+            sizing_mode = "fixed"
+        elif sizing_mode_raw == "fixed":
+            sizing_mode = "fixed"
+        else:
+            sizing_mode = "fixed"
+        if sizing_mode_raw == "kelly":
+            sizing_mode = "kelly"
+        sizing = BTCSizingConfig(
+            mode=sizing_mode,
+            fixed_amount_usdc=max(1.0, _coerce_float(sizing_raw.get("fixed_amount_usdc"), 10.0)),
+            kelly_fraction=max(0.0, min(1.0, _coerce_float(sizing_raw.get("kelly_fraction"), 0.5))),
+            max_single_bet_usdc=max(1.0, _coerce_float(sizing_raw.get("max_single_bet_usdc"), 100.0)),
+        )
+        session = BTCSessionConfig(
+            tp_pct=max(0.1, _coerce_float(session_raw.get("tp_pct"), 10.0)),
+            sl_pct=max(0.1, _coerce_float(session_raw.get("sl_pct"), 15.0)),
+        )
+
+        backtester_raw = _as_mapping(ml_raw.get("backtester"))
+        ensemble_raw = _as_mapping(ml_raw.get("ensemble_weights"))
+        ensemble_weights = EnsembleWeights(
+            xgboost=max(0.0, _coerce_float(ensemble_raw.get("xgboost"), 0.50)),
+            lstm=max(0.0, _coerce_float(ensemble_raw.get("lstm"), 0.35)),
+            bayesian=max(0.0, _coerce_float(ensemble_raw.get("bayesian"), 0.15)),
+        ).normalized()
+        ml = MLConfig(
+            enabled=bool(ml_raw.get("enabled", False)),
+            probability_threshold=max(
+                0.0,
+                min(1.0, _coerce_float(ml_raw.get("probability_threshold"), 0.60)),
+            ),
+            sequence_length=max(5, _coerce_int(ml_raw.get("sequence_length"), 20)),
+            online_update_batch_size=max(
+                1,
+                _coerce_int(ml_raw.get("online_update_batch_size"), 10),
+            ),
+            ensemble_weights=ensemble_weights,
+            model_dir=str(ml_raw.get("model_dir", "models/btc_ml")).strip() or "models/btc_ml",
+            backtester=MLBacktesterConfig(
+                months_history=max(1, _coerce_int(backtester_raw.get("months_history"), 6)),
+                symbol=str(backtester_raw.get("symbol", "BTC/USDT")),
+                timeframe=str(backtester_raw.get("timeframe", "1m")),
+            ),
+        )
+        return cls(
+            enabled=bool(payload.get("enabled", False)),
+            signal=signal,
+            entry=entry,
+            sizing=sizing,
+            session=session,
+            ml=ml,
+        )
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "enabled": self.enabled,
+            "signal": {
+                "ccxt_exchange": self.signal.ccxt_exchange,
+                "symbol": self.signal.symbol,
+                "timeframe": self.signal.timeframe,
+                "candles_lookback": self.signal.candles_lookback,
+                "poll_interval_sec": self.signal.poll_interval_sec,
+                "score_threshold": self.signal.score_threshold,
+                "preset_profile": self.signal.preset_profile,
+                "weights": {
+                    key: round(value * 100.0, 4) for key, value in self.signal.weights.items()
+                },
+            },
+            "entry": {
+                "poly_ratio_min": self.entry.poly_ratio_min,
+                "poly_ratio_max": self.entry.poly_ratio_max,
+            },
+            "sizing": {
+                "mode": self.sizing.mode,
+                "fixed_amount_usdc": self.sizing.fixed_amount_usdc,
+                "kelly_fraction": self.sizing.kelly_fraction,
+                "max_single_bet_usdc": self.sizing.max_single_bet_usdc,
+            },
+            "session": {
+                "tp_pct": self.session.tp_pct,
+                "sl_pct": self.session.sl_pct,
+            },
+            "ml": {
+                "enabled": self.ml.enabled,
+                "probability_threshold": self.ml.probability_threshold,
+                "sequence_length": self.ml.sequence_length,
+                "online_update_batch_size": self.ml.online_update_batch_size,
+                "ensemble_weights": {
+                    "xgboost": self.ml.ensemble_weights.xgboost,
+                    "lstm": self.ml.ensemble_weights.lstm,
+                    "bayesian": self.ml.ensemble_weights.bayesian,
+                },
+                "model_dir": self.ml.model_dir,
+                "backtester": {
+                    "months_history": self.ml.backtester.months_history,
+                    "symbol": self.ml.backtester.symbol,
+                    "timeframe": self.ml.backtester.timeframe,
+                },
+            },
+        }
+
+
+@dataclass(slots=True)
+class SignalResult:
+    direction: Literal["UP", "DOWN", "NEUTRAL"]
+    score: int
+    breakdown: dict[str, float]
+    timestamp: datetime

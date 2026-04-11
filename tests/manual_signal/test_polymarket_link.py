@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from src.manual_signal.polymarket_link import (
+from src.iching.weighted_agents.polymarket_link import (
     PolymarketLinkMarket,
     PolymarketLinkResolver,
     is_supported_polymarket_link,
@@ -51,3 +51,4 @@ def test_minutes_remaining_ignores_unreasonable_future_estimate() -> None:
     )
 
     assert market.minutes_remaining(now=now) is None
+

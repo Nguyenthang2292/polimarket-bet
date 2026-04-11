@@ -3,6 +3,7 @@ from __future__ import annotations
 import boto3
 from pydantic import BaseModel
 import structlog
+from typing import Any, cast
 
 from src.config import settings
 
@@ -46,13 +47,20 @@ class SQSConsumer:
         self.max_messages = max_messages
         self.wait_seconds = wait_seconds
 
-    def receive(self) -> list[dict]:
+    def receive(self) -> list[dict[str, Any]]:
         response = self.client.receive_message(
             QueueUrl=self.queue_url,
             MaxNumberOfMessages=self.max_messages,
             WaitTimeSeconds=self.wait_seconds,
         )
-        return response.get("Messages", [])
+        messages = response.get("Messages")
+        if not isinstance(messages, list):
+            return []
+        result: list[dict[str, Any]] = []
+        for msg in messages:
+            if isinstance(msg, dict):
+                result.append(cast(dict[str, Any], msg))
+        return result
 
     def delete(self, receipt_handle: str) -> None:
         self.client.delete_message(

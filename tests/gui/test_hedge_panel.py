@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 import pytest
 
@@ -20,7 +20,7 @@ class _FakeDPG:
         def __enter__(self) -> "_FakeDPG._Ctx":
             return self
 
-        def __exit__(self, _exc_type: Any, _exc: Any, _tb: Any) -> bool:
+        def __exit__(self, _exc_type: Any, _exc: Any, _tb: Any) -> Literal[False]:
             return False
 
     def does_item_exist(self, _tag: str) -> bool:

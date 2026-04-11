@@ -75,7 +75,7 @@ class GeminiTextClient:
 
         return genai.Client(
             api_key=api_key,
-            http_options=types.HttpOptions(timeout=70_000),
+            http_options=types.HttpOptions(timeout=120_000),  # 120s — đủ cho synthesis prompt nặng
         )
 
     async def complete(self, prompt: str) -> str:

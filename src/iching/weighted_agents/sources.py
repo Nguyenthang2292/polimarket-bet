@@ -9,7 +9,7 @@ from src.enrichment.provider_mesh.models import DegradeMetadata
 from src.enrichment.grok_client import GrokClient
 from src.enrichment.pytrends_adapter import PyTrendsAdapter
 from src.enrichment.serp_client import SerpApiClient
-from src.manual_signal.models import MatchInput, SourceResult
+from src.iching.weighted_agents.models import MatchInput, SourceResult
 
 
 logger = structlog.get_logger()
@@ -325,7 +325,7 @@ class GeminiSignalSource:
             except (asyncio.TimeoutError, TimeoutError) as exc:
                 last_exc = exc
                 logger.warning(
-                    "manual_signal.gemini_search_timeout",
+                        "weighted_agents.gemini_search_timeout",
                     attempt=attempt,
                     max_attempts=max_attempts,
                     timeout_seconds=per_attempt_timeout,
@@ -434,3 +434,4 @@ class SerpSignalSource:
             return _apply_metadata(parsed, _merge_metadata(pytrends_meta, _read_client_metadata(self._gemini)))
         except Exception:
             return None
+

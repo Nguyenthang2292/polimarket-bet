@@ -7,7 +7,6 @@ import random
 from typing import Dict, List, Tuple
 
 from src.iching._config import GROUP_SIZE, HEXAGRAM_STRING_LENGTH, NUM_LINES
-from src.iching.core.image_generator import create_hexagram_image
 
 _log = logging.getLogger(__name__)
 
@@ -81,10 +80,6 @@ def prepare_hexagram() -> List[Dict[str, bool]]:
     if len(grouped_string) < NUM_LINES:
         raise ValueError(f"Cần ít nhất {NUM_LINES} nhóm để tạo hexagram")
 
-    try:
-        create_hexagram_image(grouped_string[:NUM_LINES])
-    except Exception as e:
-        raise ValueError(f"Không thể tạo hình ảnh hexagram: {e}") from e
     line_info: List[Dict[str, bool]] = []
     for group in grouped_string[:NUM_LINES]:
         is_solid, is_red = analyze_line(group)

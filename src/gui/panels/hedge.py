@@ -1,9 +1,9 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import asyncio
 from dataclasses import asdict
 import threading
-from typing import Any, cast
+from typing import Any, Callable, cast
 
 import dearpygui.dearpygui as dpg
 
@@ -15,7 +15,7 @@ from src.hedge.models import (
     HedgeResearchSnapshot,
 )
 from src.hedge.research import HedgeResearchError
-from src.manual_signal.polymarket_link import is_supported_polymarket_link
+from src.iching.weighted_agents.polymarket_link import is_supported_polymarket_link
 
 _TAG_LINK_INPUT = "hg_link_input"
 _TAG_LINK_STATUS = "hg_link_status"
@@ -48,19 +48,21 @@ _TAG_QUICK_BTN = "hg_quick_btn"
 _TAG_QUICK_POPUP = "hg_quick_popup"
 _TAG_QUICK_SUMMARY = "hg_quick_summary"
 
-# â”€â”€ Calc result color palette â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-_COLOR_MARKET_DATA = (100, 210, 255)  # sky blue  â€” price / size from CLOB
-_COLOR_CAPITAL     = (200, 200, 200)  # light grey â€” total capital (neutral)
-_COLOR_RESERVE     = (255, 170,  50)  # amber      â€” costs eating into profit
-_COLOR_PROFIT      = (123, 237, 159)  # green      â€” positive net
-_COLOR_LOSS        = (247,  37, 133)  # pink-red   â€” negative net
-_COLOR_DIM         = (160, 160, 160)  # dim grey   â€” labels / separators
+# ── Calc result color palette ──────────────────────────────────────────────
+_COLOR_MARKET_DATA = (100, 210, 255)  # sky blue  — price / size from CLOB
+_COLOR_CAPITAL     = (200, 200, 200)  # light grey — total capital (neutral)
+_COLOR_RESERVE     = (255, 170,  50)  # amber      — costs eating into profit
+_COLOR_PROFIT      = (123, 237, 159)  # green      — positive net
+_COLOR_LOSS        = (247,  37, 133)  # pink-red   — negative net
+_COLOR_DIM         = (160, 160, 160)  # dim grey   — labels / separators
 
 _TAG_RECOMMENDATION_TABLE = "hg_recommendation_table"
 
 _MATRIX_TEXT_COLOR = (0, 255, 65)
 _WARNING_TEXT_COLOR = (255, 214, 10)
 _ERROR_TEXT_COLOR = (247, 37, 133)
+
+RGBA = tuple[int, int, int, int]
 
 
 def _format_exception_message(exc: BaseException) -> str:
@@ -131,7 +133,7 @@ class HedgePanel(BasePanel):
     def _ensure_button_themes(self) -> None:
         """Create colored button themes for both enabled AND disabled states.
 
-        DearPyGui separates enabled vs disabled rendering â€” bind_item_theme only
+        DearPyGui separates enabled vs disabled rendering — bind_item_theme only
         covers the enabled state. We add a second theme_component with
         enabled_state=False so disabled buttons also render with their color
         (slightly muted at 160/255 alpha to signal they are not yet clickable).
@@ -141,25 +143,26 @@ class HedgePanel(BasePanel):
             return
 
         mv_button = _dpg_int("mvButton")
+        mv_theme_col_text = _dpg_int("mvThemeCol_Text")
 
-        def _make(tag: str, base: tuple, hov: tuple, act: tuple, txt: tuple) -> None:
+        def _make(tag: str, base: RGBA, hov: RGBA, act: RGBA, txt: RGBA) -> None:
             if dpg.does_item_exist(tag):
                 return
             r, g, b, _ = base
             txt_r, txt_g, txt_b, _ = txt
             with dpg.theme(tag=tag):
-                # â”€â”€ Enabled state (full color) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+                # ── Enabled state (full color) ────────────────────────────
                 with dpg.theme_component(mv_button, enabled_state=True):
                     dpg.add_theme_color(dpg.mvThemeCol_Button,        base)
                     dpg.add_theme_color(dpg.mvThemeCol_ButtonHovered,  hov)
                     dpg.add_theme_color(dpg.mvThemeCol_ButtonActive,   act)
-                    dpg.add_theme_color(dpg.mvThemeCol_Text,           txt)
-                # â”€â”€ Disabled state (muted, 160 alpha) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+                    dpg.add_theme_color(mv_theme_col_text,              txt)
+                # ── Disabled state (muted, 160 alpha) ─────────────────────
                 with dpg.theme_component(mv_button, enabled_state=False):
                     dpg.add_theme_color(dpg.mvThemeCol_Button,        (r, g, b, 160))
                     dpg.add_theme_color(dpg.mvThemeCol_ButtonHovered,  (r, g, b, 160))
                     dpg.add_theme_color(dpg.mvThemeCol_ButtonActive,   (r, g, b, 160))
-                    dpg.add_theme_color(dpg.mvThemeCol_Text,           (txt_r, txt_g, txt_b, 160))
+                    dpg.add_theme_color(mv_theme_col_text,              (txt_r, txt_g, txt_b, 160))
 
         _make("tp_btn_theme_orange", (255, 140,  0, 255), (255, 165,  0, 255), (200, 100,  0, 255), (  0,   0,   0, 255))
         _make("tp_btn_theme_green",  ( 39, 174, 96, 255), ( 46, 204, 113, 255), ( 30, 150, 80, 255), (  0,   0,   0, 255))
@@ -172,10 +175,10 @@ class HedgePanel(BasePanel):
         button_themes = (
             (_TAG_ANALYZE_BTN,   "tp_btn_theme_orange"),
             (_TAG_TIME_BTN,      "tp_btn_theme_orange"),
-            (_TAG_SCAN_BTN,      "tp_btn_theme_green"),   # Scan â†’ Green
-            (_TAG_CALCULATE_BTN, "tp_btn_theme_green"),   # Hedge Calculation â†’ Green
-            (_TAG_EXECUTE_BTN,   "tp_btn_theme_cyan"),    # Execute Hedge â†’ Cyan
-            (_TAG_QUICK_BTN,     "tp_btn_theme_red"),     # Quick Hedge â†’ Red
+            (_TAG_SCAN_BTN,      "tp_btn_theme_green"),   # Scan → Green
+            (_TAG_CALCULATE_BTN, "tp_btn_theme_green"),   # Hedge Calculation → Green
+            (_TAG_EXECUTE_BTN,   "tp_btn_theme_cyan"),    # Execute Hedge → Cyan
+            (_TAG_QUICK_BTN,     "tp_btn_theme_red"),     # Quick Hedge → Red
         )
         for tag, theme in button_themes:
             if dpg.does_item_exist(tag):
@@ -194,16 +197,21 @@ class HedgePanel(BasePanel):
         dpg.add_text("Enter a valid polymarket.com link.", tag=_TAG_LINK_STATUS, color=(160, 160, 160))
 
     def _build_scanner_block(self) -> None:
+        add_input_float = cast(Callable[..., Any] | None, getattr(dpg, "add_input_float", None))
+        add_group = cast(Callable[..., Any] | None, getattr(dpg, "add_group", None))
+
         dpg.add_separator()
         dpg.add_text("Find Live Bets", color=(255, 214, 10))
         with dpg.group(horizontal=True):
-            dpg.add_input_float(tag="hg_elapsed_input", default_value=20.0, width=120, step=0, format="%.1f")
-            dpg.add_input_float(tag="hg_momentum_input", default_value=60.0, width=120, step=0, format="%.1f")
+            if add_input_float is not None:
+                add_input_float(tag="hg_elapsed_input", default_value=20.0, width=120, step=0, format="%.1f")
+                add_input_float(tag="hg_momentum_input", default_value=60.0, width=120, step=0, format="%.1f")
             dpg.add_button(label="Scan", tag=_TAG_SCAN_BTN, width=90, callback=self._on_scan)
         dpg.add_text("Elapsed% / Momentum% thresholds", color=(160, 160, 160))
         dpg.add_text("", tag=_TAG_SCAN_STATUS, color=(160, 160, 160))
         with dpg.child_window(border=True, height=140):
-            dpg.add_group(tag=_TAG_SCAN_ROWS)
+            if add_group is not None:
+                add_group(tag=_TAG_SCAN_ROWS)
 
     def _build_time_block(self) -> None:
         dpg.add_separator()
@@ -216,7 +224,7 @@ class HedgePanel(BasePanel):
         dpg.add_separator()
         dpg.add_text("Analyze (Step 1)", color=_WARNING_TEXT_COLOR)
 
-        # â”€â”€ Recommendation Legend â€” compact, ngay dÆ°á»›i tiÃªu Ä‘á» â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+        # ── Recommendation Legend — compact, ngay dưới tiêu đề ──────────
         with dpg.table(
             tag=_TAG_RECOMMENDATION_TABLE,
             header_row=True,
@@ -249,7 +257,7 @@ class HedgePanel(BasePanel):
 
         dpg.add_spacer(height=4)
 
-        # â”€â”€ Source results â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+        # ── Source results ────────────────────────────────────────────────
         dpg.add_text("Grok: --",          tag=_TAG_SOURCE_GROK,   color=_MATRIX_TEXT_COLOR)
         dpg.add_text("Gemini Search: --", tag=_TAG_SOURCE_GEMINI, color=_MATRIX_TEXT_COLOR)
         dpg.add_text("SerpAPI: --",       tag=_TAG_SOURCE_SERP,   color=_MATRIX_TEXT_COLOR)
@@ -258,19 +266,23 @@ class HedgePanel(BasePanel):
         dpg.add_text("Weights: --",       tag=_TAG_WEIGHTS,       color=_MATRIX_TEXT_COLOR)
 
     def _build_calculation_block(self) -> None:
+        add_input_float = cast(Callable[..., Any] | None, getattr(dpg, "add_input_float", None))
+        add_group = cast(Callable[..., Any] | None, getattr(dpg, "add_group", None))
+
         dpg.add_separator()
         dpg.add_text("Hedge Calculation (Step 2)", color=_WARNING_TEXT_COLOR)
         with dpg.group(horizontal=True):
-            dpg.add_input_float(
-                tag=_TAG_STAKE_INPUT,
-                default_value=1.0,
-                width=140,
-                step=0,
-                min_value=0.0,
-                min_clamped=True,
-                callback=self._on_input_changed,
-                format="%.2f",
-            )
+            if add_input_float is not None:
+                add_input_float(
+                    tag=_TAG_STAKE_INPUT,
+                    default_value=1.0,
+                    width=140,
+                    step=0,
+                    min_value=0.0,
+                    min_clamped=True,
+                    callback=self._on_input_changed,
+                    format="%.2f",
+                )
             dpg.add_button(label="1",   tag="hg_stake_1",   width=42, callback=self._on_quick_stake, user_data=1.0)
             dpg.add_button(label="5",   tag="hg_stake_5",   width=42, callback=self._on_quick_stake, user_data=5.0)
             dpg.add_button(label="10",  tag="hg_stake_10",  width=42, callback=self._on_quick_stake, user_data=10.0)
@@ -289,7 +301,8 @@ class HedgePanel(BasePanel):
                 enabled=False,
                 callback=self._on_calculate,
             )
-        dpg.add_group(tag=_TAG_CALC_RESULT)  # populated dynamically with colored rows
+        if add_group is not None:
+            add_group(tag=_TAG_CALC_RESULT)  # populated dynamically with colored rows
 
     def _build_execute_block(self) -> None:
         dpg.add_separator()
@@ -424,7 +437,7 @@ class HedgePanel(BasePanel):
             min_momentum = self._read_pct("hg_momentum_input", default=60.0)
 
             if hasattr(self._scanner, "scan_with_diagnostics"):
-                raw = asyncio.run(
+                raw_obj: Any = asyncio.run(
                     self._scanner.scan_with_diagnostics(
                         min_elapsed_pct=min_elapsed,
                         max_elapsed_pct=0.80,
@@ -432,8 +445,15 @@ class HedgePanel(BasePanel):
                         max_momentum=0.80,
                     )
                 )
-                if isinstance(raw, tuple) and len(raw) == 2:
-                    candidates_raw, diagnostics = raw
+                if isinstance(raw_obj, tuple):
+                    raw_pair = cast(tuple[Any, Any], raw_obj)
+                    try:
+                        left, right = raw_pair
+                    except ValueError:
+                        candidates_raw, diagnostics = [], {}
+                    else:
+                        candidates_raw = cast(list[Any], left)
+                        diagnostics = cast(dict[str, Any], right)
                 else:
                     candidates_raw, diagnostics = [], {}
             else:
@@ -534,7 +554,7 @@ class HedgePanel(BasePanel):
             return
         try:
             result = asyncio.run(self._time_checker.check(market_link))
-            payload = asdict(result)
+            payload: dict[str, Any] = asdict(result)
         except Exception as exc:
             payload = {"found": False, "error": f"{type(exc).__name__}: {exc}"}
         self._bus.publish("HEDGE_TIME_CHECK_RESULT", payload)
@@ -580,11 +600,16 @@ class HedgePanel(BasePanel):
         thread.start()
 
     def _run_analyze(self, market_link: str) -> None:
+        resolver = self._resolver
+        orchestrator = self._research_orchestrator
+        if resolver is None or orchestrator is None:
+            self._bus.publish("HEDGE_RESEARCH_ERROR", {"error": "Hedge dependencies are not configured"})
+            return
         try:
-            market = asyncio.run(self._resolver.resolve(market_link))
+            market = asyncio.run(resolver.resolve(market_link))
             self._resolved_market = market
             asyncio.run(
-                self._research_orchestrator.run(
+                orchestrator.run(
                     market=market,
                     time_check_context=self._time_check_context,
                 )
@@ -632,6 +657,11 @@ class HedgePanel(BasePanel):
         hrs_label = str(data.get("hrs_label") or "Hedge Exists")
         source_outputs = cast(dict[str, str], data.get("source_outputs") or {})
         source_details = cast(dict[str, Any], data.get("source_details") or {})
+        source_details_clean: dict[str, dict[str, Any]] = {
+            str(k): dict(cast(dict[str, Any], v))
+            for k, v in source_details.items()
+            if isinstance(v, dict)
+        }
 
         self._research_snapshot = HedgeResearchSnapshot(
             source_weights={key: float(value) for key, value in source_weights.items()},
@@ -640,7 +670,7 @@ class HedgePanel(BasePanel):
             hrs=hrs,
             hrs_label=hrs_label,
             source_outputs=source_outputs,
-            source_details={k: dict(v) for k, v in source_details.items() if isinstance(v, dict)},
+            source_details=source_details_clean,
             meta_judge_raw=cast(str | None, data.get("meta_judge_raw")),
             market_prob_a=float(data.get("market_prob_a") or 0.5),
             market_prob_b=float(data.get("market_prob_b") or 0.5),
@@ -698,7 +728,7 @@ class HedgePanel(BasePanel):
 
     def _on_calculate(self, _sender: Any = None, _app_data: Any = None) -> None:
         if self._resolved_market is None:
-            self._calc_show_message("No resolved market â€” run Analyze first.", _COLOR_LOSS)
+            self._calc_show_message("No resolved market — run Analyze first.", _COLOR_LOSS)
             return
         if self._research_snapshot is None:
             self._calc_show_message("Run Analyze first.", _COLOR_LOSS)
@@ -730,9 +760,13 @@ class HedgePanel(BasePanel):
         thread.start()
 
     def _run_calculate(self, stake_per_outcome: float, sizing_mode: str) -> None:
+        calculator = self._calculator
+        if calculator is None:
+            self._bus.publish("HEDGE_CALC_ERROR", {"error": "Calculator is not configured"})
+            return
         try:
             asyncio.run(
-                self._calculator.calculate(
+                calculator.calculate(
                     market=cast(HedgeMarket, self._resolved_market),
                     stake_per_outcome=stake_per_outcome,
                     research_snapshot=self._research_snapshot,
@@ -821,10 +855,14 @@ class HedgePanel(BasePanel):
         thread.start()
 
     def _run_execute(self) -> None:
+        execution_service = self._execution_service
+        if execution_service is None:
+            self._bus.publish("HEDGE_EXEC_ERROR", {"error": "Execution service is not configured"})
+            return
         calc_snapshot = cast(HedgeCalculationSnapshot, self._calc_snapshot)
         try:
             asyncio.run(
-                self._execution_service.execute(
+                execution_service.execute(
                     market=cast(HedgeMarket, self._resolved_market),
                     stake_per_outcome=float(calc_snapshot.stake_per_outcome),
                     research_snapshot=self._research_snapshot,
@@ -890,7 +928,8 @@ class HedgePanel(BasePanel):
         self._quick_preview = data
         weight_a = float(data.get("sizing_weight_a") or 0.0)
         weight_b = float(data.get("sizing_weight_b") or 0.0)
-        outcomes = data.get("outcomes") if isinstance(data.get("outcomes"), list) else []
+        outcomes_raw = data.get("outcomes")
+        outcomes: list[Any] = cast(list[Any], outcomes_raw) if isinstance(outcomes_raw, list) else []
         outcome_a = str(outcomes[0] or "A") if len(outcomes) > 0 else "A"
         outcome_b = str(outcomes[1] or "B") if len(outcomes) > 1 else "B"
         label = display_hybrid_label(str(data.get("hybrid_label") or "--"))
@@ -959,7 +998,7 @@ class HedgePanel(BasePanel):
     @staticmethod
     def _candidate_to_dict(candidate: Any) -> dict[str, Any]:
         if isinstance(candidate, dict):
-            return dict(candidate)
+            return {str(k): v for k, v in cast(dict[Any, Any], candidate).items()}
         payload: dict[str, Any] = {}
         for key in (
             "market_id",
@@ -1103,3 +1142,4 @@ class HedgePanel(BasePanel):
         if value == "no hedge":
             return (247, 37, 133)    # pink
         return (220, 220, 220)
+

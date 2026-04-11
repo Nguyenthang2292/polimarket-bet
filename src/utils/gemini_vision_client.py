@@ -5,7 +5,11 @@ import re
 from typing import Any, cast
 
 from PIL import Image
-from google.genai import types
+
+try:
+    from google.genai import types  # type: ignore[import-not-found]
+except Exception:  # pragma: no cover - optional dependency during static checks
+    types = cast(Any, object)
 
 
 _AUTO_MODEL_VALUES = {"", "auto", "latest"}

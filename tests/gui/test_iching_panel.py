@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import os
-from typing import Any
+from typing import Any, Literal
 
 import pytest
 
@@ -25,12 +25,13 @@ class _FakeDPG:
         def __enter__(self) -> "_FakeDPG._Ctx":
             return self
 
-        def __exit__(self, _exc_type: Any, _exc: Any, _tb: Any) -> bool:
+        def __exit__(self, _exc_type: Any, _exc: Any, _tb: Any) -> Literal[False]:
             return False
 
     def __init__(self) -> None:
         self.values: dict[str, Any] = {}
         self.configured: dict[str, dict[str, Any]] = {}
+        self.created: dict[str, dict[str, Any]] = {}
 
     def does_item_exist(self, _tag: str) -> bool:
         return True
@@ -50,21 +51,25 @@ class _FakeDPG:
     def add_input_text(self, *args: Any, **kwargs: Any) -> None:
         tag = kwargs.get("tag")
         if tag is not None:
+            self.created[str(tag)] = dict(kwargs)
             self.values.setdefault(tag, kwargs.get("default_value", ""))
 
     def add_checkbox(self, *args: Any, **kwargs: Any) -> None:
         tag = kwargs.get("tag")
         if tag is not None:
+            self.created[str(tag)] = dict(kwargs)
             self.values.setdefault(tag, kwargs.get("default_value", False))
 
     def add_button(self, *args: Any, **kwargs: Any) -> None:
         tag = kwargs.get("tag")
         if tag is not None:
+            self.created[str(tag)] = dict(kwargs)
             self.values.setdefault(tag, kwargs.get("label", ""))
 
     def add_text(self, *args: Any, **kwargs: Any) -> None:
         tag = kwargs.get("tag")
         if tag is not None:
+            self.created[str(tag)] = dict(kwargs)
             default = args[0] if args else kwargs.get("default_value", "")
             self.values.setdefault(tag, default)
 
@@ -246,3 +251,198 @@ def test_sections_hidden_until_first_run(monkeypatch: pytest.MonkeyPatch) -> Non
 
     assert fake_dpg.configured["iq_hexagram_section"]["show"] is False
     assert fake_dpg.configured["iq_rag_section"]["show"] is False
+
+
+def test_wa_toggle_default_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_dpg = _FakeDPG()
+    _patch_fake_dpg(monkeypatch, fake_dpg)
+    panel = iching_module.IChingPanel(bus=AppEventBus(), gemini_client=None, grok_client=None)
+
+    panel.build()
+
+    assert fake_dpg.values["iq_wa_toggle"] is False
+
+
+def test_wa_section_hidden_when_toggle_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_dpg = _FakeDPG()
+    _patch_fake_dpg(monkeypatch, fake_dpg)
+    panel = iching_module.IChingPanel(bus=AppEventBus(), gemini_client=None, grok_client=None)
+
+    panel.build()
+
+    assert fake_dpg.configured["iq_wa_section"]["show"] is False
+
+
+def test_wa_toggle_disabled_when_runner_none(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_dpg = _FakeDPG()
+    _patch_fake_dpg(monkeypatch, fake_dpg)
+    panel = iching_module.IChingPanel(bus=AppEventBus(), gemini_client=None, grok_client=None)
+
+    panel.build()
+
+    assert fake_dpg.created["iq_wa_toggle"]["enabled"] is False
+
+
+def test_an_que_triggers_wa_when_enabled(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_dpg = _FakeDPG()
+    _patch_fake_dpg(monkeypatch, fake_dpg)
+    called: dict[str, Any] = {"count": 0, "home": "", "away": "", "league": ""}
+
+    class _Runner:
+        def run_in_thread(self, home_team: str, away_team: str, league: str = "") -> bool:
+            called["count"] += 1
+            called["home"] = home_team
+            called["away"] = away_team
+            called["league"] = league
+            return True
+
+    class _Thread:
+        def __init__(self, target: Any, daemon: bool = False) -> None:
+            self._target = target
+            self._daemon = daemon
+
+        def start(self) -> None:
+            return None
+
+    monkeypatch.setattr(iching_module.threading, "Thread", _Thread)
+    panel = iching_module.IChingPanel(
+        bus=AppEventBus(),
+        gemini_client=None,
+        grok_client=None,
+        wa_runner=_Runner(),
+    )
+    panel._home_team = "Home"
+    panel._away_team = "Away"
+    panel._league = "League"
+    panel._wa_enabled = True
+
+    panel._on_an_que_clicked(None, None)
+
+    assert called == {"count": 1, "home": "Home", "away": "Away", "league": "League"}
+
+
+def test_an_que_with_wa_enabled_without_match_does_not_start_wa(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_dpg = _FakeDPG()
+    _patch_fake_dpg(monkeypatch, fake_dpg)
+    called: dict[str, int] = {"count": 0}
+
+    class _Runner:
+        def run_in_thread(self, home_team: str, away_team: str, league: str = "") -> bool:
+            called["count"] += 1
+            return True
+
+    class _Thread:
+        def __init__(self, target: Any, daemon: bool = False) -> None:
+            self._target = target
+            self._daemon = daemon
+
+        def start(self) -> None:
+            return None
+
+    monkeypatch.setattr(iching_module.threading, "Thread", _Thread)
+    panel = iching_module.IChingPanel(
+        bus=AppEventBus(),
+        gemini_client=None,
+        grok_client=None,
+        wa_runner=_Runner(),
+    )
+    panel._wa_enabled = True
+
+    panel._on_an_que_clicked(None, None)
+
+    assert called["count"] == 0
+
+
+def test_an_que_ignores_duplicate_click_while_analyzing(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_dpg = _FakeDPG()
+    _patch_fake_dpg(monkeypatch, fake_dpg)
+    called: dict[str, int] = {"count": 0}
+
+    class _Runner:
+        def run_in_thread(self, home_team: str, away_team: str, league: str = "") -> bool:
+            called["count"] += 1
+            return True
+
+    panel = iching_module.IChingPanel(
+        bus=AppEventBus(),
+        gemini_client=None,
+        grok_client=None,
+        wa_runner=_Runner(),
+    )
+    panel._wa_enabled = True
+    panel._home_team = "Home"
+    panel._away_team = "Away"
+    panel._is_analyzing = True
+
+    panel._on_an_que_clicked(None, None)
+
+    assert called["count"] == 0
+
+
+def test_wa_prediction_does_not_finish_iching_analysis(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_dpg = _FakeDPG()
+    _patch_fake_dpg(monkeypatch, fake_dpg)
+    panel = iching_module.IChingPanel(bus=AppEventBus(), gemini_client=None, grok_client=None)
+    panel.build()
+    panel._is_analyzing = True
+    panel._is_wa_running = True
+
+    panel._on_wa_prediction(
+        {
+            "recommended_team": "Team A",
+            "weighted_score": 0.74,
+            "sources_agreement": "majority",
+        }
+    )
+
+    assert panel._is_analyzing is True
+    assert panel._is_wa_running is False
+
+
+def test_iching_finished_does_not_stop_wa_if_still_running(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_dpg = _FakeDPG()
+    _patch_fake_dpg(monkeypatch, fake_dpg)
+    panel = iching_module.IChingPanel(bus=AppEventBus(), gemini_client=None, grok_client=None)
+    panel._is_analyzing = True
+    panel._is_wa_running = True
+
+    panel._on_analysis_finished(None)
+
+    assert panel._is_analyzing is False
+    assert panel._is_wa_running is True
+
+
+def test_wa_source_cards_update_progressively(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_dpg = _FakeDPG()
+    _patch_fake_dpg(monkeypatch, fake_dpg)
+    panel = iching_module.IChingPanel(bus=AppEventBus(), gemini_client=None, grok_client=None)
+    panel.build()
+
+    panel._on_wa_started({})
+    panel._on_wa_source_done(
+        {
+            "source": "grok",
+            "predicted_winner": "Team A",
+            "confidence": 0.72,
+            "error": None,
+        }
+    )
+
+    assert fake_dpg.values["iq_wa_grok_winner"] == "Winner: Team A"
+    assert fake_dpg.values["iq_wa_grok_conf"] == "Confidence: 72%"
+    assert fake_dpg.values["iq_wa_grok_status"] == "Status: Done"
+
+
+def test_wa_error_rendered_without_breaking_iching(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_dpg = _FakeDPG()
+    _patch_fake_dpg(monkeypatch, fake_dpg)
+    panel = iching_module.IChingPanel(bus=AppEventBus(), gemini_client=None, grok_client=None)
+    panel.build()
+    panel._is_analyzing = True
+    panel._is_wa_running = True
+
+    panel._on_wa_error({"error": "timeout"})
+
+    assert panel._is_analyzing is True
+    assert panel._is_wa_running is False
+    assert "timeout" in str(fake_dpg.values["iq_wa_status"])

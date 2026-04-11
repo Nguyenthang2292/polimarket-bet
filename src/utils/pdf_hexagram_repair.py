@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 try:
-    from pdf2image import convert_from_path
+    from pdf2image import convert_from_path  # type: ignore[import-not-found]
 except ImportError:  # pragma: no cover - patched in tests when dependency is absent
     def convert_from_path(*args: Any, **kwargs: Any) -> list[Any]:
         raise ImportError("pdf2image is required for hexagram repair")

@@ -1,4 +1,4 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 import asyncio
 import threading
@@ -18,11 +18,12 @@ from src.iching.core.data_models import IChingResult
 from src.iching.core.hexagram import prepare_hexagram
 from src.iching.core.image_generator import create_hexagram_image
 from src.iching.core.local_builder import an_que
-from src.iching.filter import _NonStreamingRAGChain
+from src.iching.filter import NonStreamingRAGChain
 from src.iching.rag.chain import LLMClient
-from src.manual_signal.market_lookup import PolymarketMarketLookup
-from src.manual_signal.models import MatchInput
-from src.manual_signal.polymarket_link import PolymarketLinkResolver, is_supported_polymarket_link
+from src.iching.weighted_agents.market_lookup import PolymarketMarketLookup
+from src.iching.weighted_agents.models import MatchInput
+from src.iching.weighted_agents.polymarket_link import PolymarketLinkResolver, is_supported_polymarket_link
+from src.iching.weighted_agents.runner import WeightedAgentsRunner
 
 dpg: Any = _dpg
 
@@ -46,27 +47,34 @@ _COLOR_BUSY = (76, 201, 240)
 _COLOR_VERDICT_YES = (60, 220, 100)
 _COLOR_VERDICT_NO = (255, 80, 80)
 _COLOR_VERDICT_UNKNOWN = (255, 215, 0)
+_COLOR_DONG = (255, 140, 0)            # Orange — highlight moving line (text fallback)
+_COLOR_CELL_DEFAULT = (220, 220, 220)  # Ivory white — default table cell color
+_COLOR_DONG_BG = (210, 100, 0, 150)    # Deep orange background for moving-line rows
+_COLOR_DONG_TEXT = (25, 15, 0)         # Dark text for contrast against orange background
+
+# Tables that need moving-line row highlighting
+_DONG_TABLES = ("iq_tbl_phai", "iq_tbl_trai", "iq_tbl_vs_phai", "iq_tbl_vs_trai")
 
 _VS_LABEL: dict[str, str] = {
-    "vuong": "Vượng",
-    "tuong": "Tướng",
-    "huu": "Hưu",
+    "vuong": "Vu?ng",
+    "tuong": "Tu?ng",
+    "huu": "Huu",
     "tu": "Tù",
-    "tu_": "Tử",
+    "tu_": "T?",
 }
 _TS_LABEL: dict[str, str] = {
     "truong_sinh": "T.Sinh",
-    "moc_duc": "M.Dục",
-    "quan_dai": "Q.Đới",
+    "moc_duc": "M.D?c",
+    "quan_dai": "Q.Ð?i",
     "lam_quan": "L.Quan",
-    "de_vuong": "Đ.Vượng",
+    "de_vuong": "Ð.Vu?ng",
     "suy": "Suy",
-    "benh": "Bệnh",
-    "tu_dia": "Tử",
-    "mo": "Mộ",
-    "tuyet": "Tuyệt",
+    "benh": "B?nh",
+    "tu_dia": "T?",
+    "mo": "M?",
+    "tuyet": "Tuy?t",
     "thai": "Thai",
-    "duong": "Dưỡng",
+    "duong": "Du?ng",
 }
 
 _HAO_TO_GROUP: dict[tuple[int, bool], str] = {
@@ -82,11 +90,19 @@ def _lines_to_grouped(lines: list[int], moving: list[bool]) -> list[str]:
 
 
 def _lines_to_grouped_trai(lines: list[int], moving: list[bool]) -> list[str]:
+    """Build grouped strings for the Derived Hexagram (Left Hexagram).
+
+    Moving lines flip polarity but retain red coloring so the UI can easily
+    identify the positions that have changed:
+      - Moving Yang (1) ? Red Yin  (0, True): "NNN"
+      - Moving Yin  (0) ? Red Yang (1, True): "SSS"
+    Static lines remain unchanged (black).
+    """
     grouped: list[str] = []
     for line_value, is_moving in zip(lines, moving):
         if is_moving:
-            # Quẻ trái giữ vị trí hào động tương ứng và vẫn tô đỏ.
-            grouped.append("NNN" if line_value == 1 else "SSS")
+            # Flip polarity, keep red to highlight the changed position
+            grouped.append(_HAO_TO_GROUP[(1 - line_value, True)])
         else:
             grouped.append(_HAO_TO_GROUP[(line_value, False)])
     return grouped
@@ -99,7 +115,7 @@ def _image_to_texture_data(path: str) -> list[float]:
     return [value / 255.0 for value in raw]
 
 
-class _MatchAwareRAGChain(_NonStreamingRAGChain):
+class _MatchAwareRAGChain(NonStreamingRAGChain):
     def __init__(self, *, match_context: str = "", **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self._match_context = match_context.strip()
@@ -114,12 +130,12 @@ class _MatchAwareRAGChain(_NonStreamingRAGChain):
         base_prompt = super()._build_prompt(hexagram, topic_docs, step, prior_context)
         if not self._match_context:
             return base_prompt
-        return f"=== NGỮ CẢNH TRẬN ĐẤU ===\n{self._match_context}\n\n{base_prompt}"
+        return f"=== NG? C?NH TR?N Ð?U ===\n{self._match_context}\n\n{base_prompt}"
 
     async def _synthesize(self, hexagram: IChingResult, accumulated_context: str) -> str:
         if not self._match_context:
             return await super()._synthesize(hexagram, accumulated_context)
-        context = f"=== NGỮ CẢNH TRẬN ĐẤU ===\n{self._match_context}\n\n{accumulated_context}"
+        context = f"=== NG? C?NH TR?N Ð?U ===\n{self._match_context}\n\n{accumulated_context}"
         return await super()._synthesize(hexagram, context)
 
 
@@ -130,26 +146,37 @@ class IChingPanel(BasePanel):
         gemini_client: LLMClient | None,
         grok_client: GrokClient | None,
         market_lookup: PolymarketMarketLookup | None = None,
+        wa_runner: WeightedAgentsRunner | None = None,
     ) -> None:
         super().__init__(bus, tag="panel_iching")
         self._gemini_client = gemini_client
         self._grok_client = grok_client
         self._market_lookup = market_lookup
+        self._wa_runner = wa_runner
 
         self._market_link = ""
         self._home_team = ""
         self._away_team = ""
+        self._league = ""
         self._selected_team = ""
         self._current_result: IChingResult | None = None
         self._current_left_image_path = ""
         self._current_right_image_path = ""
         self._is_fetching_market = False
         self._is_analyzing = False
+        self._wa_enabled = False
+        # _is_wa_running is read/written only from the GUI thread
+        # (DearPyGui callbacks + AppEventBus.drain() both execute on the main/GUI thread).
+        # _wa_lock provides a defensive guard for the atomic check-and-set in
+        # _on_an_que_clicked; if the drain model ever moves to a background thread
+        # this lock will prevent a data race without further changes.
+        self._wa_lock: threading.Lock = threading.Lock()
+        self._is_wa_running = False
         self._subscriptions_bound = False
 
-        # Persistent async event loop — tránh RuntimeError: Event loop is closed
-        # khi asyncio.run() đóng loop sau mỗi lần chạy và các client object (GeminiTextClient,
-        # asyncio.Lock lazy) vẫn bind với loop cũ ở lần gọi tiếp theo.
+        # Persistent async event loop — avoids RuntimeError: Event loop is closed
+        # when asyncio.run() closes the loop after each run and client objects (GeminiTextClient,
+        # lazy asyncio.Lock) are still bound to the old loop on subsequent calls.
         self._loop: asyncio.AbstractEventLoop | None = None
         self._loop_lock = threading.Lock()
         self._loop_ready = threading.Event()
@@ -161,21 +188,24 @@ class IChingPanel(BasePanel):
         self._ensure_textures()
         self._ensure_button_themes()
         with dpg.child_window(tag=self._tag, show=visible, border=False):
-            dpg.add_text("I CHING - BÓI QUẺ TRẬN ĐẤU", color=(123, 237, 159))
+            dpg.add_text("I CHING - BÓI QU? TR?N Ð?U", color=(123, 237, 159))
             dpg.add_separator()
             self._build_match_section()
             dpg.add_spacer(height=8)
             self._build_hexagram_section()
             dpg.add_spacer(height=8)
             self._build_rag_section()
+            dpg.add_spacer(height=8)
+            self._build_weighted_agents_section()
 
         self.reset_match_section()
         self.reset_hexagram_section()
         self.reset_rag_section()
+        self.reset_wa_section()
         self._update_fetch_button_state()
 
     def _build_match_section(self) -> None:
-        dpg.add_text("TRẬN ĐẤU", color=(255, 214, 10))
+        dpg.add_text("TR?N Ð?U", color=(255, 214, 10))
         with dpg.group(horizontal=True):
             dpg.add_input_text(
                 tag="iq_link_input",
@@ -184,13 +214,13 @@ class IChingPanel(BasePanel):
                 callback=self._on_market_link_changed,
             )
             dpg.add_button(
-                label="Lấy Trận",
+                label="L?y Tr?n",
                 tag="iq_fetch_btn",
                 callback=self._on_fetch_market_clicked,
                 width=120,
             )
         self._bind_item_theme_if_possible("iq_fetch_btn", "iq_btn_theme_orange")
-        dpg.add_text("Status: Chưa có trận", tag="iq_match_status", color=_COLOR_INFO)
+        dpg.add_text("Status: Chua co tran", tag="iq_match_status", color=_COLOR_INFO)
 
         with dpg.group(horizontal=True):
             dpg.add_checkbox(
@@ -207,10 +237,21 @@ class IChingPanel(BasePanel):
                 callback=self._on_away_team_toggled,
             )
 
-        dpg.add_text("Context: (không có)", tag="iq_context_preview", color=_COLOR_INFO)
+        dpg.add_checkbox(
+            label="Weighted Agents",
+            tag="iq_wa_toggle",
+            default_value=False,
+            enabled=self._wa_runner is not None,
+            callback=self._on_wa_toggle,
+        )
+        if self._wa_runner is None and hasattr(dpg, "tooltip"):
+            with dpg.tooltip("iq_wa_toggle"):
+                dpg.add_text("Can cau hinh Grok/Gemini/Serp")
+
+        dpg.add_text("Context: (khong co)", tag="iq_context_preview", color=_COLOR_INFO)
         with dpg.group(horizontal=True):
             dpg.add_button(
-                label="An Quẻ",
+                label="An Qu?",
                 tag="iq_an_que_btn",
                 callback=self._on_an_que_clicked,
                 width=140,
@@ -223,22 +264,22 @@ class IChingPanel(BasePanel):
             dpg.add_separator()
             with dpg.group(horizontal=True):
                 with dpg.child_window(width=350, height=320, border=False):
-                    dpg.add_text("QUẺ PHẢI", color=(200, 200, 255))
+                    dpg.add_text("QU? PH?I", color=(200, 200, 255))
                     dpg.add_image("iq_tex_phai", tag="iq_img_phai", width=_IMG_W, height=_IMG_H)
                     dpg.add_text("", tag="iq_lbl_phai_cung", color=(100, 180, 255))
                     dpg.add_text("", tag="iq_lbl_phai_xunghop", color=(100, 180, 255))
                 with dpg.child_window(width=-1, height=320, border=False):
-                    dpg.add_text("QUẺ TRÁI", color=(200, 200, 255))
+                    dpg.add_text("QU? TRÁI", color=(200, 200, 255))
                     dpg.add_image("iq_tex_trai", tag="iq_img_trai", width=_IMG_W, height=_IMG_H)
                     dpg.add_text("", tag="iq_lbl_trai_cung", color=(100, 180, 255))
                     dpg.add_text("", tag="iq_lbl_trai_xunghop", color=(100, 180, 255))
 
             with dpg.group(horizontal=True):
-                dpg.add_text("Nhật thần: --", tag="iq_lbl_nhat_than", color=(150, 220, 150))
+                dpg.add_text("Nh?t th?n: --", tag="iq_lbl_nhat_than", color=(150, 220, 150))
                 dpg.add_spacer(width=24)
-                dpg.add_text("Nguyệt lệnh: --", tag="iq_lbl_nguyet_lenh", color=(130, 200, 220))
+                dpg.add_text("Nguy?t l?nh: --", tag="iq_lbl_nguyet_lenh", color=(130, 200, 220))
                 dpg.add_spacer(width=24)
-                dpg.add_text("Ngăn Cung: --", tag="iq_lbl_ngan", color=(255, 160, 50))
+                dpg.add_text("Ngan Cung: --", tag="iq_lbl_ngan", color=(255, 160, 50))
 
             with dpg.group(horizontal=True):
                 with dpg.child_window(width=560, height=220, border=True):
@@ -256,7 +297,7 @@ class IChingPanel(BasePanel):
         with dpg.group(tag="iq_rag_section", show=False):
             dpg.add_separator()
             dpg.add_text("PHÂN TÍCH", color=(255, 214, 10))
-            dpg.add_text("Context: (không có)", tag="iq_rag_context", color=_COLOR_INFO)
+            dpg.add_text("Context: (khong co)", tag="iq_rag_context", color=_COLOR_INFO)
 
             with dpg.table(
                 header_row=False,
@@ -274,15 +315,55 @@ class IChingPanel(BasePanel):
                     with dpg.table_cell():
                         dpg.add_text("GEMINI", color=(123, 237, 159))
                         dpg.add_text("Status: Idle", tag="iq_gemini_status", color=_COLOR_INFO)
-                        dpg.add_text("KHÔNG XÁC ĐỊNH", tag="iq_gemini_verdict", color=_COLOR_VERDICT_UNKNOWN)
+                        dpg.add_text("KHONG XAC DINH", tag="iq_gemini_verdict", color=_COLOR_VERDICT_UNKNOWN)
                         with dpg.child_window(tag="iq_gemini_text_box", height=260, border=True):
                             dpg.add_text("", tag="iq_gemini_text", wrap=480)
                     with dpg.table_cell():
                         dpg.add_text("GROK", color=(123, 237, 159))
                         dpg.add_text("Status: Idle", tag="iq_grok_status", color=_COLOR_INFO)
-                        dpg.add_text("KHÔNG XÁC ĐỊNH", tag="iq_grok_verdict", color=_COLOR_VERDICT_UNKNOWN)
+                        dpg.add_text("KHONG XAC DINH", tag="iq_grok_verdict", color=_COLOR_VERDICT_UNKNOWN)
                         with dpg.child_window(tag="iq_grok_text_box", height=260, border=True):
                             dpg.add_text("", tag="iq_grok_text", wrap=480)
+
+    def _build_weighted_agents_section(self) -> None:
+        with dpg.group(tag="iq_wa_section", show=False):
+            dpg.add_separator()
+            dpg.add_text("WEIGHTED AGENTS", color=(255, 214, 10))
+            dpg.add_text("Status: Idle", tag="iq_wa_status", color=_COLOR_INFO)
+            with dpg.table(
+                header_row=False,
+                policy=dpg.mvTable_SizingStretchProp,
+                borders_innerV=False,
+                borders_outerH=False,
+                borders_outerV=False,
+                borders_innerH=False,
+                row_background=False,
+                width=-1,
+            ):
+                dpg.add_table_column(init_width_or_weight=1.0)
+                dpg.add_table_column(init_width_or_weight=0.08)
+                dpg.add_table_column(init_width_or_weight=1.0)
+                dpg.add_table_column(init_width_or_weight=0.08)
+                dpg.add_table_column(init_width_or_weight=1.0)
+                with dpg.table_row():
+                    self._build_wa_source_card("grok", "Grok (60%)", "iq_wa_card_grok")
+                    with dpg.table_cell():
+                        dpg.add_spacer(width=8)
+                    self._build_wa_source_card("gemini", "Gemini (20%)", "iq_wa_card_gemini")
+                    with dpg.table_cell():
+                        dpg.add_spacer(width=8)
+                    self._build_wa_source_card("serp", "SerpAPI (20%)", "iq_wa_card_serp")
+
+            dpg.add_text("Aggregate: --", tag="iq_wa_result_box", wrap=980)
+
+    def _build_wa_source_card(self, source: str, title: str, card_tag: str) -> None:
+        with dpg.table_cell():
+            with dpg.child_window(tag=card_tag, border=True, height=150, no_scrollbar=True):
+                dpg.add_text(title, color=(76, 201, 240))
+                dpg.add_spacer(height=4)
+                dpg.add_text("Winner: --", tag=f"iq_wa_{source}_winner")
+                dpg.add_text("Confidence: --", tag=f"iq_wa_{source}_conf")
+                dpg.add_text("Status: --", tag=f"iq_wa_{source}_status", color=_COLOR_INFO, wrap=260)
 
     def _build_table_phai(self) -> None:
         with dpg.table(
@@ -296,10 +377,10 @@ class IChingPanel(BasePanel):
             width=-1,
         ):
             dpg.add_table_column(label="Hào", width_fixed=True, init_width_or_weight=42)
-            dpg.add_table_column(label="T/Ứ", width_fixed=True, init_width_or_weight=64)
-            dpg.add_table_column(label="Lục Thần", width_fixed=True, init_width_or_weight=96)
+            dpg.add_table_column(label="T/?", width_fixed=True, init_width_or_weight=64)
+            dpg.add_table_column(label="L?c Th?n", width_fixed=True, init_width_or_weight=96)
             dpg.add_table_column(label="Can Chi", width_fixed=True, init_width_or_weight=130)
-            dpg.add_table_column(label="P.Thần", width_fixed=True, init_width_or_weight=80)
+            dpg.add_table_column(label="P.Th?n", width_fixed=True, init_width_or_weight=80)
             dpg.add_table_column(label="T.K", width_fixed=True, init_width_or_weight=42)
             for display_hao in range(6, 0, -1):
                 i = display_hao - 1
@@ -322,9 +403,9 @@ class IChingPanel(BasePanel):
             row_background=True,
             width=-1,
         ):
-            dpg.add_table_column(label="Lục Thần", width_fixed=True, init_width_or_weight=96)
+            dpg.add_table_column(label="L?c Th?n", width_fixed=True, init_width_or_weight=96)
             dpg.add_table_column(label="Can Chi", width_fixed=True, init_width_or_weight=130)
-            dpg.add_table_column(label="Lục Thú", width_fixed=True, init_width_or_weight=96)
+            dpg.add_table_column(label="L?c Thú", width_fixed=True, init_width_or_weight=96)
             dpg.add_table_column(label="T.K", width_fixed=True, init_width_or_weight=42)
             dpg.add_table_column(label="Hào", width_fixed=True, init_width_or_weight=42)
             for display_hao in range(6, 0, -1):
@@ -427,6 +508,10 @@ class IChingPanel(BasePanel):
         self._bus.subscribe("ICHING_LLM_UNAVAILABLE", self._on_llm_unavailable)
         self._bus.subscribe("ICHING_ANALYSIS_ERROR", self._on_analysis_error)
         self._bus.subscribe("ICHING_ANALYSIS_FINISHED", self._on_analysis_finished)
+        self._bus.subscribe("IQ_WA_STARTED", self._on_wa_started)
+        self._bus.subscribe("IQ_WA_SOURCE_DONE", self._on_wa_source_done)
+        self._bus.subscribe("IQ_WA_PREDICTION", self._on_wa_prediction)
+        self._bus.subscribe("IQ_WA_ERROR", self._on_wa_error)
         self._subscriptions_bound = True
 
     # ------------------------------------------------------------------
@@ -434,7 +519,7 @@ class IChingPanel(BasePanel):
     # ------------------------------------------------------------------
 
     def _ensure_async_loop(self) -> asyncio.AbstractEventLoop:
-        """Trả về event loop đang chạy, tạo mới nếu chưa có hoặc đã đóng."""
+        """Return the running event loop, creating a new one if it does not exist or has been closed."""
         with self._loop_lock:
             loop = self._loop
             thread = self._loop_thread
@@ -468,14 +553,46 @@ class IChingPanel(BasePanel):
             self._loop = None
             self._loop_ready.set()
 
+    # ------------------------------------------------------------------
+    # Row highlight helpers
+    # ------------------------------------------------------------------
+
+    def _set_dong_row_highlight(self, hao_number: int, is_dong: bool) -> None:
+        """Highlight or unhighlight a moving-line row across all 4 tables.
+
+        Rows are built in display order from line 6 down to line 1, so:
+          row_index = 6 - hao_number  (line 6 ? row 0, line 1 ? row 5)
+        """
+        if not hasattr(dpg, "highlight_table_row") or not hasattr(dpg, "unhighlight_table_row"):
+            return
+        row_idx = 6 - hao_number
+        for table_tag in _DONG_TABLES:
+            if not dpg.does_item_exist(table_tag):
+                continue
+            if is_dong:
+                dpg.highlight_table_row(table_tag, row_idx, _COLOR_DONG_BG)
+            else:
+                dpg.unhighlight_table_row(table_tag, row_idx)
+
+    def _clear_all_dong_highlights(self) -> None:
+        """Remove all row highlights from the 4 tables (called on reset)."""
+        if not hasattr(dpg, "unhighlight_table_row"):
+            return
+        for table_tag in _DONG_TABLES:
+            if not dpg.does_item_exist(table_tag):
+                continue
+            for row_idx in range(6):
+                dpg.unhighlight_table_row(table_tag, row_idx)
+
     def reset_match_section(self) -> None:
         self._home_team = ""
         self._away_team = ""
+        self._league = ""
         self._selected_team = ""
-        self._set_text_value("iq_match_status", "Status: Chưa có trận")
+        self._set_text_value("iq_match_status", "Status: Chua co tran")
         self._set_text_color("iq_match_status", _COLOR_INFO)
-        self._set_text_value("iq_context_preview", "Context: (không có)")
-        self._set_text_value("iq_rag_context", "Context: (không có)")
+        self._set_text_value("iq_context_preview", "Context: (khong co)")
+        self._set_text_value("iq_rag_context", "Context: (khong co)")
         self._set_text_value("iq_team_home", False)
         self._set_text_value("iq_team_away", False)
         if dpg.does_item_exist("iq_team_home"):
@@ -490,21 +607,26 @@ class IChingPanel(BasePanel):
         self._current_right_image_path = ""
         if dpg.does_item_exist("iq_hexagram_section"):
             dpg.configure_item("iq_hexagram_section", show=False)
-        self._set_text_value("iq_lbl_nhat_than", "Nhật thần: --")
-        self._set_text_value("iq_lbl_nguyet_lenh", "Nguyệt lệnh: --")
-        self._set_text_value("iq_lbl_ngan", "Ngăn Cung: --")
+        self._set_text_value("iq_lbl_nhat_than", "Nh?t th?n: --")
+        self._set_text_value("iq_lbl_nguyet_lenh", "Nguy?t l?nh: --")
+        self._set_text_value("iq_lbl_ngan", "Ngan Cung: --")
         self._set_text_value("iq_lbl_phai_cung", "")
         self._set_text_value("iq_lbl_phai_xunghop", "")
         self._set_text_value("iq_lbl_trai_cung", "")
         self._set_text_value("iq_lbl_trai_xunghop", "")
+        self._clear_all_dong_highlights()
         for i in range(6):
             for col in ("hao", "the_ung", "luc_than", "can_chi", "phuc_than", "tk"):
                 self._set_text_value(f"iq_p_{i}_{col}", "")
+                self._set_text_color(f"iq_p_{i}_{col}", _COLOR_CELL_DEFAULT)
             for col in ("luc_than", "can_chi", "luc_thu", "tk", "hao"):
                 self._set_text_value(f"iq_t_{i}_{col}", "")
+                self._set_text_color(f"iq_t_{i}_{col}", _COLOR_CELL_DEFAULT)
             for col in ("hao", "vs", "ts_ngay", "ts_thang"):
                 self._set_text_value(f"iq_vsp_{i}_{col}", "")
                 self._set_text_value(f"iq_vst_{i}_{col}", "")
+                self._set_text_color(f"iq_vsp_{i}_{col}", _COLOR_CELL_DEFAULT)
+                self._set_text_color(f"iq_vst_{i}_{col}", _COLOR_CELL_DEFAULT)
 
     def reset_rag_section(self) -> None:
         if dpg.does_item_exist("iq_rag_section"):
@@ -517,6 +639,22 @@ class IChingPanel(BasePanel):
         self._set_text_value("iq_grok_text", "")
         self._render_verdict("gemini", "UNKNOWN")
         self._render_verdict("grok", "UNKNOWN")
+
+    def reset_wa_section(self) -> None:
+        # NOTE: _is_wa_running is NOT reset here intentionally.
+        # Callers that want to clear the running flag must do so explicitly
+        # (e.g. _on_wa_toggle when toggling OFF, or _on_wa_prediction/error on completion).
+        # This prevents the double-assignment bug where setting True → reset() → True again.
+        self._set_text_value("iq_wa_status", "Status: Idle")
+        self._set_text_color("iq_wa_status", _COLOR_INFO)
+        self._set_text_value("iq_wa_result_box", "Aggregate: --")
+        for source in ("grok", "gemini", "serp"):
+            self._set_text_value(f"iq_wa_{source}_winner", "Winner: --")
+            self._set_text_value(f"iq_wa_{source}_conf", "Confidence: --")
+            self._set_text_value(f"iq_wa_{source}_status", "Status: --")
+            self._set_text_color(f"iq_wa_{source}_status", _COLOR_INFO)
+        if dpg.does_item_exist("iq_wa_section"):
+            dpg.configure_item("iq_wa_section", show=self._wa_enabled)
 
     def _on_market_link_changed(self, _sender: Any, _app_data: Any) -> None:
         self._update_fetch_button_state()
@@ -536,13 +674,13 @@ class IChingPanel(BasePanel):
             self._update_fetch_button_state()
             return
         if not is_supported_polymarket_link(link):
-            self._set_text_value("iq_match_status", "Status: Link không hợp lệ")
+            self._set_text_value("iq_match_status", "Status: Link không h?p l?")
             self._set_text_color("iq_match_status", _COLOR_WARN)
             self._update_fetch_button_state()
             return
 
         self._is_fetching_market = True
-        self._set_text_value("iq_match_status", "Status: Đang lấy thông tin trận đấu...")
+        self._set_text_value("iq_match_status", "Status: Ðang l?y thông tin tr?n d?u...")
         self._set_text_color("iq_match_status", _COLOR_BUSY)
         self._update_fetch_button_state()
 
@@ -565,7 +703,11 @@ class IChingPanel(BasePanel):
                 asyncio.run_coroutine_threadsafe(self._market_lookup.lookup(match_input), loop).result(timeout=15.0)
             self._bus.publish(
                 "ICHING_MARKET_FETCH_SUCCESS",
-                {"home_team": market.home_team, "away_team": market.away_team},
+                {
+                    "home_team": market.home_team,
+                    "away_team": market.away_team,
+                    "league": market.league,
+                },
             )
         except Exception as exc:
             self._bus.publish("ICHING_MARKET_FETCH_ERROR", {"error": f"{type(exc).__name__}: {exc}"})
@@ -576,6 +718,7 @@ class IChingPanel(BasePanel):
         data = self._payload_dict(payload)
         self._home_team = str(data.get("home_team") or "").strip()
         self._away_team = str(data.get("away_team") or "").strip()
+        self._league = str(data.get("league") or "").strip()
         self._selected_team = ""
 
         self._set_text_value("iq_team_home", False)
@@ -586,15 +729,15 @@ class IChingPanel(BasePanel):
             dpg.configure_item("iq_team_away", label=self._away_team or "Team B", enabled=bool(self._away_team))
         self._sync_team_checkbox_lock()
 
-        self._set_text_value("iq_match_status", "Status: Đã lấy được trận đấu")
+        self._set_text_value("iq_match_status", "Status: Ðã l?y du?c tr?n d?u")
         self._set_text_color("iq_match_status", _COLOR_OK)
-        self._set_text_value("iq_context_preview", "Context: (chưa chọn đội)")
-        self._set_text_value("iq_rag_context", "Context: (chưa chọn đội)")
+        self._set_text_value("iq_context_preview", "Context: (chua chon doi)")
+        self._set_text_value("iq_rag_context", "Context: (chua chon doi)")
 
     def _on_market_fetch_error(self, payload: Any) -> None:
         data = self._payload_dict(payload)
-        error = str(data.get("error") or "Không thể lấy thông tin trận đấu")
-        self._set_text_value("iq_match_status", f"Status: Lỗi - {error}")
+        error = str(data.get("error") or "Không th? l?y thông tin tr?n d?u")
+        self._set_text_value("iq_match_status", f"Status: L?i - {error}")
         self._set_text_color("iq_match_status", _COLOR_ERR)
 
     def _on_market_fetch_finished(self, _payload: Any) -> None:
@@ -623,11 +766,19 @@ class IChingPanel(BasePanel):
         self._sync_team_checkbox_lock()
         self._refresh_context_preview()
 
+    def _on_wa_toggle(self, _sender: Any, _app_data: Any) -> None:
+        self._wa_enabled = bool(_app_data)
+        if dpg.does_item_exist("iq_wa_section"):
+            dpg.configure_item("iq_wa_section", show=self._wa_enabled)
+        if not self._wa_enabled:
+            self._is_wa_running = False  # explicitly clear flag when user disables WA
+            self.reset_wa_section()
+
     def _sync_team_checkbox_lock(self) -> None:
         home_checked = bool(dpg.get_value("iq_team_home")) if dpg.does_item_exist("iq_team_home") else False
         away_checked = bool(dpg.get_value("iq_team_away")) if dpg.does_item_exist("iq_team_away") else False
 
-        # Không cho phép cả hai cùng checked; ưu tiên đội đã chọn gần nhất.
+        # Do not allow both checkboxes checked at the same time; prioritize the most recently selected team.
         if home_checked and away_checked:
             if self._selected_team == self._away_team and self._away_team:
                 home_checked = False
@@ -657,27 +808,61 @@ class IChingPanel(BasePanel):
             self._set_text_value("iq_context_preview", f"Context: {context}")
             self._set_text_value("iq_rag_context", f"Context: {context}")
         elif self._home_team and self._away_team:
-            self._set_text_value("iq_context_preview", "Context: (chưa chọn đội)")
-            self._set_text_value("iq_rag_context", "Context: (chưa chọn đội)")
+            self._set_text_value("iq_context_preview", "Context: (chua chon doi)")
+            self._set_text_value("iq_rag_context", "Context: (chua chon doi)")
         else:
-            self._set_text_value("iq_context_preview", "Context: (không có)")
-            self._set_text_value("iq_rag_context", "Context: (không có)")
+            self._set_text_value("iq_context_preview", "Context: (khong co)")
+            self._set_text_value("iq_rag_context", "Context: (khong co)")
 
     def _build_match_context(self) -> str:
         if not self._home_team or not self._away_team or not self._selected_team:
             return ""
-        return f"Trận: {self._home_team} vs {self._away_team}. Đội phân tích: {self._selected_team}."
+        return f"Tran: {self._home_team} vs {self._away_team}. Doi phan tich: {self._selected_team}."
 
     def _on_an_que_clicked(self, _sender: Any, _app_data: Any) -> None:
         if self._is_analyzing:
             return
         self._is_analyzing = True
         dpg.configure_item("iq_an_que_btn", enabled=False)
-        self._set_text_value("iq_match_status", "Status: Đang an quẻ...")
+        self._set_text_value("iq_match_status", "Status: Ðang an qu?...")
         self._set_text_color("iq_match_status", _COLOR_BUSY)
         self.reset_hexagram_section()
         self.reset_rag_section()
 
+        # Weighted Agents pipeline runs in PARALLEL with I-Ching — they are independent.
+        # I-Ching always runs (below). WA only runs when toggle is ON and runner is ready.
+        # Both pipelines publish to separate event slots; results render independently.
+        _wa_acquired = False
+        runner = self._wa_runner
+        if self._wa_enabled and runner is not None and self._home_team and self._away_team:
+            # Atomic check-and-set under lock prevents double-trigger on fast clicks.
+            _wa_acquired = self._wa_lock.acquire(blocking=False)
+
+        if _wa_acquired:
+            assert runner is not None
+            try:
+                self._is_wa_running = True
+                if dpg.does_item_exist("iq_wa_section"):
+                    dpg.configure_item("iq_wa_section", show=True)
+                self.reset_wa_section()       # pure UI reset — does NOT touch _is_wa_running
+                self._is_wa_running = True    # reassert after UI reset (reset_wa_section is UI-only)
+                started = runner.run_in_thread(
+                    home_team=self._home_team,
+                    away_team=self._away_team,
+                    league=self._league,
+                )
+                if not started:
+                    self._is_wa_running = False
+                    self._wa_lock.release()
+                    self._set_text_value("iq_wa_status", "Status: Runner is busy")
+                    self._set_text_color("iq_wa_status", _COLOR_WARN)
+                # Lock is released by _on_wa_prediction or _on_wa_error when pipeline finishes.
+            except Exception:
+                self._is_wa_running = False
+                self._wa_lock.release()
+                raise
+
+        # I-Ching pipeline always runs regardless of WA toggle state.
         match_context = self._build_match_context()
         thread = threading.Thread(target=lambda: self._run_an_que_pipeline(match_context), daemon=True)
         thread.start()
@@ -801,9 +986,9 @@ class IChingPanel(BasePanel):
         final_interpretation: str,
         match_context: str,
     ) -> str:
-        context_part = f" cho trận {match_context}" if match_context else ""
+        context_part = f" cho tr?n {match_context}" if match_context else ""
         verdict_prompt = (
-            "Dựa trên phân tích quẻ I Ching dưới đây"
+            "D?a trên phân tích qu? I Ching du?i dây"
             f"{context_part}, hay dua ra ket luan CUOI CUNG:\n\n"
             f"{final_interpretation}\n\n"
             "Chi tra loi dung 1 tu: YES hoac NO."
@@ -830,7 +1015,7 @@ class IChingPanel(BasePanel):
         self._render_result(result)
         dpg.configure_item("iq_hexagram_section", show=True)
         dpg.configure_item("iq_rag_section", show=True)
-        self._set_text_value("iq_match_status", "Status: Đã an quẻ, đang phân tích...")
+        self._set_text_value("iq_match_status", "Status: Ðã an qu?, dang phân tích...")
         self._set_text_color("iq_match_status", _COLOR_BUSY)
 
         match_context = str(data.get("match_context") or "")
@@ -838,27 +1023,27 @@ class IChingPanel(BasePanel):
             self._set_text_value("iq_rag_context", f"Context: {match_context}")
             self._set_text_value("iq_context_preview", f"Context: {match_context}")
         else:
-            self._set_text_value("iq_rag_context", "Context: (không có)")
-            self._set_text_value("iq_context_preview", "Context: (không có)")
+            self._set_text_value("iq_rag_context", "Context: (khong co)")
+            self._set_text_value("iq_context_preview", "Context: (khong co)")
 
         if self._gemini_client is None:
-            self._set_text_value("iq_gemini_status", "Status: Chưa cấu hình Gemini API")
+            self._set_text_value("iq_gemini_status", "Status: Chua c?u hình Gemini API")
             self._set_text_color("iq_gemini_status", _COLOR_WARN)
-            self._set_text_value("iq_gemini_text", "Chưa cấu hình Gemini API.")
+            self._set_text_value("iq_gemini_text", "Chua c?u hình Gemini API.")
             self._render_verdict("gemini", "UNKNOWN")
         else:
-            self._set_text_value("iq_gemini_status", "Status: Đang chạy pipeline...")
+            self._set_text_value("iq_gemini_status", "Status: Ðang ch?y pipeline...")
             self._set_text_color("iq_gemini_status", _COLOR_BUSY)
             self._set_text_value("iq_gemini_text", "")
             self._render_verdict("gemini", "UNKNOWN")
 
         if self._grok_client is None:
-            self._set_text_value("iq_grok_status", "Status: Chưa cấu hình Grok API")
+            self._set_text_value("iq_grok_status", "Status: Chua c?u hình Grok API")
             self._set_text_color("iq_grok_status", _COLOR_WARN)
-            self._set_text_value("iq_grok_text", "Chưa cấu hình Grok API.")
+            self._set_text_value("iq_grok_text", "Chua c?u hình Grok API.")
             self._render_verdict("grok", "UNKNOWN")
         else:
-            self._set_text_value("iq_grok_status", "Status: Đang chạy pipeline...")
+            self._set_text_value("iq_grok_status", "Status: Ðang ch?y pipeline...")
             self._set_text_color("iq_grok_status", _COLOR_BUSY)
             self._set_text_value("iq_grok_text", "")
             self._render_verdict("grok", "UNKNOWN")
@@ -873,35 +1058,95 @@ class IChingPanel(BasePanel):
         text_tag = f"iq_{model}_text"
         error = data.get("error")
         if error:
-            self._set_text_value(status_tag, f"Status: Lỗi - {error}")
+            self._set_text_value(status_tag, f"Status: L?i - {error}")
             self._set_text_color(status_tag, _COLOR_ERR)
-            self._set_text_value(text_tag, f"Lỗi kết nối {model.capitalize()}: {error}")
+            self._set_text_value(text_tag, f"L?i k?t n?i {model.capitalize()}: {error}")
             self._render_verdict(model, "UNKNOWN")
             return
 
         final_interpretation = str(data.get("final_interpretation") or "")
         verdict = str(data.get("verdict") or "UNKNOWN").upper()
-        self._set_text_value(status_tag, "Status: Hoàn tất...")
+        self._set_text_value(status_tag, "Status: Hoàn t?t...")
         self._set_text_color(status_tag, _COLOR_OK)
         self._set_text_value(text_tag, final_interpretation)
         self._render_verdict(model, verdict)
 
+    def _on_wa_started(self, _payload: Any) -> None:
+        if dpg.does_item_exist("iq_wa_section"):
+            dpg.configure_item("iq_wa_section", show=True)
+        self._set_text_value("iq_wa_status", "Status: Running weighted agents...")
+        self._set_text_color("iq_wa_status", _COLOR_BUSY)
+
+    def _on_wa_source_done(self, payload: Any) -> None:
+        data = self._payload_dict(payload)
+        source = str(data.get("source") or "").lower().strip()
+        if source not in {"grok", "gemini", "serp"}:
+            return
+
+        winner = str(data.get("predicted_winner") or "--")
+        confidence_raw = data.get("confidence")
+        try:
+            confidence = float(confidence_raw) if confidence_raw is not None else None
+        except (TypeError, ValueError):
+            confidence = None
+        error = str(data.get("error") or "").strip()
+
+        self._set_text_value(f"iq_wa_{source}_winner", f"Winner: {winner}")
+        self._set_text_value(
+            f"iq_wa_{source}_conf",
+            f"Confidence: {confidence:.0%}" if confidence is not None else "Confidence: --",
+        )
+        if error:
+            self._set_text_value(f"iq_wa_{source}_status", f"Status: Error - {error}")
+            self._set_text_color(f"iq_wa_{source}_status", _COLOR_ERR)
+        else:
+            self._set_text_value(f"iq_wa_{source}_status", "Status: Done")
+            self._set_text_color(f"iq_wa_{source}_status", _COLOR_OK)
+
+    def _on_wa_prediction(self, payload: Any) -> None:
+        data = self._payload_dict(payload)
+        team = str(data.get("recommended_team") or "--")
+        agreement = str(data.get("sources_agreement") or "--")
+        score_raw = data.get("weighted_score")
+        try:
+            score = float(score_raw) if score_raw is not None else None
+        except (TypeError, ValueError):
+            score = None
+
+        score_text = f"{score:.0%}" if score is not None else "--"
+        self._set_text_value("iq_wa_result_box", f"Aggregate: {team} ({score_text}) | agreement={agreement}")
+        self._set_text_value("iq_wa_status", "Status: Completed")
+        self._set_text_color("iq_wa_status", _COLOR_OK)
+        self._is_wa_running = False
+        if self._wa_lock.locked():
+            self._wa_lock.release()
+
+    def _on_wa_error(self, payload: Any) -> None:
+        data = self._payload_dict(payload)
+        error = str(data.get("error") or "Unknown weighted-agents error")
+        self._set_text_value("iq_wa_status", f"Status: Error - {error}")
+        self._set_text_color("iq_wa_status", _COLOR_ERR)
+        self._set_text_value("iq_wa_result_box", f"Aggregate: ERROR - {error}")
+        self._is_wa_running = False
+        if self._wa_lock.locked():
+            self._wa_lock.release()
+
     def _on_llm_unavailable(self, _payload: Any) -> None:
         dpg.configure_item("iq_rag_section", show=True)
-        self._set_text_value("iq_gemini_status", "Status: Chưa cấu hình LLM")
-        self._set_text_value("iq_grok_status", "Status: Chưa cấu hình LLM")
+        self._set_text_value("iq_gemini_status", "Status: Chua c?u hình LLM")
+        self._set_text_value("iq_grok_status", "Status: Chua c?u hình LLM")
         self._set_text_color("iq_gemini_status", _COLOR_WARN)
         self._set_text_color("iq_grok_status", _COLOR_WARN)
-        self._set_text_value("iq_gemini_text", "Hệ thống chưa cấu hình Gemini/Grok.")
-        self._set_text_value("iq_grok_text", "Hệ thống chưa cấu hình Gemini/Grok.")
+        self._set_text_value("iq_gemini_text", "H? th?ng chua c?u hình Gemini/Grok.")
+        self._set_text_value("iq_grok_text", "H? th?ng chua c?u hình Gemini/Grok.")
         self._render_verdict("gemini", "UNKNOWN")
         self._render_verdict("grok", "UNKNOWN")
 
     def _on_analysis_error(self, payload: Any) -> None:
         data = self._payload_dict(payload)
         stage = str(data.get("stage") or "an_que")
-        error = str(data.get("error") or "Không xác định")
-        self._set_text_value("iq_match_status", f"Status: Lỗi {stage} - {error}")
+        error = str(data.get("error") or "Không xác d?nh")
+        self._set_text_value("iq_match_status", f"Status: L?i {stage} - {error}")
         self._set_text_color("iq_match_status", _COLOR_ERR)
 
     def _on_analysis_finished(self, _payload: Any) -> None:
@@ -909,27 +1154,27 @@ class IChingPanel(BasePanel):
         if dpg.does_item_exist("iq_an_que_btn"):
             dpg.configure_item("iq_an_que_btn", enabled=True)
         if not self._current_result and dpg.does_item_exist("iq_match_status"):
-            self._set_text_value("iq_match_status", "Status: Chưa có kết quả")
+            self._set_text_value("iq_match_status", "Status: Chua có k?t qu?")
             self._set_text_color("iq_match_status", _COLOR_INFO)
 
     def _render_verdict(self, model: str, verdict: str) -> None:
         tag = f"iq_{model}_verdict"
         normalized = verdict.upper()
         if normalized == "YES":
-            self._set_text_value(tag, "NÊN ĐẶT CƯỢC")
+            self._set_text_value(tag, "NEN DAT CUOC")
             self._set_text_color(tag, _COLOR_VERDICT_YES)
             return
         if normalized == "NO":
-            self._set_text_value(tag, "KHÔNG NÊN ĐẶT CƯỢC")
+            self._set_text_value(tag, "KHONG NEN DAT CUOC")
             self._set_text_color(tag, _COLOR_VERDICT_NO)
             return
-        self._set_text_value(tag, "KHÔNG XÁC ĐỊNH")
+        self._set_text_value(tag, "KHONG XAC DINH")
         self._set_text_color(tag, _COLOR_VERDICT_UNKNOWN)
 
     def _render_result(self, result: IChingResult) -> None:
-        self._set_text_value("iq_lbl_nhat_than", f"Nhật thần: {result.nhat_than}")
-        self._set_text_value("iq_lbl_nguyet_lenh", f"Nguyệt lệnh: {result.nguyet_lenh}")
-        self._set_text_value("iq_lbl_ngan", f"Ngăn Cung: {(result.ngan_label or '').upper()}")
+        self._set_text_value("iq_lbl_nhat_than", f"Nh?t th?n: {result.nhat_than}")
+        self._set_text_value("iq_lbl_nguyet_lenh", f"Nguy?t l?nh: {result.nguyet_lenh}")
+        self._set_text_value("iq_lbl_ngan", f"Ngan Cung: {(result.ngan_label or '').upper()}")
         self._set_text_value("iq_lbl_phai_cung", result.que_phai_cung_label or "")
         self._set_text_value("iq_lbl_phai_xunghop", result.que_phai_xung_label or result.que_phai_hop_label or "")
         self._set_text_value("iq_lbl_trai_cung", result.que_trai_cung_label or "")
@@ -938,45 +1183,66 @@ class IChingPanel(BasePanel):
         tk_set = set(result.tk_vi_tri or [])
         tk_set_trai = set(result.tk_vi_tri_trai or [])
 
+        # Set of moving-line positions used to highlight the VS tables
+        dong_positions = {hao.hao for hao in result.que_phai if hao.is_dong}
+
         for hao in result.que_phai:
             i = hao.hao - 1
             the_ung = ""
             if result.the_vi_tri is not None and hao.hao == result.the_vi_tri:
-                the_ung = "Thế"
+                the_ung = "Th?"
             elif result.ung_vi_tri is not None and hao.hao == result.ung_vi_tri:
-                the_ung = "Ứng"
+                the_ung = "?ng"
+
+            # Orange background + dark text for moving lines; otherwise reset to default
+            text_color = _COLOR_DONG_TEXT if hao.is_dong else _COLOR_CELL_DEFAULT
+            self._set_dong_row_highlight(hao.hao, hao.is_dong)
 
             self._set_text_value(f"iq_p_{i}_hao", str(hao.hao))
             self._set_text_value(f"iq_p_{i}_the_ung", the_ung)
             self._set_text_value(f"iq_p_{i}_luc_than", hao.luc_than)
             self._set_text_value(f"iq_p_{i}_can_chi", hao.can_chi)
             self._set_text_value(f"iq_p_{i}_phuc_than", hao.phuc_than or "")
+            for col in ("hao", "the_ung", "luc_than", "can_chi", "phuc_than"):
+                self._set_text_color(f"iq_p_{i}_{col}", text_color)
             if hao.hao in tk_set:
                 self._set_text_value(f"iq_p_{i}_tk", "K")
                 self._set_text_color(f"iq_p_{i}_tk", _COLOR_VERDICT_NO)
             else:
                 self._set_text_value(f"iq_p_{i}_tk", "")
-                self._set_text_color(f"iq_p_{i}_tk", (220, 220, 220))
+                self._set_text_color(f"iq_p_{i}_tk", _COLOR_CELL_DEFAULT)
 
             self._set_text_value(f"iq_vsp_{i}_hao", hao.can_chi)
             self._set_text_value(f"iq_vsp_{i}_vs", _VS_LABEL.get(hao.vuong_suy or "", "--"))
             self._set_text_value(f"iq_vsp_{i}_ts_ngay", _TS_LABEL.get(hao.ts_ngay or "", "--"))
             self._set_text_value(f"iq_vsp_{i}_ts_thang", _TS_LABEL.get(hao.ts_thang or "", "--"))
+            for col in ("hao", "vs", "ts_ngay", "ts_thang"):
+                self._set_text_color(f"iq_vsp_{i}_{col}", text_color)
 
         for hao in result.que_trai:
             i = hao.hao - 1
+            is_dong = hao.hao in dong_positions
+            text_color = _COLOR_DONG_TEXT if is_dong else _COLOR_CELL_DEFAULT
+
             self._set_text_value(f"iq_t_{i}_luc_than", hao.luc_than)
             self._set_text_value(f"iq_t_{i}_can_chi", hao.can_chi)
             self._set_text_value(f"iq_t_{i}_luc_thu", hao.luc_thu or "--")
             self._set_text_value(f"iq_t_{i}_hao", str(hao.hao))
+            for col in ("luc_than", "can_chi", "luc_thu", "hao"):
+                self._set_text_color(f"iq_t_{i}_{col}", text_color)
             if hao.hao in tk_set_trai:
                 self._set_text_value(f"iq_t_{i}_tk", "K")
                 self._set_text_color(f"iq_t_{i}_tk", _COLOR_VERDICT_NO)
             else:
                 self._set_text_value(f"iq_t_{i}_tk", "")
-                self._set_text_color(f"iq_t_{i}_tk", (220, 220, 220))
+                self._set_text_color(f"iq_t_{i}_tk", _COLOR_CELL_DEFAULT)
 
             self._set_text_value(f"iq_vst_{i}_hao", hao.can_chi)
             self._set_text_value(f"iq_vst_{i}_vs", _VS_LABEL.get(hao.vuong_suy or "", "--"))
             self._set_text_value(f"iq_vst_{i}_ts_ngay", _TS_LABEL.get(hao.ts_ngay or "", "--"))
             self._set_text_value(f"iq_vst_{i}_ts_thang", _TS_LABEL.get(hao.ts_thang or "", "--"))
+            for col in ("hao", "vs", "ts_ngay", "ts_thang"):
+                self._set_text_color(f"iq_vst_{i}_{col}", text_color)
+
+
+

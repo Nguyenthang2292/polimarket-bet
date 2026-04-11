@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-from typing import Any, cast
+from typing import Any, Awaitable, Callable, cast
 
 import structlog
 
@@ -344,8 +344,13 @@ class HedgeResearchOrchestrator:
         method = getattr(client, "complete_with_search", None)
         if not callable(method):
             raise HedgeResearchError("Gemini client missing complete_with_search")
-        fallback_method = getattr(client, "complete", None)
-        fallback_available = callable(fallback_method)
+        fallback_method_raw = getattr(client, "complete", None)
+        fallback_method: Callable[[str], Awaitable[Any]] | None = (
+            cast(Callable[[str], Awaitable[Any]], fallback_method_raw)
+            if callable(fallback_method_raw)
+            else None
+        )
+        fallback_available = fallback_method is not None
         prompt = self._build_source_prompt(market=market, source_name="gemini_search")
         if hasattr(client, "last_metadata"):
             response = await method(prompt)
@@ -430,7 +435,7 @@ class HedgeResearchOrchestrator:
                     break
                 await asyncio.sleep(min(sleep_seconds, sleep_budget))
 
-        if fallback_available:
+        if fallback_method is not None:
             fallback_remaining_seconds = deadline - loop.time()
             fallback_budget = fallback_remaining_seconds - _GEMINI_SEARCH_DEADLINE_GUARD_SECONDS
             if fallback_budget > 0.0:

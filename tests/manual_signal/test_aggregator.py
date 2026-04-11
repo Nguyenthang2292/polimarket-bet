@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from src.manual_signal.aggregator import WeightedAggregator
-from src.manual_signal.models import SourceResult
+from src.iching.weighted_agents.aggregator import WeightedAggregator
+from src.iching.weighted_agents.models import SourceResult
 
 
 def test_aggregate_returns_no_data_when_all_sources_fail() -> None:
@@ -44,3 +44,4 @@ def test_aggregate_returns_unanimous_when_all_sources_agree() -> None:
 
     assert prediction.recommended_team == "Draw"
     assert prediction.sources_agreement == "unanimous"
+

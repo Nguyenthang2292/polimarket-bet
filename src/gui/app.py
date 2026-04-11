@@ -7,14 +7,14 @@ import dearpygui.dearpygui as dpg
 
 from src.gui.event_bus import AppEventBus
 
-PANELS = ["control", "tp", "iching", "manual_signal", "hedge", "pipeline", "paper"]
+PANELS = ["control", "tp", "iching", "btc_auto", "hedge", "pipeline", "paper"]
 PANEL_LABELS = {
     "control": "CTRL",
     "tp": "TP",
     "iching": "IQUE",
+    "btc_auto": "BTCA",
     "pipeline": "PIPE",
     "paper": "PAPER",
-    "manual_signal": "SIG",
     "hedge": "HEDGE",
 }
 SIDEBAR_WIDTH = 72
@@ -72,13 +72,15 @@ class App:
                 dpg.add_font_range_hint(dpg.mvFontRangeHint_Default)
                 dpg.add_font_range_hint(dpg.mvFontRangeHint_Vietnamese)
                 # Bổ sung các dải ký tự hay gặp trong output LLM để tránh hiện "?".
-                dpg.add_font_range(0x2000, 0x206F)  # General punctuation
-                dpg.add_font_range(0x2190, 0x21FF)  # Arrows
-                dpg.add_font_range(0x2200, 0x22FF)  # Math operators
-                dpg.add_font_range(0x2500, 0x257F)  # Box drawing
-                dpg.add_font_range(0x25A0, 0x25FF)  # Geometric symbols
-                dpg.add_font_range(0x2600, 0x26FF)  # Misc symbols
-                dpg.add_font_range(0x2B00, 0x2BFF)  # Misc arrows/symbols
+                add_font_range = getattr(dpg, "add_font_range", None)
+                if callable(add_font_range):
+                    add_font_range(0x2000, 0x206F)  # General punctuation
+                    add_font_range(0x2190, 0x21FF)  # Arrows
+                    add_font_range(0x2200, 0x22FF)  # Math operators
+                    add_font_range(0x2500, 0x257F)  # Box drawing
+                    add_font_range(0x25A0, 0x25FF)  # Geometric symbols
+                    add_font_range(0x2600, 0x26FF)  # Misc symbols
+                    add_font_range(0x2B00, 0x2BFF)  # Misc arrows/symbols
         dpg.bind_font("global_ui_font")
 
     def _build_sidebar(self) -> None:

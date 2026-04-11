@@ -50,11 +50,13 @@ Document này là thiết kế, không triển khai code.
 Toàn bộ crawl, rule engine, PDF export, user state và history đều chạy và lưu local trong ứng dụng Windows.
 
 Pros:
+
 - Nhanh nhất để dựng MVP.
 - Ít hạ tầng AWS nhất.
 - Dễ debug khi chỉ có một máy vận hành.
 
 Cons:
+
 - Quota PDF khó enforce chắc chắn.
 - Đồng bộ cloud về sau sẽ phải retrofit.
 - API keys trả phí dễ bị lộ nếu desktop gọi trực tiếp.
@@ -65,6 +67,7 @@ Cons:
 Desktop app giữ vai trò giao diện vận hành chính và orchestration. Rule engine chạy local bằng shared Python core. AWS chịu trách nhiệm auth, quota reservation, report metadata, artifact storage, và các tác vụ có secret như Gemini search reconciliation.
 
 Pros:
+
 - Cân bằng tốt giữa tốc độ làm MVP và định hướng web/cloud sau này.
 - Tận dụng được stack Python + DearPyGui hiện có.
 - Enforce được quota PDF qua backend.
@@ -72,6 +75,7 @@ Pros:
 - Rule engine được đóng gói thành core tái sử dụng cho web trong tương lai.
 
 Cons:
+
 - Phức tạp hơn desktop-only.
 - Cần thiết kế ranh giới rõ giữa local execution và cloud services.
 
@@ -80,11 +84,13 @@ Cons:
 Desktop chỉ là client. Mọi crawl, rule engine, PDF render và report sync chạy trên AWS. Desktop submit job rồi poll trạng thái.
 
 Pros:
+
 - Bảo mật tốt nhất.
 - Tự nhiên nhất để mở rộng sang web.
 - Kết quả thống nhất giữa desktop và web.
 
 Cons:
+
 - Hạ tầng phức tạp hơn nhiều cho MVP.
 - Latency cao hơn.
 - Tăng effort devops ngay từ đầu dù số user rất nhỏ.
@@ -94,6 +100,7 @@ Cons:
 Chọn **Option 2: Hybrid Desktop + Shared Deterministic Core + AWS Sync APIs**.
 
 Lý do chọn:
+
 - Phù hợp với yêu cầu “desktop trước, web sau”.
 - Cho phép dùng DearPyGui và Python core ngay trong repo hiện tại.
 - Giữ rule engine deterministic và độc lập với UI.
@@ -124,18 +131,21 @@ flowchart LR
 ### Desktop layers
 
 1. `GUI Layer`
+
 - Login
 - Analysis dashboard
 - Line chart view
 - Report preview/history
 
-2. `Application Layer`
+1. `Application Layer`
+
 - Run orchestration
 - Input validation
 - Source fallback flow
 - PDF export workflow
 
-3. `Domain/Core Layer`
+1. `Domain/Core Layer`
+
 - Draw normalization
 - Line-series generation
 - Phase detection
@@ -143,7 +153,8 @@ flowchart LR
 - Combination shuffling
 - Narrative explanation templates
 
-4. `Infrastructure Layer`
+1. `Infrastructure Layer`
+
 - Web crawling
 - AWS API client
 - Local cache
@@ -193,6 +204,7 @@ src/
 ```
 
 Nếu sau này thêm Mega 6/45, chỉ cần thêm:
+
 - `game profile`
 - source normalizer tương ứng
 - rule profile mới nếu cần
@@ -200,6 +212,7 @@ Nếu sau này thêm Mega 6/45, chỉ cần thêm:
 ## 8. Core Domain Models
 
 ### DrawResult
+
 - `game_type`: `power_655`
 - `draw_id`
 - `draw_date`
@@ -211,11 +224,13 @@ Nếu sau này thêm Mega 6/45, chỉ cần thêm:
 - `confidence`: `official | cross_checked | reconciled`
 
 ### LineSeriesPoint
+
 - `draw_id`
 - `draw_date`
 - `l1`..`l6`
 
 ### LinePhase
+
 - `line_name`: `L1..L6`
 - `current_zone`: `lower | mid | upper`
 - `state`: `pause | continuation | break | fake_break | reclaim`
@@ -224,17 +239,20 @@ Nếu sau này thêm Mega 6/45, chỉ cần thêm:
 - `summary_text`
 
 ### CoreSetResult
+
 - `numbers`: list[int]
 - `line_buckets`: map line -> candidate numbers
 - `selection_reasons`
 - `rules_version`
 
 ### CandidateSet
+
 - `numbers`: list[int] length 6
 - `mapping`: line -> selected number
 - `reason_summary`
 
 ### AnalysisRun
+
 - `run_id`
 - `account_id`
 - `lookback_draws`
@@ -252,17 +270,22 @@ Tài liệu gốc hiện là một narrative report, không phải spec toán h�
 ### Rule extraction principles
 
 1. Không đoán ngoài tài liệu
+
 - Chỉ formalize những gì report nói rõ: `30 kỳ`, `L1-L6`, `pause/continuation/break`, `Elliot-style` sau chart, `Fibo nhanh`, `core set`, `xáo 5 bộ`.
 
-2. Tách rule thành hai lớp
+1. Tách rule thành hai lớp
+
 - `hard rules`: thứ tự pipeline, số kỳ lookback, JP2 không vào line, 5 bộ đầu ra, frequency chỉ là tie-breaker.
 - `heuristic rules`: cách nhận diện support/upper band, reclaim, shallow pullback.
 
-3. Gắn version
+1. Gắn version
+
 - `line_method_v1` là cách diễn giải chính thức đầu tiên từ tài liệu này.
 - Nếu sau này tài liệu gốc được mở rộng, tạo `v2` thay vì sửa âm thầm `v1`.
 
 ## 10. Deterministic Analysis Engine
+
+Tai lieu mo rong step-by-step: [docs/2026-04-11-line-method-deterministic-analysis-engine-step-by-step.md](docs/2026-04-11-line-method-deterministic-analysis-engine-step-by-step.md)
 
 ### 10.1 Input preparation
 
@@ -274,11 +297,13 @@ Tài liệu gốc hiện là một narrative report, không phải spec toán h�
 ### 10.2 Zone model per line
 
 Mỗi line có biên dao động khác nhau, nên zone phải tính riêng cho từng line:
+
 - `lower_band`: dưới ngưỡng thấp của line đó
 - `mid_band`: vùng giữa
 - `upper_band`: trên ngưỡng cao của line đó
 
 Khuyến nghị `v1`:
+
 - dùng rolling quantiles trên 30 kỳ (`Q20`, `Q50`, `Q80`)
 - `lower_band <= Q20`
 - `upper_band >= Q80`
@@ -324,6 +349,7 @@ Rule này được dùng để nâng hoặc hạ confidence, không tự tạo c
 ## 11. Core Set Selection
 
 Core set phải bám đúng tinh thần report:
+
 - không tham số quá rộng
 - ưu tiên “line sống”
 - frequency chỉ là tie-breaker
@@ -331,21 +357,26 @@ Core set phải bám đúng tinh thần report:
 ### Recommended rule shape
 
 1. `L1-L2`
+
 - nếu line ở `lower_band` hoặc `support` -> chọn 2-3 số neo thấp
 - mục tiêu: tạo anchor cho dải thấp
 
-2. `L3-L5`
+1. `L3-L5`
+
 - nếu có `reclaim`, `retest`, `pullback` -> chọn vùng giữa đang được kéo lại
 - đây là phần “khung xương” của bộ số
 
-3. `L6`
+1. `L6`
+
 - nếu `continuation` ở biên trên -> ưu tiên 2-3 số cao nhất thuộc upper cluster
 
-4. Merge and dedupe
+1. Merge and dedupe
+
 - hợp nhất candidate buckets
 - target core set size: `12-18 số`
 
-5. Tie-breakers
+1. Tie-breakers
+
 - tần suất xuất hiện trong 30 kỳ
 - độ gần với current zone center
 - độ nhất quán với state của line
@@ -370,6 +401,7 @@ Core set phải bám đúng tinh thần report:
 ### Output contract
 
 Mỗi run luôn sinh:
+
 - `core set`
 - `5 candidate sets`
 - `bảng lý do theo line`
@@ -380,14 +412,17 @@ Mỗi run luôn sinh:
 ### Source trust ladder
 
 1. `Vietlott Official Adapter`
+
 - nguồn ưu tiên
 - parse HTML/JSON/PDF chính thức nếu khả dụng
 
-2. `Structured Fallback Adapters`
+1. `Structured Fallback Adapters`
+
 - ví dụ `ketquadientoan`, `xskt`, hoặc nguồn đã whitelist
 - chỉ dùng nếu official thất bại
 
-3. `Gemini Reconciliation Service`
+1. `Gemini Reconciliation Service`
+
 - dùng khi official bị chặn hoặc fallback sources mâu thuẫn
 - chạy trên backend AWS để bảo vệ API key
 
@@ -401,6 +436,7 @@ Mỗi run luôn sinh:
 ### Audit requirements
 
 PDF và history phải lưu:
+
 - nguồn nào đã dùng
 - source URLs
 - số kỳ crawl được
@@ -412,16 +448,19 @@ PDF và history phải lưu:
 ### Main screens
 
 1. `Login`
+
 - email/password cơ bản
 - nhận token từ AWS Cognito
 
-2. `Analysis Dashboard`
+1. `Analysis Dashboard`
+
 - chọn game: mặc định `Power 6/55`
 - button `Phân tích kỳ tiếp theo`
 - status của crawl / fallback / reconcile
 - quota hôm nay: `x/3 PDF`
 
-3. `Results Workspace`
+1. `Results Workspace`
+
 - panel tóm tắt trạng thái từng line
 - line chart tổng quan `L1-L6`
 - chart riêng từng line
@@ -430,7 +469,8 @@ PDF và history phải lưu:
 - bảng giải thích theo line
 - nút `Xuất PDF`
 
-4. `History`
+1. `History`
+
 - các run trước
 - link mở PDF từ local cache hoặc S3
 - thông tin source provenance
@@ -458,11 +498,13 @@ Vì repo đã có DearPyGui, nên desktop GUI nên tiếp tục dùng DearPyGui 
 ### Rendering pipeline
 
 Recommended pipeline:
+
 - dựng chart thành PNG/SVG
 - render HTML template đẹp
 - dùng headless Chromium / Playwright để xuất PDF
 
 Lý do:
+
 - dễ làm report đẹp hơn ReportLab thuần
 - tái sử dụng được cho web sau này
 - dễ kiểm soát layout A4 và typography
@@ -540,6 +582,7 @@ Quota `3 PDF/ngày/account` không nên kiểm chỉ ở UI.
 ## 20. Observability and Auditability
 
 Mỗi run phải lưu:
+
 - user
 - timestamp
 - game type
@@ -552,6 +595,7 @@ Mỗi run phải lưu:
 - export status
 
 Metrics nên có:
+
 - official crawl success rate
 - fallback usage rate
 - reconcile usage rate
@@ -561,29 +605,34 @@ Metrics nên có:
 ## 21. Implementation Phases
 
 ### Phase 1: Deterministic Core
+
 - formalize `line_method_v1.yaml`
 - build normalizer, line series, phase detector
 - build core selector and shuffler
 - golden tests from tài liệu gốc
 
 ### Phase 2: Data Sources
+
 - official Vietlott adapter
 - fallback adapters
 - reconcile API contract
 
 ### Phase 3: PDF and Local UX
+
 - charts
 - HTML template
 - Playwright PDF export
 - analysis dashboard panel
 
 ### Phase 4: AWS Sync
+
 - Cognito auth
 - quota APIs
 - S3 upload
 - history listing
 
 ### Phase 5: Hardening
+
 - provenance audit
 - error states
 - retry and cache
@@ -592,6 +641,7 @@ Metrics nên có:
 ## 22. Testing Strategy
 
 ### Unit tests
+
 - line position normalization
 - zone detection
 - phase detection
@@ -600,11 +650,13 @@ Metrics nên có:
 - 5-bộ shuffler constraints
 
 ### Golden tests
+
 - dùng đúng dataset từ tài liệu gốc
 - xác nhận `line_method_v1` tái tạo được core set và 5 bộ gần với output chuẩn
 - nếu không match hoàn toàn, test phải chỉ ra layer nào lệch
 
 ### Integration tests
+
 - official success
 - official fail + fallback success
 - fallback conflict + reconcile success
@@ -612,6 +664,7 @@ Metrics nên có:
 - PDF export and upload flow
 
 ### GUI tests
+
 - login flow
 - status rendering
 - export disabled when quota exhausted

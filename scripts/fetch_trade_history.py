@@ -81,9 +81,12 @@ def fetch_trades(limit: int = 20) -> list[dict[str, Any]]:
 
     # API may return list directly or {"data": [...]}
     if isinstance(data, list):
-        return data
+        return [item for item in data if isinstance(item, dict)]
     if isinstance(data, dict):
-        return data.get("data", data.get("trades", []))
+        payload = data.get("data", data.get("trades", []))
+        if isinstance(payload, list):
+            return [item for item in payload if isinstance(item, dict)]
+        return []
     return []
 
 
@@ -101,9 +104,12 @@ def fetch_positions() -> list[dict[str, Any]]:
     data = response.json()
 
     if isinstance(data, list):
-        return data
+        return [item for item in data if isinstance(item, dict)]
     if isinstance(data, dict):
-        return data.get("data", data.get("positions", []))
+        payload = data.get("data", data.get("positions", []))
+        if isinstance(payload, list):
+            return [item for item in payload if isinstance(item, dict)]
+        return []
     return []
 
 
