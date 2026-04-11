@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, cast
 
 import httpx
 
@@ -60,12 +60,18 @@ class BTCMarketFinder:
             return None
         payload = response.json()
         if isinstance(payload, list):
-            for item in payload:
-                if isinstance(item, dict) and str(item.get("id")) == market_id:
+            payload_list = cast(list[Any], payload)
+            for raw_item in payload_list:
+                if not isinstance(raw_item, dict):
+                    continue
+                item = cast(dict[str, Any], raw_item)
+                if str(item.get("id")) == market_id:
                     return item
-            return payload[0] if payload and isinstance(payload[0], dict) else None
+            if payload_list and isinstance(payload_list[0], dict):
+                return cast(dict[str, Any], payload_list[0])
+            return None
         if isinstance(payload, dict):
-            return payload
+            return cast(dict[str, Any], payload)
         return None
 
     async def _fetch_active_markets(self) -> list[dict[str, Any]]:
@@ -77,7 +83,8 @@ class BTCMarketFinder:
         payload = response.json()
         if not isinstance(payload, list):
             return []
-        return [item for item in payload if isinstance(item, dict)]
+        payload_list = cast(list[Any], payload)
+        return [cast(dict[str, Any], item) for item in payload_list if isinstance(item, dict)]
 
     def _parse_market(self, payload: dict[str, Any], now: datetime) -> Market | None:
         question = str(payload.get("question") or payload.get("title") or "").strip()
@@ -179,7 +186,7 @@ class BTCMarketFinder:
         if value is None:
             return []
         if isinstance(value, list):
-            return value
+            return cast(list[Any], value)
         if isinstance(value, str):
             text = value.strip()
             if not text:
@@ -188,7 +195,7 @@ class BTCMarketFinder:
                 parsed = json.loads(text)
             except json.JSONDecodeError:
                 return []
-            return parsed if isinstance(parsed, list) else []
+            return cast(list[Any], parsed) if isinstance(parsed, list) else []
         return []
 
     @staticmethod

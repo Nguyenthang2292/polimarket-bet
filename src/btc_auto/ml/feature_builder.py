@@ -3,18 +3,24 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from math import cos, pi, sin
-from typing import Sequence
+from typing import Sequence, cast
 
 import numpy as np
+import numpy.typing as npt
 
 from src.btc_auto.ml import FeatureVector
 
 
+FloatArray = npt.NDArray[np.float64]
+Float32Array = npt.NDArray[np.float32]
+Int64Array = npt.NDArray[np.int64]
+
+
 @dataclass(slots=True)
 class FeatureBatch:
-    values: np.ndarray
+    values: Float32Array
     timestamps: list[datetime]
-    indices: np.ndarray
+    indices: Int64Array
 
 
 class FeatureBuilder:
@@ -32,24 +38,31 @@ class FeatureBuilder:
 
         matrix, timestamps = self._compute_feature_matrix(candles)
         last_idx = matrix.shape[0] - 1
-        values = np.nan_to_num(matrix[last_idx], nan=0.0, posinf=0.0, neginf=0.0).astype(np.float32)
+        values = cast(
+            Float32Array,
+            np.nan_to_num(matrix[last_idx], nan=0.0, posinf=0.0, neginf=0.0).astype(np.float32),
+        )
 
         start = max(0, last_idx - self._sequence_length + 1)
         sequence = matrix[start : last_idx + 1]
         if sequence.shape[0] < self._sequence_length:
             pad_rows = self._sequence_length - sequence.shape[0]
             pad = np.zeros((pad_rows, matrix.shape[1]), dtype=np.float32)
-            sequence = np.vstack([pad, sequence])
+            sequence = cast(FloatArray, np.vstack([pad, sequence]))
         sequence = np.nan_to_num(sequence, nan=0.0, posinf=0.0, neginf=0.0).astype(np.float32)
 
         return FeatureVector(values=values, sequence=sequence, timestamp=timestamps[last_idx])
 
     def build_many(self, candles: Sequence[Sequence[float]]) -> FeatureBatch:
         if len(candles) < 26:
-            return FeatureBatch(values=np.empty((0, 32), dtype=np.float32), timestamps=[], indices=np.array([], dtype=np.int64))
+            return FeatureBatch(
+                values=np.empty((0, 32), dtype=np.float32),
+                timestamps=[],
+                indices=np.array([], dtype=np.int64),
+            )
 
         matrix, timestamps = self._compute_feature_matrix(candles)
-        row_idx = np.arange(matrix.shape[0], dtype=np.int64)
+        row_idx: Int64Array = np.arange(matrix.shape[0], dtype=np.int64)
         min_idx = max(20, self._sequence_length - 1)
         valid_mask = (~np.isnan(matrix).any(axis=1)) & (row_idx >= min_idx)
         indices = row_idx[valid_mask]
@@ -60,8 +73,8 @@ class FeatureBuilder:
         ts_list = [timestamps[int(idx)] for idx in indices]
         return FeatureBatch(values=values, timestamps=ts_list, indices=indices)
 
-    def _compute_feature_matrix(self, candles: Sequence[Sequence[float]]) -> tuple[np.ndarray, list[datetime]]:
-        arr = np.asarray(candles, dtype=np.float64)
+    def _compute_feature_matrix(self, candles: Sequence[Sequence[float]]) -> tuple[FloatArray, list[datetime]]:
+        arr: FloatArray = np.asarray(candles, dtype=np.float64)
         if arr.ndim != 2 or arr.shape[1] < 6:
             raise ValueError("Candles must have shape (n, >=6)")
 
@@ -111,11 +124,16 @@ class FeatureBuilder:
 
         prev_close = np.roll(close, 1)
         prev_close[0] = close[0]
-        tr = np.maximum.reduce([
-            high - low,
-            np.abs(high - prev_close),
-            np.abs(low - prev_close),
-        ])
+        tr = cast(
+            FloatArray,
+            np.maximum.reduce(
+                [
+                    high - low,
+                    np.abs(high - prev_close),
+                    np.abs(low - prev_close),
+                ]
+            ),
+        )
         atr_5 = self._rolling_mean(tr, window=5)
 
         upper = bb_middle + (2.0 * bb_std)
@@ -166,7 +184,7 @@ class FeatureBuilder:
         return datetime.fromtimestamp(ts, tz=timezone.utc)
 
     @staticmethod
-    def _rolling_mean(values: np.ndarray, window: int) -> np.ndarray:
+    def _rolling_mean(values: FloatArray, window: int) -> FloatArray:
         out = np.full(values.shape[0], np.nan, dtype=np.float64)
         if values.shape[0] < window:
             return out
@@ -176,7 +194,7 @@ class FeatureBuilder:
         return out
 
     @staticmethod
-    def _rolling_std(values: np.ndarray, window: int) -> np.ndarray:
+    def _rolling_std(values: FloatArray, window: int) -> FloatArray:
         out = np.full(values.shape[0], np.nan, dtype=np.float64)
         if values.shape[0] < window:
             return out
@@ -189,7 +207,7 @@ class FeatureBuilder:
         return out
 
     @staticmethod
-    def _ema(values: np.ndarray, period: int) -> np.ndarray:
+    def _ema(values: FloatArray, period: int) -> FloatArray:
         out = np.empty(values.shape[0], dtype=np.float64)
         if values.shape[0] == 0:
             return out
@@ -200,7 +218,7 @@ class FeatureBuilder:
         return out
 
     @staticmethod
-    def _rsi(values: np.ndarray, period: int = 14) -> np.ndarray:
+    def _rsi(values: FloatArray, period: int = 14) -> FloatArray:
         n = values.shape[0]
         out = np.full(n, 50.0, dtype=np.float64)
         if n <= period:
@@ -217,7 +235,7 @@ class FeatureBuilder:
         return out
 
     @staticmethod
-    def _return(values: np.ndarray, lag: int) -> np.ndarray:
+    def _return(values: FloatArray, lag: int) -> FloatArray:
         out = np.full(values.shape[0], np.nan, dtype=np.float64)
         if values.shape[0] <= lag:
             return out
@@ -227,7 +245,7 @@ class FeatureBuilder:
         return out
 
     @staticmethod
-    def _lag_matrix(matrix: np.ndarray, lag: int) -> np.ndarray:
+    def _lag_matrix(matrix: FloatArray, lag: int) -> FloatArray:
         out = np.roll(matrix, lag, axis=0)
         out[:lag, :] = np.nan
         return out

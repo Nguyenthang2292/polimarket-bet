@@ -29,6 +29,7 @@ dependencies = [
     "marker-pdf>=1.6.0,<2.0.0",
     "openai>=1.109.1",
     "ccxt>=4.4.95",
+    "ccxtpro>=1.0.1",
     "numpy>=1.26",
     "pandas>=2.2",
     "pyarrow>=14.0",

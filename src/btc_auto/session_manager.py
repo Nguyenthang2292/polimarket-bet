@@ -21,9 +21,11 @@ def _to_decimal(value: Any) -> Any:
     if isinstance(value, float):
         return Decimal(str(value))
     if isinstance(value, dict):
-        return {str(key): _to_decimal(inner) for key, inner in value.items()}
+        mapping = cast(dict[Any, Any], value)
+        return {str(key): _to_decimal(inner) for key, inner in mapping.items()}
     if isinstance(value, list):
-        return [_to_decimal(item) for item in value]
+        items = cast(list[Any], value)
+        return [_to_decimal(item) for item in items]
     return value
 
 
@@ -31,9 +33,11 @@ def _to_plain(value: Any) -> Any:
     if isinstance(value, Decimal):
         return float(value)
     if isinstance(value, dict):
-        return {str(key): _to_plain(inner) for key, inner in value.items()}
+        mapping = cast(dict[Any, Any], value)
+        return {str(key): _to_plain(inner) for key, inner in mapping.items()}
     if isinstance(value, list):
-        return [_to_plain(item) for item in value]
+        items = cast(list[Any], value)
+        return [_to_plain(item) for item in items]
     return value
 
 
@@ -158,7 +162,7 @@ class BTCSessionManager:
             return
         if not self._state.session_id:
             return
-        item = {
+        item: dict[str, Any] = {
             "pk": f"BTC_SESSION#{self._state.session_id}",
             "sk": "META",
             "session_id": self._state.session_id,

@@ -1,13 +1,21 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any, Callable, Literal
+from typing import Any, Callable, Literal, cast
 
 from src.btc_auto import BTCAutoConfig, IndicatorKey, SignalResult
 
 _FeatureBuilder: type[Any] | None
+_INDICATOR_KEYS: tuple[IndicatorKey, ...] = (
+    "rsi",
+    "ema_cross",
+    "macd",
+    "volume",
+    "bollinger",
+)
 
 try:
     from src.btc_auto.ml.feature_builder import FeatureBuilder as _FeatureBuilder
@@ -39,30 +47,51 @@ class BTCSignalEngine:
     ) -> None:
         self._config = config
         self._exchange_factory = exchange_factory
-        self._weights = dict(config.signal.weights)
+        raw_weights = dict(config.signal.weights)
+        total = sum(max(0.0, float(raw_weights.get(key, 0.0))) for key in _INDICATOR_KEYS)
+        if total <= 0:
+            self._weights: dict[IndicatorKey, float] = {
+                key: 1.0 / float(len(_INDICATOR_KEYS)) for key in _INDICATOR_KEYS
+            }
+        else:
+            self._weights = {
+                key: max(0.0, float(raw_weights.get(key, 0.0))) / total for key in _INDICATOR_KEYS
+            }
         self._ml_signal_engine = ml_signal_engine
         self._feature_builder = _FeatureBuilder(config.ml.sequence_length) if _FeatureBuilder is not None else None
         self._latest_feature_vector: Any | None = None
         self._latest_ml_result: Any | None = None
 
     def update_weights(self, weights: dict[str, float]) -> None:
-        merged: dict[IndicatorKey, float] = dict(self._weights)
-        for key in ("rsi", "ema_cross", "macd", "volume", "bollinger"):
+        merged: dict[IndicatorKey, float] = self._weights.copy()
+        for key in _INDICATOR_KEYS:
             if key in weights:
                 try:
-                    merged[key] = max(0.0, float(weights[key]))  # type: ignore[index]
+                    merged[key] = max(0.0, float(weights[key]))
                 except (TypeError, ValueError):
                     continue
         total = sum(merged.values())
         if total <= 0:
             return
-        self._weights = {name: value / total for name, value in merged.items()}  # type: ignore[assignment]
+        self._weights = {name: value / total for name, value in merged.items()}
 
     async def get_signal(self) -> SignalResult:
         candles = await self._fetch_ohlcv()
         return self.get_signal_from_candles(candles)
 
     def get_signal_from_candles(self, candles: list[list[float]]) -> SignalResult:
+        if len(candles) < 2:
+            return SignalResult(
+                direction="NEUTRAL",
+                score=50,
+                breakdown={
+                    "raw": 0.0,
+                    "reason_insufficient_candles": 1.0,
+                    "available_candles": float(len(candles)),
+                },
+                timestamp=_utc_now(),
+            )
+
         closes = [float(item[4]) for item in candles]
         volumes = [float(item[5]) for item in candles]
 
@@ -148,34 +177,61 @@ class BTCSignalEngine:
             return None
 
     async def _fetch_ohlcv(self) -> list[list[float]]:
-        def _load() -> list[list[float]]:
-            exchange_factory = self._exchange_factory or _default_exchange_factory
-            exchange = exchange_factory(self._config.signal.ccxt_exchange)
-            try:
-                rows = exchange.fetch_ohlcv(
-                    self._config.signal.symbol,
-                    timeframe=self._config.signal.timeframe,
-                    limit=self._config.signal.candles_lookback,
-                )
-            finally:
-                close_fn = getattr(exchange, "close", None)
-                if callable(close_fn):
-                    try:
-                        close_fn()
-                    except Exception:
-                        pass
-            if not isinstance(rows, list):
-                raise RuntimeError("CCXT fetch_ohlcv returned invalid payload")
-            result: list[list[float]] = []
-            for row in rows:
-                if not isinstance(row, (list, tuple)) or len(row) < 6:
+        exchange_factory = self._exchange_factory or _default_exchange_factory
+        exchange = exchange_factory(self._config.signal.ccxt_exchange)
+        lookback = max(2, int(self._config.signal.candles_lookback))
+        rows_by_ts: dict[int, list[float]] = {}
+        last_error: Exception | None = None
+        try:
+            for _ in range(5):
+                try:
+                    rows = await asyncio.wait_for(
+                        exchange.watch_ohlcv(
+                            self._config.signal.symbol,
+                            timeframe=self._config.signal.timeframe,
+                            limit=lookback,
+                        ),
+                        timeout=20.0,
+                    )
+                except Exception as exc:
+                    last_error = exc
                     continue
-                result.append([float(row[0]), float(row[1]), float(row[2]), float(row[3]), float(row[4]), float(row[5])])
-            if len(result) < 30:
-                raise RuntimeError("Not enough candles for indicator calculations")
-            return result
-
-        return await asyncio.to_thread(_load)
+                if not isinstance(rows, list):
+                    raise RuntimeError("CCXT websocket watch_ohlcv returned invalid payload")
+                payload_rows = cast(list[Any], rows)
+                for raw_row in payload_rows:
+                    row: list[Any] | tuple[Any, ...]
+                    if isinstance(raw_row, list):
+                        row = cast(list[Any], raw_row)
+                    elif isinstance(raw_row, tuple):
+                        row = cast(tuple[Any, ...], raw_row)
+                    else:
+                        continue
+                    if len(row) < 6:
+                        continue
+                    try:
+                        normalized = [
+                            float(row[0]),
+                            float(row[1]),
+                            float(row[2]),
+                            float(row[3]),
+                            float(row[4]),
+                            float(row[5]),
+                        ]
+                    except (TypeError, ValueError):
+                        continue
+                    rows_by_ts[int(normalized[0])] = normalized
+                if len(rows_by_ts) >= lookback:
+                    ordered = [rows_by_ts[key] for key in sorted(rows_by_ts)]
+                    return ordered[-lookback:]
+            if rows_by_ts:
+                ordered = [rows_by_ts[key] for key in sorted(rows_by_ts)]
+                return ordered[-lookback:]
+            if last_error is not None:
+                raise RuntimeError(f"Failed to watch OHLCV over websocket: {last_error}") from last_error
+            raise RuntimeError("No candles from CCXT websocket")
+        finally:
+            await _close_exchange(exchange)
 
     def _build_votes(self, closes: list[float], volumes: list[float]) -> dict[IndicatorKey, _IndicatorVote]:
         latest = closes[-1]
@@ -256,14 +312,35 @@ class BTCSignalEngine:
 
 def _default_exchange_factory(exchange_name: str) -> Any:
     try:
-        import ccxt  # type: ignore[import-untyped]
+        import ccxt.pro as ccxtpro  # type: ignore[import-untyped]
     except Exception as exc:  # pragma: no cover - exercised only when dependency missing
-        raise RuntimeError("ccxt is required for BTCSignalEngine") from exc
+        raise RuntimeError("ccxt.pro is required for BTCSignalEngine websocket mode") from exc
 
-    exchange_cls = getattr(ccxt, exchange_name, None)
+    exchange_cls = getattr(ccxtpro, exchange_name, None)
     if exchange_cls is None:
         raise RuntimeError(f"Unsupported CCXT exchange: {exchange_name}")
-    return exchange_cls({"enableRateLimit": True})
+    exchange = exchange_cls({"enableRateLimit": True, "newUpdates": True})
+    try:
+        import aiohttp  # type: ignore[import-untyped]
+
+        connector = aiohttp.TCPConnector(resolver=aiohttp.resolver.ThreadedResolver())
+        exchange.session = aiohttp.ClientSession(connector=connector)
+    except Exception:
+        # Fall back to library defaults if custom session wiring is unavailable.
+        pass
+    return exchange
+
+
+async def _close_exchange(exchange: Any) -> None:
+    close_fn = getattr(exchange, "close", None)
+    if not callable(close_fn):
+        return
+    try:
+        result = close_fn()
+        if inspect.isawaitable(result):
+            await result
+    except Exception:
+        return
 
 
 def _sma(values: list[float]) -> float:
@@ -315,6 +392,7 @@ def _macd(values: list[float], fast: int, slow: int, signal: int) -> tuple[float
     ema_fast = float(values[0])
     ema_slow = float(values[0])
     signal_line = 0.0
+    macd_line = ema_fast - ema_slow
     first = True
     for close in values:
         close_f = float(close)

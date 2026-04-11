@@ -1,16 +1,17 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Sequence
+from typing import Any, Callable, cast
 
 import numpy as np
 
 from src.btc_auto import BTCAutoConfig
-from src.btc_auto.ml.feature_builder import FeatureBatch, FeatureBuilder
+from src.btc_auto.ml.feature_builder import FeatureBuilder
 
 
 _LOGGER = logging.getLogger(__name__)
@@ -46,20 +47,23 @@ class BTCBacktester:
         if progress_callback:
             progress_callback(0.02)
 
-        candles = await asyncio.to_thread(self._fetch_historical_candles, months)
+        candles = await self._fetch_historical_candles(months)
         if len(candles) < 64:
             raise RuntimeError("Not enough historical candles for backtester")
         if progress_callback:
             progress_callback(0.40)
 
         batch = self._feature_builder.build_many(candles)
-        if batch.values.shape[0] == 0:
+        values = np.asarray(cast(Any, batch.values), dtype=np.float64)  # type: ignore
+        if values.shape[0] == 0:
             raise RuntimeError("Feature builder returned zero samples")
 
-        timestamps = np.asarray([item.timestamp() for item in batch.timestamps], dtype=np.float64)
-        values = batch.values
-        close = np.asarray([float(row[4]) for row in candles], dtype=np.float64)
-        indices = batch.indices
+        timestamps: np.ndarray[Any, Any] = np.asarray(
+            [item.timestamp() for item in batch.timestamps],
+            dtype=np.float64,
+        )
+        close: np.ndarray[Any, Any] = np.asarray([float(row[4]) for row in candles], dtype=np.float64)
+        indices = np.asarray(cast(Any, batch.indices), dtype=np.int64)  # type: ignore
 
         scores, directions = self._indicator_score_and_direction(values)
 
@@ -128,82 +132,104 @@ class BTCBacktester:
             date_range=(date_min, date_max),
         )
 
-    def _fetch_historical_candles(self, months: int) -> list[list[float]]:
+    async def _fetch_historical_candles(self, months: int) -> list[list[float]]:
         cfg = self._config.ml.backtester
-        end = datetime.now(tz=timezone.utc)
-        start = end - timedelta(days=30 * months)
-        since_ms = int(start.timestamp() * 1000)
-        end_ms = int(end.timestamp() * 1000)
+        target_rows = min(1000, max(240, int(months) * 30 * 24 * 60))
 
         exchange_factory = self._exchange_factory or self._default_exchange_factory
         exchange = exchange_factory(self._config.signal.ccxt_exchange)
 
         all_rows: list[list[float]] = []
         seen_ts: set[int] = set()
-        cursor = since_ms
-        step_ms = 60_000
+        stagnant_rounds = 0
 
         try:
-            while cursor < end_ms:
+            for _ in range(12):
                 rows: list[Any] | None = None
                 last_error: Exception | None = None
                 for attempt in range(1, 4):
                     try:
-                        rows = exchange.fetch_ohlcv(cfg.symbol, timeframe=cfg.timeframe, since=cursor, limit=1000)
+                        rows = await asyncio.wait_for(
+                            exchange.watch_ohlcv(
+                                cfg.symbol,
+                                timeframe=cfg.timeframe,
+                                limit=target_rows,
+                            ),
+                            timeout=20.0,
+                        )
                         break
                     except Exception as exc:
                         last_error = exc
                         _LOGGER.warning(
-                            "backtester fetch failed (attempt %s/3, since=%s): %s",
+                            "backtester websocket watch_ohlcv failed (attempt %s/3): %s",
                             attempt,
-                            cursor,
                             exc,
                         )
 
                 if rows is None and last_error is not None:
                     raise RuntimeError(
-                        f"Backtester fetch_ohlcv failed after 3 retries at since={cursor}: {last_error}"
+                        f"Backtester websocket watch_ohlcv failed after 3 retries: {last_error}"
                     ) from last_error
 
-                if not isinstance(rows, list) or not rows:
-                    break
+                if not isinstance(rows, list):
+                    raise RuntimeError("Backtester websocket watch_ohlcv returned invalid payload")
+
+                if not rows:
+                    if all_rows:
+                        break
+                    continue
 
                 appended = 0
-                for row in rows:
-                    if not isinstance(row, (list, tuple)) or len(row) < 6:
+                payload_rows = rows
+                for raw_row in payload_rows:
+                    row: list[Any] | tuple[Any, ...]
+                    if isinstance(raw_row, list):
+                        row = cast(list[Any], raw_row)
+                    elif isinstance(raw_row, tuple):
+                        row = cast(tuple[Any, ...], raw_row)
+                    else:
                         continue
-                    ts = int(float(row[0]))
+
+                    if len(row) < 6:
+                        continue
+                    try:
+                        ts = int(float(row[0]))
+                        normalized = [
+                            float(row[0]),
+                            float(row[1]),
+                            float(row[2]),
+                            float(row[3]),
+                            float(row[4]),
+                            float(row[5]),
+                        ]
+                    except (TypeError, ValueError):
+                        continue
+
                     if ts in seen_ts:
                         continue
                     seen_ts.add(ts)
-                    all_rows.append([
-                        float(row[0]),
-                        float(row[1]),
-                        float(row[2]),
-                        float(row[3]),
-                        float(row[4]),
-                        float(row[5]),
-                    ])
+                    all_rows.append(normalized)
                     appended += 1
 
-                last_ts = int(float(rows[-1][0]))
-                cursor = max(cursor + step_ms, last_ts + step_ms)
                 if appended == 0:
+                    stagnant_rounds += 1
+                else:
+                    stagnant_rounds = 0
+
+                if len(all_rows) >= target_rows:
                     break
-                if len(rows) < 1000:
+                if stagnant_rounds >= 3:
                     break
         finally:
-            close_fn = getattr(exchange, "close", None)
-            if callable(close_fn):
-                try:
-                    close_fn()
-                except Exception:
-                    pass
+            await self._close_exchange(exchange)
 
         all_rows.sort(key=lambda item: item[0])
-        return all_rows
+        return all_rows[-target_rows:]
 
-    def _indicator_score_and_direction(self, values: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    def _indicator_score_and_direction(
+        self,
+        values: np.ndarray[Any, Any],
+    ) -> tuple[np.ndarray[Any, Any], np.ndarray[Any, Any]]:
         rsi = values[:, 0]
         ema = values[:, 1]
         macd = values[:, 2]
@@ -277,9 +303,30 @@ class BTCBacktester:
 
     @staticmethod
     def _default_exchange_factory(exchange_name: str) -> Any:
-        import ccxt  # type: ignore[import-untyped]
+        import ccxt.pro as ccxtpro  # type: ignore[import-untyped]
 
-        exchange_cls = getattr(ccxt, exchange_name, None)
+        exchange_cls = getattr(ccxtpro, exchange_name, None)
         if exchange_cls is None:
             raise RuntimeError(f"Unsupported CCXT exchange: {exchange_name}")
-        return exchange_cls({"enableRateLimit": True})
+        exchange = exchange_cls({"enableRateLimit": True, "newUpdates": True})
+        try:
+            import aiohttp  # type: ignore[import-untyped]
+
+            connector = aiohttp.TCPConnector(resolver=aiohttp.resolver.ThreadedResolver())
+            exchange.session = aiohttp.ClientSession(connector=connector)
+        except Exception:
+            # Fall back to library defaults if custom session wiring is unavailable.
+            pass
+        return exchange
+
+    @staticmethod
+    async def _close_exchange(exchange: Any) -> None:
+        close_fn = getattr(exchange, "close", None)
+        if not callable(close_fn):
+            return
+        try:
+            result = close_fn()
+            if inspect.isawaitable(result):
+                await result
+        except Exception:
+            return

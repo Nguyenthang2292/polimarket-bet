@@ -15,14 +15,14 @@ class _FakeExchange:
         self._rows = rows
         self._served = False
 
-    def fetch_ohlcv(self, _symbol, timeframe="1m", since=None, limit=1000):
-        _ = (timeframe, since, limit)
+    async def watch_ohlcv(self, _symbol, timeframe="1m", limit=1000):
+        _ = (timeframe, limit)
         if self._served:
             return []
         self._served = True
         return self._rows
 
-    def close(self):
+    async def close(self):
         return None
 
 

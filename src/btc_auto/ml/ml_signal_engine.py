@@ -6,9 +6,10 @@ from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
 from time import perf_counter
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
+import numpy.typing as npt
 
 from src.btc_auto import MLConfig
 from src.btc_auto.ml import FeatureVector, MLSignalResult
@@ -18,21 +19,26 @@ from src.btc_auto.ml.models import BayesianMLModel, LSTMMLModel, XGBoostMLModel
 
 _LOGGER = logging.getLogger(__name__)
 
+Float32Array = npt.NDArray[np.float32]
+Int8Array = npt.NDArray[np.int8]
+
 
 @dataclass(slots=True)
 class _TradeRecord:
-    values: np.ndarray
-    sequence: np.ndarray
+    values: Float32Array
+    sequence: Float32Array
     won: bool
 
 
 class MLSignalEngine:
     def __init__(self, config: MLConfig) -> None:
         self._config = config
-        self._xgb = XGBoostMLModel()
-        self._lstm = LSTMMLModel(seq_len=config.sequence_length)
+        # External model wrappers expose partially-typed ndarray generics in stubs;
+        # store as Any to keep strict type checks focused on this orchestrator.
+        self._xgb: Any = XGBoostMLModel()
+        self._lstm: Any = LSTMMLModel(seq_len=config.sequence_length)
         self._lstm_enabled = self._lstm.backend == "torch"
-        self._bayesian = BayesianMLModel()
+        self._bayesian: Any = BayesianMLModel()
         self._ensemble = WeightedEnsemble(config.ensemble_weights)
         self._live_buffer: deque[_TradeRecord] = deque(maxlen=500)
         self._models_loaded = False
@@ -93,10 +99,15 @@ class MLSignalEngine:
             )
 
         total_t0 = perf_counter()
+        feature_any = cast(Any, feature_vector)
 
         xgb_t0 = perf_counter()
+        raw_values = feature_any.values
+        raw_sequence = feature_any.sequence
+        features_2d = np.asarray(raw_values, dtype=np.float32)
+        sequence_3d = np.asarray(raw_sequence, dtype=np.float32)
         try:
-            xgb_prob = self._xgb.predict_proba(feature_vector.values)
+            xgb_prob = float(self._xgb.predict_proba(features_2d))
         except Exception as exc:
             _LOGGER.warning("XGBoost predict failed; falling back to 0.5: %s", exc)
             self._last_error = f"xgboost_predict_failed: {exc}"
@@ -106,7 +117,7 @@ class MLSignalEngine:
         lstm_t0 = perf_counter()
         if self._lstm_enabled:
             try:
-                lstm_prob = self._lstm.predict_proba(feature_vector.sequence)
+                lstm_prob = float(self._lstm.predict_proba(sequence_3d))
             except Exception as exc:
                 _LOGGER.warning("LSTM predict failed; falling back to 0.5: %s", exc)
                 self._last_error = f"lstm_predict_failed: {exc}"
@@ -117,7 +128,7 @@ class MLSignalEngine:
 
         bayes_t0 = perf_counter()
         try:
-            bayes_prob = self._bayesian.predict_proba(feature_vector.values)
+            bayes_prob = float(self._bayesian.predict_proba(features_2d))
         except Exception as exc:
             _LOGGER.warning("Bayesian predict failed; falling back to 0.5: %s", exc)
             self._last_error = f"bayesian_predict_failed: {exc}"
@@ -150,9 +161,10 @@ class MLSignalEngine:
         won: bool,
     ) -> None:
         _ = signal_direction
+        feature_any = cast(Any, feature_vector)
         record = _TradeRecord(
-            values=np.asarray(feature_vector.values, dtype=np.float32),
-            sequence=np.asarray(feature_vector.sequence, dtype=np.float32),
+            values=np.asarray(feature_any.values, dtype=np.float32),
+            sequence=np.asarray(feature_any.sequence, dtype=np.float32),
             won=bool(won),
         )
 
@@ -208,7 +220,7 @@ class MLSignalEngine:
             self._last_error = str(exc)
             _LOGGER.warning("ML online update failed: %s", exc)
 
-    def _load_backtester_window(self) -> tuple[np.ndarray, np.ndarray]:
+    def _load_backtester_window(self) -> tuple[Float32Array, Int8Array]:
         model_dir = Path(self._config.model_dir)
         parquet_path = model_dir / "backtester_data.parquet"
         if parquet_path.exists():
@@ -221,9 +233,11 @@ class MLSignalEngine:
                     return np.empty((0, 32), dtype=np.float32), np.empty((0,), dtype=np.int8)
                 if len(df) > 5000:
                     df = df.iloc[-5000:]
-                X = np.asarray(df[feature_cols].to_numpy(), dtype=np.float32)
-                y = np.asarray(df["label"].to_numpy(), dtype=np.int8)
-                return X, y
+                feature_frame = cast(Any, df[feature_cols])
+                label_series = cast(Any, df["label"])
+                x_values = np.asarray(feature_frame.to_numpy(), dtype=np.float32)
+                y_values = np.asarray(label_series.to_numpy(), dtype=np.int8)
+                return x_values, y_values
             except Exception:
                 pass
 
@@ -234,12 +248,12 @@ class MLSignalEngine:
 
                 payload = json.loads(json_path.read_text(encoding="utf-8"))
                 feature_cols = sorted([key for key in payload.keys() if str(key).startswith("feature_")], key=lambda item: int(str(item).split("_")[1]))
-                X = np.column_stack([np.asarray(payload[name], dtype=np.float32) for name in feature_cols]).astype(np.float32)
-                y = np.asarray(payload.get("label", []), dtype=np.int8)
-                if X.shape[0] > 5000:
-                    X = X[-5000:]
-                    y = y[-5000:]
-                return X, y
+                x_values = np.column_stack([np.asarray(payload[name], dtype=np.float32) for name in feature_cols]).astype(np.float32)
+                y_values = np.asarray(payload.get("label", []), dtype=np.int8)
+                if x_values.shape[0] > 5000:
+                    x_values = x_values[-5000:]
+                    y_values = y_values[-5000:]
+                return x_values, y_values
             except Exception:
                 pass
 
