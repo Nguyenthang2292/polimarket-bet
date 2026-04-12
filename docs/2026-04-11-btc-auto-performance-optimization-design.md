@@ -145,6 +145,21 @@ Correctness checks (must-pass):
 - Validate with metric gates and regression tests.
 - Re-profile and only then decide whether Wave 2 or Wave 3 is needed.
 
+## 11) Implementation update (2026-04-11)
+
+- Wave 1 implemented across:
+  - `src/btc_auto/ml/trainer.py`
+  - `src/btc_auto/ml/feature_builder.py`
+  - `src/btc_auto/ml/ml_signal_engine.py`
+  - `src/btc_auto/ml/models/bayesian_model.py`
+  - `src/btc_auto/ml/backtester.py`
+- Safety-net tests expanded before optimization (`tests/btc_auto/ml/*`).
+- Benchmark reports generated:
+  - `reports/2026-04-11-btc-auto-perf-baseline.{json,md}`
+  - `reports/2026-04-11-btc-auto-perf-wave1-after.{json,md}`
+  - `reports/2026-04-11-btc-auto-perf-before-after-wave1.md`
+- Gate decision: keep Wave 2/3 closed until a production-like profile confirms persistent bottleneck.
+
 ---
 
 Ready for implementation planning when requested.

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 IndicatorKey = Literal["rsi", "ema_cross", "macd", "volume", "bollinger"]
 INDICATOR_KEYS: tuple[IndicatorKey, ...] = ("rsi", "ema_cross", "macd", "volume", "bollinger")
@@ -47,7 +47,10 @@ def _coerce_int(value: Any, default: int) -> int:
 
 
 def _as_mapping(value: Any) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
+    if not isinstance(value, dict):
+        return {}
+    mapping = cast(dict[Any, Any], value)
+    return {str(key): inner for key, inner in mapping.items()}
 
 
 def _normalize_weights(raw: dict[str, Any] | None, profile: str) -> dict[IndicatorKey, float]:
@@ -86,6 +89,13 @@ class BTCSignalConfig:
 class BTCEntryConfig:
     poly_ratio_min: float = 52.0
     poly_ratio_max: float = 75.0
+
+
+@dataclass(slots=True)
+class BTCMarketSelectionConfig:
+    close_window_min_sec: int = 90
+    close_window_max_sec: int = 1020
+    min_liquidity: float = 50.0
 
 
 @dataclass(slots=True)
@@ -142,6 +152,7 @@ class BTCAutoConfig:
     enabled: bool = False
     signal: BTCSignalConfig = field(default_factory=BTCSignalConfig)
     entry: BTCEntryConfig = field(default_factory=BTCEntryConfig)
+    market_selection: BTCMarketSelectionConfig = field(default_factory=BTCMarketSelectionConfig)
     sizing: BTCSizingConfig = field(default_factory=BTCSizingConfig)
     session: BTCSessionConfig = field(default_factory=BTCSessionConfig)
     ml: MLConfig = field(default_factory=MLConfig)
@@ -151,6 +162,7 @@ class BTCAutoConfig:
         payload = raw or {}
         signal_raw = _as_mapping(payload.get("signal"))
         entry_raw = _as_mapping(payload.get("entry"))
+        market_selection_raw = _as_mapping(payload.get("market_selection"))
         sizing_raw = _as_mapping(payload.get("sizing"))
         session_raw = _as_mapping(payload.get("session"))
         ml_raw = _as_mapping(payload.get("ml"))
@@ -186,16 +198,16 @@ class BTCAutoConfig:
         if entry.poly_ratio_min > entry.poly_ratio_max:
             entry.poly_ratio_min, entry.poly_ratio_max = entry.poly_ratio_max, entry.poly_ratio_min
 
+        market_selection = BTCMarketSelectionConfig(
+            close_window_min_sec=max(30, _coerce_int(market_selection_raw.get("close_window_min_sec"), 90)),
+            close_window_max_sec=max(60, _coerce_int(market_selection_raw.get("close_window_max_sec"), 1020)),
+            min_liquidity=max(0.0, _coerce_float(market_selection_raw.get("min_liquidity"), 50.0)),
+        )
+        if market_selection.close_window_max_sec < market_selection.close_window_min_sec:
+            market_selection.close_window_max_sec = market_selection.close_window_min_sec
+
         sizing_mode_raw = str(sizing_raw.get("mode", "fixed")).strip().lower()
-        sizing_mode: Literal["fixed", "kelly"] = "fixed"
-        if sizing_mode_raw == "kelly":
-            sizing_mode = "fixed"
-        elif sizing_mode_raw == "fixed":
-            sizing_mode = "fixed"
-        else:
-            sizing_mode = "fixed"
-        if sizing_mode_raw == "kelly":
-            sizing_mode = "kelly"
+        sizing_mode: Literal["fixed", "kelly"] = "kelly" if sizing_mode_raw == "kelly" else "fixed"
         sizing = BTCSizingConfig(
             mode=sizing_mode,
             fixed_amount_usdc=max(1.0, _coerce_float(sizing_raw.get("fixed_amount_usdc"), 10.0)),
@@ -237,6 +249,7 @@ class BTCAutoConfig:
             enabled=bool(payload.get("enabled", False)),
             signal=signal,
             entry=entry,
+            market_selection=market_selection,
             sizing=sizing,
             session=session,
             ml=ml,
@@ -260,6 +273,11 @@ class BTCAutoConfig:
             "entry": {
                 "poly_ratio_min": self.entry.poly_ratio_min,
                 "poly_ratio_max": self.entry.poly_ratio_max,
+            },
+            "market_selection": {
+                "close_window_min_sec": self.market_selection.close_window_min_sec,
+                "close_window_max_sec": self.market_selection.close_window_max_sec,
+                "min_liquidity": self.market_selection.min_liquidity,
             },
             "sizing": {
                 "mode": self.sizing.mode,

@@ -90,9 +90,11 @@ class SignedOrderBuilder:
     @staticmethod
     def _map_side(side: str):
         normalized = side.strip().upper()
-        if normalized in {"BUY", "YES"}:
+        # YES/NO represent which token to buy in prediction markets.
+        # A bearish entry buys NO token (still BUY side), not SELL.
+        if normalized in {"BUY", "YES", "NO", "DOWN"}:
             return BUY
-        if normalized in {"SELL", "NO"}:
+        if normalized in {"SELL"}:
             return SELL
         raise OrderBuilderError(f"Unsupported side: {side}")
 

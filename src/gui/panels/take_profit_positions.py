@@ -26,6 +26,17 @@ _LOG_COLORS: dict[str, tuple[int, int, int]] = {
 TABLE_COLUMNS = 13
 _TABLE_TAG = "tp_pos_table"
 _dpg_any = cast(Any, dpg)
+_TP_PANEL_INTERACTIVE_TAGS = [
+    "tp_pos_enabled_input",
+    "tp_pos_target_pct_input",
+    "tp_pos_slippage_pct_input",
+    "tp_pos_interval_sec_input",
+    "tp_pos_retry_max_input",
+    "tp_pos_retry_backoff_input",
+    "tp_pos_start_btn",
+    "tp_pos_stop_btn",
+    "tp_pos_apply_btn",
+]
 _TAG_TIME_CHECK_BTN = "tp_time_check_btn"
 _TAG_TIME_CHECK_RESULT_BOX = "tp_time_check_result_box"
 _TAG_TIME_CHECK_PERIOD = "tp_time_check_period"
@@ -67,6 +78,7 @@ class TakeProfitPositionsPanel(BasePanel):
         self._positions: list[dict[str, Any]] = []
         self._expanded_rows: set[str] = set()
         self._logs: deque[tuple[str, tuple[int, int, int]]] = deque(maxlen=MAX_LOG_LINES)
+        self._tp_locked = False
 
     def _ensure_button_themes(self) -> None:
         mv_button = _dpg_int("mvButton")
@@ -111,6 +123,13 @@ class TakeProfitPositionsPanel(BasePanel):
                     dpg.add_theme_color(mv_frame_bg_hovered, (44, 49, 58, 255))
                     dpg.add_theme_color(mv_frame_bg_active, (52, 57, 67, 255))
                     dpg.add_theme_color(mv_border, (98, 106, 122, 255))
+        if not dpg.does_item_exist("tp_locked_overlay_theme"):
+            with dpg.theme(tag="tp_locked_overlay_theme"):
+                with dpg.theme_component(dpg.mvAll):
+                    dpg.add_theme_color(dpg.mvThemeCol_Text, (120, 120, 120, 180))
+                    dpg.add_theme_color(dpg.mvThemeCol_Button, (60, 60, 60, 180))
+                    dpg.add_theme_color(dpg.mvThemeCol_FrameBg, (40, 40, 40, 180))
+                    dpg.add_theme_color(dpg.mvThemeCol_CheckMark, (80, 80, 80, 180))
 
     def build(self, visible: bool = True) -> None:
         self._ensure_button_themes()
@@ -157,121 +176,127 @@ class TakeProfitPositionsPanel(BasePanel):
                     )
 
             dpg.add_spacer(height=6)
+            dpg.add_text("", tag="tp_pos_lock_notice", color=(247, 37, 133), wrap=-1)
+            with dpg.group(tag="tp_panel_section_group"):
+                with dpg.group(horizontal=True):
+                    dpg.add_checkbox(
+                        label="Enable Auto TP",
+                        tag="tp_pos_enabled_input",
+                        default_value=False,
+                        callback=self._on_enabled_checkbox_changed,
+                    )
+                    dpg.add_spacer(width=12)
+                    dpg.add_text("Target %")
+                    _dpg_any.add_input_float(
+                        tag="tp_pos_target_pct_input",
+                        default_value=10.0,
+                        min_value=0.1,
+                        max_value=1000.0,
+                        min_clamped=True,
+                        max_clamped=True,
+                        width=100,
+                        step=0.0,
+                        format="%.2f",
+                    )
+                    dpg.add_spacer(width=8)
+                    dpg.add_text("Slippage %")
+                    _dpg_any.add_input_float(
+                        tag="tp_pos_slippage_pct_input",
+                        default_value=2.0,
+                        min_value=0.0,
+                        max_value=100.0,
+                        min_clamped=True,
+                        max_clamped=True,
+                        width=100,
+                        step=0.0,
+                        format="%.2f",
+                    )
 
-            with dpg.group(horizontal=True):
-                dpg.add_checkbox(label="Enable Auto TP", tag="tp_pos_enabled_input", default_value=False)
-                dpg.add_spacer(width=12)
-                dpg.add_text("Target %")
-                _dpg_any.add_input_float(
-                    tag="tp_pos_target_pct_input",
-                    default_value=10.0,
-                    min_value=0.1,
-                    max_value=1000.0,
-                    min_clamped=True,
-                    max_clamped=True,
-                    width=100,
-                    step=0.0,
-                    format="%.2f",
-                )
-                dpg.add_spacer(width=8)
-                dpg.add_text("Slippage %")
-                _dpg_any.add_input_float(
-                    tag="tp_pos_slippage_pct_input",
-                    default_value=2.0,
-                    min_value=0.0,
-                    max_value=100.0,
-                    min_clamped=True,
-                    max_clamped=True,
-                    width=100,
-                    step=0.0,
-                    format="%.2f",
-                )
+                dpg.add_spacer(height=6)
+                with dpg.group(horizontal=True):
+                    dpg.add_text("Interval (s)")
+                    _dpg_any.add_input_int(
+                        tag="tp_pos_interval_sec_input",
+                        default_value=5,
+                        min_value=1,
+                        max_value=300,
+                        min_clamped=True,
+                        max_clamped=True,
+                        width=90,
+                        step=1,
+                    )
+                    dpg.add_spacer(width=8)
+                    dpg.add_text("Retry")
+                    _dpg_any.add_input_int(
+                        tag="tp_pos_retry_max_input",
+                        default_value=3,
+                        min_value=1,
+                        max_value=20,
+                        min_clamped=True,
+                        max_clamped=True,
+                        width=90,
+                        step=1,
+                    )
+                    dpg.add_spacer(width=8)
+                    dpg.add_text("Backoff (s)")
+                    _dpg_any.add_input_float(
+                        tag="tp_pos_retry_backoff_input",
+                        default_value=1.0,
+                        min_value=0.1,
+                        max_value=60.0,
+                        min_clamped=True,
+                        max_clamped=True,
+                        width=100,
+                        step=0.0,
+                        format="%.2f",
+                    )
+                    dpg.add_spacer(width=12)
+                    dpg.add_button(label="Start", tag="tp_pos_start_btn", width=90, callback=self._on_start)
+                    dpg.add_button(label="Stop", tag="tp_pos_stop_btn", width=90, callback=self._on_stop)
+                    dpg.add_button(label="Apply", tag="tp_pos_apply_btn", width=90, callback=self._on_apply)
 
-            dpg.add_spacer(height=6)
-            with dpg.group(horizontal=True):
-                dpg.add_text("Interval (s)")
-                _dpg_any.add_input_int(
-                    tag="tp_pos_interval_sec_input",
-                    default_value=5,
-                    min_value=1,
-                    max_value=300,
-                    min_clamped=True,
-                    max_clamped=True,
-                    width=90,
-                    step=1,
-                )
-                dpg.add_spacer(width=8)
-                dpg.add_text("Retry")
-                _dpg_any.add_input_int(
-                    tag="tp_pos_retry_max_input",
-                    default_value=3,
-                    min_value=1,
-                    max_value=20,
-                    min_clamped=True,
-                    max_clamped=True,
-                    width=90,
-                    step=1,
-                )
-                dpg.add_spacer(width=8)
-                dpg.add_text("Backoff (s)")
-                _dpg_any.add_input_float(
-                    tag="tp_pos_retry_backoff_input",
-                    default_value=1.0,
-                    min_value=0.1,
-                    max_value=60.0,
-                    min_clamped=True,
-                    max_clamped=True,
-                    width=100,
-                    step=0.0,
-                    format="%.2f",
-                )
-                dpg.add_spacer(width=12)
-                dpg.add_button(label="Start", tag="tp_pos_start_btn", width=90, callback=self._on_start)
-                dpg.add_button(label="Stop", tag="tp_pos_stop_btn", width=90, callback=self._on_stop)
-                dpg.add_button(label="Apply", tag="tp_pos_apply_btn", width=90, callback=self._on_apply)
+                dpg.add_spacer(height=6)
+                with dpg.group(horizontal=True):
+                    dpg.add_text("Engine:", color=(76, 201, 240))
+                    dpg.add_text(self._engine_state, tag="tp_pos_engine_state")
+                    dpg.add_spacer(width=10)
+                    dpg.add_text("Reason:", color=(76, 201, 240))
+                    dpg.add_text(self._engine_reason, tag="tp_pos_engine_reason")
+                dpg.add_text("", tag="tp_pos_mode_notice", color=(255, 159, 67), wrap=-1)
 
-            dpg.add_spacer(height=6)
-            with dpg.group(horizontal=True):
-                dpg.add_text("Engine:", color=(76, 201, 240))
-                dpg.add_text(self._engine_state, tag="tp_pos_engine_state")
-                dpg.add_spacer(width=10)
-                dpg.add_text("Reason:", color=(76, 201, 240))
-                dpg.add_text(self._engine_reason, tag="tp_pos_engine_reason")
-            dpg.add_text("", tag="tp_pos_mode_notice", color=(255, 159, 67), wrap=-1)
-
-            dpg.add_spacer(height=8)
-            with dpg.table(
-                tag=_TABLE_TAG,
-                header_row=True,
-                borders_innerH=True,
-                borders_outerH=True,
-                borders_innerV=True,
-                borders_outerV=True,
-                row_background=True,
-                resizable=True,
-                width=-1,
-                policy=dpg.mvTable_SizingStretchProp,
-            ):
-                for label, weight in (
-                    ("", 0.25),
-                    ("Market", 1.95),
-                    ("Outcome", 0.8),
-                    ("Qty", 0.6),
-                    ("Avg Entry", 0.7),
-                    ("Cost (USDC)", 0.8),
-                    ("Current (USDC)", 0.8),
-                    ("Quote Age (s)", 0.7),
-                    ("PnL (USDC)", 0.7),
-                    ("PnL %", 0.6),
-                    ("Threshold", 0.6),
-                    ("Will Trigger", 0.7),
-                    ("Last Action", 0.8),
+                dpg.add_spacer(height=8)
+                with dpg.table(
+                    tag=_TABLE_TAG,
+                    header_row=True,
+                    borders_innerH=True,
+                    borders_outerH=True,
+                    borders_innerV=True,
+                    borders_outerV=True,
+                    row_background=True,
+                    resizable=True,
+                    width=-1,
+                    policy=dpg.mvTable_SizingStretchProp,
                 ):
-                    dpg.add_table_column(label=label, init_width_or_weight=weight)
+                    for label, weight in (
+                        ("", 0.25),
+                        ("Market", 1.95),
+                        ("Outcome", 0.8),
+                        ("Qty", 0.6),
+                        ("Avg Entry", 0.7),
+                        ("Cost (USDC)", 0.8),
+                        ("Current (USDC)", 0.8),
+                        ("Quote Age (s)", 0.7),
+                        ("PnL (USDC)", 0.7),
+                        ("PnL %", 0.6),
+                        ("Threshold", 0.6),
+                        ("Will Trigger", 0.7),
+                        ("Last Action", 0.8),
+                    ):
+                        dpg.add_table_column(label=label, init_width_or_weight=weight)
 
-            dpg.add_spacer(height=8)
-            dpg.add_text("TP Logs", color=(255, 214, 10))
-            _dpg_any.add_child_window(tag="tp_pos_log_container", width=-1, height=220, border=True)
+                dpg.add_spacer(height=8)
+                dpg.add_text("TP Logs", color=(255, 214, 10))
+                _dpg_any.add_child_window(tag="tp_pos_log_container", width=-1, height=220, border=True)
 
         dpg.bind_item_theme(_TAG_TIME_CHECK_BTN, "tp_btn_theme_orange")
         dpg.bind_item_theme("tp_pos_start_btn", "tp_btn_theme_green")
@@ -282,6 +307,7 @@ class TakeProfitPositionsPanel(BasePanel):
         self._sync_controls_from_settings()
         self._render_engine_status()
         self._apply_mode_state()
+        self._tp_set_locked(self._tp_locked)
         self._render_positions()
         self._render_logs()
 
@@ -295,7 +321,34 @@ class TakeProfitPositionsPanel(BasePanel):
         self._bus.subscribe("TP_POSITION_CLOSE_RESULT", self._on_position_close_result)
         self._bus.subscribe("TP_TIME_CHECK_RESULT", self._on_time_check_result)
         self._bus.subscribe("LOG_LINE", self._on_log_line)
+        self._bus.subscribe("TP_EXCLUSIVE_OWNER", self._on_exclusive_owner)
         self._subscriptions_bound = True
+
+    def _on_enabled_checkbox_changed(self, _sender: Any, app_data: Any) -> None:
+        owner = "tp" if bool(app_data) else None
+        self._bus.publish("TP_EXCLUSIVE_OWNER", {"owner": owner})
+
+    def _on_exclusive_owner(self, payload: Any) -> None:
+        data = self._payload_dict(payload)
+        owner = str(data.get("owner") or "").strip().lower()
+        self._tp_set_locked(owner == "btca")
+
+    def _tp_set_locked(self, locked: bool) -> None:
+        self._tp_locked = bool(locked)
+
+        if dpg.does_item_exist("tp_panel_section_group"):
+            if self._tp_locked and dpg.does_item_exist("tp_locked_overlay_theme"):
+                dpg.bind_item_theme("tp_panel_section_group", "tp_locked_overlay_theme")
+            else:
+                dpg.bind_item_theme("tp_panel_section_group", 0)
+
+        for tag in _TP_PANEL_INTERACTIVE_TAGS:
+            if dpg.does_item_exist(tag):
+                dpg.configure_item(tag, enabled=not self._tp_locked)
+
+        notice = "Tab TP locked: BTCA TP dang nam quyen dieu khien." if self._tp_locked else ""
+        self._set_text_value("tp_pos_lock_notice", notice)
+        self._apply_mode_state()
 
     def _on_check_time(self, _sender: Any, _app_data: Any) -> None:
         raw_input = str(dpg.get_value("tp_match_input") or "").strip()
@@ -655,6 +708,13 @@ class TakeProfitPositionsPanel(BasePanel):
         self._set_text_value("tp_pos_engine_reason", self._engine_reason)
 
     def _apply_mode_state(self) -> None:
+        if self._tp_locked:
+            for tag in _TP_PANEL_INTERACTIVE_TAGS:
+                if dpg.does_item_exist(tag):
+                    dpg.configure_item(tag, enabled=False)
+            self._set_text_value("tp_pos_mode_notice", "TP panel is locked by BTCA Auto TP ownership.")
+            return
+
         service_ready = self._service is not None
         paper_mode = bool(settings.paper_mode)
         engine_running = str(self._engine_state).upper() == "RUNNING"

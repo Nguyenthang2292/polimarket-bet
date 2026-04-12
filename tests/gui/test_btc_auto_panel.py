@@ -21,6 +21,9 @@ class _Ctx:
 
 
 class FakeDPG:
+    mvTable_SizingFixedFit = 0
+    mvTable_SizingStretchProp = 1
+
     def __init__(self) -> None:
         self.values: dict[str, object] = {}
         self.configured: dict[str, dict[str, object]] = {}
@@ -43,6 +46,14 @@ class FakeDPG:
         return None
 
     def add_separator(self, **_kwargs: object) -> None:
+        return None
+
+    def add_spacer(self, **_kwargs: object) -> None:
+        return None
+
+    def add_checkbox(self, tag: str | None = None, default_value: bool = False, **_kwargs: object):
+        if tag is not None:
+            self.values[tag] = bool(default_value)
         return None
 
     def add_input_float(self, tag: str | None = None, default_value: float = 0.0, **_kwargs: object):
@@ -71,6 +82,10 @@ class FakeDPG:
         return None
 
     def add_button(self, **_kwargs: object):
+        tag = _kwargs.get("tag")
+        label = _kwargs.get("label", "")
+        if isinstance(tag, str):
+            self.values.setdefault(tag, label)
         return None
 
     def add_input_text(self, tag: str | None = None, default_value: str = "", **_kwargs: object):
@@ -78,10 +93,33 @@ class FakeDPG:
             self.values[tag] = default_value
         return None
 
+    def add_table_column(self, **_kwargs: object):
+        return None
+
+    def add_child_window(self, tag: str | None = None, **_kwargs: object):
+        if tag is not None:
+            self.values.setdefault(tag, "")
+        return None
+
+    def bind_item_theme(self, *_args: object, **_kwargs: object) -> None:
+        return None
+
+    def delete_item(self, *_args: object, **_kwargs: object) -> None:
+        return None
+
+    def set_y_scroll(self, *_args: object, **_kwargs: object) -> None:
+        return None
+
     def child_window(self, **_kwargs: object) -> _Ctx:
         return _Ctx()
 
     def group(self, **_kwargs: object) -> _Ctx:
+        return _Ctx()
+
+    def table(self, **_kwargs: object) -> _Ctx:
+        return _Ctx()
+
+    def table_row(self, **_kwargs: object) -> _Ctx:
         return _Ctx()
 
 
@@ -154,7 +192,35 @@ class _FakeExecutor:
         return None
 
 
-def _make_panel():
+class _FakeTPProxy:
+    def __init__(self, config: dict[str, bool | float | int] | None = None) -> None:
+        self._config = config or {
+            "tp_pos_enabled": False,
+            "tp_pos_target_pct": 10.0,
+            "tp_pos_slippage_pct": 2.0,
+            "tp_pos_scan_interval_sec": 5,
+            "tp_pos_retry_max": 3,
+            "tp_pos_retry_backoff_sec": 1.0,
+        }
+
+    def get_take_profit_positions_config(self) -> dict[str, bool | float | int]:
+        return dict(self._config)
+
+
+class _FakeTPService:
+    def __init__(self) -> None:
+        self.set_calls: list[tuple[str, float]] = []
+        self.clear_calls: list[str] = []
+
+    def set_target_pct_override(self, token_id: str, target_pct: float) -> None:
+        self.set_calls.append((token_id, target_pct))
+
+    def clear_target_pct_override(self, token_id: str) -> bool:
+        self.clear_calls.append(token_id)
+        return True
+
+
+def _make_panel(*, proxy=None, tp_service=None):
     _install_dpg_stub()
     module = importlib.import_module("src.gui.panels.btc_auto")
     fake_dpg = FakeDPG()
@@ -170,7 +236,12 @@ def _make_panel():
     with tempfile.TemporaryDirectory() as tmp:
         cfg_path = Path(tmp) / "control_config.yaml"
         cfg_path.write_text(yaml.safe_dump({"btc_auto": {"enabled": False}}), encoding="utf-8")
-        panel = module.BTCAutoPanel(module.AppEventBus(), control_config_path=cfg_path)
+        panel = module.BTCAutoPanel(
+            module.AppEventBus(),
+            control_config_path=cfg_path,
+            proxy=proxy,
+            tp_service=tp_service,
+        )
     return module, panel, fake_dpg
 
 
@@ -287,3 +358,97 @@ def test_ml_runtime_display_updates_from_predict_event() -> None:
     text = str(fake_dpg.values["btc_auto_ml_signal"])
     assert "P=0.730" in text
     assert "PASS=True" in text
+
+
+def test_render_selected_symbol_candidate_count_fields() -> None:
+    _, panel, fake_dpg = _make_panel()
+    panel.build()
+
+    assert "btc_auto_selected_symbol" in fake_dpg.values
+    assert "btc_auto_candidate_count" in fake_dpg.values
+    assert "btc_auto_last_scanned_symbols" in fake_dpg.values
+
+
+def test_runtime_event_updates_symbol_display() -> None:
+    _, panel, fake_dpg = _make_panel()
+    panel.build()
+
+    panel._on_runtime_event(
+        {
+            "type": "SIGNAL",
+            "symbol": "ETH/USDT",
+            "direction": "UP",
+            "score": 72,
+            "candidate_count": 4,
+            "breakdown": {},
+        }
+    )
+    panel._last_scanned_symbols = ["BTC/USDT", "ETH/USDT", "SOL/USDT"]
+    panel._sync_ui_from_state()
+
+    assert "ETH/USDT" in str(fake_dpg.values["btc_auto_signal_direction"])
+    assert fake_dpg.values["btc_auto_candidate_count"] == "Candidates: 4"
+    assert "BTC/USDT" in str(fake_dpg.values["btc_auto_last_scanned_symbols"])
+
+
+def test_fallback_symbol_label_is_rendered() -> None:
+    _, panel, fake_dpg = _make_panel()
+    panel.build()
+
+    assert "btc_auto_fallback_symbol" in fake_dpg.values
+
+
+def test_btca_tp_render_positions_supports_expand_detail_and_override_controls() -> None:
+    _, panel, fake_dpg = _make_panel()
+    panel.build()
+    panel._tp_positions = [
+        {
+            "_row_id": "token-1",
+            "token_id": "token-1",
+            "market": "BTC Up or Down - 15m",
+            "outcome": "YES",
+            "qty": "1.0000",
+            "avg_entry": "0.4200",
+            "cost": "42.00",
+            "current": "44.00",
+            "quote_age": "0.5",
+            "pnl_abs": "2.00",
+            "pnl_pct": "4.76%",
+            "_pnl_abs_value": 2.0,
+            "_pnl_pct_value": 4.76,
+            "threshold": "10.00% OVERRIDE",
+            "has_override": True,
+            "override_input_default": 12.5,
+            "will_trigger": "NO",
+            "last_action": "-",
+            "last_error": "-",
+            "updated_at": "2026-04-12 00:00:00",
+        }
+    ]
+
+    panel._tp_expanded_rows.add("token-1")
+    panel._btca_tp_render_positions()
+
+    assert fake_dpg.values["btca_tp_override_input_token-1"] == 12.5
+    assert "btca_tp_override_set_btn_token-1" in fake_dpg.values
+    assert "btca_tp_override_clear_btn_token-1" in fake_dpg.values
+
+
+def test_btca_tp_override_actions_delegate_to_service() -> None:
+    proxy = _FakeTPProxy()
+    service = _FakeTPService()
+    _, panel, fake_dpg = _make_panel(proxy=proxy, tp_service=service)
+    panel.build()
+
+    set_handler = getattr(panel, "_btca_tp_on_set_row_tp_override", None)
+    clear_handler = getattr(panel, "_btca_tp_on_clear_row_tp_override", None)
+    assert callable(set_handler)
+    assert callable(clear_handler)
+
+    fake_dpg.set_value("btca_tp_override_input_token-1", 17.5)
+    set_handler(None, None, {"token_id": "token-1", "input_tag": "btca_tp_override_input_token-1"})
+    clear_handler(None, None, {"token_id": "token-1", "input_tag": "btca_tp_override_input_token-1"})
+
+    assert service.set_calls == [("token-1", 17.5)]
+    assert service.clear_calls == ["token-1"]
+    assert fake_dpg.values["btca_tp_override_input_token-1"] == 10.0

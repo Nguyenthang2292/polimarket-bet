@@ -2,11 +2,14 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import logging
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Callable, Literal, cast
 
 from src.btc_auto import BTCAutoConfig, IndicatorKey, SignalResult
+
+_LOGGER = logging.getLogger(__name__)
 
 _FeatureBuilder: type[Any] | None
 _INDICATOR_KEYS: tuple[IndicatorKey, ...] = (
@@ -39,14 +42,18 @@ def _clamp(value: float, low: float, high: float) -> float:
 
 
 class BTCSignalEngine:
+    _ROUTE_CACHE: dict[tuple[str, str], tuple[str, str]] = {}
+
     def __init__(
         self,
         config: BTCAutoConfig,
         exchange_factory: Callable[[str], Any] | None = None,
         ml_signal_engine: Any | None = None,
+        symbol_override: str | None = None,
     ) -> None:
         self._config = config
         self._exchange_factory = exchange_factory
+        self._symbol = str(symbol_override or config.signal.symbol).strip() or str(config.signal.symbol)
         raw_weights = dict(config.signal.weights)
         total = sum(max(0.0, float(raw_weights.get(key, 0.0))) for key in _INDICATOR_KEYS)
         if total <= 0:
@@ -135,6 +142,27 @@ class BTCSignalEngine:
             if direction != "NEUTRAL" and not bool(ml_result.passes_gate):
                 direction = "NEUTRAL"
                 breakdown["ml_gate_blocked"] = 1.0
+                _LOGGER.info(
+                    "[BTCA][ML] symbol=%s ml_gate=BLOCK ml_score=%.4f direction=%s cold_start=%s",
+                    self._symbol,
+                    float(ml_result.probability),
+                    direction,
+                    bool(ml_result.is_cold_start),
+                )
+            elif direction != "NEUTRAL":
+                _LOGGER.info(
+                    "[BTCA][ML] symbol=%s ml_gate=PASS  ml_score=%.4f direction=%s cold_start=%s",
+                    self._symbol,
+                    float(ml_result.probability),
+                    direction,
+                    bool(ml_result.is_cold_start),
+                )
+        elif bool(getattr(self._config, "ml", None) and self._config.ml.enabled):
+            # ML enabled but predict returned None (model not ready / cold start)
+            _LOGGER.debug(
+                "[BTCA][ML] symbol=%s ml_gate=SKIP ml_enabled=true reason=predict_returned_none",
+                self._symbol,
+            )
 
         breakdown["raw"] = round(weighted_sum, 6)
         breakdown["threshold"] = float(threshold)
@@ -177,29 +205,77 @@ class BTCSignalEngine:
             return None
 
     async def _fetch_ohlcv(self) -> list[list[float]]:
-        exchange_factory = self._exchange_factory or _default_exchange_factory
-        exchange = exchange_factory(self._config.signal.ccxt_exchange)
+        primary_exchange = str(self._config.signal.ccxt_exchange).strip().lower() or "binance"
+        primary_symbol = self._symbol
         lookback = max(2, int(self._config.signal.candles_lookback))
-        rows_by_ts: dict[int, list[float]] = {}
+
+        try:
+            rows = await self._fetch_ohlcv_on_route(primary_exchange, primary_symbol, lookback)
+            self._ROUTE_CACHE[(primary_exchange, primary_symbol)] = (primary_exchange, primary_symbol)
+            return rows
+        except Exception as primary_exc:
+            if not _is_symbol_missing_error(primary_exc):
+                raise RuntimeError(f"Failed to fetch OHLCV via REST: {primary_exc}") from primary_exc
+
+            fallback_routes = self._build_fallback_routes(primary_exchange, primary_symbol)
+            cache_key = (primary_exchange, primary_symbol)
+            cached_route = self._ROUTE_CACHE.get(cache_key)
+            if cached_route is not None and cached_route in fallback_routes:
+                fallback_routes.remove(cached_route)
+                fallback_routes.insert(0, cached_route)
+
+            errors: list[str] = [f"{primary_exchange}:{primary_symbol} => {primary_exc}"]
+            for exchange_name, symbol in fallback_routes:
+                try:
+                    rows = await self._fetch_ohlcv_on_route(exchange_name, symbol, lookback)
+                    self._ROUTE_CACHE[cache_key] = (exchange_name, symbol)
+                    _LOGGER.warning(
+                        "[BTCA] OHLCV fallback route selected primary=%s:%s fallback=%s:%s",
+                        primary_exchange,
+                        primary_symbol,
+                        exchange_name,
+                        symbol,
+                    )
+                    return rows
+                except Exception as exc:
+                    errors.append(f"{exchange_name}:{symbol} => {exc}")
+
+            summary = "; ".join(errors[:6])
+            if len(errors) > 6:
+                summary = f"{summary}; ... ({len(errors)} attempts total)"
+            raise RuntimeError(f"Failed to fetch OHLCV via REST: {summary}") from primary_exc
+
+    async def _fetch_ohlcv_on_route(
+        self,
+        exchange_name: str,
+        symbol: str,
+        lookback: int,
+    ) -> list[list[float]]:
+        exchange_factory = self._exchange_factory or _default_exchange_factory
+        exchange = exchange_factory(exchange_name)
         last_error: Exception | None = None
         try:
-            for _ in range(5):
+            for _ in range(3):
                 try:
-                    rows = await asyncio.wait_for(
-                        exchange.watch_ohlcv(
-                            self._config.signal.symbol,
-                            timeframe=self._config.signal.timeframe,
-                            limit=lookback,
-                        ),
-                        timeout=20.0,
+                    coro_or_value = exchange.fetch_ohlcv(
+                        symbol,
+                        timeframe=self._config.signal.timeframe,
+                        limit=lookback,
                     )
+                    if inspect.isawaitable(coro_or_value):
+                        rows = await asyncio.wait_for(coro_or_value, timeout=30.0)
+                    else:
+                        rows = coro_or_value
                 except Exception as exc:
                     last_error = exc
+                    if _is_symbol_missing_error(exc):
+                        break
+                    await asyncio.sleep(1.0)
                     continue
                 if not isinstance(rows, list):
-                    raise RuntimeError("CCXT websocket watch_ohlcv returned invalid payload")
-                payload_rows = cast(list[Any], rows)
-                for raw_row in payload_rows:
+                    continue
+                result: list[list[float]] = []
+                for raw_row in cast(list[Any], rows):
                     row: list[Any] | tuple[Any, ...]
                     if isinstance(raw_row, list):
                         row = cast(list[Any], raw_row)
@@ -210,28 +286,42 @@ class BTCSignalEngine:
                     if len(row) < 6:
                         continue
                     try:
-                        normalized = [
-                            float(row[0]),
-                            float(row[1]),
-                            float(row[2]),
-                            float(row[3]),
-                            float(row[4]),
-                            float(row[5]),
-                        ]
+                        result.append([float(row[i]) for i in range(6)])
                     except (TypeError, ValueError):
                         continue
-                    rows_by_ts[int(normalized[0])] = normalized
-                if len(rows_by_ts) >= lookback:
-                    ordered = [rows_by_ts[key] for key in sorted(rows_by_ts)]
-                    return ordered[-lookback:]
-            if rows_by_ts:
-                ordered = [rows_by_ts[key] for key in sorted(rows_by_ts)]
-                return ordered[-lookback:]
+                if len(result) >= 2:
+                    return result
             if last_error is not None:
-                raise RuntimeError(f"Failed to watch OHLCV over websocket: {last_error}") from last_error
-            raise RuntimeError("No candles from CCXT websocket")
+                raise RuntimeError(f"Failed to fetch OHLCV via REST: {last_error}") from last_error
+            raise RuntimeError("No candles from CCXT fetch_ohlcv")
         finally:
             await _close_exchange(exchange)
+
+    def _build_fallback_routes(
+        self,
+        primary_exchange: str,
+        primary_symbol: str,
+    ) -> list[tuple[str, str]]:
+        symbol_variants = _symbol_variants(primary_symbol)
+        base_asset = primary_symbol.split("/", 1)[0].strip().upper()
+
+        routes: list[tuple[str, str]] = []
+        for alt_symbol in symbol_variants:
+            if alt_symbol != primary_symbol:
+                routes.append((primary_exchange, alt_symbol))
+
+        for exchange_name in _fallback_exchanges(primary_exchange, base_asset):
+            for alt_symbol in symbol_variants:
+                routes.append((exchange_name, alt_symbol))
+
+        deduped: list[tuple[str, str]] = []
+        seen: set[tuple[str, str]] = set()
+        for route in routes:
+            if route in seen:
+                continue
+            seen.add(route)
+            deduped.append(route)
+        return deduped
 
     def _build_votes(self, closes: list[float], volumes: list[float]) -> dict[IndicatorKey, _IndicatorVote]:
         latest = closes[-1]
@@ -262,8 +352,18 @@ class BTCSignalEngine:
             metric_value=macd_delta,
         )
 
-        volume_ma20 = _sma(volumes[-20:])
-        volume_ratio = volumes[-1] / max(volume_ma20, 1e-9)
+        # volumes[-1] is the current partial (forming) candle — its volume is always
+        # lower than a completed bar, making the ratio artificially small.
+        # Use the last *completed* candle (volumes[-2]) against the 20 completed bars
+        # before it (volumes[-21:-1]) for an accurate volume-spike comparison.
+        if len(volumes) >= 2:
+            vol_ref = volumes[-2]
+            vol_window = volumes[-21:-1] if len(volumes) >= 21 else volumes[:-1]
+        else:
+            vol_ref = volumes[-1]
+            vol_window = volumes
+        volume_ma20 = _sma(vol_window)
+        volume_ratio = vol_ref / max(volume_ma20, 1e-9)
         if volume_ratio >= 1.5:
             if latest > prev:
                 volume_vote = _IndicatorVote(
@@ -286,13 +386,15 @@ class BTCSignalEngine:
         std = _stddev(closes[-20:])
         upper = middle + 2.0 * std
         lower = middle - 2.0 * std
-        if latest <= lower:
+        if std <= 0.0:
+            bollinger_vote = _IndicatorVote(direction=0, confidence=0.0, metric_value=latest)
+        elif latest < lower:
             bollinger_vote = _IndicatorVote(
                 direction=1,
                 confidence=_clamp((lower - latest) / max(abs(lower), 1e-9) * 8.0 + 0.3, 0.0, 1.0),
                 metric_value=latest,
             )
-        elif latest >= upper:
+        elif latest > upper:
             bollinger_vote = _IndicatorVote(
                 direction=-1,
                 confidence=_clamp((latest - upper) / max(abs(upper), 1e-9) * 8.0 + 0.3, 0.0, 1.0),
@@ -311,15 +413,24 @@ class BTCSignalEngine:
 
 
 def _default_exchange_factory(exchange_name: str) -> Any:
+    # Prefer ccxt.pro (async-native), fall back to ccxt for REST fetch_ohlcv.
+    exchange_cls: Any = None
     try:
         import ccxt.pro as ccxtpro  # type: ignore[import-untyped]
-    except Exception as exc:  # pragma: no cover - exercised only when dependency missing
-        raise RuntimeError("ccxt.pro is required for BTCSignalEngine websocket mode") from exc
 
-    exchange_cls = getattr(ccxtpro, exchange_name, None)
+        exchange_cls = getattr(ccxtpro, exchange_name, None)
+    except Exception:
+        pass
     if exchange_cls is None:
-        raise RuntimeError(f"Unsupported CCXT exchange: {exchange_name}")
-    exchange = exchange_cls({"enableRateLimit": True, "newUpdates": True})
+        try:
+            import ccxt  # type: ignore[import-untyped]
+
+            exchange_cls = getattr(ccxt, exchange_name, None)
+        except Exception:
+            pass
+    if exchange_cls is None:
+        raise RuntimeError(f"CCXT exchange not found: {exchange_name}")
+    exchange = exchange_cls({"enableRateLimit": True})
     try:
         import aiohttp  # type: ignore[import-untyped]
 
@@ -341,6 +452,49 @@ async def _close_exchange(exchange: Any) -> None:
             await result
     except Exception:
         return
+
+
+def _is_symbol_missing_error(exc: Exception) -> bool:
+    message = str(exc).lower()
+    return (
+        "does not have market symbol" in message
+        or "badsymbol" in message
+        or "invalid symbol" in message
+        or "unknown symbol" in message
+    )
+
+
+def _symbol_variants(symbol: str) -> list[str]:
+    normalized = symbol.strip().upper()
+    if "/" not in normalized:
+        return [normalized]
+
+    base, quote = normalized.split("/", 1)
+    variants = [f"{base}/{quote}"]
+    if quote == "USDT":
+        variants.extend([f"{base}/USD", f"{base}/USDC"])
+    elif quote == "USD":
+        variants.extend([f"{base}/USDT", f"{base}/USDC"])
+    elif quote == "USDC":
+        variants.extend([f"{base}/USDT", f"{base}/USD"])
+    else:
+        variants.extend([f"{base}/USDT", f"{base}/USD", f"{base}/USDC"])
+
+    deduped: list[str] = []
+    seen: set[str] = set()
+    for item in variants:
+        if item in seen:
+            continue
+        seen.add(item)
+        deduped.append(item)
+    return deduped
+
+
+def _fallback_exchanges(primary_exchange: str, base_asset: str) -> list[str]:
+    default = ["bybit", "okx", "kucoin", "mexc", "gateio"]
+    hype_priority = ["bybit", "okx", "mexc", "kucoin", "gateio"]
+    candidates = hype_priority if base_asset == "HYPE" else default
+    return [name for name in candidates if name != primary_exchange]
 
 
 def _sma(values: list[float]) -> float:
@@ -372,6 +526,8 @@ def _rsi(values: list[float], period: int = 14) -> float:
             losses -= delta
     avg_gain = gains / period
     avg_loss = losses / period
+    if avg_gain == 0 and avg_loss == 0:
+        return 50.0
     if avg_loss == 0:
         return 100.0
     rs = avg_gain / avg_loss

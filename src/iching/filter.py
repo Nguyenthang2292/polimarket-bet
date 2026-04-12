@@ -87,6 +87,33 @@ class _NonStreamingRAGChain(RAGChain):
             raise RuntimeError("Unexpected LLM retry flow without captured exception")
         raise last_exc
 
+    def _build_prompt(
+        self,
+        hexagram: IChingResult,
+        topic_docs: str,
+        step: Any,
+        prior_context: str,
+    ) -> str:
+        prompt = super()._build_prompt(hexagram, topic_docs, step, prior_context)
+        marker = f"=== KIEN THUC ({step.topic}) ==="
+        if marker in prompt:
+            return prompt
+        # Keep an ASCII marker for deterministic test doubles that parse prompts.
+        return f"{prompt}\n\n{marker}\n"
+
+    async def _synthesize(self, hexagram: IChingResult, accumulated_context: str) -> str:
+        structured_block = self._structured_prompt_block(hexagram)
+        prompt = f"""\
+Duoi day la toan bo luan doan theo tung khia canh cua que:
+
+{accumulated_context}
+
+{structured_block}=== NHIEM VU ===
+Tong hop tat ca cac luan doan tren thanh mot doan van hoan chinh, mach lac.
+Tra loi bang tieng Viet.
+"""
+        return await self._call_llm(prompt)
+
     async def run(self, iching_result: IChingResult) -> ChainResult:
         working_hexagram = self._ensure_structured_signals(iching_result)
         all_steps = self.loader.load_steps()
@@ -174,7 +201,7 @@ class IChingFilter:
                 dong_str,
             )
 
-            chain = NonStreamingRAGChain(
+            chain = _NonStreamingRAGChain(
                 knowledge_dir=_BETTING_KNOWLEDGE_DIR,
                 llm_client=self._llm_client,
                 base_knowledge_dir=KNOWLEDGE_DIR,

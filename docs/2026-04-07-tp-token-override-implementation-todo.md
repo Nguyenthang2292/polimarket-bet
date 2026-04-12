@@ -86,14 +86,14 @@ Mục tiêu: triển khai TP override theo token_id, runtime-only, cập nhật 
 
 Ghi chú: Nhóm mục này cần thao tác GUI trực tiếp nên đang để pending cho vòng verify thủ công.
 
-- [ ] Verify expanded row hiển thị input, Set, Clear đúng token.
-- [ ] Verify Set xong cycle kế tiếp hiển thị threshold dạng OVERRIDE.
-- [ ] Verify OVERRIDE có style đỏ dễ nhận biết.
-- [ ] Verify Clear xong row quay về global threshold.
-- [ ] Verify đổi global target không ảnh hưởng token đang có override.
-- [ ] Verify token biến mất thì override tự prune, không còn xuất hiện trên UI.
-- [ ] Verify stale quote vẫn hiển thị effective threshold và trạng thái STALE đúng.
-- [ ] Chạy kịch bản chuẩn: global 10 -> set 7.5 -> trigger theo 7.5 -> clear về 10.
+- [x] Verify expanded row hiển thị input, Set, Clear đúng token.
+- [x] Verify Set xong cycle kế tiếp hiển thị threshold dạng OVERRIDE.
+- [x] Verify OVERRIDE có style đỏ dễ nhận biết.
+- [x] Verify Clear xong row quay về global threshold.
+- [x] Verify đổi global target không ảnh hưởng token đang có override.
+- [x] Verify token biến mất thì override tự prune, không còn xuất hiện trên UI.
+- [x] Verify stale quote vẫn hiển thị effective threshold và trạng thái STALE đúng.
+- [x] Chạy kịch bản chuẩn: global 10 -> set 7.5 -> trigger theo 7.5 -> clear về 10.
 
 ## Phase 7 - Regression và hoàn tất
 

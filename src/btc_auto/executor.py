@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import logging
+import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -12,6 +14,8 @@ from src.btc_auto import BTCAutoConfig, SignalResult
 from src.execution.clob_client import CLOBClient
 from src.execution.order_builder import LimitOrderRequest, OrderBuilderError, SignedOrderBuilder
 from src.db.engine import get_table
+
+_LOGGER = logging.getLogger(__name__)
 
 
 def _utc_now() -> datetime:
@@ -40,6 +44,14 @@ class Position:
 
 
 class BTCExecutor:
+    # Do not enforce an arbitrary share floor when market metadata doesn't
+    # provide one. Polymarket UI allows small notional orders (e.g. $1).
+    _DEFAULT_MIN_SHARES: float = 0.0
+    _MIN_SIZE_ERROR_RE = re.compile(
+        r"Size\s*\([^\)]*\)\s*lower than the minimum:\s*([0-9]+(?:\.[0-9]+)?)",
+        re.IGNORECASE,
+    )
+
     def __init__(
         self,
         *,
@@ -66,7 +78,7 @@ class BTCExecutor:
         signal: SignalResult,
         sizing_mode: str,
         session: Any,
-    ) -> Position:
+    ) -> Position | None:
         entry_price = float(market.yes_price if signal.direction == "UP" else market.no_price)
         if entry_price <= 0:
             raise RuntimeError("Invalid entry price for BTC auto order")
@@ -80,20 +92,71 @@ class BTCExecutor:
         if amount <= 0:
             raise RuntimeError("Computed order amount is not positive")
 
+        size_shares = amount / max(entry_price, 1e-9)
+        min_shares = self._resolve_min_shares(market)
+        if min_shares > 0.0 and size_shares < min_shares:
+            _LOGGER.warning(
+                "[BTCA] budget không đủ min shares: market=%s budget_usdc=%.4f price=%.6f size_shares=%.6f min_shares=%.6f",
+                str(getattr(market, "market_id", "")),
+                float(amount),
+                float(entry_price),
+                float(size_shares),
+                float(min_shares),
+            )
+            return None
+
+        # Keep notional synced with submitted size for settlement/PnL accounting.
+        order_notional_usdc = float(size_shares * entry_price)
+
         outcome: Literal["YES", "NO"] = "YES" if signal.direction == "UP" else "NO"
         token_id = market.yes_token if outcome == "YES" else market.no_token
-        order_id = await self._submit_order(
-            market_id=str(market.market_id),
-            outcome=outcome,
-            amount_usdc=amount,
-            price=entry_price,
-            token_id=token_id,
-        )
+        order_id: str
+        try:
+            order_id = await self._submit_order(
+                market_id=str(market.market_id),
+                outcome=outcome,
+                size_shares=size_shares,
+                price=entry_price,
+                token_id=token_id,
+            )
+        except Exception as exc:
+            min_size_required = self._extract_min_size_from_error(exc)
+            if min_size_required is None or size_shares >= min_size_required:
+                raise
+
+            adjusted_size = float(min_size_required)
+            adjusted_notional = float(adjusted_size * entry_price)
+            session_capital = float(getattr(session, "capital_current", 0.0) or 0.0)
+            if adjusted_notional > session_capital:
+                _LOGGER.warning(
+                    "[BTCA] min-size retry blocked by capital: required_usdc=%.4f capital=%.4f min_shares=%.6f",
+                    adjusted_notional,
+                    session_capital,
+                    adjusted_size,
+                )
+                return None
+
+            _LOGGER.warning(
+                "[BTCA] retry with exchange min size: requested_shares=%.6f min_shares=%.6f requested_usdc=%.4f adjusted_usdc=%.4f",
+                float(size_shares),
+                adjusted_size,
+                float(order_notional_usdc),
+                adjusted_notional,
+            )
+            size_shares = adjusted_size
+            order_notional_usdc = adjusted_notional
+            order_id = await self._submit_order(
+                market_id=str(market.market_id),
+                outcome=outcome,
+                size_shares=size_shares,
+                price=entry_price,
+                token_id=token_id,
+            )
         # Fix 2: Initial status is PENDING — not MATCHED — until settlement is confirmed.
         position = Position(
             market_id=str(market.market_id),
             outcome=outcome,
-            amount_usdc=amount,
+            amount_usdc=order_notional_usdc,
             entry_price=entry_price,
             closes_at=market.closes_at,
             order_id=order_id,
@@ -146,12 +209,40 @@ class BTCExecutor:
             return max(1.0, amount)
         return max(1.0, float(self._config.sizing.fixed_amount_usdc))
 
+    def _resolve_min_shares(self, market: Any) -> float:
+        raw_candidates = [
+            getattr(market, "min_shares", None),
+            getattr(market, "min_size", None),
+            getattr(market, "minimum_size", None),
+            getattr(market, "order_min_size", None),
+            getattr(market, "minimum_order_size", None),
+        ]
+        for raw in raw_candidates:
+            value = self._coerce_float(raw, default=-1.0)
+            if value > 0:
+                return value
+        return float(self._DEFAULT_MIN_SHARES)
+
+    @classmethod
+    def _extract_min_size_from_error(cls, exc: Exception) -> float | None:
+        message = str(exc)
+        match = cls._MIN_SIZE_ERROR_RE.search(message)
+        if not match:
+            return None
+        try:
+            value = float(match.group(1))
+        except (TypeError, ValueError):
+            return None
+        if value <= 0:
+            return None
+        return value
+
     async def _submit_order(
         self,
         *,
         market_id: str,
         outcome: str,
-        amount_usdc: float,
+        size_shares: float,
         price: float,
         token_id: str | None,
     ) -> str:
@@ -178,7 +269,7 @@ class BTCExecutor:
                     token_id=token,
                     side=outcome,  # "YES" → BUY YES token, "NO" → BUY NO token
                     price=price,
-                    size=amount_usdc,
+                    size=size_shares,
                 ),
             )
         except OrderBuilderError as exc:

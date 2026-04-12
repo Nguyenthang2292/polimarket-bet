@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import logging
+import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -15,6 +16,95 @@ from src.btc_auto.ml.feature_builder import FeatureBuilder
 
 
 _LOGGER = logging.getLogger(__name__)
+
+# Milliseconds per timeframe — used to compute `since` for REST pagination.
+_TIMEFRAME_MS: dict[str, int] = {
+    "1m":  60_000,
+    "3m":  180_000,
+    "5m":  300_000,
+    "15m": 900_000,
+    "30m": 1_800_000,
+    "1h":  3_600_000,
+    "4h":  14_400_000,
+    "1d":  86_400_000,
+}
+
+
+def _tf_ms(timeframe: str) -> int:
+    return _TIMEFRAME_MS.get(timeframe, 60_000)
+
+
+
+class _BinanceRestExchange:
+    _BASE_URLS: tuple[str, ...] = (
+        "https://api.binance.com/api/v3/klines",
+        "https://api1.binance.com/api/v3/klines",
+        "https://api2.binance.com/api/v3/klines",
+        "https://api3.binance.com/api/v3/klines",
+    )
+
+    def __init__(self) -> None:
+        self._client: Any | None = None
+
+    async def fetch_ohlcv(
+        self,
+        symbol: str,
+        *,
+        timeframe: str = "1m",
+        since: int | None = None,
+        limit: int = 1000,
+    ) -> list[list[float]]:
+        import httpx
+
+        if self._client is None:
+            self._client = httpx.AsyncClient(timeout=30.0)
+
+        params: dict[str, Any] = {
+            "symbol": self._normalize_symbol(symbol),
+            "interval": timeframe,
+            "limit": max(1, min(int(limit), 1000)),
+        }
+        if since is not None:
+            params["startTime"] = int(since)
+
+        last_error: Exception | None = None
+        for url in self._BASE_URLS:
+            try:
+                response = await self._client.get(url, params=params)
+                response.raise_for_status()
+                payload = response.json()
+                if not isinstance(payload, list):
+                    raise RuntimeError("Binance REST returned invalid payload")
+                rows: list[list[float]] = []
+                for item in payload:
+                    if not isinstance(item, (list, tuple)) or len(item) < 6:
+                        continue
+                    rows.append(
+                        [
+                            float(item[0]),
+                            float(item[1]),
+                            float(item[2]),
+                            float(item[3]),
+                            float(item[4]),
+                            float(item[5]),
+                        ]
+                    )
+                return rows
+            except Exception as exc:
+                last_error = exc
+                continue
+
+        raise RuntimeError(f"Binance REST fetch failed: {last_error}") from last_error
+
+    async def close(self) -> None:
+        if self._client is None:
+            return
+        await self._client.aclose()
+        self._client = None
+
+    @staticmethod
+    def _normalize_symbol(symbol: str) -> str:
+        return str(symbol or "").upper().replace("/", "").replace(":", "")
 
 
 @dataclass(slots=True)
@@ -54,7 +144,7 @@ class BTCBacktester:
             progress_callback(0.40)
 
         batch = self._feature_builder.build_many(candles)
-        values = np.asarray(cast(Any, batch.values), dtype=np.float64)  # type: ignore
+        values = np.asarray(cast(Any, batch.values), dtype=np.float32)  # type: ignore
         if values.shape[0] == 0:
             raise RuntimeError("Feature builder returned zero samples")
 
@@ -62,7 +152,8 @@ class BTCBacktester:
             [item.timestamp() for item in batch.timestamps],
             dtype=np.float64,
         )
-        close: np.ndarray[Any, Any] = np.asarray([float(row[4]) for row in candles], dtype=np.float64)
+        candles_arr = np.asarray(candles, dtype=np.float64)
+        close: np.ndarray[Any, Any] = candles_arr[:, 4]
         indices = np.asarray(cast(Any, batch.indices), dtype=np.int64)  # type: ignore
 
         scores, directions = self._indicator_score_and_direction(values)
@@ -133,98 +224,156 @@ class BTCBacktester:
         )
 
     async def _fetch_historical_candles(self, months: int) -> list[list[float]]:
+        """Fetch historical OHLCV with transport fallback.
+
+        Preferred path is REST `fetch_ohlcv` (efficient for history pagination).
+        If unavailable or failing, fallback to websocket `watch_ohlcv` to keep
+        the backtester operational on runtime environments exposing only watch.
+        """
         cfg = self._config.ml.backtester
-        target_rows = min(1000, max(240, int(months) * 30 * 24 * 60))
+        target_rows = max(500, min(3000, int(months) * 500))
 
         exchange_factory = self._exchange_factory or self._default_exchange_factory
         exchange = exchange_factory(self._config.signal.ccxt_exchange)
+        try:
+            fetch_fn = getattr(exchange, "fetch_ohlcv", None)
+            watch_fn = getattr(exchange, "watch_ohlcv", None)
+            last_error: Exception | None = None
 
+            if callable(fetch_fn):
+                try:
+                    rows = await self._fetch_via_rest(exchange=exchange, target_rows=target_rows)
+                    if rows:
+                        return rows
+                except Exception as exc:
+                    last_error = exc
+                    _LOGGER.warning("backtester REST fetch_ohlcv failed, fallback to watch_ohlcv: %s", exc)
+
+            if callable(watch_fn):
+                try:
+                    rows = await self._fetch_via_watch(exchange=exchange, target_rows=target_rows)
+                    if rows:
+                        return rows
+                except Exception as exc:
+                    last_error = exc
+                    _LOGGER.warning("backtester websocket watch_ohlcv failed: %s", exc)
+
+            if last_error is not None:
+                raise RuntimeError(f"Backtester failed to fetch OHLCV: {last_error}") from last_error
+            raise RuntimeError("Backtester exchange exposes neither fetch_ohlcv nor watch_ohlcv")
+        finally:
+            await self._close_exchange(exchange)
+
+    async def _fetch_via_rest(self, *, exchange: Any, target_rows: int) -> list[list[float]]:
+        cfg = self._config.ml.backtester
+        per_page = 1000
+        tf_millis = _tf_ms(cfg.timeframe)
+        all_rows: list[list[float]] = []
+        seen_ts: set[int] = set()
+        since_ms = int(time.time() * 1000) - (target_rows + per_page) * tf_millis
+        pages = max(1, -(-target_rows // per_page))
+
+        for page in range(pages):
+            page_since = since_ms + page * per_page * tf_millis
+            rows: list[Any] | None = None
+            last_error: Exception | None = None
+            for attempt in range(1, 4):
+                try:
+                    rows = await asyncio.wait_for(
+                        exchange.fetch_ohlcv(
+                            cfg.symbol,
+                            timeframe=cfg.timeframe,
+                            since=page_since,
+                            limit=per_page,
+                        ),
+                        timeout=30.0,
+                    )
+                    break
+                except Exception as exc:
+                    last_error = exc
+                    _LOGGER.warning("backtester fetch_ohlcv page=%s attempt=%s/3: %s", page, attempt, exc)
+                    await asyncio.sleep(1.0)
+            if rows is None and last_error is not None:
+                raise RuntimeError(f"fetch_ohlcv failed after 3 retries: {last_error}") from last_error
+            if not isinstance(rows, list) or not rows:
+                break
+
+            self._extend_candles(rows=rows, out=all_rows, seen_ts=seen_ts)
+            _LOGGER.debug("backtester REST page=%s fetched=%s total=%s target=%s", page, len(rows), len(all_rows), target_rows)
+            if len(all_rows) >= target_rows:
+                break
+
+        all_rows.sort(key=lambda item: item[0])
+        return all_rows[-target_rows:]
+
+    async def _fetch_via_watch(self, *, exchange: Any, target_rows: int) -> list[list[float]]:
+        cfg = self._config.ml.backtester
         all_rows: list[list[float]] = []
         seen_ts: set[int] = set()
         stagnant_rounds = 0
 
-        try:
-            for _ in range(12):
-                rows: list[Any] | None = None
-                last_error: Exception | None = None
-                for attempt in range(1, 4):
-                    try:
-                        rows = await asyncio.wait_for(
-                            exchange.watch_ohlcv(
-                                cfg.symbol,
-                                timeframe=cfg.timeframe,
-                                limit=target_rows,
-                            ),
-                            timeout=20.0,
-                        )
-                        break
-                    except Exception as exc:
-                        last_error = exc
-                        _LOGGER.warning(
-                            "backtester websocket watch_ohlcv failed (attempt %s/3): %s",
-                            attempt,
-                            exc,
-                        )
-
-                if rows is None and last_error is not None:
-                    raise RuntimeError(
-                        f"Backtester websocket watch_ohlcv failed after 3 retries: {last_error}"
-                    ) from last_error
-
-                if not isinstance(rows, list):
-                    raise RuntimeError("Backtester websocket watch_ohlcv returned invalid payload")
-
-                if not rows:
-                    if all_rows:
-                        break
-                    continue
-
-                appended = 0
-                payload_rows = rows
-                for raw_row in payload_rows:
-                    row: list[Any] | tuple[Any, ...]
-                    if isinstance(raw_row, list):
-                        row = cast(list[Any], raw_row)
-                    elif isinstance(raw_row, tuple):
-                        row = cast(tuple[Any, ...], raw_row)
-                    else:
-                        continue
-
-                    if len(row) < 6:
-                        continue
-                    try:
-                        ts = int(float(row[0]))
-                        normalized = [
-                            float(row[0]),
-                            float(row[1]),
-                            float(row[2]),
-                            float(row[3]),
-                            float(row[4]),
-                            float(row[5]),
-                        ]
-                    except (TypeError, ValueError):
-                        continue
-
-                    if ts in seen_ts:
-                        continue
-                    seen_ts.add(ts)
-                    all_rows.append(normalized)
-                    appended += 1
-
-                if appended == 0:
-                    stagnant_rounds += 1
-                else:
-                    stagnant_rounds = 0
-
-                if len(all_rows) >= target_rows:
+        for round_idx in range(12):
+            rows: list[Any] | None = None
+            last_error: Exception | None = None
+            for attempt in range(1, 4):
+                try:
+                    rows = await asyncio.wait_for(
+                        exchange.watch_ohlcv(
+                            cfg.symbol,
+                            timeframe=cfg.timeframe,
+                            limit=target_rows,
+                        ),
+                        timeout=20.0,
+                    )
                     break
-                if stagnant_rounds >= 3:
+                except Exception as exc:
+                    last_error = exc
+                    _LOGGER.warning("backtester watch_ohlcv round=%s attempt=%s/3: %s", round_idx, attempt, exc)
+
+            if rows is None and last_error is not None:
+                raise RuntimeError(f"watch_ohlcv failed after 3 retries: {last_error}") from last_error
+            if not isinstance(rows, list) or not rows:
+                if all_rows:
                     break
-        finally:
-            await self._close_exchange(exchange)
+                continue
+
+            before = len(all_rows)
+            self._extend_candles(rows=rows, out=all_rows, seen_ts=seen_ts)
+            appended = len(all_rows) - before
+
+            if appended == 0:
+                stagnant_rounds += 1
+            else:
+                stagnant_rounds = 0
+
+            if len(all_rows) >= target_rows or stagnant_rounds >= 3:
+                break
 
         all_rows.sort(key=lambda item: item[0])
         return all_rows[-target_rows:]
+
+    @staticmethod
+    def _extend_candles(*, rows: list[Any], out: list[list[float]], seen_ts: set[int]) -> None:
+        for raw_row in rows:
+            if not isinstance(raw_row, (list, tuple)) or len(raw_row) < 6:
+                continue
+            try:
+                ts = int(float(raw_row[0]))
+                if ts in seen_ts:
+                    continue
+                seen_ts.add(ts)
+                out.append(
+                    [
+                        float(raw_row[0]),
+                        float(raw_row[1]),
+                        float(raw_row[2]),
+                        float(raw_row[3]),
+                        float(raw_row[4]),
+                        float(raw_row[5]),
+                    ]
+                )
+            except (TypeError, ValueError):
+                continue
 
     def _indicator_score_and_direction(
         self,
@@ -303,21 +452,45 @@ class BTCBacktester:
 
     @staticmethod
     def _default_exchange_factory(exchange_name: str) -> Any:
-        import ccxt.pro as ccxtpro  # type: ignore[import-untyped]
+        backends: tuple[tuple[str, dict[str, Any]], ...] = (
+            ("ccxt.pro", {"enableRateLimit": True, "newUpdates": True}),
+            ("ccxt.async_support", {"enableRateLimit": True}),
+        )
+        errors: list[str] = []
 
-        exchange_cls = getattr(ccxtpro, exchange_name, None)
-        if exchange_cls is None:
-            raise RuntimeError(f"Unsupported CCXT exchange: {exchange_name}")
-        exchange = exchange_cls({"enableRateLimit": True, "newUpdates": True})
-        try:
-            import aiohttp  # type: ignore[import-untyped]
+        for module_name, options in backends:
+            try:
+                module = __import__(module_name, fromlist=["*"])  # type: ignore[import-untyped]
+            except Exception as exc:
+                errors.append(f"{module_name} import failed: {exc}")
+                continue
 
-            connector = aiohttp.TCPConnector(resolver=aiohttp.resolver.ThreadedResolver())
-            exchange.session = aiohttp.ClientSession(connector=connector)
-        except Exception:
-            # Fall back to library defaults if custom session wiring is unavailable.
-            pass
-        return exchange
+            exchange_cls = getattr(module, exchange_name, None)
+            if exchange_cls is None:
+                errors.append(f"{module_name} missing exchange: {exchange_name}")
+                continue
+
+            try:
+                exchange = exchange_cls(options)
+            except Exception as exc:
+                errors.append(f"{module_name}.{exchange_name} init failed: {exc}")
+                continue
+
+            try:
+                import aiohttp  # type: ignore[import-untyped]
+
+                connector = aiohttp.TCPConnector(resolver=aiohttp.resolver.ThreadedResolver())
+                exchange.session = aiohttp.ClientSession(connector=connector)
+            except Exception:
+                # Fall back to library defaults if custom session wiring is unavailable.
+                pass
+            return exchange
+
+        if exchange_name == "binance":
+            return _BinanceRestExchange()
+
+        detail = "; ".join(errors) if errors else "no backend available"
+        raise RuntimeError(f"Unable to initialize CCXT exchange {exchange_name}: {detail}")
 
     @staticmethod
     async def _close_exchange(exchange: Any) -> None:

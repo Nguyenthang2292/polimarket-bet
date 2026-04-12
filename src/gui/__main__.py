@@ -782,6 +782,8 @@ def main() -> None:
             signature_type=settings.polymarket_signature_type,
             dry_run=settings.dry_run,
         ),
+        proxy=control_proxy,
+        tp_service=tp_position_service,
     )
     PANEL_REGISTRY["paper"] = paper.PaperPanel(
         bus=bus,

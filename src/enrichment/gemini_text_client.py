@@ -9,12 +9,12 @@ _log = logging.getLogger(__name__)
 
 
 _AUTO_MODEL_VALUES = {"", "auto", "latest"}
-_SEARCH_AUTO_MODEL = "gemini-flash-latest"
+_SEARCH_AUTO_MODEL = "gemini-2.5-flash"
 
 # Fallback models dùng khi auto-discovery (models.list) thất bại (timeout, firewall, v.v.)
 _FALLBACK_MODELS = [
-    "gemini-flash-latest",
     "gemini-2.5-flash",
+    "gemini-flash-latest",
     "gemini-2.5-flash-lite",
 ]
 
@@ -75,7 +75,7 @@ class GeminiTextClient:
 
         return genai.Client(
             api_key=api_key,
-            http_options=types.HttpOptions(timeout=120_000),  # 120s — đủ cho synthesis prompt nặng
+            http_options=types.HttpOptions(timeout=70_000),
         )
 
     async def complete(self, prompt: str) -> str:

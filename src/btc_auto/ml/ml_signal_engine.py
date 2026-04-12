@@ -163,8 +163,8 @@ class MLSignalEngine:
         _ = signal_direction
         feature_any = cast(Any, feature_vector)
         record = _TradeRecord(
-            values=np.asarray(feature_any.values, dtype=np.float32),
-            sequence=np.asarray(feature_any.sequence, dtype=np.float32),
+            values=self._as_float32_vector(feature_any.values),
+            sequence=self._as_float32_matrix(feature_any.sequence),
             won=bool(won),
         )
 
@@ -172,10 +172,11 @@ class MLSignalEngine:
 
         with self._lock:
             self._live_buffer.append(record)
-            should_trigger = (len(self._live_buffer) % int(self._config.online_update_batch_size)) == 0
+            live_count = len(self._live_buffer)
+            should_trigger = (live_count % int(self._config.online_update_batch_size)) == 0
 
         if should_trigger:
-            _LOGGER.debug("ML online update triggered at trade_count=%s", len(self._live_buffer))
+            _LOGGER.debug("ML online update triggered at trade_count=%s", live_count)
             self._start_online_update_thread()
 
     def _start_online_update_thread(self) -> None:
@@ -190,9 +191,8 @@ class MLSignalEngine:
         with self._lock:
             if not self._live_buffer:
                 return
-            live_values = np.asarray([item.values for item in self._live_buffer], dtype=np.float32)
-            live_sequences = np.asarray([item.sequence for item in self._live_buffer], dtype=np.float32)
-            live_labels = np.asarray([1 if item.won else 0 for item in self._live_buffer], dtype=np.int8)
+            records = tuple(self._live_buffer)
+        live_values, live_sequences, live_labels = self._pack_live_records(records)
 
         try:
             X_hist, y_hist = self._load_backtester_window()
@@ -258,3 +258,47 @@ class MLSignalEngine:
                 pass
 
         return np.empty((0, 32), dtype=np.float32), np.empty((0,), dtype=np.int8)
+
+    @staticmethod
+    def _as_float32_vector(values: Any) -> Float32Array:
+        arr = np.asarray(values, dtype=np.float32).reshape(-1)
+        if arr.flags.c_contiguous:
+            return arr
+        return np.ascontiguousarray(arr, dtype=np.float32)
+
+    @staticmethod
+    def _as_float32_matrix(values: Any) -> Float32Array:
+        arr = np.asarray(values, dtype=np.float32)
+        if arr.ndim == 1:
+            arr = arr.reshape(1, -1)
+        if arr.flags.c_contiguous:
+            return arr
+        return np.ascontiguousarray(arr, dtype=np.float32)
+
+    @staticmethod
+    def _pack_live_records(records: tuple[_TradeRecord, ...]) -> tuple[Float32Array, Float32Array, Int8Array]:
+        count = len(records)
+        first_values = records[0].values
+        first_sequence = records[0].sequence
+        value_width = first_values.shape[0]
+        seq_len, seq_width = first_sequence.shape
+
+        values = np.empty((count, value_width), dtype=np.float32)
+        sequences = np.empty((count, seq_len, seq_width), dtype=np.float32)
+        labels = np.empty(count, dtype=np.int8)
+
+        for idx, record in enumerate(records):
+            row_values = record.values
+            row_sequence = record.sequence
+            if row_values.shape[0] != value_width or row_sequence.shape != (seq_len, seq_width):
+                # Safety fallback for inconsistent live buffers.
+                return (
+                    np.asarray([item.values for item in records], dtype=np.float32),
+                    np.asarray([item.sequence for item in records], dtype=np.float32),
+                    np.asarray([1 if item.won else 0 for item in records], dtype=np.int8),
+                )
+            values[idx] = row_values
+            sequences[idx] = row_sequence
+            labels[idx] = 1 if record.won else 0
+
+        return values, sequences, labels

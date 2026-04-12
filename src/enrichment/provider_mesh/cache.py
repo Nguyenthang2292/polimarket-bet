@@ -27,7 +27,7 @@ class ShortCache(Generic[T]):
             entry = self._entries.get(key)
             if entry is None:
                 return None
-            if now <= entry.expires_at:
+            if now < entry.expires_at:
                 return entry.value
             if now > entry.stale_until:
                 self._entries.pop(key, None)

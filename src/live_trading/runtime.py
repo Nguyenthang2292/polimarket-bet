@@ -166,7 +166,7 @@ class LiveTradingRuntime:
         self,
         *,
         bus: AppEventBus,
-        tp_cancelling: Callable[[str], bool] | None = None,
+        tp_cancelling: Callable[[str], bool] | threading.Event | None = None,
         iching_filter: IChingFilterLike | None = None,
         dynamo_reader: DynamoReaderLike | None = None,
         market_client: MarketClientLike | None = None,
@@ -194,6 +194,29 @@ class LiveTradingRuntime:
         self._stop_event = threading.Event()
         self._wake_event = threading.Event()
         self._thread: threading.Thread | None = None
+
+    def _tp_cancelling_all(self) -> bool:
+        guard = self._tp_cancelling
+        if guard is None:
+            return False
+        is_set = getattr(guard, "is_set", None)
+        if callable(is_set):
+            return bool(is_set())
+        return False
+
+    def _tp_cancelling_market(self, market_id: str) -> bool:
+        guard = self._tp_cancelling
+        if guard is None:
+            return False
+        is_set = getattr(guard, "is_set", None)
+        if callable(is_set):
+            return bool(is_set())
+        if callable(guard):
+            try:
+                return bool(guard(market_id))
+            except Exception:
+                return False
+        return False
 
     def start(self) -> None:
         thread = self._thread
@@ -245,6 +268,10 @@ class LiveTradingRuntime:
     async def run_cycle(self) -> None:
         if settings.paper_mode:
             self._publish_live_status(engine_state="STOPPED", scan_state="STOPPED")
+            return
+
+        if self._tp_cancelling_all():
+            self._publish_live_status(engine_state="RUNNING", scan_state="IDLE")
             return
 
         self._publish_live_status(engine_state="RUNNING", scan_state="SCANNING")
@@ -325,7 +352,7 @@ class LiveTradingRuntime:
             if self._stop_event.is_set():
                 break
 
-            if self._tp_cancelling is not None and self._tp_cancelling(str(candidate.market_id)):
+            if self._tp_cancelling_market(str(candidate.market_id)):
                 logger.info("live.candidate_skipped_tp_cancelling", market_id=candidate.market_id)
                 continue
 

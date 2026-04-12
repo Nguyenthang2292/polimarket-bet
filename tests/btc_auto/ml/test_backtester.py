@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import builtins
+import types
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -105,3 +107,43 @@ def test_neutral_signals_filtered(tmp_path: Path, monkeypatch) -> None:
         assert "NEUTRAL" in str(exc)
     else:
         raise AssertionError("expected RuntimeError when all signals are neutral")
+
+
+def test_default_exchange_factory_fallback_async_support(monkeypatch) -> None:
+    class _AsyncExchange:
+        def __init__(self, options):
+            self.options = options
+
+    fake_async = types.SimpleNamespace(binance=_AsyncExchange)
+    real_import = builtins.__import__
+
+    def _fake_import(name, globals=None, locals=None, fromlist=(), level=0):
+        if name == "ccxt.pro":
+            raise ModuleNotFoundError("ccxt.pro unavailable")
+        if name == "ccxt.async_support":
+            return fake_async
+        return real_import(name, globals, locals, fromlist, level)
+
+    monkeypatch.setattr(builtins, "__import__", _fake_import)
+    exchange = BTCBacktester._default_exchange_factory("binance")
+
+    assert isinstance(exchange, _AsyncExchange)
+    assert exchange.options.get("enableRateLimit") is True
+    assert "newUpdates" not in exchange.options
+
+
+
+def test_default_exchange_factory_fallback_binance_rest_when_ccxt_missing(monkeypatch) -> None:
+    real_import = builtins.__import__
+
+    def _fake_import(name, globals=None, locals=None, fromlist=(), level=0):
+        if name in {"ccxt.pro", "ccxt.async_support"}:
+            raise ModuleNotFoundError(f"{name} unavailable")
+        return real_import(name, globals, locals, fromlist, level)
+
+    monkeypatch.setattr(builtins, "__import__", _fake_import)
+    exchange = BTCBacktester._default_exchange_factory("binance")
+
+    assert hasattr(exchange, "fetch_ohlcv")
+    assert callable(exchange.fetch_ohlcv)
+

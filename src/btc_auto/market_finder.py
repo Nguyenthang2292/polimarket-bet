@@ -1,11 +1,17 @@
 from __future__ import annotations
 
 import json
+import logging
+import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, cast
 
 import httpx
+
+from src.btc_auto import BTCAutoConfig
+
+_LOGGER = logging.getLogger(__name__)
 
 
 def _utc_now() -> datetime:
@@ -23,35 +29,146 @@ class Market:
     closes_at: datetime
     yes_token: str | None = None
     no_token: str | None = None
+    asset_code: str | None = None
+    ccxt_symbol: str | None = None
 
 
 class BTCMarketFinder:
-    SEARCH_KEYWORDS = ("bitcoin", "btc", "5 minute", "5-minute", "5min", "up", "down")
+    ASSET_ALIASES: dict[str, tuple[str, ...]] = {
+        "BTC": ("bitcoin", "btc"),
+        "ETH": ("ethereum", "eth"),
+        "SOL": ("solana", "sol"),
+        "XRP": ("ripple", "xrp"),
+        "DOGE": ("dogecoin", "doge"),
+        "BNB": ("bnb", "binance coin", "binancecoin"),
+        "HYPE": ("hype", "hyperliquid"),
+    }
+    CCXT_SYMBOL_MAP: dict[str, str] = {
+        "BTC": "BTC/USDT",
+        "ETH": "ETH/USDT",
+        "SOL": "SOL/USDT",
+        "XRP": "XRP/USDT",
+        "DOGE": "DOGE/USDT",
+        "BNB": "BNB/USDT",
+        "HYPE": "HYPE/USDT",
+    }
+    _INTRADAY_RANGE_RE = re.compile(
+        r"\b\d{1,2}:\d{2}\s*(?:am|pm)\s*-\s*\d{1,2}:\d{2}\s*(?:am|pm)\b",
+        re.IGNORECASE,
+    )
+    _SUPPORTED_MARKET_WINDOW_RE = re.compile(
+        r"\b(?:5|15)\s*minute\b|\b(?:5|15)-minute\b|\b(?:5|15)\s*min\b|\b(?:5|15)min\b",
+        re.IGNORECASE,
+    )
 
     def __init__(
         self,
         *,
+        config: BTCAutoConfig | None = None,
         gamma_base_url: str = "https://gamma-api.polymarket.com",
         timeout: float = 10.0,
     ) -> None:
+        self._config = config or BTCAutoConfig()
         self._base = gamma_base_url.rstrip("/")
         self._timeout = timeout
         self.last_skip_reason: str = ""
+        self.last_cycle_stats: dict[str, Any] = {
+            "gamma_markets": 0,
+            "parsed_markets": 0,
+            "symbol_candidates": 0,
+            "reject_counts": {},
+        }
 
-    async def find_active_market(self) -> Market | None:
+    async def find_active_markets(self) -> list[Market]:
         markets = await self._fetch_active_markets()
         now = _utc_now()
-        candidates: list[tuple[datetime, Market]] = []
+        parsed: list[Market] = []
+
+        reject_counts: dict[str, int] = {}
+        self.last_cycle_stats = {
+            "gamma_markets": len(markets),
+            "parsed_markets": 0,
+            "symbol_candidates": 0,
+            "reject_counts": reject_counts,
+        }
+
         for item in markets:
-            parsed = self._parse_market(item, now)
-            if parsed is None:
+            normalized = self._parse_market(item, now)
+            if normalized is None:
+                reason = self.last_skip_reason or "unknown"
+                reject_counts[reason] = reject_counts.get(reason, 0) + 1
                 continue
-            candidates.append((parsed.closes_at, parsed))
+            parsed.append(normalized)
+
+        self.last_cycle_stats["parsed_markets"] = len(parsed)
+
+        if not parsed:
+            _LOGGER.warning(
+                "[BTCA] gamma_markets=%d parsed=0 reject_breakdown=%s",
+                len(markets),
+                reject_counts,
+            )
+            if reject_counts.get("keyword", 0) == len(markets) and markets:
+                samples = [
+                    str(m.get("question") or m.get("title") or "")
+                    for m in markets[:5]
+                ]
+                _LOGGER.warning("[BTCA] sample questions: %s", samples)
+        else:
+            _LOGGER.debug(
+                "[BTCA] gamma_markets=%d parsed=%d",
+                len(markets),
+                len(parsed),
+            )
+
+        return parsed
+
+    async def find_symbol_candidates(self) -> list[Market]:
+        markets = await self.find_active_markets()
+        if not markets:
+            self.last_skip_reason = "no_valid_market"
+            return []
+
+        grouped: dict[str, list[Market]] = {}
+        for market in markets:
+            symbol = str(market.ccxt_symbol or "").strip().upper()
+            if not symbol:
+                continue
+            grouped.setdefault(symbol, []).append(market)
+
+        candidates: list[Market] = []
+        for symbol, symbol_markets in grouped.items():
+            selected = self._select_symbol_market(symbol_markets)
+            if selected is not None:
+                candidates.append(selected)
+
+        candidates.sort(key=lambda m: str(m.ccxt_symbol or ""))
+        self.last_cycle_stats["symbol_candidates"] = len(candidates)
+        if not candidates:
+            self.last_skip_reason = "no_symbol_candidate"
+        else:
+            self.last_skip_reason = ""
+        return candidates
+
+    async def find_active_market(self) -> Market | None:
+        candidates = await self.find_symbol_candidates()
         if not candidates:
             return None
-        candidates.sort(key=lambda x: x[0])
-        self.last_skip_reason = ""
-        return candidates[0][1]
+
+        fallback_symbol = str(self._config.signal.symbol or "").strip().upper()
+        if fallback_symbol:
+            for market in candidates:
+                if str(market.ccxt_symbol or "").upper() == fallback_symbol:
+                    return market
+
+        # Backward-compatible fallback: if the configured symbol is not found,
+        # return the earliest-closing candidate from any symbol. This is an
+        # intentional behavior change from the original (which returned None) —
+        # it preserves liveness when Polymarket doesn't have the configured symbol
+        # active. Callers that need strict symbol matching should use
+        # find_symbol_candidates() and filter themselves.
+        candidates.sort(key=lambda m: (m.closes_at, -m.liquidity, m.market_id))
+        return candidates[0]
 
     async def get_market_snapshot(self, market_id: str) -> dict[str, Any] | None:
         async with httpx.AsyncClient(timeout=self._timeout) as client:
@@ -75,7 +192,16 @@ class BTCMarketFinder:
         return None
 
     async def _fetch_active_markets(self) -> list[dict[str, Any]]:
-        params = {"active": "true", "closed": "false", "limit": "500"}
+        # Ask Gamma for the nearest upcoming markets first. Without these
+        # query params, page-1 is dominated by long-dated unrelated markets.
+        end_date_min = _utc_now().replace(microsecond=0).isoformat().replace("+00:00", "Z")
+        params = {
+            "active": "true",
+            "closed": "false",
+            "limit": "500",
+            "order": "endDate",
+            "end_date_min": end_date_min,
+        }
         async with httpx.AsyncClient(timeout=self._timeout) as client:
             response = await client.get(f"{self._base}/markets", params=params)
         if response.status_code != 200:
@@ -88,24 +214,36 @@ class BTCMarketFinder:
 
     def _parse_market(self, payload: dict[str, Any], now: datetime) -> Market | None:
         question = str(payload.get("question") or payload.get("title") or "").strip()
-        if not self._is_btc_5m_market(question):
+        if not self._is_supported_up_down_market(question):
             self.last_skip_reason = "keyword"
+            return None
+
+        asset_code = self._extract_asset_code(question)
+        if not asset_code:
+            self.last_skip_reason = "asset_ambiguous"
+            return None
+        ccxt_symbol = self.CCXT_SYMBOL_MAP.get(asset_code)
+        if not ccxt_symbol:
+            self.last_skip_reason = "asset_unmapped"
             return None
 
         closes_at = self._parse_closes_at(payload)
         if closes_at is None:
             self.last_skip_reason = "missing_close_time"
             return None
-        remaining = (closes_at - now).total_seconds()
-        if remaining < 90:
+
+        remaining = int((closes_at - now).total_seconds())
+        min_sec = int(self._config.market_selection.close_window_min_sec)
+        max_sec = int(self._config.market_selection.close_window_max_sec)
+        if remaining < min_sec:
             self.last_skip_reason = "too_close"
             return None
-        if remaining > 7 * 60:
+        if remaining > max_sec:
             self.last_skip_reason = "too_far"
             return None
 
         liquidity = self._coerce_float(payload.get("liquidity"), default=0.0)
-        if liquidity < 50.0:
+        if liquidity < float(self._config.market_selection.min_liquidity):
             self.last_skip_reason = "liquidity"
             return None
 
@@ -127,6 +265,10 @@ class BTCMarketFinder:
             return None
 
         yes_token, no_token = self._resolve_tokens(payload, yes_idx, no_idx)
+        if yes_token is None or no_token is None:
+            self.last_skip_reason = "missing_tokens"
+            return None
+
         return Market(
             market_id=str(payload.get("id") or ""),
             question=question,
@@ -137,14 +279,36 @@ class BTCMarketFinder:
             closes_at=closes_at,
             yes_token=yes_token,
             no_token=no_token,
+            asset_code=asset_code,
+            ccxt_symbol=ccxt_symbol,
         )
 
-    def _is_btc_5m_market(self, text: str) -> bool:
+    def _is_supported_up_down_market(self, text: str) -> bool:
         lowered = text.lower()
-        has_asset = ("bitcoin" in lowered) or ("btc" in lowered)
-        has_window = ("5 minute" in lowered) or ("5-minute" in lowered) or ("5min" in lowered)
+        has_supported_window = bool(self._SUPPORTED_MARKET_WINDOW_RE.search(lowered))
+        has_intraday_range = bool(self._INTRADAY_RANGE_RE.search(lowered))
         has_direction = ("up" in lowered) and ("down" in lowered)
-        return has_asset and has_window and has_direction
+        return has_direction and (has_supported_window or has_intraday_range)
+
+    def _extract_asset_code(self, text: str) -> str | None:
+        lowered = text.lower()
+        matches: list[str] = []
+        for asset_code, aliases in self.ASSET_ALIASES.items():
+            for alias in aliases:
+                if re.search(rf"\b{re.escape(alias)}\b", lowered):
+                    matches.append(asset_code)
+                    break
+
+        unique = sorted(set(matches))
+        if len(unique) != 1:
+            return None
+        return unique[0]
+
+    def _select_symbol_market(self, markets: list[Market]) -> Market | None:
+        if not markets:
+            return None
+        markets.sort(key=lambda m: (m.closes_at, -m.liquidity, m.market_id))
+        return markets[0]
 
     def _parse_closes_at(self, payload: dict[str, Any]) -> datetime | None:
         for key in ("endDate", "end_date_iso", "closesAt", "closeTime", "resolve_time"):

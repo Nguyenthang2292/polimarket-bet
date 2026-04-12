@@ -130,12 +130,12 @@ class _MatchAwareRAGChain(NonStreamingRAGChain):
         base_prompt = super()._build_prompt(hexagram, topic_docs, step, prior_context)
         if not self._match_context:
             return base_prompt
-        return f"=== NG? C?NH TR?N Ð?U ===\n{self._match_context}\n\n{base_prompt}"
+        return f"=== NGỮ CẢNH TRẬN ĐẤU ===\n{self._match_context}\n\n{base_prompt}"
 
     async def _synthesize(self, hexagram: IChingResult, accumulated_context: str) -> str:
         if not self._match_context:
             return await super()._synthesize(hexagram, accumulated_context)
-        context = f"=== NG? C?NH TR?N Ð?U ===\n{self._match_context}\n\n{accumulated_context}"
+        context = f"=== NGỮ CẢNH TRẬN ĐẤU ===\n{self._match_context}\n\n{accumulated_context}"
         return await super()._synthesize(hexagram, context)
 
 

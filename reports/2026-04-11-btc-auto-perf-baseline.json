@@ -1,0 +1,9 @@
+{
+  "fixture_candles": 2500,
+  "train_runtime_ms": 18451.60369999985,
+  "feature_build_runtime_ms": 17.2302800000125,
+  "predict_latency_ms": 0.005793000003677662,
+  "online_update_latency_ms": 0.27603999992606987,
+  "peak_alloc_mb": 5.367342948913574,
+  "rss_delta_mb": 16.0
+}

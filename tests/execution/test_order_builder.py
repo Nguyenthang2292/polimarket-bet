@@ -129,6 +129,37 @@ def test_build_limit_order_invalid_side(monkeypatch: pytest.MonkeyPatch) -> None
         )
 
 
+def test_build_limit_order_maps_no_to_buy(monkeypatch: pytest.MonkeyPatch) -> None:
+    builder, sdk_client = make_builder(monkeypatch)
+
+    builder.build_limit_order(
+        LimitOrderRequest(
+            token_id="123",
+            side="NO",
+            price=0.41,
+            size=3.0,
+        ),
+    )
+
+    # Opening a bearish position buys NO token.
+    assert sdk_client.last_order_args.side == "BUY"
+
+
+def test_build_limit_order_maps_down_to_buy(monkeypatch: pytest.MonkeyPatch) -> None:
+    builder, sdk_client = make_builder(monkeypatch)
+
+    builder.build_limit_order(
+        LimitOrderRequest(
+            token_id="123",
+            side="DOWN",
+            price=0.41,
+            size=3.0,
+        ),
+    )
+
+    assert sdk_client.last_order_args.side == "BUY"
+
+
 def test_build_limit_order_missing_fee_rate(monkeypatch: pytest.MonkeyPatch) -> None:
     builder, sdk_client = make_builder(monkeypatch)
 

@@ -18,7 +18,8 @@ class BayesianMLModel:
         self._buckets: dict[str, _BetaParams] = {}
 
     def predict_proba(self, features: np.ndarray) -> float:
-        bucket = self._bucket_key(np.asarray(features, dtype=np.float32))
+        row = self._as_float32_row(features)
+        bucket = self._bucket_key(row)
         params = self._buckets.get(bucket, _BetaParams())
         denom = params.alpha + params.beta
         if denom <= 0:
@@ -29,10 +30,23 @@ class BayesianMLModel:
         X = np.asarray(X, dtype=np.float32)
         if X.size == 0:
             return np.array([], dtype=np.float32)
-        return np.asarray([self.predict_proba(row) for row in X], dtype=np.float32)
+        if X.ndim == 1:
+            X = X.reshape(1, -1)
+
+        keys = self._bucket_keys_batch(X)
+        unique_keys, inverse = np.unique(keys, return_inverse=True)
+        unique_probs = np.empty(unique_keys.shape[0], dtype=np.float32)
+        for idx, key in enumerate(unique_keys):
+            params = self._buckets.get(str(key), _BetaParams())
+            denom = params.alpha + params.beta
+            if denom <= 0:
+                unique_probs[idx] = np.float32(0.5)
+            else:
+                unique_probs[idx] = np.float32(max(0.0, min(1.0, params.alpha / denom)))
+        return unique_probs[inverse]
 
     def update(self, features: np.ndarray, won: bool) -> None:
-        bucket = self._bucket_key(np.asarray(features, dtype=np.float32))
+        bucket = self._bucket_key(self._as_float32_row(features))
         params = self._buckets.setdefault(bucket, _BetaParams())
         if bool(won):
             params.alpha += 1.0
@@ -43,8 +57,21 @@ class BayesianMLModel:
     def update_batch(self, X: np.ndarray, y: np.ndarray) -> None:
         X = np.asarray(X, dtype=np.float32)
         y = np.asarray(y, dtype=np.int8).reshape(-1)
-        for row, label in zip(X, y, strict=False):
-            self.update(row, bool(label))
+        if X.size == 0 or y.size == 0:
+            return
+        if X.ndim == 1:
+            X = X.reshape(1, -1)
+
+        keys = self._bucket_keys_batch(X)
+        limit = min(keys.shape[0], y.shape[0])
+        for idx in range(limit):
+            bucket = str(keys[idx])
+            params = self._buckets.setdefault(bucket, _BetaParams())
+            if bool(y[idx]):
+                params.alpha += 1.0
+            else:
+                params.beta += 1.0
+            self._normalize_if_needed(params)
 
     def _normalize_if_needed(self, params: _BetaParams) -> None:
         total = params.alpha + params.beta
@@ -93,6 +120,38 @@ class BayesianMLModel:
         volume_state = "spike" if volume_ratio >= 1.5 else "normal"
 
         return "|".join([rsi_state, ema_state, macd_state, bb_state, volume_state])
+
+    @staticmethod
+    def _as_float32_row(features: np.ndarray) -> np.ndarray:
+        row = np.asarray(features, dtype=np.float32).reshape(-1)
+        return row
+
+    def _bucket_keys_batch(self, X: np.ndarray) -> np.ndarray:
+        n = X.shape[0]
+        if n == 0:
+            return np.array([], dtype="<U1")
+
+        rsi = X[:, 0] if X.shape[1] > 0 else np.full(n, np.float32(50.0), dtype=np.float32)
+        ema_delta = X[:, 1] if X.shape[1] > 1 else np.zeros(n, dtype=np.float32)
+        macd_hist = X[:, 2] if X.shape[1] > 2 else np.zeros(n, dtype=np.float32)
+        bb_position = X[:, 3] if X.shape[1] > 3 else np.zeros(n, dtype=np.float32)
+        volume_ratio = X[:, 4] if X.shape[1] > 4 else np.ones(n, dtype=np.float32)
+
+        rsi_state = np.where(rsi < 35.0, "low", np.where(rsi > 65.0, "high", "mid"))
+        ema_state = np.where(ema_delta < -0.001, "bear", np.where(ema_delta > 0.001, "bull", "neutral"))
+        macd_state = np.where(macd_hist < -1e-6, "neg", np.where(macd_hist > 1e-6, "pos", "zero"))
+        bb_state = np.where(bb_position < -1.0, "below", np.where(bb_position > 1.0, "above", "middle"))
+        volume_state = np.where(volume_ratio >= 1.5, "spike", "normal")
+
+        keys = np.char.add(rsi_state, "|")
+        keys = np.char.add(keys, ema_state)
+        keys = np.char.add(keys, "|")
+        keys = np.char.add(keys, macd_state)
+        keys = np.char.add(keys, "|")
+        keys = np.char.add(keys, bb_state)
+        keys = np.char.add(keys, "|")
+        keys = np.char.add(keys, volume_state)
+        return keys
 
     def save(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)

@@ -28,6 +28,8 @@ def test_feature_shapes_values_and_sequence() -> None:
     fv = builder.build(_candles(120))
     assert fv.values.shape == (32,)
     assert fv.sequence.shape == (20, 32)
+    assert fv.values.dtype == np.float32
+    assert fv.sequence.dtype == np.float32
     assert np.isfinite(fv.values).all()
     assert np.isfinite(fv.sequence).all()
 
@@ -39,6 +41,8 @@ def test_build_many_has_valid_rows() -> None:
     assert batch.indices.shape[0] == batch.values.shape[0]
     assert len(batch.timestamps) == batch.values.shape[0]
     assert batch.values.shape[0] > 0
+    assert batch.values.dtype == np.float32
+    assert batch.indices.dtype == np.int64
 
 
 def test_lag_feature_alignment() -> None:

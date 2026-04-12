@@ -67,3 +67,46 @@ def test_predict_fail_soft_on_model_error(monkeypatch, tmp_path: Path) -> None:
 
     result = engine.predict(_feature_vector())
     assert 0.0 <= result.probability <= 1.0
+
+
+def test_online_update_preserves_order_and_labels(monkeypatch, tmp_path: Path) -> None:
+    cfg = MLConfig(enabled=True, model_dir=str(tmp_path / "models"), online_update_batch_size=99)
+    engine = MLSignalEngine(cfg)
+    engine._models_loaded = True
+
+    calls: dict[str, np.ndarray] = {}
+
+    def _capture_xgb(X: np.ndarray, y: np.ndarray) -> None:
+        calls["xgb_X"] = np.asarray(X, dtype=np.float32)
+        calls["xgb_y"] = np.asarray(y, dtype=np.int8)
+
+    def _capture_lstm(X: np.ndarray, y: np.ndarray) -> None:
+        calls["lstm_X"] = np.asarray(X, dtype=np.float32)
+        calls["lstm_y"] = np.asarray(y, dtype=np.int8)
+
+    monkeypatch.setattr(engine, "_load_backtester_window", lambda: (np.empty((0, 32), dtype=np.float32), np.empty((0,), dtype=np.int8)))
+    monkeypatch.setattr(engine._xgb, "update", _capture_xgb)
+    monkeypatch.setattr(engine._lstm, "update", _capture_lstm)
+    monkeypatch.setattr(engine._xgb, "save", lambda _p: None)
+    monkeypatch.setattr(engine._lstm, "save", lambda _p: None)
+    monkeypatch.setattr(engine._bayesian, "save", lambda _p: None)
+
+    fv_a = _feature_vector()
+    fv_b = _feature_vector()
+    fv_c = _feature_vector()
+    fv_a.values = np.full(32, 0.1, dtype=np.float32)
+    fv_b.values = np.full(32, 0.2, dtype=np.float32)
+    fv_c.values = np.full(32, 0.3, dtype=np.float32)
+    fv_a.sequence = np.tile(fv_a.values.reshape(1, -1), (20, 1))
+    fv_b.sequence = np.tile(fv_b.values.reshape(1, -1), (20, 1))
+    fv_c.sequence = np.tile(fv_c.values.reshape(1, -1), (20, 1))
+
+    engine.on_trade_result(fv_a, "UP", True)
+    engine.on_trade_result(fv_b, "UP", False)
+    engine.on_trade_result(fv_c, "UP", True)
+    engine._trigger_online_update()
+
+    np.testing.assert_array_equal(calls["xgb_y"], np.array([1, 0, 1], dtype=np.int8))
+    np.testing.assert_array_equal(calls["lstm_y"], np.array([1, 0, 1], dtype=np.int8))
+    np.testing.assert_allclose(calls["xgb_X"][:, 0], np.array([0.1, 0.2, 0.3], dtype=np.float32), atol=0.0)
+    np.testing.assert_allclose(calls["lstm_X"][:, 0, 0], np.array([0.1, 0.2, 0.3], dtype=np.float32), atol=0.0)

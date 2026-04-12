@@ -66,14 +66,12 @@ class BTCMLTrainer:
             progress_callback("bayesian", 0.70)
 
         metrics = await asyncio.to_thread(
-            self.evaluate,
-            {
-                "X": x_values,
-                "y": y_values,
-                "split": split,
-                "seq_all": seq_all,
-                "seq_end_idx": seq_end_idx,
-            },
+            self._evaluate_precomputed,
+            x_values,
+            y_values,
+            split,
+            seq_all,
+            seq_end_idx,
         )
         if progress_callback:
             progress_callback("evaluate", 0.90)
@@ -88,43 +86,47 @@ class BTCMLTrainer:
 
         return metrics
 
-    def evaluate(self, data: Any) -> TrainingMetrics:
-        required_keys = {"X", "y", "split", "seq_all", "seq_end_idx"}
-        if isinstance(data, dict) and required_keys.issubset(cast(dict[str, Any], data)):
-            payload = cast(dict[str, Any], data)
-            x_values = np.asarray(payload["X"], dtype=np.float32)
-            y_values = np.asarray(payload["y"], dtype=np.int8)
-            split = int(payload["split"])
-            seq_all = np.asarray(payload["seq_all"], dtype=np.float32)
-            seq_end_idx = np.asarray(payload["seq_end_idx"], dtype=np.int64)
-        else:
-            x_values, y_values = self._extract_xy(data)
-            split = max(1, int(x_values.shape[0] * 0.8))
-            seq_all, seq_end_idx = self._build_sequences(x_values, seq_len=self._config.ml.sequence_length)
+    def evaluate(self, data: BacktestResult) -> TrainingMetrics:
+        """Evaluate all 3 models + ensemble on a BacktestResult."""
+        x_values, y_values = self._extract_xy(data.df)
+        split = max(1, int(x_values.shape[0] * 0.8))
+        seq_all, seq_end_idx = self._build_sequences(x_values, seq_len=self._config.ml.sequence_length)
+        return self._evaluate_precomputed(x_values, y_values, split, seq_all, seq_end_idx)
 
+    def _evaluate_precomputed(
+        self,
+        x_values: Float32Array,
+        y_values: Int8Array,
+        split: int,
+        seq_all: Float32Array,
+        seq_end_idx: Int64Array,
+    ) -> TrainingMetrics:
         val_rows: Int64Array = np.arange(split, x_values.shape[0], dtype=np.int64)
         if val_rows.size == 0:
             val_rows = np.arange(max(1, x_values.shape[0] - 1), x_values.shape[0], dtype=np.int64)
 
         y_val = y_values[val_rows]
-        xgb_probs = np.asarray(self._xgb.predict_proba_batch(x_values[val_rows]), dtype=np.float32)
-        bayes_probs = np.asarray(self._bayes.predict_proba_batch(x_values[val_rows]), dtype=np.float32)
+        val_features = x_values[val_rows]
+        xgb_probs = self._as_float32_vector(self._xgb.predict_proba_batch(val_features), val_rows.shape[0])
+        bayes_probs = self._as_float32_vector(self._bayes.predict_proba_batch(val_features), val_rows.shape[0])
 
-        seq_val_mask = np.isin(seq_end_idx, val_rows)
+        seq_val_mask = (seq_end_idx >= val_rows[0]) & (seq_end_idx <= val_rows[-1])
         seq_val = seq_all[seq_val_mask]
         seq_val_end_idx = seq_end_idx[seq_val_mask]
         if seq_val.shape[0] > 0:
-            seq_val_probs = np.asarray(self._lstm.predict_proba_batch(seq_val), dtype=np.float32)
+            seq_val_probs = self._as_float32_vector(self._lstm.predict_proba_batch(seq_val), seq_val.shape[0])
         else:
             seq_val_probs = np.array([], dtype=np.float32)
 
         lstm_probs = np.full(val_rows.shape[0], 0.5, dtype=np.float32)
         if seq_val_probs.size > 0:
-            idx_map = {int(idx): pos for pos, idx in enumerate(val_rows)}
-            for end_idx, prob in zip(seq_val_end_idx, seq_val_probs, strict=False):
-                pos = idx_map.get(int(end_idx))
-                if pos is not None:
-                    lstm_probs[pos] = float(prob)
+            remap_idx = np.searchsorted(val_rows, seq_val_end_idx)
+            in_range = remap_idx < val_rows.shape[0]
+            if np.any(in_range):
+                matched = in_range.copy()
+                matched[in_range] = val_rows[remap_idx[in_range]] == seq_val_end_idx[in_range]
+                if np.any(matched):
+                    lstm_probs[remap_idx[matched]] = seq_val_probs[matched]
 
         ensemble_probs = (
             (self._config.ml.ensemble_weights.xgboost * xgb_probs)
@@ -161,7 +163,7 @@ class BTCMLTrainer:
                 [name for name in payload.keys() if str(name).startswith("feature_")],
                 key=lambda item: int(str(item).split("_")[1]),
             )
-            x_values = np.column_stack([np.asarray(payload[name], dtype=np.float32) for name in feature_cols]).astype(np.float32)
+            x_values = np.column_stack([np.asarray(payload[name], dtype=np.float32) for name in feature_cols])
             y_values = np.asarray(payload["label"], dtype=np.int8)
             return x_values, y_values
 
@@ -174,13 +176,38 @@ class BTCMLTrainer:
         if n < seq_len:
             return np.empty((0, seq_len, x_values.shape[1]), dtype=np.float32), np.array([], dtype=np.int64)
 
-        sequences = np.zeros((n - seq_len + 1, seq_len, x_values.shape[1]), dtype=np.float32)
-        end_idx = np.zeros(n - seq_len + 1, dtype=np.int64)
-        for start in range(0, n - seq_len + 1):
-            end = start + seq_len
-            sequences[start] = x_values[start:end]
-            end_idx[start] = end - 1
+        try:
+            windows = np.lib.stride_tricks.sliding_window_view(x_values, window_shape=seq_len, axis=0)
+            if windows.ndim == 3:
+                sequences = np.moveaxis(windows, 1, 2)
+            else:
+                sequences = windows
+            if sequences.shape != (n - seq_len + 1, seq_len, x_values.shape[1]):
+                raise RuntimeError("unexpected sliding-window shape")
+            if not sequences.flags.c_contiguous:
+                sequences = np.ascontiguousarray(sequences, dtype=np.float32)
+            elif sequences.dtype != np.float32:
+                sequences = sequences.astype(np.float32, copy=False)
+        except Exception:
+            sequences = np.empty((n - seq_len + 1, seq_len, x_values.shape[1]), dtype=np.float32)
+            for start in range(0, n - seq_len + 1):
+                end = start + seq_len
+                sequences[start] = x_values[start:end]
+
+        end_idx = np.arange(seq_len - 1, n, dtype=np.int64)
         return sequences, end_idx
+
+    @staticmethod
+    def _as_float32_vector(values: Any, expected_size: int) -> Float32Array:
+        vector = np.asarray(values, dtype=np.float32).reshape(-1)
+        if vector.shape[0] == expected_size:
+            return vector
+        if vector.shape[0] > expected_size:
+            return vector[:expected_size]
+        out = np.full(expected_size, 0.5, dtype=np.float32)
+        if vector.shape[0] > 0:
+            out[: vector.shape[0]] = vector
+        return out
 
     @staticmethod
     def _accuracy(probs: Float32Array, y_true: Int8Array) -> float:
