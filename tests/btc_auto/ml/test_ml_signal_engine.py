@@ -107,6 +107,10 @@ def test_online_update_preserves_order_and_labels(monkeypatch, tmp_path: Path) -
     engine._trigger_online_update()
 
     np.testing.assert_array_equal(calls["xgb_y"], np.array([1, 0, 1], dtype=np.int8))
-    np.testing.assert_array_equal(calls["lstm_y"], np.array([1, 0, 1], dtype=np.int8))
     np.testing.assert_allclose(calls["xgb_X"][:, 0], np.array([0.1, 0.2, 0.3], dtype=np.float32), atol=0.0)
-    np.testing.assert_allclose(calls["lstm_X"][:, 0, 0], np.array([0.1, 0.2, 0.3], dtype=np.float32), atol=0.0)
+    if engine._lstm_enabled:
+        np.testing.assert_array_equal(calls["lstm_y"], np.array([1, 0, 1], dtype=np.int8))
+        np.testing.assert_allclose(calls["lstm_X"][:, 0, 0], np.array([0.1, 0.2, 0.3], dtype=np.float32), atol=0.0)
+    else:
+        assert "lstm_y" not in calls
+        assert "lstm_X" not in calls

@@ -574,6 +574,9 @@ class TakeProfitPositionsPanel(BasePanel):
             "scan_interval_sec": int(config["tp_pos_scan_interval_sec"]),
             "retry_max": int(config["tp_pos_retry_max"]),
             "retry_backoff_sec": float(config["tp_pos_retry_backoff_sec"]),
+            "fast_scan_interval_ms": int(config.get("tp_pos_fast_scan_interval_ms", 250)),
+            "degraded_alert_sec": float(config.get("tp_pos_degraded_alert_sec", 60.0)),
+            "allow_stale_quote_close": bool(config.get("tp_pos_allow_stale_quote_close", True)),
         }
         for name in ("apply_config", "update_config", "set_config", "configure"):
             method = getattr(service, name, None)
@@ -606,6 +609,12 @@ class TakeProfitPositionsPanel(BasePanel):
         reason = data.get("reason")
         if reason is not None:
             self._engine_reason = str(reason)
+        pending_count = self._to_float(data.get("pending_count"), default=0.0)
+        degraded_count = self._to_float(data.get("degraded_alert_count"), default=0.0)
+        if pending_count and pending_count > 0:
+            self._engine_reason = f"{self._engine_reason} | pending={int(pending_count)}"
+        if degraded_count and degraded_count > 0:
+            self._engine_reason = f"{self._engine_reason} | degraded={int(degraded_count)}"
         self._render_engine_status()
         self._apply_mode_state()
 

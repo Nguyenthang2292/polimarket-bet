@@ -216,7 +216,7 @@ def build_default_worker(event_bus: Any | None = None) -> ExecutionWorker:
             api_passphrase=settings.polymarket_api_passphrase,
             funder_address=settings.polymarket_funder_address,
             signature_type=settings.polymarket_signature_type,
-            dry_run=settings.dry_run,
+            dry_run=False,
         )
         trade_executor = TradeExecutor(order_builder=order_builder, clob_client=clob_client)
         if settings.iching_filter_enabled:

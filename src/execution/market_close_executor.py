@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import Any
 
 import structlog
@@ -26,6 +27,11 @@ class PositionCloseResult:
     ref_price: float | None = None
     limit_price: float | None = None
     error: str | None = None
+    t_submit_ack: str | None = None
+    t_first_fill: str | None = None
+    t_full_fill: str | None = None
+    idempotency_key: str | None = None
+    stale_quote_used: bool = False
 
 
 class MarketCloseExecutor:
@@ -40,6 +46,8 @@ class MarketCloseExecutor:
         slippage_pct: float = 2.0,
         max_retries: int = 3,
         retry_backoff_sec: float = 1.0,
+        fill_wait_timeout_sec: float = 3.0,
+        fill_poll_interval_sec: float = 0.25,
     ) -> None:
         self._clob_client = clob_client
         self._order_builder = order_builder
@@ -47,6 +55,18 @@ class MarketCloseExecutor:
         self._slippage_pct = 0.0
         self._max_retries = 1
         self._retry_backoff_sec = 0.1
+        self._fill_wait_timeout_sec = self._normalize_float(
+            fill_wait_timeout_sec,
+            default=3.0,
+            minimum=0.5,
+            maximum=30.0,
+        )
+        self._fill_poll_interval_sec = self._normalize_float(
+            fill_poll_interval_sec,
+            default=0.25,
+            minimum=0.05,
+            maximum=5.0,
+        )
         self.update_config(
             slippage_pct=slippage_pct,
             max_retries=max_retries,
@@ -67,7 +87,13 @@ class MarketCloseExecutor:
         if retry_backoff_sec is not None:
             self._retry_backoff_sec = self._normalize_float(retry_backoff_sec, default=1.0, minimum=0.1, maximum=60.0)
 
-    async def close_position(self, position: WalletPosition) -> PositionCloseResult:
+    async def close_position(
+        self,
+        position: WalletPosition,
+        *,
+        idempotency_key: str | None = None,
+        stale_quote_used: bool = False,
+    ) -> PositionCloseResult:
         token_id = str(position.token_id or "").strip()
         qty = float(position.net_qty or 0.0)
         if not token_id:
@@ -87,76 +113,70 @@ class MarketCloseExecutor:
 
         limit_price = max(ref_price * (1.0 - self._slippage_pct / 100.0), 0.0001)
 
-        last_error: str | None = None
-        for attempt in range(1, self._max_retries + 1):
-            self._publish_log(
-                f"Close attempt {attempt}/{self._max_retries} for token={token_id} qty={qty:.6f} ref={ref_price:.4f} limit={limit_price:.4f}",
-                level="info",
+        # Option A fairness: one executor attempt per scheduler dispatch.
+        attempt = 1
+        self._publish_log(
+            f"Close attempt {attempt}/1 for token={token_id} qty={qty:.6f} ref={ref_price:.4f} limit={limit_price:.4f}",
+            level="info",
+        )
+        try:
+            signed_order = self._order_builder.build_limit_order(
+                LimitOrderRequest(
+                    token_id=token_id,
+                    side="SELL",
+                    price=limit_price,
+                    size=qty,
+                )
             )
-            try:
-                signed_order = self._order_builder.build_limit_order(
-                    LimitOrderRequest(
-                        token_id=token_id,
-                        side="SELL",
-                        price=limit_price,
-                        size=qty,
-                    )
-                )
-                result = await self._clob_client.post_signed_order(
-                    signed_order,
-                    order_type="FOK",
-                    post_only=False,
-                )
-            except (OrderBuilderError, CLOBError, Exception) as exc:
-                last_error = str(exc)
-                logger.warning(
-                    "tp_position.close_attempt_exception",
-                    token_id=token_id,
-                    attempt=attempt,
-                    error=last_error,
-                )
-                if attempt < self._max_retries:
-                    await asyncio.sleep(self._retry_backoff_sec * attempt)
-                    continue
-                return PositionCloseResult(
-                    token_id=token_id,
-                    success=False,
-                    retry_count=attempt,
-                    ref_price=ref_price,
-                    limit_price=limit_price,
-                    error=last_error,
-                )
-
-            close_result = self._build_result(
+            result = await self._clob_client.post_signed_order(
+                signed_order,
+                order_type="FOK",
+                post_only=False,
+                idempotency_key=idempotency_key,
+            )
+        except (OrderBuilderError, CLOBError, Exception) as exc:
+            error_message = str(exc)
+            logger.warning(
+                "tp_position.close_attempt_exception",
                 token_id=token_id,
                 attempt=attempt,
+                error=error_message,
+            )
+            return PositionCloseResult(
+                token_id=token_id,
+                success=False,
+                retry_count=attempt,
                 ref_price=ref_price,
                 limit_price=limit_price,
-                result=result,
+                error=error_message,
+                idempotency_key=idempotency_key,
+                stale_quote_used=bool(stale_quote_used),
             )
-            if close_result.success:
-                if result.status == "DRY_RUN":
-                    self._publish_log("DRY RUN - order not sent.", level="info")
-                return close_result
 
-            last_error = close_result.error
-            logger.warning(
-                "tp_position.close_attempt_failed",
-                token_id=token_id,
-                attempt=attempt,
-                error=last_error,
-            )
-            if attempt < self._max_retries:
-                await asyncio.sleep(self._retry_backoff_sec * attempt)
-
-        return PositionCloseResult(
+        ack_at = datetime.now(timezone.utc).isoformat()
+        close_result = await self._resolve_close_result(
             token_id=token_id,
-            success=False,
-            retry_count=self._max_retries,
+            qty=qty,
+            attempt=attempt,
             ref_price=ref_price,
             limit_price=limit_price,
-            error=last_error or "close failed",
+            ack_at=ack_at,
+            result=result,
+            idempotency_key=idempotency_key,
+            stale_quote_used=stale_quote_used,
         )
+        if close_result.success:
+            if result.status == "DRY_RUN":
+                self._publish_log("DRY RUN - order not sent.", level="info")
+            return close_result
+
+        logger.warning(
+            "tp_position.close_attempt_failed",
+            token_id=token_id,
+            attempt=attempt,
+            error=close_result.error,
+        )
+        return close_result
 
     @staticmethod
     def _pick_reference_price(position: WalletPosition) -> float | None:
@@ -187,17 +207,20 @@ class MarketCloseExecutor:
             parsed = default
         return max(minimum, min(parsed, maximum))
 
-    def _build_result(
+    async def _resolve_close_result(
         self,
         *,
         token_id: str,
+        qty: float,
         attempt: int,
         ref_price: float,
         limit_price: float,
+        ack_at: str,
         result: OrderResult,
+        idempotency_key: str | None,
+        stale_quote_used: bool,
     ) -> PositionCloseResult:
-        success = bool(result.success)
-        if not success:
+        if not result.success:
             error = str(result.error or "order rejected").strip() or "order rejected"
             return PositionCloseResult(
                 token_id=token_id,
@@ -210,15 +233,51 @@ class MarketCloseExecutor:
                 ref_price=ref_price,
                 limit_price=limit_price,
                 error=error,
+                t_submit_ack=ack_at,
+                idempotency_key=idempotency_key,
+                stale_quote_used=bool(stale_quote_used),
             )
 
-        self._publish_log(
-            f"Close success token={token_id} order_id={result.order_id} status={result.status or '-'}",
-            level="info",
-        )
+        if self._is_terminal_fill(result=result, expected_qty=qty):
+            self._publish_log(
+                f"Close success token={token_id} order_id={result.order_id} status={result.status or '-'}",
+                level="info",
+            )
+            return PositionCloseResult(
+                token_id=token_id,
+                success=True,
+                retry_count=attempt,
+                order_id=result.order_id,
+                status=result.status,
+                fill_price=result.fill_price,
+                fill_size=result.fill_size,
+                ref_price=ref_price,
+                limit_price=limit_price,
+                error=None,
+                t_submit_ack=ack_at,
+                t_first_fill=ack_at,
+                t_full_fill=ack_at,
+                idempotency_key=idempotency_key,
+                stale_quote_used=bool(stale_quote_used),
+            )
+
+        if (result.order_id or "").strip() and result.status != "DRY_RUN":
+            return await self._wait_for_fill(
+                token_id=token_id,
+                qty=qty,
+                attempt=attempt,
+                ref_price=ref_price,
+                limit_price=limit_price,
+                ack_at=ack_at,
+                initial=result,
+                idempotency_key=idempotency_key,
+                stale_quote_used=stale_quote_used,
+            )
+
+        error = str(result.error or "order acknowledged but not fully filled").strip()
         return PositionCloseResult(
             token_id=token_id,
-            success=True,
+            success=False,
             retry_count=attempt,
             order_id=result.order_id,
             status=result.status,
@@ -226,8 +285,120 @@ class MarketCloseExecutor:
             fill_size=result.fill_size,
             ref_price=ref_price,
             limit_price=limit_price,
-            error=None,
+            error=error,
+            t_submit_ack=ack_at,
+            idempotency_key=idempotency_key,
+            stale_quote_used=bool(stale_quote_used),
         )
+
+    async def _wait_for_fill(
+        self,
+        *,
+        token_id: str,
+        qty: float,
+        attempt: int,
+        ref_price: float,
+        limit_price: float,
+        ack_at: str,
+        initial: OrderResult,
+        idempotency_key: str | None,
+        stale_quote_used: bool,
+    ) -> PositionCloseResult:
+        order_id = str(initial.order_id or "").strip()
+        last_status = initial.status
+        last_error = initial.error
+        fill_price = initial.fill_price
+        fill_size = initial.fill_size
+        first_fill_at: str | None = ack_at if self._filled_size(fill_size) > 0 else None
+        deadline = asyncio.get_running_loop().time() + self._fill_wait_timeout_sec
+
+        while asyncio.get_running_loop().time() < deadline:
+            await asyncio.sleep(self._fill_poll_interval_sec)
+            try:
+                snapshot = await self._clob_client.get_order(order_id)
+            except (CLOBError, Exception) as exc:
+                last_error = str(exc)
+                continue
+
+            last_status = snapshot.status or last_status
+            last_error = snapshot.error or last_error
+            fill_price = snapshot.fill_price if snapshot.fill_price is not None else fill_price
+            fill_size = snapshot.fill_size if snapshot.fill_size is not None else fill_size
+            observed_at = datetime.now(timezone.utc).isoformat()
+
+            if first_fill_at is None and self._filled_size(fill_size) > 0:
+                first_fill_at = observed_at
+
+            if self._is_terminal_fill(result=snapshot, expected_qty=qty):
+                self._publish_log(
+                    f"Close success token={token_id} order_id={order_id} status={snapshot.status or '-'}",
+                    level="info",
+                )
+                return PositionCloseResult(
+                    token_id=token_id,
+                    success=True,
+                    retry_count=attempt,
+                    order_id=order_id,
+                    status=last_status,
+                    fill_price=fill_price,
+                    fill_size=fill_size,
+                    ref_price=ref_price,
+                    limit_price=limit_price,
+                    error=None,
+                    t_submit_ack=ack_at,
+                    t_first_fill=first_fill_at or observed_at,
+                    t_full_fill=observed_at,
+                    idempotency_key=idempotency_key,
+                    stale_quote_used=bool(stale_quote_used),
+                )
+
+        cancel_note = ""
+        try:
+            canceled = await self._clob_client.cancel_order(order_id)
+            if not canceled:
+                cancel_note = " (cancel not confirmed)"
+        except (CLOBError, Exception) as exc:
+            cancel_note = f" (cancel failed: {exc})"
+
+        error = (
+            f"order acknowledged but not fully filled within {self._fill_wait_timeout_sec:.2f}s"
+            f"{cancel_note}"
+        )
+        if last_error:
+            error = f"{error}; last_error={last_error}"
+
+        return PositionCloseResult(
+            token_id=token_id,
+            success=False,
+            retry_count=attempt,
+            order_id=order_id,
+            status=last_status,
+            fill_price=fill_price,
+            fill_size=fill_size,
+            ref_price=ref_price,
+            limit_price=limit_price,
+            error=error,
+            t_submit_ack=ack_at,
+            t_first_fill=first_fill_at,
+            t_full_fill=None,
+            idempotency_key=idempotency_key,
+            stale_quote_used=bool(stale_quote_used),
+        )
+
+    @staticmethod
+    def _filled_size(value: float | None) -> float:
+        try:
+            return float(value or 0.0)
+        except (TypeError, ValueError):
+            return 0.0
+
+    def _is_terminal_fill(self, *, result: OrderResult, expected_qty: float) -> bool:
+        status = str(result.status or "").strip().upper()
+        if status == "DRY_RUN":
+            return True
+        if self._filled_size(result.fill_size) >= max(expected_qty - 1e-6, 0.0):
+            return True
+        return status in {"MATCHED", "MINED"}
 
     def _publish_log(self, message: str, *, level: str) -> None:
         bus = self._event_bus

@@ -46,6 +46,20 @@ def _coerce_int(value: Any, default: int) -> int:
         return int(default)
 
 
+def _coerce_bool(value: Any, default: bool) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+        if normalized in {"1", "true", "yes", "on"}:
+            return True
+        if normalized in {"0", "false", "no", "off"}:
+            return False
+    return bool(default)
+
+
 def _as_mapping(value: Any) -> dict[str, Any]:
     if not isinstance(value, dict):
         return {}
@@ -89,6 +103,10 @@ class BTCSignalConfig:
 class BTCEntryConfig:
     poly_ratio_min: float = 52.0
     poly_ratio_max: float = 75.0
+    execution_mode: Literal["limit_gtc", "market_like_fok"] = "market_like_fok"
+    market_like_best_ask_buffer_ticks: int = 1
+    market_like_fok_retry_attempts: int = 3
+    market_like_fok_retry_delay_ms: int = 250
 
 
 @dataclass(slots=True)
@@ -110,6 +128,13 @@ class BTCSizingConfig:
 class BTCSessionConfig:
     tp_pct: float = 10.0
     sl_pct: float = 15.0
+
+
+@dataclass(slots=True)
+class BTCUnresolvedConfig:
+    unlock_enabled: bool = True
+    grace_sec: int = 60
+    max_queue: int = 100
 
 
 @dataclass(slots=True)
@@ -155,6 +180,7 @@ class BTCAutoConfig:
     market_selection: BTCMarketSelectionConfig = field(default_factory=BTCMarketSelectionConfig)
     sizing: BTCSizingConfig = field(default_factory=BTCSizingConfig)
     session: BTCSessionConfig = field(default_factory=BTCSessionConfig)
+    unresolved: BTCUnresolvedConfig = field(default_factory=BTCUnresolvedConfig)
     ml: MLConfig = field(default_factory=MLConfig)
 
     @classmethod
@@ -165,6 +191,7 @@ class BTCAutoConfig:
         market_selection_raw = _as_mapping(payload.get("market_selection"))
         sizing_raw = _as_mapping(payload.get("sizing"))
         session_raw = _as_mapping(payload.get("session"))
+        unresolved_raw = _as_mapping(payload.get("unresolved"))
         ml_raw = _as_mapping(payload.get("ml"))
 
         profile = str(signal_raw.get("preset_profile", "momentum")).strip().lower() or "momentum"
@@ -194,6 +221,23 @@ class BTCAutoConfig:
         entry = BTCEntryConfig(
             poly_ratio_min=max(0.0, min(100.0, _coerce_float(entry_raw.get("poly_ratio_min"), 52.0))),
             poly_ratio_max=max(0.0, min(100.0, _coerce_float(entry_raw.get("poly_ratio_max"), 75.0))),
+            execution_mode=(
+                "limit_gtc"
+                if str(entry_raw.get("execution_mode", "market_like_fok")).strip().lower() == "limit_gtc"
+                else "market_like_fok"
+            ),
+            market_like_best_ask_buffer_ticks=max(
+                0,
+                _coerce_int(entry_raw.get("market_like_best_ask_buffer_ticks"), 1),
+            ),
+            market_like_fok_retry_attempts=max(
+                1,
+                _coerce_int(entry_raw.get("market_like_fok_retry_attempts"), 3),
+            ),
+            market_like_fok_retry_delay_ms=max(
+                0,
+                _coerce_int(entry_raw.get("market_like_fok_retry_delay_ms"), 250),
+            ),
         )
         if entry.poly_ratio_min > entry.poly_ratio_max:
             entry.poly_ratio_min, entry.poly_ratio_max = entry.poly_ratio_max, entry.poly_ratio_min
@@ -217,6 +261,26 @@ class BTCAutoConfig:
         session = BTCSessionConfig(
             tp_pct=max(0.1, _coerce_float(session_raw.get("tp_pct"), 10.0)),
             sl_pct=max(0.1, _coerce_float(session_raw.get("sl_pct"), 15.0)),
+        )
+        unresolved = BTCUnresolvedConfig(
+            unlock_enabled=_coerce_bool(
+                unresolved_raw.get("unlock_enabled", payload.get("btc_auto_unresolved_unlock_enabled", True)),
+                True,
+            ),
+            grace_sec=max(
+                0,
+                _coerce_int(
+                    unresolved_raw.get("grace_sec", payload.get("btc_auto_unresolved_grace_sec", 60)),
+                    60,
+                ),
+            ),
+            max_queue=max(
+                1,
+                _coerce_int(
+                    unresolved_raw.get("max_queue", payload.get("btc_auto_unresolved_max_queue", 100)),
+                    100,
+                ),
+            ),
         )
 
         backtester_raw = _as_mapping(ml_raw.get("backtester"))
@@ -252,6 +316,7 @@ class BTCAutoConfig:
             market_selection=market_selection,
             sizing=sizing,
             session=session,
+            unresolved=unresolved,
             ml=ml,
         )
 
@@ -273,6 +338,10 @@ class BTCAutoConfig:
             "entry": {
                 "poly_ratio_min": self.entry.poly_ratio_min,
                 "poly_ratio_max": self.entry.poly_ratio_max,
+                "execution_mode": self.entry.execution_mode,
+                "market_like_best_ask_buffer_ticks": self.entry.market_like_best_ask_buffer_ticks,
+                "market_like_fok_retry_attempts": self.entry.market_like_fok_retry_attempts,
+                "market_like_fok_retry_delay_ms": self.entry.market_like_fok_retry_delay_ms,
             },
             "market_selection": {
                 "close_window_min_sec": self.market_selection.close_window_min_sec,
@@ -289,6 +358,14 @@ class BTCAutoConfig:
                 "tp_pct": self.session.tp_pct,
                 "sl_pct": self.session.sl_pct,
             },
+            "unresolved": {
+                "unlock_enabled": self.unresolved.unlock_enabled,
+                "grace_sec": self.unresolved.grace_sec,
+                "max_queue": self.unresolved.max_queue,
+            },
+            "btc_auto_unresolved_unlock_enabled": self.unresolved.unlock_enabled,
+            "btc_auto_unresolved_grace_sec": self.unresolved.grace_sec,
+            "btc_auto_unresolved_max_queue": self.unresolved.max_queue,
             "ml": {
                 "enabled": self.ml.enabled,
                 "probability_threshold": self.ml.probability_threshold,

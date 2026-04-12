@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import re
+from types import SimpleNamespace
 from typing import Any, cast
 
 from PIL import Image
@@ -9,7 +10,15 @@ from PIL import Image
 try:
     from google.genai import types  # type: ignore[import-not-found]
 except Exception:  # pragma: no cover - optional dependency during static checks
-    types = cast(Any, object)
+    class _FallbackPart:
+        def __init__(self, *, data: bytes, mime_type: str) -> None:
+            self.inline_data = SimpleNamespace(data=data, mime_type=mime_type)
+
+        @classmethod
+        def from_bytes(cls, *, data: bytes, mime_type: str) -> "_FallbackPart":
+            return cls(data=data, mime_type=mime_type)
+
+    types = cast(Any, SimpleNamespace(Part=_FallbackPart))
 
 
 _AUTO_MODEL_VALUES = {"", "auto", "latest"}

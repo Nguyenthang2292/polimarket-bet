@@ -91,7 +91,7 @@ class Settings(BaseSettings):
     # Runtime
     env: str = "dev"
     log_level: str = "info"
-    dry_run: bool = True
+    dry_run: bool = False
     risk_profile: RiskProfile = RiskProfile.AGGRESSIVE
     sizing_mode: SizingMode = SizingMode.PERCENT
     confidence_threshold: float = 0.60
@@ -107,6 +107,9 @@ class Settings(BaseSettings):
     tp_pos_scan_interval_sec: int = 5
     tp_pos_retry_max: int = 3
     tp_pos_retry_backoff_sec: float = 1.0
+    tp_pos_fast_scan_interval_ms: int = 250
+    tp_pos_degraded_alert_sec: float = 60.0
+    tp_pos_allow_stale_quote_close: bool = True
     hedge_source_timeout_seconds: float = 120.0
     hedge_judge_timeout_seconds: float = 60.0
 

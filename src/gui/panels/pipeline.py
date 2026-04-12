@@ -45,7 +45,7 @@ class PipelinePanel(BasePanel):
             dpg.add_input_float(label="liquidity", tag="rg_liq", default_value=50000.0, width=240)
             dpg.add_button(label="Run Risk Gate", callback=self._run_risk_gate, width=220)
             dpg.add_spacer(height=4)
-            dpg.add_button(label="Run Full Pipeline (dry run)", callback=self._run_full_pipeline, width=220)
+            dpg.add_button(label="Run Full Pipeline", callback=self._run_full_pipeline, width=220)
             dpg.add_spacer(height=8)
 
             dpg.add_text("Output:", color=(150, 150, 150))
@@ -269,49 +269,44 @@ class PipelinePanel(BasePanel):
                 from src.risk.gate import RiskGate
                 from src.scoring.engine import ScoringEngine
 
-                original_dry_run = settings.dry_run
-                settings.dry_run = True
-                try:
-                    self._bus.publish("LOG_LINE", {"level": "info", "message": "--- Full Pipeline (dry run) ---"})
+                self._bus.publish("LOG_LINE", {"level": "info", "message": "--- Full Pipeline ---"})
 
-                    score = ScoringEngine().compute(
-                        market_id=market_id,
-                        implied_prob_market=ipm,
-                        implied_prob_grok=dpg.get_value("score_ipg") if False else 0.65,  # use stored value
-                        agreement_ratio=0.75,
-                        source_quality=0.8,
-                        signal_stability=0.75,
-                        liquidity=liquidity,
-                    )
+                score = ScoringEngine().compute(
+                    market_id=market_id,
+                    implied_prob_market=ipm,
+                    implied_prob_grok=dpg.get_value("score_ipg") if False else 0.65,  # use stored value
+                    agreement_ratio=0.75,
+                    source_quality=0.8,
+                    signal_stability=0.75,
+                    liquidity=liquidity,
+                )
+                self._bus.publish("LOG_LINE", {"level": "info", "message":
+                    f"[1/3] scoring: edge={score.edge_score:.4f} passes_gate={score.passes_gate}"})
+
+                profile = RiskProfileConfig(
+                    name=str(settings.risk_profile),
+                    max_loss_day_pct=5.0,
+                    max_stake_trade_pct=2.0,
+                    max_open_positions=5,
+                    kelly_fraction=0.25,
+                    kelly_cap_pct=3.0,
+                )
+                gate = RiskGate().evaluate(
+                    profile=profile,
+                    current_open_positions=0,
+                    daily_loss_pct=0.0,
+                    spread=spread,
+                    liquidity=liquidity,
+                )
+                self._bus.publish("LOG_LINE", {"level": "info" if gate.approved else "warning", "message":
+                    f"[2/3] risk gate: {'APPROVED' if gate.approved else 'REJECTED: ' + gate.rejection_reason}"})
+
+                if score.passes_gate and gate.approved:
                     self._bus.publish("LOG_LINE", {"level": "info", "message":
-                        f"[1/3] scoring: edge={score.edge_score:.4f} passes_gate={score.passes_gate}"})
-
-                    profile = RiskProfileConfig(
-                        name=str(settings.risk_profile),
-                        max_loss_day_pct=5.0,
-                        max_stake_trade_pct=2.0,
-                        max_open_positions=5,
-                        kelly_fraction=0.25,
-                        kelly_cap_pct=3.0,
-                    )
-                    gate = RiskGate().evaluate(
-                        profile=profile,
-                        current_open_positions=0,
-                        daily_loss_pct=0.0,
-                        spread=spread,
-                        liquidity=liquidity,
-                    )
-                    self._bus.publish("LOG_LINE", {"level": "info" if gate.approved else "warning", "message":
-                        f"[2/3] risk gate: {'APPROVED' if gate.approved else 'REJECTED: ' + gate.rejection_reason}"})
-
-                    if score.passes_gate and gate.approved:
-                        self._bus.publish("LOG_LINE", {"level": "info", "message":
-                            f"[3/3] decision: ENTER {score.side} (dry_run=True — no real order)"})
-                    else:
-                        self._bus.publish("LOG_LINE", {"level": "info", "message":
-                            "[3/3] decision: SKIP"})
-                finally:
-                    settings.dry_run = original_dry_run
+                        f"[3/3] decision: ENTER {score.side}"})
+                else:
+                    self._bus.publish("LOG_LINE", {"level": "info", "message":
+                        "[3/3] decision: SKIP"})
             except Exception:
                 self._bus.publish("LOG_LINE", {"level": "error", "message": traceback.format_exc()})
 

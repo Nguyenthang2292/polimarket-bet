@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
+import json
 from typing import Any
 import uuid
 
 import httpx
 from py_clob_client.client import ClobClient as SDKClobClient
+from py_clob_client import client as pyclob_client_module
 from py_clob_client.clob_types import ApiCreds
 import structlog
 
@@ -46,7 +48,7 @@ class CLOBClient:
         api_passphrase: str,
         funder_address: str,
         signature_type: int,
-        dry_run: bool = True,
+        dry_run: bool = False,
         timeout: float = 10.0,
     ):
         self.host = host.rstrip("/")
@@ -102,6 +104,7 @@ class CLOBClient:
         signed_order: dict[str, Any],
         order_type: str = "GTC",
         post_only: bool = False,
+        idempotency_key: str | None = None,
     ) -> OrderResult:
         if "signature" not in signed_order:
             raise CLOBError("Signed order payload is required (missing 'signature').")
@@ -119,36 +122,73 @@ class CLOBClient:
         sdk_order = _SignedOrderPayload(order=signed_order)
         sdk_client = self._sdk_client()
         try:
-            payload = await asyncio.to_thread(
-                sdk_client.post_order,
-                sdk_order,
-                order_type,
-                post_only,
-            )
+            if idempotency_key:
+                payload = await asyncio.to_thread(
+                    self._post_order_with_idempotency,
+                    sdk_client,
+                    sdk_order,
+                    order_type,
+                    post_only,
+                    idempotency_key,
+                )
+            else:
+                payload = await asyncio.to_thread(
+                    sdk_client.post_order,
+                    sdk_order,
+                    order_type,
+                    post_only,
+                )
         except Exception as exc:
             raise CLOBError(f"CLOB order failed: {exc}") from exc
 
         if not isinstance(payload, dict):
             raise CLOBError(f"CLOB order response is invalid: {payload!r}")
+        return self._parse_order_payload(payload)
 
-        order_id = payload.get("orderID") or payload.get("id")
-        if not order_id:
-            raise CLOBError(f"CLOB order response missing order ID: {payload}")
+    async def get_order(self, order_id: str) -> OrderResult:
+        order_value = str(order_id or "").strip()
+        if not order_value:
+            raise CLOBError("order_id is required")
+        if self.dry_run:
+            return OrderResult(order_id=order_value, success=True, status="DRY_RUN")
 
-        status = _normalize_status(payload.get("status"))
-        error_message = _extract_error_message(payload)
-        success = _is_success_status(status)
-        if not success and not error_message:
-            error_message = f"order returned non-live status: {status or 'UNKNOWN'}"
+        sdk_client = self._sdk_client()
+        try:
+            payload = await asyncio.to_thread(sdk_client.get_order, order_value)
+        except Exception as exc:
+            raise CLOBError(f"CLOB get_order failed: {exc}") from exc
 
-        return OrderResult(
-            order_id=str(order_id),
-            success=success,
-            status=status,
-            fill_price=_optional_float(payload.get("fillPrice")),
-            fill_size=_optional_float(payload.get("fillSize")),
-            error=error_message,
-        )
+        if not isinstance(payload, dict):
+            raise CLOBError(f"CLOB get_order response is invalid: {payload!r}")
+        return self._parse_order_payload(payload)
+
+    async def cancel_order(self, order_id: str) -> bool:
+        order_value = str(order_id or "").strip()
+        if not order_value:
+            return False
+        if self.dry_run:
+            logger.info("clob.dry_run_cancel_order", order_id=order_value)
+            return True
+
+        sdk_client = self._sdk_client()
+        try:
+            payload = await asyncio.to_thread(sdk_client.cancel, order_value)
+        except Exception as exc:
+            raise CLOBError(f"CLOB cancel failed: {exc}") from exc
+
+        if not isinstance(payload, dict):
+            raise CLOBError(f"CLOB cancel response invalid: {payload!r}")
+
+        canceled = payload.get("canceled")
+        if isinstance(canceled, list):
+            return order_value in {str(item) for item in canceled if item is not None}
+        if isinstance(canceled, str):
+            return canceled.strip() == order_value
+
+        not_canceled = payload.get("not_canceled")
+        if isinstance(not_canceled, dict):
+            return order_value not in {str(key) for key in not_canceled.keys()}
+        return False
 
     async def post_heartbeat(self, heartbeat_id: str | None = None) -> str | None:
         if self.dry_run:
@@ -203,6 +243,83 @@ class CLOBClient:
             canceled=canceled,
             not_canceled=not_canceled,
             success=True,
+        )
+
+    def _post_order_with_idempotency(
+        self,
+        sdk_client: SDKClobClient,
+        sdk_order: _SignedOrderPayload,
+        order_type: str,
+        post_only: bool,
+        idempotency_key: str,
+    ) -> dict[str, Any]:
+        sdk_client.assert_level_2_auth()
+        body = pyclob_client_module.order_to_json(
+            sdk_order,
+            sdk_client.creds.api_key,
+            order_type,
+            post_only,
+        )
+        request_args = pyclob_client_module.RequestArgs(
+            method="POST",
+            request_path=pyclob_client_module.POST_ORDER,
+            body=body,
+            serialized_body=json.dumps(body, separators=(",", ":"), ensure_ascii=False),
+        )
+        headers = pyclob_client_module.create_level_2_headers(
+            sdk_client.signer,
+            sdk_client.creds,
+            request_args,
+        )
+        headers["Idempotency-Key"] = idempotency_key
+        headers["X-Idempotency-Key"] = idempotency_key
+
+        can_builder_auth = getattr(sdk_client, "can_builder_auth", None)
+        generate_builder_headers = getattr(sdk_client, "_generate_builder_headers", None)
+        if callable(can_builder_auth) and can_builder_auth() and callable(generate_builder_headers):
+            builder_headers = generate_builder_headers(request_args, headers)
+            if builder_headers is not None:
+                builder_headers["Idempotency-Key"] = idempotency_key
+                builder_headers["X-Idempotency-Key"] = idempotency_key
+                payload = pyclob_client_module.post(
+                    f"{self.host}{pyclob_client_module.POST_ORDER}",
+                    headers=builder_headers,
+                    data=request_args.serialized_body,
+                )
+                if isinstance(payload, dict):
+                    return payload
+
+        payload = pyclob_client_module.post(
+            f"{self.host}{pyclob_client_module.POST_ORDER}",
+            headers=headers,
+            data=request_args.serialized_body,
+        )
+        if not isinstance(payload, dict):
+            raise CLOBError(f"CLOB order response is invalid: {payload!r}")
+        return payload
+
+    def _parse_order_payload(self, payload: dict[str, Any]) -> OrderResult:
+        order_id = payload.get("orderID") or payload.get("id")
+        if not order_id:
+            raise CLOBError(f"CLOB order response missing order ID: {payload}")
+
+        status = _normalize_status(payload.get("status"))
+        error_message = _extract_error_message(payload)
+        success = _is_success_status(status)
+        if not success and not error_message:
+            error_message = f"order returned non-live status: {status or 'UNKNOWN'}"
+
+        return OrderResult(
+            order_id=str(order_id),
+            success=success,
+            status=status,
+            fill_price=_optional_float(payload.get("fillPrice") or payload.get("avgPrice")),
+            fill_size=_optional_float(
+                payload.get("fillSize")
+                or payload.get("sizeMatched")
+                or payload.get("matchedSize")
+            ),
+            error=error_message,
         )
 
 

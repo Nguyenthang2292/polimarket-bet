@@ -548,22 +548,21 @@ def main() -> None:
                     martingale_manager=martingale_manager,
                     poll_seconds=settings.position_sync_interval_sec,
                 )
-                if not settings.dry_run:
-                    heartbeat_client = CLOBClient(
-                        host=settings.polymarket_host,
-                        chain_id=settings.polymarket_chain_id,
-                        private_key=settings.polymarket_private_key,
-                        api_key=settings.polymarket_api_key,
-                        api_secret=settings.polymarket_api_secret,
-                        api_passphrase=settings.polymarket_api_passphrase,
-                        funder_address=settings.polymarket_funder_address,
-                        signature_type=settings.polymarket_signature_type,
-                        dry_run=settings.dry_run,
-                    )
-                    heartbeat_service = OrderHeartbeatService(
-                        clob_client=heartbeat_client,
-                        interval_sec=5.0,
-                    )
+                heartbeat_client = CLOBClient(
+                    host=settings.polymarket_host,
+                    chain_id=settings.polymarket_chain_id,
+                    private_key=settings.polymarket_private_key,
+                    api_key=settings.polymarket_api_key,
+                    api_secret=settings.polymarket_api_secret,
+                    api_passphrase=settings.polymarket_api_passphrase,
+                    funder_address=settings.polymarket_funder_address,
+                    signature_type=settings.polymarket_signature_type,
+                    dry_run=False,
+                )
+                heartbeat_service = OrderHeartbeatService(
+                    clob_client=heartbeat_client,
+                    interval_sec=5.0,
+                )
 
             if tp_trades_reader is not None and not settings.paper_mode:
                 tp_wallet_provider = PositionsApiProvider(
@@ -580,7 +579,7 @@ def main() -> None:
                     api_passphrase=settings.polymarket_api_passphrase,
                     funder_address=settings.polymarket_funder_address,
                     signature_type=settings.polymarket_signature_type,
-                    dry_run=settings.dry_run,
+                    dry_run=False,
                 )
                 tp_order_builder = SignedOrderBuilder(
                     host=settings.polymarket_host,
@@ -703,7 +702,7 @@ def main() -> None:
             api_passphrase=settings.polymarket_api_passphrase,
             funder_address=settings.polymarket_funder_address,
             signature_type=settings.polymarket_signature_type,
-            dry_run=settings.dry_run,
+            dry_run=False,
         )
         hedge_order_builder = SignedOrderBuilder(
             host=settings.polymarket_host,
@@ -780,7 +779,7 @@ def main() -> None:
             api_passphrase=settings.polymarket_api_passphrase,
             funder_address=settings.polymarket_funder_address,
             signature_type=settings.polymarket_signature_type,
-            dry_run=settings.dry_run,
+            dry_run=False,
         ),
         proxy=control_proxy,
         tp_service=tp_position_service,

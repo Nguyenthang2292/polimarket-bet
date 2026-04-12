@@ -22,8 +22,9 @@ class ControlProxy:
 
     def _load_persisted(self) -> None:
         data = self._store.load()
+        dry_run_was_enabled = bool(data.get("dry_run", False))
         settings.risk_profile = data["risk_profile"]  # type: ignore[assignment]
-        settings.dry_run = bool(data["dry_run"])
+        settings.dry_run = False
         settings.martingale_enabled = bool(data["martingale_enabled"])
         settings.paper_mode = bool(data["paper_mode"])
         settings.martingale_strategy = str(data["martingale_strategy"])
@@ -82,12 +83,27 @@ class ControlProxy:
             minimum=0.1,
             maximum=60.0,
         )
+        settings.tp_pos_fast_scan_interval_ms = self._normalize_int(
+            data.get("tp_pos_fast_scan_interval_ms"),
+            default=250,
+            minimum=100,
+            maximum=3000,
+        )
+        settings.tp_pos_degraded_alert_sec = self._normalize_float(
+            data.get("tp_pos_degraded_alert_sec"),
+            default=60.0,
+            minimum=5.0,
+            maximum=3600.0,
+        )
+        settings.tp_pos_allow_stale_quote_close = bool(data.get("tp_pos_allow_stale_quote_close", True))
+        if dry_run_was_enabled:
+            self._persist()
 
     def _persist(self) -> None:
         self._store.save(
             {
                 "risk_profile": settings.risk_profile,
-                "dry_run": settings.dry_run,
+                "dry_run": False,
                 "martingale_enabled": settings.martingale_enabled,
                 "paper_mode": settings.paper_mode,
                 "martingale_strategy": settings.martingale_strategy,
@@ -101,6 +117,9 @@ class ControlProxy:
                 "tp_pos_scan_interval_sec": settings.tp_pos_scan_interval_sec,
                 "tp_pos_retry_max": settings.tp_pos_retry_max,
                 "tp_pos_retry_backoff_sec": settings.tp_pos_retry_backoff_sec,
+                "tp_pos_fast_scan_interval_ms": settings.tp_pos_fast_scan_interval_ms,
+                "tp_pos_degraded_alert_sec": settings.tp_pos_degraded_alert_sec,
+                "tp_pos_allow_stale_quote_close": settings.tp_pos_allow_stale_quote_close,
             }
         )
 
@@ -125,7 +144,8 @@ class ControlProxy:
         self._persist()
 
     def set_dry_run(self, value: bool) -> None:
-        settings.dry_run = value
+        _ = value
+        settings.dry_run = False
         self._persist()
 
     def set_martingale_enabled(self, value: bool) -> None:
@@ -168,6 +188,9 @@ class ControlProxy:
             "tp_pos_scan_interval_sec": int(settings.tp_pos_scan_interval_sec),
             "tp_pos_retry_max": int(settings.tp_pos_retry_max),
             "tp_pos_retry_backoff_sec": float(settings.tp_pos_retry_backoff_sec),
+            "tp_pos_fast_scan_interval_ms": int(settings.tp_pos_fast_scan_interval_ms),
+            "tp_pos_degraded_alert_sec": float(settings.tp_pos_degraded_alert_sec),
+            "tp_pos_allow_stale_quote_close": bool(settings.tp_pos_allow_stale_quote_close),
         }
 
     def apply_take_profit_positions_config(
@@ -179,6 +202,9 @@ class ControlProxy:
         scan_interval_sec: int | None = None,
         retry_max: int | None = None,
         retry_backoff_sec: float | None = None,
+        fast_scan_interval_ms: int | None = None,
+        degraded_alert_sec: float | None = None,
+        allow_stale_quote_close: bool | None = None,
     ) -> dict[str, bool | float | int]:
         if enabled is not None:
             settings.tp_pos_enabled = bool(enabled)
@@ -217,6 +243,22 @@ class ControlProxy:
                 minimum=0.1,
                 maximum=60.0,
             )
+        if fast_scan_interval_ms is not None:
+            settings.tp_pos_fast_scan_interval_ms = self._normalize_int(
+                fast_scan_interval_ms,
+                default=250,
+                minimum=100,
+                maximum=3000,
+            )
+        if degraded_alert_sec is not None:
+            settings.tp_pos_degraded_alert_sec = self._normalize_float(
+                degraded_alert_sec,
+                default=60.0,
+                minimum=5.0,
+                maximum=3600.0,
+            )
+        if allow_stale_quote_close is not None:
+            settings.tp_pos_allow_stale_quote_close = bool(allow_stale_quote_close)
         self._persist()
         return self.get_take_profit_positions_config()
 

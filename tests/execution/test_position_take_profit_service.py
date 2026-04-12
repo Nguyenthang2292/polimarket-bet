@@ -30,13 +30,13 @@ class StubExecutor:
     def update_config(self, **_kwargs: object) -> None:
         return None
 
-    async def close_position(self, _position: WalletPosition) -> PositionCloseResult:
+    async def close_position(self, _position: WalletPosition, **_kwargs: object) -> PositionCloseResult:
         self.calls += 1
         return self.result
 
 
 class RaisingExecutor(StubExecutor):
-    async def close_position(self, _position: WalletPosition) -> PositionCloseResult:
+    async def close_position(self, _position: WalletPosition, **_kwargs: object) -> PositionCloseResult:
         self.calls += 1
         raise RuntimeError("close failed")
 
@@ -116,7 +116,7 @@ def test_scan_triggers_close_and_emits_events(monkeypatch: MonkeyPatch) -> None:
     assert rows and rows[0]["last_action"] == "CLOSED"
 
 
-def test_scan_marks_stale_and_skips_close(monkeypatch: MonkeyPatch) -> None:
+def test_scan_allows_stale_quote_close_when_triggered(monkeypatch: MonkeyPatch) -> None:
     monkeypatch.setattr("src.execution.position_take_profit_service.settings.paper_mode", False)
 
     bus = AppEventBus()
@@ -137,11 +137,11 @@ def test_scan_marks_stale_and_skips_close(monkeypatch: MonkeyPatch) -> None:
     cast(Any, service)._run_scan_cycle()
     bus.drain()
 
-    assert executor.calls == 0
+    assert executor.calls == 1
     positions_payload = cast(dict[str, Any], seen_events["positions"])
     rows = cast(list[dict[str, Any]], positions_payload.get("positions", []))
-    assert rows and rows[0]["will_trigger"] == "STALE"
-    assert rows[0]["last_error"] == "STALE_QUOTE"
+    assert rows and rows[0]["is_stale"] is True
+    assert rows[0]["last_action"] == "CLOSED"
 
 
 def test_scan_triggers_when_pnl_equals_target(monkeypatch: MonkeyPatch) -> None:

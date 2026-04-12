@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from copy import deepcopy
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any, Literal, cast
@@ -41,6 +42,17 @@ def _to_plain(value: Any) -> Any:
     return value
 
 
+def _safe_int(value: Any, default: int = 0) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return int(default)
+
+
+def _empty_unresolved_positions() -> list[dict[str, Any]]:
+    return []
+
+
 @dataclass(slots=True)
 class SessionState:
     session_id: str = ""
@@ -53,6 +65,8 @@ class SessionState:
     trades_won: int = 0
     trades_lost: int = 0
     active_position: dict[str, Any] | None = None
+    unresolved_positions: list[dict[str, Any]] = field(default_factory=_empty_unresolved_positions)
+    unresolved_version: int = 1
     started_at: datetime | None = None
     stopped_reason: str | None = None
 
@@ -92,6 +106,8 @@ class BTCSessionManager:
             trades_won=0,
             trades_lost=0,
             active_position=None,
+            unresolved_positions=[],
+            unresolved_version=1,
             started_at=now,
             stopped_reason=None,
         )
@@ -112,6 +128,41 @@ class BTCSessionManager:
     def clear_active_position(self) -> None:
         self._state.active_position = None
         self._persist()
+
+    def get_unresolved_positions(self) -> list[dict[str, Any]]:
+        return [deepcopy(item) for item in self._state.unresolved_positions]
+
+    def set_unresolved_positions(self, positions: list[dict[str, Any]], *, version: int | None = None) -> None:
+        self._state.unresolved_positions = [deepcopy(item) for item in positions]
+        if version is not None:
+            self._state.unresolved_version = max(1, int(version))
+        self._persist()
+
+    def append_unresolved_position(self, position: dict[str, Any], *, max_queue: int = 100) -> bool:
+        order_id = self._extract_order_id(position)
+        if order_id:
+            for existing in self._state.unresolved_positions:
+                if self._extract_order_id(existing) == order_id:
+                    return False
+        self._state.unresolved_positions.append(deepcopy(position))
+        queue_limit = max(1, int(max_queue))
+        if len(self._state.unresolved_positions) > queue_limit:
+            self._state.unresolved_positions = self._state.unresolved_positions[-queue_limit:]
+        self._persist()
+        return True
+
+    def remove_unresolved_by_order_id(self, order_id: str) -> bool:
+        target = str(order_id or "").strip()
+        if not target:
+            return False
+        before = len(self._state.unresolved_positions)
+        self._state.unresolved_positions = [
+            item for item in self._state.unresolved_positions if self._extract_order_id(item) != target
+        ]
+        if len(self._state.unresolved_positions) == before:
+            return False
+        self._persist()
+        return True
 
     def on_trade_result(self, pnl_usdc: float) -> str | None:
         pnl_value = float(pnl_usdc)
@@ -142,6 +193,19 @@ class BTCSessionManager:
         if pnl_pct <= -self._state.sl_floor_pct:
             return "SL_HIT"
         return None
+
+    @staticmethod
+    def _extract_order_id(record: dict[str, Any]) -> str:
+        raw = record.get("order_id")
+        if raw:
+            return str(raw)
+        nested = record.get("position")
+        if isinstance(nested, dict):
+            nested_payload = cast(dict[str, Any], nested)
+            nested_order_id = nested_payload.get("order_id")
+            if nested_order_id:
+                return str(nested_order_id)
+        return ""
 
     def _persist_latest_pointer(self) -> None:
         """Write a fixed-key pointer so _load_latest can use get_item instead of scan."""
@@ -175,6 +239,8 @@ class BTCSessionManager:
             "trades_won": self._state.trades_won,
             "trades_lost": self._state.trades_lost,
             "active_position": self._state.active_position,
+            "unresolved_positions": self._state.unresolved_positions,
+            "unresolved_version": self._state.unresolved_version,
             "started_at": self._state.started_at.isoformat() if self._state.started_at else None,
             "updated_at": _utc_now().isoformat(),
             "stopped_reason": self._state.stopped_reason,
@@ -234,6 +300,12 @@ class BTCSessionManager:
             trades_won=int(latest.get("trades_won") or 0),
             trades_lost=int(latest.get("trades_lost") or 0),
             active_position=latest.get("active_position") if isinstance(latest.get("active_position"), dict) else None,
+            unresolved_positions=[
+                cast(dict[str, Any], item)
+                for item in cast(list[Any], latest.get("unresolved_positions") or [])
+                if isinstance(item, dict)
+            ],
+            unresolved_version=max(1, _safe_int(latest.get("unresolved_version"), 1)),
             started_at=_parse_iso(latest.get("started_at")),
             stopped_reason=str(latest.get("stopped_reason")) if latest.get("stopped_reason") else None,
         )

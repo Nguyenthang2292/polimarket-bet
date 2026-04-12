@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import importlib
+import asyncio
 import sys
 import tempfile
 import threading
 import types
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -141,6 +142,8 @@ class _FakeSessionManager:
             trades_won=0,
             trades_lost=0,
             active_position=None,
+            unresolved_positions=[],
+            unresolved_version=1,
             started_at=None,
             stopped_reason=None,
         )
@@ -166,6 +169,24 @@ class _FakeSessionManager:
     def clear_active_position(self):
         self.state.active_position = None
 
+    def append_unresolved_position(self, position, *, max_queue=100):
+        order_id = str((position or {}).get("order_id") or "")
+        if order_id:
+            for existing in self.state.unresolved_positions:
+                existing_order_id = str((existing or {}).get("order_id") or "")
+                if existing_order_id == order_id:
+                    return False
+        self.state.unresolved_positions.append(dict(position))
+        queue_limit = max(1, int(max_queue))
+        if len(self.state.unresolved_positions) > queue_limit:
+            self.state.unresolved_positions = self.state.unresolved_positions[-queue_limit:]
+        return True
+
+    def set_unresolved_positions(self, positions, *, version=None):
+        self.state.unresolved_positions = [dict(item) for item in positions if isinstance(item, dict)]
+        if version is not None:
+            self.state.unresolved_version = int(version)
+
     def on_trade_result(self, pnl_usdc: float):
         self.state.capital_current += float(pnl_usdc)
         return None
@@ -178,6 +199,10 @@ class _FakeSignalEngine:
     def update_weights(self, _weights):
         return None
 
+    def on_trade_result(self, *, won: bool, signal_direction: str):
+        _ = (won, signal_direction)
+        return None
+
 
 class _FakeMarketFinder:
     async def find_active_market(self):
@@ -186,7 +211,13 @@ class _FakeMarketFinder:
 
 class _FakeExecutor:
     def __init__(self, *args, **kwargs):
-        _ = (args, kwargs)
+        _ = args
+        self.config = kwargs.get("config")
+        self.update_calls = 0
+
+    def update_config(self, config):
+        self.config = config
+        self.update_calls += 1
 
     async def cancel_all(self):
         return None
@@ -452,3 +483,171 @@ def test_btca_tp_override_actions_delegate_to_service() -> None:
     assert service.set_calls == [("token-1", 17.5)]
     assert service.clear_calls == ["token-1"]
     assert fake_dpg.values["btca_tp_override_input_token-1"] == 10.0
+
+
+def test_data_updated_syncs_capital_from_effective_balance() -> None:
+    _, panel, fake_dpg = _make_panel()
+    panel.build()
+
+    fake_dpg.set_value("btc_auto_capital", 100.0)
+    panel._on_data_updated(
+        {
+            "account_balance": {
+                "account_balance": 321.5,
+                "effective_balance": 456.75,
+            }
+        }
+    )
+
+    assert float(fake_dpg.values["btc_auto_capital"]) == 456.75
+
+
+def test_data_updated_falls_back_to_account_balance_when_effective_missing() -> None:
+    _, panel, fake_dpg = _make_panel()
+    panel.build()
+
+    fake_dpg.set_value("btc_auto_capital", 100.0)
+    panel._on_data_updated(
+        {
+            "account_balance": {
+                "account_balance": 222.25,
+            }
+        }
+    )
+
+    assert float(fake_dpg.values["btc_auto_capital"]) == 222.25
+
+
+def test_start_session_pushes_latest_ui_config_into_executor() -> None:
+    _, panel, fake_dpg = _make_panel()
+    panel.build()
+    panel._save_config = lambda _config: None
+
+    fake_dpg.set_value("btc_auto_fixed_amount", 1.0)
+    fake_dpg.set_value("btc_auto_sizing_mode", "fixed")
+    fake_dpg.set_value("btc_auto_capital", 50.0)
+
+    panel._on_start_session()
+
+    executor = panel._executor
+    assert hasattr(executor, "update_calls")
+    assert int(executor.update_calls) >= 1
+    assert float(executor.config.sizing.fixed_amount_usdc) == 1.0
+
+
+def test_tick_unlocks_expired_unresolved_position_after_grace_timeout() -> None:
+    from src.btc_auto import BTCAutoConfig
+
+    _, panel, _fake_dpg = _make_panel()
+    panel._config = BTCAutoConfig.from_mapping({"unresolved": {"unlock_enabled": True, "grace_sec": 60, "max_queue": 100}})
+    state = panel._session_manager.get_state()
+    state.status = "RUNNING"
+    closes_at = datetime.now(timezone.utc) - timedelta(seconds=120)
+    state.active_position = {
+        "market_id": "m-1",
+        "outcome": "YES",
+        "amount_usdc": 10.0,
+        "entry_price": 0.4,
+        "closes_at": closes_at.isoformat(),
+        "order_id": "ord-1",
+        "status": "MATCHED",
+        "symbol": "BTC/USDT",
+    }
+
+    class _Executor:
+        async def get_position_result(self, _position):
+            return None
+
+        async def cancel_all(self):
+            return None
+
+    panel._executor = _Executor()
+    asyncio.run(panel._tick())
+
+    assert state.active_position is None
+    assert len(state.unresolved_positions) == 1
+    assert str(state.unresolved_positions[0].get("order_id")) == "ord-1"
+
+
+def test_tick_keeps_lock_when_unresolved_unlock_disabled() -> None:
+    from src.btc_auto import BTCAutoConfig
+
+    _, panel, _fake_dpg = _make_panel()
+    panel._config = BTCAutoConfig.from_mapping({"unresolved": {"unlock_enabled": False, "grace_sec": 60, "max_queue": 100}})
+    state = panel._session_manager.get_state()
+    state.status = "RUNNING"
+    closes_at = datetime.now(timezone.utc) - timedelta(seconds=120)
+    state.active_position = {
+        "market_id": "m-2",
+        "outcome": "NO",
+        "amount_usdc": 8.0,
+        "entry_price": 0.6,
+        "closes_at": closes_at.isoformat(),
+        "order_id": "ord-2",
+        "status": "MATCHED",
+        "symbol": "BTC/USDT",
+    }
+
+    class _Executor:
+        async def get_position_result(self, _position):
+            return None
+
+        async def cancel_all(self):
+            return None
+
+    panel._executor = _Executor()
+    asyncio.run(panel._tick())
+
+    assert state.active_position is not None
+    assert state.unresolved_positions == []
+
+
+def test_tick_reconciles_deferred_unresolved_only_once() -> None:
+    _, panel, _fake_dpg = _make_panel()
+    state = panel._session_manager.get_state()
+    state.status = "RUNNING"
+    state.capital_initial = 100.0
+    state.capital_current = 100.0
+    closes_at = datetime.now(timezone.utc) - timedelta(seconds=180)
+    state.unresolved_positions = [
+        {
+            "order_id": "ord-3",
+            "position": {
+                "market_id": "m-3",
+                "outcome": "YES",
+                "amount_usdc": 12.0,
+                "entry_price": 0.5,
+                "closes_at": closes_at.isoformat(),
+                "order_id": "ord-3",
+                "status": "MATCHED",
+                "symbol": "BTC/USDT",
+            },
+            "attempt_count": 0,
+        }
+    ]
+
+    class _Executor:
+        def __init__(self):
+            self.result_calls = 0
+
+        async def get_position_result(self, _position):
+            self.result_calls += 1
+            return 5.0
+
+        async def cancel_all(self):
+            return None
+
+    class _Finder:
+        last_cycle_stats = {"gamma_markets": 0, "reject_counts": {}}
+
+        async def find_symbol_candidates(self):
+            return []
+
+    panel._executor = _Executor()
+    panel._market_finder = _Finder()
+    asyncio.run(panel._tick())
+    asyncio.run(panel._tick())
+
+    assert panel._executor.result_calls == 1
+    assert state.unresolved_positions == []
+    assert state.capital_current == 105.0

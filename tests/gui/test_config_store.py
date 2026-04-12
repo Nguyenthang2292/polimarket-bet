@@ -60,5 +60,8 @@ def test_save_writes_only_control_keys() -> None:
         "tp_pos_scan_interval_sec": 5,
         "tp_pos_retry_max": 3,
         "tp_pos_retry_backoff_sec": 1.0,
+        "tp_pos_fast_scan_interval_ms": 250,
+        "tp_pos_degraded_alert_sec": 60.0,
+        "tp_pos_allow_stale_quote_close": True,
         "hedge": default_hedge_runtime_config_payload(),
     }

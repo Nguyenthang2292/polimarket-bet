@@ -16,6 +16,9 @@ def test_tp_config_persists_after_reload(tmp_path) -> None:
         scan_interval_sec=7,
         retry_max=4,
         retry_backoff_sec=1.5,
+        fast_scan_interval_ms=300,
+        degraded_alert_sec=75.0,
+        allow_stale_quote_close=False,
     )
 
     reloaded = ControlProxy(config_store=store)
@@ -27,3 +30,6 @@ def test_tp_config_persists_after_reload(tmp_path) -> None:
     assert cfg["tp_pos_scan_interval_sec"] == 7
     assert cfg["tp_pos_retry_max"] == 4
     assert cfg["tp_pos_retry_backoff_sec"] == 1.5
+    assert cfg["tp_pos_fast_scan_interval_ms"] == 300
+    assert cfg["tp_pos_degraded_alert_sec"] == 75.0
+    assert cfg["tp_pos_allow_stale_quote_close"] is False

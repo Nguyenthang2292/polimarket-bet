@@ -5,7 +5,7 @@ import asyncio
 import threading
 import traceback
 from collections import deque
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, cast
 
@@ -501,6 +501,7 @@ class BTCAutoPanel(BasePanel):
             self._bus.subscribe(_ML_TRAIN_COMPLETE_EVENT, self._on_ml_train_complete)
             self._bus.subscribe(_ML_PREDICT_EVENT, self._on_ml_predict_event)
             self._bus.subscribe(_ML_UPDATED_EVENT, self._on_ml_updated_event)
+            self._bus.subscribe("DATA_UPDATED", self._on_data_updated)
             self._subscriptions_bound = True
 
         self._btca_tp_bind_subscriptions()
@@ -613,6 +614,8 @@ class BTCAutoPanel(BasePanel):
 
     def _on_start_session(self, *_args: Any) -> None:
         self._config = self._collect_config_from_ui()
+        if hasattr(self._executor, "update_config") and callable(getattr(self._executor, "update_config")):
+            self._executor.update_config(self._config)
         self._ml_engine = self._build_ml_engine(self._config)
         self._signal_engine = self._make_signal_engine(self._config.signal.symbol)
         self._market_finder = BTCMarketFinder(config=self._config)
@@ -681,6 +684,11 @@ class BTCAutoPanel(BasePanel):
         if state.status != "RUNNING":
             return
 
+        await self._reconcile_unresolved_positions()
+        state = self._session_manager.get_state()
+        if state.status != "RUNNING":
+            return
+
         if state.active_position:
             closes_at = self._parse_iso(state.active_position.get("closes_at"))
             if closes_at and _utc_now() >= closes_at:
@@ -690,6 +698,25 @@ class BTCAutoPanel(BasePanel):
                 # In that case, skip this cycle and retry on the next poll.
                 pnl = await self._executor.get_position_result(position)
                 if pnl is None:
+                    grace_sec = max(0, int(self._config.unresolved.grace_sec))
+                    should_unlock = bool(self._config.unresolved.unlock_enabled) and (
+                        _utc_now() >= (closes_at + timedelta(seconds=grace_sec))
+                    )
+                    if should_unlock:
+                        unresolved_record = self._build_unresolved_record(state.active_position)
+                        self._session_manager.append_unresolved_position(
+                            unresolved_record,
+                            max_queue=int(self._config.unresolved.max_queue),
+                        )
+                        self._session_manager.clear_active_position()
+                        self._emit_runtime(
+                            {
+                                "type": "UNRESOLVED_DEFERRED",
+                                "order_id": unresolved_record.get("order_id"),
+                                "message": f"position unresolved after grace {grace_sec}s, deferred",
+                            }
+                        )
+                        return
                     self._emit_runtime({"type": "SKIP", "message": "position awaiting resolution"})
                     return
                 reason = self._session_manager.on_trade_result(pnl)
@@ -791,12 +818,22 @@ class BTCAutoPanel(BasePanel):
             session=state,
         )
         if entry_position is None:
+            skip_info: dict[str, Any] = {}
+            get_skip_info = getattr(self._executor, "get_last_skip_info", None)
+            if callable(get_skip_info):
+                raw_skip_info = get_skip_info()
+                if isinstance(raw_skip_info, dict):
+                    skip_info = raw_skip_info
+
+            skip_message = str(skip_info.get("message") or "entry skipped")
             self._emit_runtime(
                 {
                     "type": "SKIP",
-                    "message": "budget không đủ min shares",
+                    "message": skip_message,
                     "symbol": selected_symbol,
                     "candidate_count": len(markets),
+                    "skip_code": str(skip_info.get("code") or ""),
+                    "skip_detail": skip_info,
                 }
             )
             return
@@ -812,6 +849,98 @@ class BTCAutoPanel(BasePanel):
             }
         )
 
+    async def _reconcile_unresolved_positions(self) -> None:
+        state = self._session_manager.get_state()
+        raw_queue = list(getattr(state, "unresolved_positions", []) or [])
+        if not raw_queue:
+            return
+
+        next_queue: list[dict[str, Any]] = []
+        queue_changed = False
+        for idx, record in enumerate(raw_queue):
+            normalized = self._normalize_unresolved_record(record)
+            if normalized is None:
+                queue_changed = True
+                continue
+
+            position_payload = cast(dict[str, Any], normalized["position"])
+            order_id = str(normalized.get("order_id") or position_payload.get("order_id") or "")
+            position = self._position_from_state(position_payload)
+            pnl = await self._executor.get_position_result(position)
+            if pnl is None:
+                normalized["attempt_count"] = int(normalized.get("attempt_count") or 0) + 1
+                normalized["last_checked_at"] = _utc_now().isoformat()
+                next_queue.append(normalized)
+                continue
+
+            queue_changed = True
+            reason = self._session_manager.on_trade_result(pnl)
+            self._signal_engine.on_trade_result(won=float(pnl) >= 0.0, signal_direction=position.outcome)
+            self._ml_live_trade_count += 1
+            self._bus.publish(
+                _ML_UPDATED_EVENT,
+                {
+                    "trade_count": int(self._ml_live_trade_count),
+                    "model": "online",
+                },
+            )
+            self._emit_runtime(
+                {
+                    "type": "TRADE_RESULT",
+                    "pnl_usdc": pnl,
+                    "stop_reason": reason,
+                    "order_id": order_id,
+                    "deferred": True,
+                }
+            )
+            if reason:
+                await self._executor.cancel_all()
+                self._session_manager.stop_session(reason)
+                self._emit_runtime({"type": "STOPPED", "reason": reason})
+                for tail in raw_queue[idx + 1 :]:
+                    tail_normalized = self._normalize_unresolved_record(tail)
+                    if tail_normalized is not None:
+                        next_queue.append(tail_normalized)
+                break
+
+        if queue_changed or len(next_queue) != len(raw_queue):
+            self._session_manager.set_unresolved_positions(next_queue, version=1)
+
+    @staticmethod
+    def _build_unresolved_record(position_payload: dict[str, Any]) -> dict[str, Any]:
+        payload = dict(position_payload)
+        return {
+            "order_id": str(payload.get("order_id") or ""),
+            "position": payload,
+            "deferred_at": _utc_now().isoformat(),
+            "last_checked_at": None,
+            "attempt_count": 0,
+        }
+
+    @staticmethod
+    def _normalize_unresolved_record(record: Any) -> dict[str, Any] | None:
+        if not isinstance(record, dict):
+            return None
+
+        normalized = cast(dict[str, Any], dict(record))
+        raw_position = normalized.get("position")
+        if isinstance(raw_position, dict):
+            position_payload = cast(dict[str, Any], dict(raw_position))
+        else:
+            position_payload = dict(normalized)
+
+        order_id = str(normalized.get("order_id") or position_payload.get("order_id") or "")
+        if not order_id:
+            return None
+
+        return {
+            "order_id": order_id,
+            "position": position_payload,
+            "deferred_at": str(normalized.get("deferred_at") or _utc_now().isoformat()),
+            "last_checked_at": normalized.get("last_checked_at"),
+            "attempt_count": int(_try_int(normalized.get("attempt_count")) or 0),
+        }
+
     def _emit_runtime(self, payload: dict[str, Any]) -> None:
         self._bus.publish(_RUNTIME_EVENT, payload)
 
@@ -820,6 +949,10 @@ class BTCAutoPanel(BasePanel):
         event_type = str(data.get("type") or "").upper()
         if event_type == "ERROR":
             self._append_log(str(data.get("message") or "runtime error"))
+        elif event_type == "UNRESOLVED_DEFERRED":
+            order_id = str(data.get("order_id") or "-")
+            msg = str(data.get("message") or "position deferred for later reconciliation")
+            self._append_log(f"deferred unresolved: {order_id} | {msg}")
         elif event_type == "SKIP":
             extra = ""
             if data.get("symbol"):
@@ -1188,6 +1321,9 @@ class BTCAutoPanel(BasePanel):
             "scan_interval_sec": int(config["tp_pos_scan_interval_sec"]),
             "retry_max": int(config["tp_pos_retry_max"]),
             "retry_backoff_sec": float(config["tp_pos_retry_backoff_sec"]),
+            "fast_scan_interval_ms": int(config.get("tp_pos_fast_scan_interval_ms", 250)),
+            "degraded_alert_sec": float(config.get("tp_pos_degraded_alert_sec", 60.0)),
+            "allow_stale_quote_close": bool(config.get("tp_pos_allow_stale_quote_close", True)),
         }
         for name in ("apply_config", "update_config", "set_config", "configure"):
             method = getattr(service, name, None)
@@ -1246,6 +1382,12 @@ class BTCAutoPanel(BasePanel):
         reason = data.get("reason")
         if reason is not None:
             self._tp_engine_reason = str(reason)
+        pending_count = self._btca_tp_to_float(data.get("pending_count"), default=0.0)
+        degraded_count = self._btca_tp_to_float(data.get("degraded_alert_count"), default=0.0)
+        if pending_count and pending_count > 0:
+            self._tp_engine_reason = f"{self._tp_engine_reason} | pending={int(pending_count)}"
+        if degraded_count and degraded_count > 0:
+            self._tp_engine_reason = f"{self._tp_engine_reason} | degraded={int(degraded_count)}"
         self._btca_tp_render_engine_status()
         self._btca_tp_apply_mode_state()
 
@@ -1921,6 +2063,28 @@ class BTCAutoPanel(BasePanel):
             pass
         self._sync_ui_from_state()
 
+    def _on_data_updated(self, payload: Any) -> None:
+        data = self._payload_dict(payload)
+        if not data:
+            return
+
+        raw_balance_payload = data.get("account_balance")
+        if not isinstance(raw_balance_payload, dict):
+            return
+
+        # Prefer explicit effective_balance when present; fall back to account_balance.
+        effective_balance = _safe_float(
+            raw_balance_payload.get("effective_balance", raw_balance_payload.get("account_balance")),
+            default=0.0,
+        )
+        if effective_balance <= 0.0:
+            return
+        if not dpg.does_item_exist("btc_auto_capital"):
+            return
+
+        # Keep UI capital synchronized with real Polymarket effective balance.
+        dpg.set_value("btc_auto_capital", float(effective_balance))
+
     @staticmethod
     def _build_order_builder() -> SignedOrderBuilder | None:
         """Construct a SignedOrderBuilder from app settings.
@@ -2006,6 +2170,11 @@ class BTCAutoPanel(BasePanel):
             "session": {
                 "tp_pct": float(dpg.get_value("btc_auto_tp_pct") or 10.0),
                 "sl_pct": float(dpg.get_value("btc_auto_sl_pct") or 15.0),
+            },
+            "unresolved": {
+                "unlock_enabled": bool(self._config.unresolved.unlock_enabled),
+                "grace_sec": int(self._config.unresolved.grace_sec),
+                "max_queue": int(self._config.unresolved.max_queue),
             },
             "ml": {
                 "enabled": str(dpg.get_value("btc_auto_ml_enabled") or "off").strip().lower() == "on",

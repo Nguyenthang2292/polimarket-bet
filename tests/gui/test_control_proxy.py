@@ -9,7 +9,7 @@ from src.gui.models.config_store import DEFAULTS
 def _settings_namespace() -> SimpleNamespace:
     return SimpleNamespace(
         risk_profile="AGGRESSIVE",
-        dry_run=True,
+        dry_run=False,
         martingale_enabled=False,
         paper_mode=False,
         martingale_strategy="CLASSIC",
@@ -24,6 +24,9 @@ def _settings_namespace() -> SimpleNamespace:
         tp_pos_scan_interval_sec=5,
         tp_pos_retry_max=3,
         tp_pos_retry_backoff_sec=1.0,
+        tp_pos_fast_scan_interval_ms=250,
+        tp_pos_degraded_alert_sec=60.0,
+        tp_pos_allow_stale_quote_close=True,
     )
 
 
@@ -44,6 +47,9 @@ def _expected_persist_payload(settings_ns: SimpleNamespace) -> dict[str, object]
         "tp_pos_scan_interval_sec": settings_ns.tp_pos_scan_interval_sec,
         "tp_pos_retry_max": settings_ns.tp_pos_retry_max,
         "tp_pos_retry_backoff_sec": settings_ns.tp_pos_retry_backoff_sec,
+        "tp_pos_fast_scan_interval_ms": settings_ns.tp_pos_fast_scan_interval_ms,
+        "tp_pos_degraded_alert_sec": settings_ns.tp_pos_degraded_alert_sec,
+        "tp_pos_allow_stale_quote_close": settings_ns.tp_pos_allow_stale_quote_close,
     }
 
 
@@ -122,6 +128,20 @@ def test_loads_persisted_config_on_init() -> None:
     store.load.assert_called_once()
 
 
+def test_load_persisted_dry_run_true_is_forced_off_and_rewritten() -> None:
+    store = MagicMock()
+    persisted = dict(DEFAULTS)
+    persisted["dry_run"] = True
+    store.load.return_value = persisted
+    settings_ns = _settings_namespace()
+
+    with patch("src.gui.models.control_proxy.settings", settings_ns):
+        ControlProxy(config_store=store)
+
+    assert settings_ns.dry_run is False
+    store.save.assert_called_once_with(_expected_persist_payload(settings_ns))
+
+
 def test_set_risk_profile() -> None:
     store = MagicMock()
     store.load.return_value = dict(DEFAULTS)
@@ -142,7 +162,7 @@ def test_set_dry_run() -> None:
 
     with patch("src.gui.models.control_proxy.settings", settings_ns):
         proxy = ControlProxy(config_store=store)
-        proxy.set_dry_run(False)
+        proxy.set_dry_run(True)
 
     assert settings_ns.dry_run is False
     store.save.assert_called_once_with(_expected_persist_payload(settings_ns))
@@ -305,4 +325,7 @@ def test_get_take_profit_positions_config_reads_settings() -> None:
         "tp_pos_scan_interval_sec": 9,
         "tp_pos_retry_max": 5,
         "tp_pos_retry_backoff_sec": 2.25,
+        "tp_pos_fast_scan_interval_ms": 250,
+        "tp_pos_degraded_alert_sec": 60.0,
+        "tp_pos_allow_stale_quote_close": True,
     }

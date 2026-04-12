@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
+import sys
+import types
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -104,13 +106,39 @@ class _FakeAioModels404(_FakeAioModels):
 
 def test_build_client_sets_http_timeout() -> None:
     sentinel = object()
-    with patch("google.genai.Client", return_value=sentinel) as client_cls:
+    fake_types_module = types.ModuleType("google.genai.types")
+    fake_http_options_calls: dict[str, object] = {}
+
+    class _FakeHttpOptions:
+        def __init__(self, *, timeout: int) -> None:
+            fake_http_options_calls["timeout"] = timeout
+            self.timeout = timeout
+
+    fake_types_module.HttpOptions = _FakeHttpOptions
+
+    fake_genai_module = types.ModuleType("google.genai")
+    fake_genai_module.types = fake_types_module
+    fake_genai_module.Client = MagicMock(return_value=sentinel)
+
+    fake_google_module = types.ModuleType("google")
+    fake_google_module.genai = fake_genai_module
+
+    with patch.dict(
+        sys.modules,
+        {
+            "google": fake_google_module,
+            "google.genai": fake_genai_module,
+            "google.genai.types": fake_types_module,
+        },
+        clear=False,
+    ):
         client = GeminiTextClient._build_client("k")
 
     assert client is sentinel
-    _, kwargs = client_cls.call_args
+    _, kwargs = fake_genai_module.Client.call_args
     assert kwargs["api_key"] == "k"
     assert kwargs["http_options"].timeout == 70_000
+    assert fake_http_options_calls["timeout"] == 70_000
 
 
 @pytest.mark.asyncio

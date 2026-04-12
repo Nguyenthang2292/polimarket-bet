@@ -288,8 +288,9 @@ class ControlPanel(BasePanel):
                 dpg.add_checkbox(
                     label="Dry Run",
                     tag="dry_run_toggle",
-                    default_value=bool(settings.dry_run),
+                    default_value=False,
                     callback=self._on_dry_run_toggle,
+                    enabled=False,
                 )
                 dpg.add_checkbox(
                     label="Paper Mode",
@@ -300,8 +301,8 @@ class ControlPanel(BasePanel):
         self._attach_tooltip(
             "dry_run_toggle",
             [
-                "Runs the trading pipeline without placing real orders.",
-                "Useful for testing logic and reviewing signals safely.",
+                "Dry Run is globally disabled in this build.",
+                "All execution flows submit real orders when triggered.",
             ],
         )
         self._attach_tooltip(
@@ -717,7 +718,10 @@ class ControlPanel(BasePanel):
         return _callback
 
     def _on_dry_run_toggle(self, _sender: Any, app_data: Any) -> None:
-        self._proxy.set_dry_run(bool(app_data))
+        _ = app_data
+        self._proxy.set_dry_run(False)
+        if dpg.does_item_exist("dry_run_toggle"):
+            dpg.set_value("dry_run_toggle", False)
         self._refresh_summary(None)
 
     def _on_martingale_toggle(self, _sender: Any, app_data: Any) -> None:
@@ -867,7 +871,7 @@ class ControlPanel(BasePanel):
             self._help_section(
                 "Dry Run, Martingale, Paper Mode",
                 [
-                    "Dry Run disables real order submission while preserving the pipeline.",
+                    "Dry Run is forced OFF globally and cannot be enabled from UI.",
                     "Martingale scales stake after losses according to the selected strategy.",
                     "Paper Mode uses simulated bankroll and persists results to DynamoDB.",
                 ],

@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from decimal import Decimal
+from decimal import Decimal, ROUND_DOWN
 from typing import Any, Literal
 
 import httpx
@@ -71,6 +72,22 @@ class BTCExecutor:
         self._gamma_base = gamma_base_url.rstrip("/")
         self._timeout = timeout
         self._fallback_order_idx = 0
+        self._last_skip_info: dict[str, Any] = {}
+
+    def update_config(self, config: BTCAutoConfig) -> None:
+        self._config = config
+
+    def get_last_skip_info(self) -> dict[str, Any]:
+        return dict(self._last_skip_info)
+
+    def _set_skip_info(self, code: str, message: str, **extra: Any) -> None:
+        payload: dict[str, Any] = {
+            "code": str(code),
+            "message": str(message),
+        }
+        for key, value in extra.items():
+            payload[str(key)] = value
+        self._last_skip_info = payload
 
     async def place_order(
         self,
@@ -79,15 +96,31 @@ class BTCExecutor:
         sizing_mode: str,
         session: Any,
     ) -> Position | None:
-        entry_price = float(market.yes_price if signal.direction == "UP" else market.no_price)
-        if entry_price <= 0:
+        self._last_skip_info = {}
+        raw_entry_price = float(market.yes_price if signal.direction == "UP" else market.no_price)
+        if raw_entry_price <= 0:
             raise RuntimeError("Invalid entry price for BTC auto order")
+
+        outcome: Literal["YES", "NO"] = "YES" if signal.direction == "UP" else "NO"
+        token_id = market.yes_token if outcome == "YES" else market.no_token
+        if self._is_market_like_enabled():
+            raw_entry_price = await self._resolve_market_like_price(
+                token_id=token_id,
+                fallback_price=raw_entry_price,
+            )
+
+        # Keep sizing consistent with the exact executable price sent to CLOB.
+        # OrderBuilder rounds down to 0.01 tick; if we size on raw price and then
+        # round price down, notional can slip below $1 (exchange rejects BUY).
+        entry_price = self._normalize_order_price(raw_entry_price)
+        if entry_price <= 0:
+            raise RuntimeError("Invalid normalized entry price for BTC auto order")
 
         amount = self._compute_order_amount(
             sizing_mode=sizing_mode,
             signal=signal,
             session_capital=float(getattr(session, "capital_current", 0.0)),
-            entry_price=entry_price,
+            entry_price=raw_entry_price,
         )
         if amount <= 0:
             raise RuntimeError("Computed order amount is not positive")
@@ -95,9 +128,19 @@ class BTCExecutor:
         size_shares = amount / max(entry_price, 1e-9)
         min_shares = self._resolve_min_shares(market)
         if min_shares > 0.0 and size_shares < min_shares:
+            market_id = str(getattr(market, "market_id", ""))
+            self._set_skip_info(
+                "BUDGET_BELOW_MARKET_MIN_SHARES",
+                "budget không đủ min shares",
+                market_id=market_id,
+                budget_usdc=float(amount),
+                price=float(entry_price),
+                size_shares=float(size_shares),
+                min_shares=float(min_shares),
+            )
             _LOGGER.warning(
                 "[BTCA] budget không đủ min shares: market=%s budget_usdc=%.4f price=%.6f size_shares=%.6f min_shares=%.6f",
-                str(getattr(market, "market_id", "")),
+                market_id,
                 float(amount),
                 float(entry_price),
                 float(size_shares),
@@ -108,8 +151,6 @@ class BTCExecutor:
         # Keep notional synced with submitted size for settlement/PnL accounting.
         order_notional_usdc = float(size_shares * entry_price)
 
-        outcome: Literal["YES", "NO"] = "YES" if signal.direction == "UP" else "NO"
-        token_id = market.yes_token if outcome == "YES" else market.no_token
         order_id: str
         try:
             order_id = await self._submit_order(
@@ -122,12 +163,36 @@ class BTCExecutor:
         except Exception as exc:
             min_size_required = self._extract_min_size_from_error(exc)
             if min_size_required is None or size_shares >= min_size_required:
+                if self._is_market_like_enabled():
+                    market_id = str(getattr(market, "market_id", ""))
+                    self._set_skip_info(
+                        "MARKET_LIKE_NO_MATCH",
+                        "market-like không khớp sau retry",
+                        market_id=market_id,
+                        outcome=outcome,
+                        error=str(exc),
+                    )
+                    _LOGGER.warning(
+                        "[BTCA] market-like entry not filled after retries: market=%s outcome=%s error=%s",
+                        market_id,
+                        outcome,
+                        str(exc),
+                    )
+                    return None
                 raise
 
             adjusted_size = float(min_size_required)
             adjusted_notional = float(adjusted_size * entry_price)
             session_capital = float(getattr(session, "capital_current", 0.0) or 0.0)
             if adjusted_notional > session_capital:
+                self._set_skip_info(
+                    "CAPITAL_BELOW_EXCHANGE_MIN_SIZE",
+                    "capital không đủ để retry min-size",
+                    required_usdc=adjusted_notional,
+                    capital_usdc=session_capital,
+                    min_shares=adjusted_size,
+                    price=float(entry_price),
+                )
                 _LOGGER.warning(
                     "[BTCA] min-size retry blocked by capital: required_usdc=%.4f capital=%.4f min_shares=%.6f",
                     adjusted_notional,
@@ -223,6 +288,82 @@ class BTCExecutor:
                 return value
         return float(self._DEFAULT_MIN_SHARES)
 
+    def _is_market_like_enabled(self) -> bool:
+        return str(self._config.entry.execution_mode).strip().lower() == "market_like_fok"
+
+    async def _resolve_market_like_price(self, *, token_id: str | None, fallback_price: float) -> float:
+        best_ask = await self._fetch_best_ask(token_id=token_id)
+        if best_ask is None or best_ask <= 0:
+            return fallback_price
+
+        tick = 0.01
+        buffer_ticks = max(0, int(self._config.entry.market_like_best_ask_buffer_ticks))
+        buffered_ask = best_ask + float(buffer_ticks) * tick
+        # Clamp to valid probability range.
+        return max(0.0001, min(0.9999, max(fallback_price, buffered_ask)))
+
+    async def _fetch_best_ask(self, *, token_id: str | None) -> float | None:
+        if token_id is None:
+            return None
+        token = str(token_id).strip()
+        if not token:
+            return None
+        clob_client = self._clob_client
+        if clob_client is None:
+            return None
+
+        host = str(getattr(clob_client, "host", "") or "").rstrip("/")
+        if not host:
+            return None
+
+        try:
+            async with httpx.AsyncClient(timeout=self._timeout) as client:
+                response = await client.post(f"{host}/books", json=[{"token_id": token}])
+        except Exception:
+            return None
+
+        if response.status_code != 200:
+            return None
+
+        try:
+            payload = response.json()
+        except Exception:
+            return None
+
+        rows: list[Any]
+        if isinstance(payload, list):
+            rows = payload
+        elif isinstance(payload, dict):
+            candidate = payload.get("data")
+            rows = candidate if isinstance(candidate, list) else []
+        else:
+            rows = []
+
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            row_token = str(row.get("asset_id") or row.get("token_id") or row.get("assetId") or "").strip()
+            if row_token and row_token != token:
+                continue
+            asks = row.get("asks")
+            if not isinstance(asks, list):
+                continue
+            prices = [
+                self._coerce_float(item.get("price") if isinstance(item, dict) else item, default=-1.0)
+                for item in asks
+            ]
+            valid_prices = [price for price in prices if price > 0]
+            if valid_prices:
+                return min(valid_prices)
+        return None
+
+    @staticmethod
+    def _normalize_order_price(price: float, tick_size: str = "0.01") -> float:
+        tick = Decimal(tick_size)
+        value = Decimal(str(price))
+        normalized = value.quantize(tick, rounding=ROUND_DOWN)
+        return float(normalized)
+
     @classmethod
     def _extract_min_size_from_error(cls, exc: Exception) -> float | None:
         message = str(exc)
@@ -260,25 +401,44 @@ class BTCExecutor:
             )
 
         token = token_id or ""
-        try:
-            # Build signed order (synchronous SDK call, wraps EIP-712 signing).
-            import asyncio
-            signed_order = await asyncio.to_thread(
-                self._order_builder.build_limit_order,
-                LimitOrderRequest(
-                    token_id=token,
-                    side=outcome,  # "YES" → BUY YES token, "NO" → BUY NO token
-                    price=price,
-                    size=size_shares,
-                ),
-            )
-        except OrderBuilderError as exc:
-            raise RuntimeError(f"Failed to build signed order: {exc}") from exc
+        use_market_like = self._is_market_like_enabled()
+        max_attempts = max(1, int(self._config.entry.market_like_fok_retry_attempts)) if use_market_like else 1
+        retry_delay_sec = (
+            max(0.0, float(self._config.entry.market_like_fok_retry_delay_ms) / 1000.0)
+            if use_market_like
+            else 0.0
+        )
+        order_type = "FOK" if use_market_like else "GTC"
 
-        result = await self._clob_client.post_signed_order(signed_order)
-        if not result.success:
-            raise RuntimeError(result.error or "CLOB order failed")
-        return str(result.order_id)
+        last_error: str | None = None
+        for attempt in range(1, max_attempts + 1):
+            try:
+                # Build signed order (synchronous SDK call, wraps EIP-712 signing).
+                signed_order = await asyncio.to_thread(
+                    self._order_builder.build_limit_order,
+                    LimitOrderRequest(
+                        token_id=token,
+                        side=outcome,  # "YES" → BUY YES token, "NO" → BUY NO token
+                        price=price,
+                        size=size_shares,
+                    ),
+                )
+            except OrderBuilderError as exc:
+                raise RuntimeError(f"Failed to build signed order: {exc}") from exc
+
+            result = await self._clob_client.post_signed_order(
+                signed_order,
+                order_type=order_type,
+                post_only=False,
+            )
+            if result.success:
+                return str(result.order_id)
+
+            last_error = str(result.error or "CLOB order failed")
+            if attempt < max_attempts and retry_delay_sec > 0:
+                await asyncio.sleep(retry_delay_sec)
+
+        raise RuntimeError(last_error or "CLOB order failed")
 
     async def _fetch_market_snapshot(self, market_id: str) -> dict[str, Any] | None:
         async with httpx.AsyncClient(timeout=self._timeout) as client:

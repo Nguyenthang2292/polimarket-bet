@@ -19,13 +19,31 @@ class StubOrderBuilder:
 class StubCLOBClient:
     def __init__(self, responses: list[OrderResult]) -> None:
         self._responses = list(responses)
-        self.calls: list[tuple[str, bool]] = []
+        self.calls: list[tuple[str, bool, str | None]] = []
+        self.order_checks: list[str] = []
+        self.canceled_orders: list[str] = []
 
-    async def post_signed_order(self, signed_order: dict[str, object], order_type: str = "GTC", post_only: bool = False) -> OrderResult:
-        self.calls.append((order_type, post_only))
+    async def post_signed_order(
+        self,
+        signed_order: dict[str, object],
+        order_type: str = "GTC",
+        post_only: bool = False,
+        idempotency_key: str | None = None,
+    ) -> OrderResult:
+        self.calls.append((order_type, post_only, idempotency_key))
         if self._responses:
             return self._responses.pop(0)
         return OrderResult(order_id="ord-final", success=False, error="no response")
+
+    async def get_order(self, order_id: str) -> OrderResult:
+        self.order_checks.append(order_id)
+        if self._responses:
+            return self._responses.pop(0)
+        return OrderResult(order_id=order_id, success=False, status="LIVE", fill_size=0.0)
+
+    async def cancel_order(self, order_id: str) -> bool:
+        self.canceled_orders.append(order_id)
+        return True
 
 
 def _position(mark_price: float | None = 0.62, best_bid: float | None = 0.61, best_ask: float | None = 0.63) -> WalletPosition:
@@ -47,7 +65,7 @@ def _position(mark_price: float | None = 0.62, best_bid: float | None = 0.61, be
 
 
 @pytest.mark.asyncio
-async def test_close_position_retries_until_success() -> None:
+async def test_close_position_uses_single_attempt_per_call_even_if_max_retries_configured() -> None:
     order_builder = StubOrderBuilder()
     clob_client = StubCLOBClient(
         responses=[
@@ -64,9 +82,9 @@ async def test_close_position_retries_until_success() -> None:
 
     result = await executor.close_position(_position())
 
-    assert result.success is True
-    assert result.retry_count == 2
-    assert len(clob_client.calls) == 2
+    assert result.success is False
+    assert result.retry_count == 1
+    assert len(clob_client.calls) == 1
     assert all(call[0] == "FOK" for call in clob_client.calls)
 
 
@@ -87,7 +105,7 @@ async def test_close_position_fails_without_reference_price() -> None:
 
 
 @pytest.mark.asyncio
-async def test_close_position_fails_after_max_retries() -> None:
+async def test_close_position_fails_after_single_rejected_attempt() -> None:
     order_builder = StubOrderBuilder()
     clob_client = StubCLOBClient(
         responses=[
@@ -106,9 +124,9 @@ async def test_close_position_fails_after_max_retries() -> None:
     result = await executor.close_position(_position())
 
     assert result.success is False
-    assert result.retry_count == 3
+    assert result.retry_count == 1
     assert result.error is not None
-    assert len(clob_client.calls) == 3
+    assert len(clob_client.calls) == 1
 
 
 @pytest.mark.asyncio
@@ -132,3 +150,76 @@ async def test_close_position_accepts_dry_run_success() -> None:
     assert result.retry_count == 1
     assert result.status == "DRY_RUN"
     assert len(clob_client.calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_close_position_sets_fill_timestamps_when_filled() -> None:
+    order_builder = StubOrderBuilder()
+    clob_client = StubCLOBClient(
+        responses=[
+            OrderResult(order_id="ord-filled", success=True, status="MATCHED", fill_price=0.6, fill_size=10.0),
+        ]
+    )
+    executor = MarketCloseExecutor(
+        clob_client=clob_client,  # type: ignore[arg-type]
+        order_builder=order_builder,  # type: ignore[arg-type]
+    )
+
+    result = await executor.close_position(_position())
+
+    assert result.success is True
+    assert result.t_submit_ack is not None
+    assert result.t_first_fill is not None
+    assert result.t_full_fill is not None
+
+
+@pytest.mark.asyncio
+async def test_close_position_waits_for_terminal_fill_after_ack() -> None:
+    order_builder = StubOrderBuilder()
+    clob_client = StubCLOBClient(
+        responses=[
+            OrderResult(order_id="ord-live", success=True, status="LIVE", fill_size=0.0),
+            OrderResult(order_id="ord-live", success=True, status="MATCHED", fill_price=0.6, fill_size=10.0),
+        ]
+    )
+    executor = MarketCloseExecutor(
+        clob_client=clob_client,  # type: ignore[arg-type]
+        order_builder=order_builder,  # type: ignore[arg-type]
+        fill_wait_timeout_sec=0.5,
+        fill_poll_interval_sec=0.01,
+    )
+
+    result = await executor.close_position(_position(), idempotency_key="token-1:1")
+
+    assert result.success is True
+    assert result.order_id == "ord-live"
+    assert result.t_submit_ack is not None
+    assert result.t_full_fill is not None
+    assert clob_client.order_checks == ["ord-live"]
+    assert clob_client.calls[0][2] == "token-1:1"
+
+
+@pytest.mark.asyncio
+async def test_close_position_cancels_acknowledged_but_unfilled_order() -> None:
+    order_builder = StubOrderBuilder()
+    clob_client = StubCLOBClient(
+        responses=[
+            OrderResult(order_id="ord-stuck", success=True, status="LIVE", fill_size=0.0),
+            OrderResult(order_id="ord-stuck", success=True, status="LIVE", fill_size=0.0),
+            OrderResult(order_id="ord-stuck", success=True, status="LIVE", fill_size=0.0),
+        ]
+    )
+    executor = MarketCloseExecutor(
+        clob_client=clob_client,  # type: ignore[arg-type]
+        order_builder=order_builder,  # type: ignore[arg-type]
+        max_retries=1,
+        fill_wait_timeout_sec=0.03,
+        fill_poll_interval_sec=0.01,
+    )
+
+    result = await executor.close_position(_position())
+
+    assert result.success is False
+    assert result.t_submit_ack is not None
+    assert result.t_full_fill is None
+    assert clob_client.canceled_orders == ["ord-stuck"]

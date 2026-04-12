@@ -11,7 +11,7 @@ CONTROL_CONFIG_PATH = Path("control_config.yaml")
 
 DEFAULTS: dict[str, Any] = {
     "risk_profile": "AGGRESSIVE",
-    "dry_run": True,
+    "dry_run": False,
     "martingale_enabled": False,
     "paper_mode": False,
     "martingale_strategy": "CLASSIC",
@@ -25,6 +25,9 @@ DEFAULTS: dict[str, Any] = {
     "tp_pos_scan_interval_sec": 5,
     "tp_pos_retry_max": 3,
     "tp_pos_retry_backoff_sec": 1.0,
+    "tp_pos_fast_scan_interval_ms": 250,
+    "tp_pos_degraded_alert_sec": 60.0,
+    "tp_pos_allow_stale_quote_close": True,
     "hedge": default_hedge_runtime_config_payload(),
 }
 

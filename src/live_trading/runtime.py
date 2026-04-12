@@ -148,7 +148,7 @@ def _build_default_trade_executor() -> TradeExecutor:
         api_passphrase=settings.polymarket_api_passphrase,
         funder_address=settings.polymarket_funder_address,
         signature_type=settings.polymarket_signature_type,
-        dry_run=settings.dry_run,
+        dry_run=False,
     )
     open_orders_fetcher = OpenOrdersFetcher.from_runtime_settings(settings)
     maker_execution_manager = MakerExecutionManager(open_orders_fetcher=open_orders_fetcher)
