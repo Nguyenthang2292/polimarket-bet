@@ -1,0 +1,12 @@
+{
+  "label": "before-refactor",
+  "repo_root": "D:\\NGUYEN QUANG THANG\\polimarket-bet\\.tmp_btca_before",
+  "iterations": 300,
+  "warmup": 50,
+  "candidate_count": 50,
+  "mean_tick_ms": 0.0393659999948189,
+  "p95_tick_ms": 0.04169999738223851,
+  "min_tick_ms": 0.03809999907389283,
+  "max_tick_ms": 0.047199999244185165,
+  "events_per_tick_mean": 4.0
+}

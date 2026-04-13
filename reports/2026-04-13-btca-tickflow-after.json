@@ -1,0 +1,12 @@
+{
+  "label": "after-refactor",
+  "repo_root": "D:\\NGUYEN QUANG THANG\\polimarket-bet",
+  "iterations": 300,
+  "warmup": 50,
+  "candidate_count": 50,
+  "mean_tick_ms": 0.039877333292679396,
+  "p95_tick_ms": 0.04220500104565872,
+  "min_tick_ms": 0.03819999983534217,
+  "max_tick_ms": 0.09709999721962959,
+  "events_per_tick_mean": 4.0
+}

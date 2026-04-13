@@ -2,11 +2,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from decimal import Decimal, ROUND_DOWN
-from typing import Any
+from typing import Any, Literal, cast
 
-from py_clob_client.client import ClobClient
-from py_clob_client.clob_types import ApiCreds, OrderArgs, PartialCreateOrderOptions
-from py_clob_client.order_builder.constants import BUY, SELL
+from py_clob_client.client import ClobClient  # type: ignore
+from py_clob_client.clob_types import ApiCreds, OrderArgs, PartialCreateOrderOptions  # type: ignore
+from py_clob_client.order_builder.constants import BUY, SELL  # type: ignore
 import structlog
 
 logger = structlog.get_logger()
@@ -24,6 +24,9 @@ class LimitOrderRequest:
     size: float
     tick_size: str = "0.01"
     neg_risk: bool = False
+
+
+TickSizeLiteral = Literal["0.1", "0.01", "0.001", "0.0001"]
 
 
 class SignedOrderBuilder:
@@ -72,7 +75,7 @@ class SignedOrderBuilder:
                     size=request.size,
                 ),
                 options=PartialCreateOrderOptions(
-                    tick_size=request.tick_size,
+                    tick_size=self._normalize_tick_size(request.tick_size),
                     neg_risk=request.neg_risk,
                 ),
             )
@@ -107,15 +110,22 @@ class SignedOrderBuilder:
         return float(normalized)
 
     @staticmethod
+    def _normalize_tick_size(tick_size: str) -> TickSizeLiteral:
+        normalized = str(tick_size).strip()
+        if normalized in {"0.1", "0.01", "0.001", "0.0001"}:
+            return cast(TickSizeLiteral, normalized)
+        return "0.01"
+
+    @staticmethod
     def _normalize_signed_order(signed_order: object) -> dict[str, Any]:
         if isinstance(signed_order, dict):
-            return signed_order
+            return cast(dict[str, Any], signed_order)
 
         dict_method = getattr(signed_order, "dict", None)
         if callable(dict_method):
             payload = dict_method()
             if isinstance(payload, dict):
-                return payload
+                return cast(dict[str, Any], payload)
 
         raise OrderBuilderError(
             f"Unsupported SDK signed order payload type: {type(signed_order).__name__}",

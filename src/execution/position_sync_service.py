@@ -3,34 +3,52 @@ from __future__ import annotations
 from decimal import Decimal
 import threading
 from types import SimpleNamespace
-from typing import Any, TYPE_CHECKING
-
-from boto3.dynamodb.conditions import Attr
-from botocore.exceptions import ClientError
+from typing import Any, Protocol, cast
 import structlog
 
 from src.config import settings
 from src.db.engine import get_table
 from src.events.schemas import utc_now
 
-if TYPE_CHECKING:
-    from src.gui.models.dynamo_reader import DynamoReader
-    from src.gui.models.open_orders_fetcher import OpenOrdersFetcher
-    from src.martingale.session_manager import MartingaleSessionManager
-
-    from src.execution.trades_reader import TradesReader
-
 logger = structlog.get_logger()
+
+
+class OpenOrdersFetcherLike(Protocol):
+    last_fetch_failed: bool
+
+    def is_configured(self) -> bool: ...
+
+    def fetch_open_orders(self) -> list[dict[str, Any]]: ...
+
+
+class TradesReaderLike(Protocol):
+    last_fetch_failed: bool
+
+    def fetch_trades(self) -> list[dict[str, Any]]: ...
+
+
+class DynamoReaderLike(Protocol):
+    def get_account_balance_allowance(self) -> dict[str, Any] | None: ...
+
+
+class MartingaleSessionManagerLike(Protocol):
+    def on_position_closed(
+        self,
+        position: Any,
+        bankroll: float,
+        base_stake: float,
+        auto_ctx: Any | None = None,
+    ) -> None: ...
 
 
 class PositionSyncService:
     def __init__(
         self,
         *,
-        open_orders_fetcher: OpenOrdersFetcher,
-        trades_reader: TradesReader,
-        dynamo_reader: DynamoReader,
-        martingale_manager: MartingaleSessionManager | None = None,
+        open_orders_fetcher: OpenOrdersFetcherLike,
+        trades_reader: TradesReaderLike,
+        dynamo_reader: DynamoReaderLike,
+        martingale_manager: MartingaleSessionManagerLike | None = None,
         poll_seconds: float = 60.0,
     ) -> None:
         self._open_orders_fetcher = open_orders_fetcher
@@ -81,7 +99,7 @@ class PositionSyncService:
             return 0
 
         try:
-            live_orders = self._open_orders_fetcher._fetch_live_orders()
+            live_orders = self._open_orders_fetcher.fetch_open_orders()
         except Exception as exc:
             logger.warning("position_sync.live_orders_failed", error=str(exc))
             return 0
@@ -90,7 +108,7 @@ class PositionSyncService:
             logger.warning("position_sync.live_orders_error")
             return 0
 
-        live_order_ids = {_extract_order_id(order) for order in live_orders if isinstance(order, dict)}
+        live_order_ids = {_extract_order_id(order) for order in live_orders}
         live_order_ids = {order_id for order_id in live_order_ids if order_id}
 
         trades = self._trades_reader.fetch_trades()
@@ -124,19 +142,28 @@ class PositionSyncService:
 
     def _scan_open_positions(self) -> list[dict[str, Any]]:
         try:
-            response = self._positions_table.scan(FilterExpression=Attr("state").eq("OPEN"))
+            response: dict[str, Any] = self._positions_table.scan(
+                FilterExpression="#state = :open",
+                ExpressionAttributeNames={"#state": "state"},
+                ExpressionAttributeValues={":open": "OPEN"},
+            )
         except Exception as exc:
             logger.warning("position_sync.scan_failed", error=str(exc))
             return []
 
-        items = response.get("Items", [])
-        if not isinstance(items, list):
+        items_raw: Any = response.get("Items", [])
+        if not isinstance(items_raw, list):
             return []
+        items_list = cast(list[Any], items_raw)
 
         normalized: list[dict[str, Any]] = []
-        for item in items:
+        for item in items_list:
             if isinstance(item, dict):
-                normalized.append(dict(item))
+                item_map = cast(dict[Any, Any], item)
+                normalized_item: dict[str, Any] = {}
+                for key, value in item_map.items():
+                    normalized_item[str(key)] = value
+                normalized.append(normalized_item)
         return normalized
 
     def _close_position_in_db(self, position: dict[str, Any], realized_pnl: float) -> bool:
@@ -158,11 +185,12 @@ class PositionSyncService:
                     ":closed": "CLOSED",
                     ":pnl": Decimal(str(realized_pnl)),
                     ":closed_at": utc_now().isoformat(),
+                    ":open": "OPEN",
                 },
-                ConditionExpression=Attr("state").eq("OPEN"),
+                ConditionExpression="#state = :open",
             )
-        except ClientError as exc:
-            error_code = str(exc.response.get("Error", {}).get("Code", ""))
+        except Exception as exc:
+            error_code = _extract_client_error_code(exc)
             if error_code == "ConditionalCheckFailedException":
                 logger.debug(
                     "position_sync.close_skipped_already_closed",
@@ -170,14 +198,6 @@ class PositionSyncService:
                     order_id=order_id,
                 )
                 return False
-            logger.warning(
-                "position_sync.close_failed",
-                market_id=market_id,
-                order_id=order_id,
-                error=str(exc),
-            )
-            return False
-        except Exception as exc:
             logger.warning(
                 "position_sync.close_failed",
                 market_id=market_id,
@@ -259,8 +279,6 @@ def _calculate_realized_pnl(order_id: str, trades: list[dict[str, Any]]) -> floa
     pnl = 0.0
     matched = False
     for trade in trades:
-        if not isinstance(trade, dict):
-            continue
         trade_order_id = _extract_order_id(trade)
         if trade_order_id != needle:
             continue
@@ -281,6 +299,21 @@ def _calculate_realized_pnl(order_id: str, trades: list[dict[str, Any]]) -> floa
     if not matched:
         return 0.0
     return float(pnl)
+
+
+def _extract_client_error_code(exc: Exception) -> str:
+    response: Any = getattr(exc, "response", None)
+    if not isinstance(response, dict):
+        return ""
+    response_map = cast(dict[str, Any], response)
+    error_payload = response_map.get("Error")
+    if not isinstance(error_payload, dict):
+        return ""
+    error_map = cast(dict[str, Any], error_payload)
+    code = error_map.get("Code")
+    if code is None:
+        return ""
+    return str(code)
 
 
 def _resolve_base_stake() -> float:

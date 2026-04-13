@@ -72,9 +72,10 @@ class _BinanceRestExchange:
             try:
                 response = await self._client.get(url, params=params)
                 response.raise_for_status()
-                payload = response.json()
-                if not isinstance(payload, list):
+                payload_obj = response.json()
+                if not isinstance(payload_obj, list):
                     raise RuntimeError("Binance REST returned invalid payload")
+                payload = cast(list[list[Any] | tuple[Any, ...]], payload_obj)
                 rows: list[list[float]] = []
                 for item in payload:
                     if not isinstance(item, (list, tuple)) or len(item) < 6:
@@ -230,7 +231,6 @@ class BTCBacktester:
         If unavailable or failing, fallback to websocket `watch_ohlcv` to keep
         the backtester operational on runtime environments exposing only watch.
         """
-        cfg = self._config.ml.backtester
         target_rows = max(500, min(3000, int(months) * 500))
 
         exchange_factory = self._exchange_factory or self._default_exchange_factory
@@ -275,7 +275,7 @@ class BTCBacktester:
 
         for page in range(pages):
             page_since = since_ms + page * per_page * tf_millis
-            rows: list[Any] | None = None
+            rows: list[object] | None = None
             last_error: Exception | None = None
             for attempt in range(1, 4):
                 try:
@@ -313,7 +313,7 @@ class BTCBacktester:
         stagnant_rounds = 0
 
         for round_idx in range(12):
-            rows: list[Any] | None = None
+            rows: list[object] | None = None
             last_error: Exception | None = None
             for attempt in range(1, 4):
                 try:
@@ -353,23 +353,24 @@ class BTCBacktester:
         return all_rows[-target_rows:]
 
     @staticmethod
-    def _extend_candles(*, rows: list[Any], out: list[list[float]], seen_ts: set[int]) -> None:
+    def _extend_candles(*, rows: list[object], out: list[list[float]], seen_ts: set[int]) -> None:
         for raw_row in rows:
-            if not isinstance(raw_row, (list, tuple)) or len(raw_row) < 6:
+            if not isinstance(raw_row, (list, tuple)) or len(raw_row) < 6: # type: ignore
                 continue
+            row = cast(list[Any] | tuple[Any, ...], raw_row)
             try:
-                ts = int(float(raw_row[0]))
+                ts = int(float(row[0]))
                 if ts in seen_ts:
                     continue
                 seen_ts.add(ts)
                 out.append(
                     [
-                        float(raw_row[0]),
-                        float(raw_row[1]),
-                        float(raw_row[2]),
-                        float(raw_row[3]),
-                        float(raw_row[4]),
-                        float(raw_row[5]),
+                        float(row[0]),
+                        float(row[1]),
+                        float(row[2]),
+                        float(row[3]),
+                        float(row[4]),
+                        float(row[5]),
                     ]
                 )
             except (TypeError, ValueError):

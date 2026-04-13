@@ -5,7 +5,7 @@ import binascii
 import hashlib
 import hmac
 import time
-from typing import Any
+from typing import Any, cast
 
 import httpx
 import structlog
@@ -68,7 +68,7 @@ class TradesReader:
             ]
         )
 
-    def fetch_trades(self) -> list[dict]:
+    def fetch_trades(self) -> list[dict[str, Any]]:
         self._last_fetch_failed = False
         if not self.is_configured():
             self._last_fetch_failed = True
@@ -106,19 +106,20 @@ class TradesReader:
             return []
 
         raw = self._extract_trades(payload)
-        normalized: list[dict] = []
+        normalized: list[dict[str, Any]] = []
         for item in raw:
             if isinstance(item, dict):
-                normalized.append(dict(item))
+                item_map = cast(dict[str, Any], item)
+                normalized.append(dict(item_map))
         return normalized
 
-    def fetch_trades_for_order(self, order_id: str) -> list[dict]:
+    def fetch_trades_for_order(self, order_id: str) -> list[dict[str, Any]]:
         needle = str(order_id or "").strip()
         if not needle:
             return []
 
         trades = self.fetch_trades()
-        filtered: list[dict] = []
+        filtered: list[dict[str, Any]] = []
         for trade in trades:
             trade_order_id = _extract_order_id(trade)
             if trade_order_id == needle:
@@ -128,12 +129,13 @@ class TradesReader:
     @staticmethod
     def _extract_trades(payload: Any) -> list[Any]:
         if isinstance(payload, list):
-            return payload
+            return cast(list[Any], payload)
         if isinstance(payload, dict):
+            payload_map = cast(dict[str, Any], payload)
             for key in ("data", "trades", "items"):
-                value = payload.get(key)
+                value = payload_map.get(key)
                 if isinstance(value, list):
-                    return value
+                    return cast(list[Any], value)
         return []
 
     def _secret_bytes(self) -> bytes:

@@ -7,7 +7,7 @@ import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal, ROUND_DOWN
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 import httpx
 
@@ -23,13 +23,15 @@ def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def _to_decimal(value: Any) -> Any:
+def _to_decimal(value: object) -> object:
     if isinstance(value, float):
         return Decimal(str(value))
     if isinstance(value, dict):
-        return {str(key): _to_decimal(inner) for key, inner in value.items()}
+        dict_value = cast(dict[object, object], value)
+        return {str(key): _to_decimal(inner) for key, inner in dict_value.items()}
     if isinstance(value, list):
-        return [_to_decimal(item) for item in value]
+        list_value = cast(list[object], value)
+        return [_to_decimal(item) for item in list_value]
     return value
 
 
@@ -330,26 +332,34 @@ class BTCExecutor:
         except Exception:
             return None
 
-        rows: list[Any]
+        rows: list[object]
         if isinstance(payload, list):
-            rows = payload
+            rows = cast(list[object], payload)
         elif isinstance(payload, dict):
-            candidate = payload.get("data")
-            rows = candidate if isinstance(candidate, list) else []
+            payload_dict = cast(dict[str, object], payload)
+            candidate = payload_dict.get("data")
+            rows = cast(list[object], candidate) if isinstance(candidate, list) else []
         else:
             rows = []
 
         for row in rows:
             if not isinstance(row, dict):
                 continue
-            row_token = str(row.get("asset_id") or row.get("token_id") or row.get("assetId") or "").strip()
+            row_dict = cast(dict[str, object], row)
+            row_token = str(
+                row_dict.get("asset_id") or row_dict.get("token_id") or row_dict.get("assetId") or ""
+            ).strip()
             if row_token and row_token != token:
                 continue
-            asks = row.get("asks")
-            if not isinstance(asks, list):
+            asks_obj = row_dict.get("asks")
+            if not isinstance(asks_obj, list):
                 continue
+            asks = cast(list[object], asks_obj)
             prices = [
-                self._coerce_float(item.get("price") if isinstance(item, dict) else item, default=-1.0)
+                self._coerce_float(
+                    cast(dict[str, object], item).get("price") if isinstance(item, dict) else item,
+                    default=-1.0,
+                )
                 for item in asks
             ]
             valid_prices = [price for price in prices if price > 0]
@@ -447,14 +457,17 @@ class BTCExecutor:
             return None
         payload = response.json()
         if isinstance(payload, list):
-            for item in payload:
-                if isinstance(item, dict) and str(item.get("id")) == market_id:
-                    return item
-            if payload and isinstance(payload[0], dict):
-                return payload[0]
+            payload_list = cast(list[object], payload)
+            for item in payload_list:
+                if isinstance(item, dict):
+                    item_dict = cast(dict[str, object], item)
+                    if str(item_dict.get("id")) == market_id:
+                        return cast(dict[str, Any], item_dict)
+            if payload_list and isinstance(payload_list[0], dict):
+                return cast(dict[str, Any], payload_list[0])
             return None
         if isinstance(payload, dict):
-            return payload
+            return cast(dict[str, Any], payload)
         return None
 
     def _resolve_winner(self, snapshot: dict[str, Any] | None) -> Literal["YES", "NO"] | None:
@@ -497,7 +510,7 @@ class BTCExecutor:
     ) -> None:
         if not self._trades_storage_available:
             return
-        item = {
+        item: dict[str, object] = {
             "pk": f"BTC_TRADE#{position.order_id}",
             "sk": "META",
             "trade_id": position.order_id,
@@ -551,7 +564,7 @@ class BTCExecutor:
         if value is None:
             return []
         if isinstance(value, list):
-            return value
+            return cast(list[Any], value)
         if isinstance(value, str):
             text = value.strip()
             if not text:
@@ -560,7 +573,7 @@ class BTCExecutor:
                 parsed = json.loads(text)
             except json.JSONDecodeError:
                 return []
-            return parsed if isinstance(parsed, list) else []
+            return cast(list[Any], parsed) if isinstance(parsed, list) else []
         return []
 
     @staticmethod

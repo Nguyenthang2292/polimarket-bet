@@ -162,6 +162,12 @@ class MLBacktesterConfig:
 
 
 @dataclass(slots=True)
+class MLAutoPipelineConfig:
+    enabled: bool = False
+    interval_hours: int = 1
+
+
+@dataclass(slots=True)
 class MLConfig:
     enabled: bool = False
     probability_threshold: float = 0.60
@@ -170,6 +176,18 @@ class MLConfig:
     ensemble_weights: EnsembleWeights = field(default_factory=EnsembleWeights)
     model_dir: str = "models/btc_ml"
     backtester: MLBacktesterConfig = field(default_factory=MLBacktesterConfig)
+    auto_pipeline: MLAutoPipelineConfig = field(default_factory=MLAutoPipelineConfig)
+
+
+@dataclass(slots=True)
+class BTCVisionFilterConfig:
+    enabled: bool = True
+    confidence_threshold: float = 0.70
+    timeout_ms: int = 8_000
+    timeframe: str = "1m"
+    lookback_candles: int = 60
+    image_dir: str = "runtime/btc_auto/vision"
+    keep_latest_only: bool = True
 
 
 @dataclass(slots=True)
@@ -182,6 +200,7 @@ class BTCAutoConfig:
     session: BTCSessionConfig = field(default_factory=BTCSessionConfig)
     unresolved: BTCUnresolvedConfig = field(default_factory=BTCUnresolvedConfig)
     ml: MLConfig = field(default_factory=MLConfig)
+    vision_filter: BTCVisionFilterConfig = field(default_factory=BTCVisionFilterConfig)
 
     @classmethod
     def from_mapping(cls, raw: dict[str, Any] | None) -> "BTCAutoConfig":
@@ -193,6 +212,7 @@ class BTCAutoConfig:
         session_raw = _as_mapping(payload.get("session"))
         unresolved_raw = _as_mapping(payload.get("unresolved"))
         ml_raw = _as_mapping(payload.get("ml"))
+        vision_filter_raw = _as_mapping(payload.get("vision_filter"))
 
         profile = str(signal_raw.get("preset_profile", "momentum")).strip().lower() or "momentum"
         if profile not in PRESET_WEIGHTS and profile != "custom":
@@ -284,6 +304,7 @@ class BTCAutoConfig:
         )
 
         backtester_raw = _as_mapping(ml_raw.get("backtester"))
+        auto_pipeline_raw = _as_mapping(ml_raw.get("auto_pipeline"))
         ensemble_raw = _as_mapping(ml_raw.get("ensemble_weights"))
         ensemble_weights = EnsembleWeights(
             xgboost=max(0.0, _coerce_float(ensemble_raw.get("xgboost"), 0.50)),
@@ -308,6 +329,26 @@ class BTCAutoConfig:
                 symbol=str(backtester_raw.get("symbol", "BTC/USDT")),
                 timeframe=str(backtester_raw.get("timeframe", "1m")),
             ),
+            auto_pipeline=MLAutoPipelineConfig(
+                enabled=_coerce_bool(auto_pipeline_raw.get("enabled", False), False),
+                interval_hours=min(
+                    max(1, _coerce_int(auto_pipeline_raw.get("interval_hours"), 1)),
+                    24,
+                ),
+            ),
+        )
+        vision_filter = BTCVisionFilterConfig(
+            enabled=_coerce_bool(vision_filter_raw.get("enabled", True), True),
+            confidence_threshold=max(
+                0.0,
+                min(1.0, _coerce_float(vision_filter_raw.get("confidence_threshold"), 0.70)),
+            ),
+            timeout_ms=max(1_000, _coerce_int(vision_filter_raw.get("timeout_ms"), 8_000)),
+            timeframe=str(vision_filter_raw.get("timeframe", "1m")).strip() or "1m",
+            lookback_candles=max(20, _coerce_int(vision_filter_raw.get("lookback_candles"), 60)),
+            image_dir=str(vision_filter_raw.get("image_dir", "runtime/btc_auto/vision")).strip()
+            or "runtime/btc_auto/vision",
+            keep_latest_only=_coerce_bool(vision_filter_raw.get("keep_latest_only", True), True),
         )
         return cls(
             enabled=bool(payload.get("enabled", False)),
@@ -318,6 +359,7 @@ class BTCAutoConfig:
             session=session,
             unresolved=unresolved,
             ml=ml,
+            vision_filter=vision_filter,
         )
 
     def as_dict(self) -> dict[str, Any]:
@@ -382,6 +424,19 @@ class BTCAutoConfig:
                     "symbol": self.ml.backtester.symbol,
                     "timeframe": self.ml.backtester.timeframe,
                 },
+                "auto_pipeline": {
+                    "enabled": self.ml.auto_pipeline.enabled,
+                    "interval_hours": self.ml.auto_pipeline.interval_hours,
+                },
+            },
+            "vision_filter": {
+                "enabled": self.vision_filter.enabled,
+                "confidence_threshold": self.vision_filter.confidence_threshold,
+                "timeout_ms": self.vision_filter.timeout_ms,
+                "timeframe": self.vision_filter.timeframe,
+                "lookback_candles": self.vision_filter.lookback_candles,
+                "image_dir": self.vision_filter.image_dir,
+                "keep_latest_only": self.vision_filter.keep_latest_only,
             },
         }
 

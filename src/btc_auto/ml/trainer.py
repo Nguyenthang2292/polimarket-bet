@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Callable, cast
+from uuid import uuid4
 
 import numpy as np
 import numpy.typing as npt
@@ -78,9 +80,9 @@ class BTCMLTrainer:
 
         model_dir = Path(self._config.ml.model_dir)
         model_dir.mkdir(parents=True, exist_ok=True)
-        await asyncio.to_thread(self._xgb.save, model_dir / "xgboost.pkl")
-        await asyncio.to_thread(self._lstm.save, model_dir / "lstm_state.pt")
-        await asyncio.to_thread(self._bayes.save, model_dir / "bayesian_buckets.pkl")
+        await asyncio.to_thread(self._atomic_save_artifact, model_dir / "xgboost.pkl", self._xgb.save)
+        await asyncio.to_thread(self._atomic_save_artifact, model_dir / "lstm_state.pt", self._lstm.save)
+        await asyncio.to_thread(self._atomic_save_artifact, model_dir / "bayesian_buckets.pkl", self._bayes.save)
         if progress_callback:
             progress_callback("save", 1.0)
 
@@ -168,6 +170,16 @@ class BTCMLTrainer:
             return x_values, y_values
 
         raise TypeError("Unsupported backtester data format")
+
+    @staticmethod
+    def _atomic_save_artifact(target_path: Path, save_fn: Callable[[Path], Any]) -> None:
+        tmp_path = target_path.with_name(f"{target_path.name}.{uuid4().hex}.tmp")
+        try:
+            save_fn(tmp_path)
+            os.replace(tmp_path, target_path)
+        finally:
+            if tmp_path.exists():
+                tmp_path.unlink(missing_ok=True)
 
     @staticmethod
     def _build_sequences(x_values: Float32Array, seq_len: int) -> tuple[Float32Array, Int64Array]:

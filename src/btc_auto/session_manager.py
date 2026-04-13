@@ -12,6 +12,7 @@ from src.db.engine import get_table
 # Reading the latest session requires two cheap get_item calls instead of a
 # full table scan, which is unbounded in cost as history grows.
 _LATEST_PK = "BTC_SESSION_LATEST"
+_THRESHOLD_EPSILON = 1e-9
 
 
 def _utc_now() -> datetime:
@@ -62,6 +63,8 @@ class SessionState:
     pnl_pct: float = 0.0
     tp_target_pct: float = 0.0
     sl_floor_pct: float = 0.0
+    tp_target_value: float = 0.0
+    sl_floor_value: float = 0.0
     trades_won: int = 0
     trades_lost: int = 0
     active_position: dict[str, Any] | None = None
@@ -95,14 +98,19 @@ class BTCSessionManager:
         config_snapshot: dict[str, Any] | None = None,
     ) -> None:
         now = _utc_now()
+        capital_value = float(capital)
+        tp_pct_value = float(tp_pct)
+        sl_pct_value = float(sl_pct)
         self._state = SessionState(
             session_id=f"btc_{int(now.timestamp())}",
             status="RUNNING",
-            capital_initial=float(capital),
-            capital_current=float(capital),
+            capital_initial=capital_value,
+            capital_current=capital_value,
             pnl_pct=0.0,
-            tp_target_pct=float(tp_pct),
-            sl_floor_pct=float(sl_pct),
+            tp_target_pct=tp_pct_value,
+            sl_floor_pct=sl_pct_value,
+            tp_target_value=capital_value * (1.0 + (tp_pct_value / 100.0)),
+            sl_floor_value=capital_value * (1.0 - (sl_pct_value / 100.0)),
             trades_won=0,
             trades_lost=0,
             active_position=None,
@@ -179,6 +187,22 @@ class BTCSessionManager:
         self._persist()
         return stop_reason
 
+    def update_runtime_thresholds(self, *, tp_pct: float, sl_pct: float) -> None:
+        tp_value = max(0.0, float(tp_pct))
+        sl_value = max(0.0, float(sl_pct))
+        self._state.tp_target_pct = tp_value
+        self._state.sl_floor_pct = sl_value
+
+        capital_base = float(self._state.capital_initial)
+        if capital_base > 0.0:
+            self._state.tp_target_value = capital_base * (1.0 + (tp_value / 100.0))
+            self._state.sl_floor_value = capital_base * (1.0 - (sl_value / 100.0))
+        else:
+            self._state.tp_target_value = 0.0
+            self._state.sl_floor_value = 0.0
+        self._state.pnl_pct = self._compute_pnl_pct()
+        self._persist()
+
     def _compute_pnl_pct(self) -> float:
         if self._state.capital_initial <= 0:
             return 0.0
@@ -187,12 +211,27 @@ class BTCSessionManager:
         ) * 100.0
 
     def _check_tp_sl(self) -> str | None:
-        pnl_pct = self._compute_pnl_pct()
-        if pnl_pct >= self._state.tp_target_pct:
+        tp_target_value = self._resolve_tp_target_value()
+        if tp_target_value > 0.0 and (self._state.capital_current + _THRESHOLD_EPSILON) >= tp_target_value:
             return "TP_HIT"
-        if pnl_pct <= -self._state.sl_floor_pct:
+        sl_floor_value = self._resolve_sl_floor_value()
+        if self._state.capital_initial > 0.0 and (self._state.capital_current - _THRESHOLD_EPSILON) <= sl_floor_value:
             return "SL_HIT"
         return None
+
+    def _resolve_tp_target_value(self) -> float:
+        if self._state.tp_target_value > 0.0:
+            return self._state.tp_target_value
+        if self._state.capital_initial <= 0.0:
+            return 0.0
+        return self._state.capital_initial * (1.0 + (self._state.tp_target_pct / 100.0))
+
+    def _resolve_sl_floor_value(self) -> float:
+        if self._state.sl_floor_value != 0.0:
+            return self._state.sl_floor_value
+        if self._state.capital_initial <= 0.0:
+            return 0.0
+        return self._state.capital_initial * (1.0 - (self._state.sl_floor_pct / 100.0))
 
     @staticmethod
     def _extract_order_id(record: dict[str, Any]) -> str:
@@ -236,6 +275,8 @@ class BTCSessionManager:
             "pnl_pct": self._state.pnl_pct,
             "tp_target_pct": self._state.tp_target_pct,
             "sl_floor_pct": self._state.sl_floor_pct,
+            "tp_target_value": self._resolve_tp_target_value(),
+            "sl_floor_value": self._resolve_sl_floor_value(),
             "trades_won": self._state.trades_won,
             "trades_lost": self._state.trades_lost,
             "active_position": self._state.active_position,
@@ -297,6 +338,22 @@ class BTCSessionManager:
             pnl_pct=float(latest.get("pnl_pct") or 0.0),
             tp_target_pct=float(latest.get("tp_target_pct") or 0.0),
             sl_floor_pct=float(latest.get("sl_floor_pct") or 0.0),
+            tp_target_value=float(
+                latest.get(
+                    "tp_target_value",
+                    float(latest.get("capital_initial") or 0.0)
+                    * (1.0 + (float(latest.get("tp_target_pct") or 0.0) / 100.0)),
+                )
+                or 0.0
+            ),
+            sl_floor_value=float(
+                latest.get(
+                    "sl_floor_value",
+                    float(latest.get("capital_initial") or 0.0)
+                    * (1.0 - (float(latest.get("sl_floor_pct") or 0.0) / 100.0)),
+                )
+                or 0.0
+            ),
             trades_won=int(latest.get("trades_won") or 0),
             trades_lost=int(latest.get("trades_lost") or 0),
             active_position=latest.get("active_position") if isinstance(latest.get("active_position"), dict) else None,

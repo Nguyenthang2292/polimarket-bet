@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import structlog
 
@@ -145,10 +145,12 @@ class MakerExecutionManager:
         if not isinstance(orders, list):
             return None
 
-        for order in orders:
+        order_rows = cast(list[object], orders)
+        for order in order_rows:
             if not isinstance(order, dict):
                 continue
-            order_id_value = str(order.get("id") or order.get("order_id") or "").strip()
+            order_dict = cast(dict[str, object], order)
+            order_id_value = str(order_dict.get("id") or order_dict.get("order_id") or "").strip()
             if order_id_value == candidate:
                 return True
         return False
@@ -159,7 +161,7 @@ class MakerExecutionManager:
         ticks = max(int(reprice_ticks), 0)
         offset = tick * ticks
 
-        target: float | None
+        target: float
         if quote.best_bid is not None:
             target = quote.best_bid + offset
             if quote.best_ask is not None:
@@ -170,9 +172,6 @@ class MakerExecutionManager:
             target = quote.midpoint + offset
         else:
             target = quote.price + offset
-
-        if target is None:
-            return None
 
         floor = tick
         ceiling = max(1.0 - tick, floor)

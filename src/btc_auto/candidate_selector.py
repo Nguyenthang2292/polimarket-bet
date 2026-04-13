@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Callable
+from typing import Protocol, TypedDict
 
 from src.btc_auto import BTCAutoConfig, SignalResult
 from src.btc_auto.market_finder import Market
@@ -11,9 +12,21 @@ from src.btc_auto.market_finder import Market
 _LOGGER = logging.getLogger(__name__)
 
 
+class SignalEngineLike(Protocol):
+    async def get_signal(self) -> SignalResult: ...
+
+
+class SymbolSignalSnapshot(TypedDict, total=False):
+    symbol: str
+    direction: str
+    score: int
+    breakdown: dict[str, float]
+    error: str
+
+
 @dataclass(slots=True)
 class TradeOpportunity:
-    """Pure value object — mô tả cơ hội giao dịch, không chứa infrastructure state."""
+    """Pure value object that describes a trade opportunity without infrastructure state."""
     symbol: str
     market: Market
     signal: SignalResult
@@ -24,17 +37,17 @@ class CandidateSelector:
     def __init__(
         self,
         config: BTCAutoConfig,
-        signal_engine_factory: Callable[[str], Any],
+        signal_engine_factory: Callable[[str], SignalEngineLike],
     ) -> None:
         self._config = config
         self._signal_engine_factory = signal_engine_factory
         self.last_ccxt_errors: int = 0
         self.last_evaluated_symbols: list[str] = []
-        self.last_symbol_signals: list[dict[str, Any]] = []
-        # Engine map cho cycle gần nhất: symbol -> engine đã chạy get_signal().
-        # _tick() lấy engine từ đây để dùng lại ML state (_latest_feature_vector)
-        # khi gọi on_trade_result() lúc trade settle — không tạo engine mới.
-        self.last_engines: dict[str, Any] = {}
+        self.last_symbol_signals: list[SymbolSignalSnapshot] = []
+        # Engine map for the latest cycle: symbol -> engine that already ran get_signal().
+        # _tick() reads the engine from here to reuse ML state (_latest_feature_vector)
+        # when calling on_trade_result() after trade settlement, without creating a new engine.
+        self.last_engines: dict[str, SignalEngineLike] = {}
 
     async def select_best_opportunity(self, markets: list[Market]) -> TradeOpportunity | None:
         opportunities: list[TradeOpportunity] = []
@@ -73,7 +86,7 @@ class CandidateSelector:
                     "symbol": symbol,
                     "direction": str(signal.direction),
                     "score": int(signal.score),
-                    "breakdown": signal.breakdown if isinstance(signal.breakdown, dict) else {},
+                    "breakdown": signal.breakdown,
                 }
             )
 

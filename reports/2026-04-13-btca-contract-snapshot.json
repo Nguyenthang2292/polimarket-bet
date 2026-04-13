@@ -1,0 +1,14 @@
+{
+  "before_method_count": 77,
+  "after_method_count": 93,
+  "missing_methods_in_after": [],
+  "before_field_count": 29,
+  "after_field_count": 32,
+  "missing_fields_in_after": [],
+  "before_emit_signature_count": 11,
+  "after_emit_signature_count": 15,
+  "missing_emit_signatures_in_after": [],
+  "before_widget_tag_count": 63,
+  "after_widget_tag_count": 69,
+  "missing_widget_tags_in_after": []
+}

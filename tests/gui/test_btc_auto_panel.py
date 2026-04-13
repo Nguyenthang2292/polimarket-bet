@@ -12,6 +12,8 @@ from types import SimpleNamespace
 
 import yaml
 
+from src.btc_auto import PRESET_WEIGHTS
+
 
 class _Ctx:
     def __enter__(self):
@@ -139,6 +141,8 @@ class _FakeSessionManager:
             pnl_pct=0.0,
             tp_target_pct=10.0,
             sl_floor_pct=15.0,
+            tp_target_value=0.0,
+            sl_floor_value=0.0,
             trades_won=0,
             trades_lost=0,
             active_position=None,
@@ -158,6 +162,8 @@ class _FakeSessionManager:
         self.state.capital_current = capital
         self.state.tp_target_pct = tp_pct
         self.state.sl_floor_pct = sl_pct
+        self.state.tp_target_value = capital * (1.0 + (tp_pct / 100.0))
+        self.state.sl_floor_value = capital * (1.0 - (sl_pct / 100.0))
 
     def stop_session(self, reason: str):
         self.state.status = "STOPPED"
@@ -191,6 +197,13 @@ class _FakeSessionManager:
         self.state.capital_current += float(pnl_usdc)
         return None
 
+    def update_runtime_thresholds(self, *, tp_pct: float, sl_pct: float) -> None:
+        self.state.tp_target_pct = float(tp_pct)
+        self.state.sl_floor_pct = float(sl_pct)
+        capital = float(self.state.capital_initial or 0.0)
+        self.state.tp_target_value = capital * (1.0 + (self.state.tp_target_pct / 100.0))
+        self.state.sl_floor_value = capital * (1.0 - (self.state.sl_floor_pct / 100.0))
+
 
 class _FakeSignalEngine:
     def __init__(self, *args, **kwargs):
@@ -221,6 +234,23 @@ class _FakeExecutor:
 
     async def cancel_all(self):
         return None
+
+
+class _FakeVisionFilter:
+    def __init__(self, *args, **kwargs):
+        _ = (args, kwargs)
+        self.result = SimpleNamespace(
+            allow=True,
+            reason_code="VISION_FILTER_APPROVED",
+            reason_text="approved",
+            as_skip_detail=lambda: {"code": "VISION_FILTER_APPROVED", "message": "approved"},
+        )
+
+    def update_config(self, config):
+        self.config = config
+
+    async def evaluate(self, **_kwargs):
+        return self.result
 
 
 class _FakeTPProxy:
@@ -263,6 +293,7 @@ def _make_panel(*, proxy=None, tp_service=None):
     module.BTCSignalEngine = lambda *args, **kwargs: _FakeSignalEngine()
     module.BTCMarketFinder = lambda *args, **kwargs: _FakeMarketFinder()
     module.BTCExecutor = lambda *args, **kwargs: _FakeExecutor()
+    module.VisionOrderFilter = lambda *args, **kwargs: _FakeVisionFilter()
 
     with tempfile.TemporaryDirectory() as tmp:
         cfg_path = Path(tmp) / "control_config.yaml"
@@ -304,11 +335,11 @@ def test_start_stop_button_state() -> None:
 
 
 def test_profile_change_updates_weights() -> None:
-    module, panel, fake_dpg = _make_panel()
+    _, panel, fake_dpg = _make_panel()
     panel.build()
     panel._on_profile_changed(None, "trend")
 
-    for key, value in module.PRESET_WEIGHTS["trend"].items():
+    for key, value in PRESET_WEIGHTS["trend"].items():
         assert fake_dpg.values[f"btc_auto_weight_{key}"] == int(round(float(value)))
 
 
@@ -354,6 +385,33 @@ def test_ml_controls_render() -> None:
     assert "btc_auto_ml_w_xgb" in fake_dpg.values
     assert "btc_auto_ml_w_lstm" in fake_dpg.values
     assert "btc_auto_ml_w_bayes" in fake_dpg.values
+    assert "btc_auto_vision_enabled" in fake_dpg.values
+    assert "btc_auto_vision_threshold" in fake_dpg.values
+    assert "btc_auto_vision_timeout_ms" in fake_dpg.values
+
+
+def test_skip_log_includes_gemini_detail_when_available() -> None:
+    _, panel, fake_dpg = _make_panel()
+    panel.build()
+
+    panel._on_runtime_event(
+        {
+            "type": "SKIP",
+            "message": "gemini direction mismatched indicator",
+            "symbol": "BTC/USDT",
+            "skip_code": "GEMINI_DIRECTION_MISMATCH",
+            "skip_detail": {
+                "gemini_direction": "DOWN",
+                "gemini_confidence": 0.8123,
+                "message": "gemini direction mismatched indicator",
+            },
+        }
+    )
+
+    logs = str(fake_dpg.values["btc_auto_logs"])
+    assert "gemini_direction=DOWN" in logs
+    assert "gemini_confidence=0.812" in logs
+    assert "reason=gemini direction mismatched indicator" in logs
 
 
 def test_backtest_button_emits_progress() -> None:
@@ -429,6 +487,27 @@ def test_fallback_symbol_label_is_rendered() -> None:
     assert "btc_auto_fallback_symbol" in fake_dpg.values
 
 
+def test_idle_targets_fallback_to_ui_capital_tp_sl_values() -> None:
+    _, panel, fake_dpg = _make_panel()
+    panel.build()
+
+    state = panel._session_manager.get_state()
+    state.status = "IDLE"
+    state.capital_initial = 0.0
+    state.tp_target_pct = 0.0
+    state.sl_floor_pct = 0.0
+    state.tp_target_value = 0.0
+    state.sl_floor_value = 0.0
+
+    fake_dpg.set_value("btc_auto_capital", 13.703)
+    fake_dpg.set_value("btc_auto_tp_pct", 30.0)
+    fake_dpg.set_value("btc_auto_sl_pct", 50.0)
+
+    panel._sync_ui_from_state()
+
+    assert fake_dpg.values["btc_auto_targets"] == "TP target: $17.81 | SL floor: $6.85"
+
+
 def test_btca_tp_render_positions_supports_expand_detail_and_override_controls() -> None:
     _, panel, fake_dpg = _make_panel()
     panel.build()
@@ -485,7 +564,7 @@ def test_btca_tp_override_actions_delegate_to_service() -> None:
     assert fake_dpg.values["btca_tp_override_input_token-1"] == 10.0
 
 
-def test_data_updated_syncs_capital_from_effective_balance() -> None:
+def test_data_updated_syncs_capital_from_effective_balance_when_session_not_running() -> None:
     _, panel, fake_dpg = _make_panel()
     panel.build()
 
@@ -500,6 +579,24 @@ def test_data_updated_syncs_capital_from_effective_balance() -> None:
     )
 
     assert float(fake_dpg.values["btc_auto_capital"]) == 456.75
+
+
+def test_data_updated_does_not_sync_capital_while_session_running() -> None:
+    _, panel, fake_dpg = _make_panel()
+    panel.build()
+
+    panel._session_manager.start_session(capital=100.0, tp_pct=10.0, sl_pct=15.0, config_snapshot=None)
+    fake_dpg.set_value("btc_auto_capital", 100.0)
+    panel._on_data_updated(
+        {
+            "account_balance": {
+                "account_balance": 321.5,
+                "effective_balance": 456.75,
+            }
+        }
+    )
+
+    assert float(fake_dpg.values["btc_auto_capital"]) == 100.0
 
 
 def test_data_updated_falls_back_to_account_balance_when_effective_missing() -> None:
@@ -533,6 +630,25 @@ def test_start_session_pushes_latest_ui_config_into_executor() -> None:
     assert hasattr(executor, "update_calls")
     assert int(executor.update_calls) >= 1
     assert float(executor.config.sizing.fixed_amount_usdc) == 1.0
+
+
+def test_apply_session_config_updates_running_session_targets() -> None:
+    _, panel, fake_dpg = _make_panel()
+    panel.build()
+    panel._save_config = lambda _config: None
+
+    panel._session_manager.start_session(capital=100.0, tp_pct=10.0, sl_pct=15.0, config_snapshot=None)
+    fake_dpg.set_value("btc_auto_tp_pct", 30.0)
+    fake_dpg.set_value("btc_auto_sl_pct", 40.0)
+
+    panel._on_apply_session_config()
+
+    state = panel._session_manager.get_state()
+    assert state.tp_target_pct == 30.0
+    assert state.sl_floor_pct == 40.0
+    assert state.tp_target_value == 130.0
+    assert state.sl_floor_value == 60.0
+    assert fake_dpg.values["btc_auto_targets"] == "TP target: $130.00 | SL floor: $60.00"
 
 
 def test_tick_unlocks_expired_unresolved_position_after_grace_timeout() -> None:
@@ -651,3 +767,92 @@ def test_tick_reconciles_deferred_unresolved_only_once() -> None:
     assert panel._executor.result_calls == 1
     assert state.unresolved_positions == []
     assert state.capital_current == 105.0
+
+
+def test_tick_skips_when_vision_filter_rejects() -> None:
+    _, panel, _fake_dpg = _make_panel()
+    state = panel._session_manager.get_state()
+    state.status = "RUNNING"
+    panel._entry_locked_by_auto_ml = False
+    emitted: list[dict[str, object]] = []
+    panel._emit_runtime = lambda payload: emitted.append(dict(payload))
+
+    market = SimpleNamespace(
+        market_id="m-vision",
+        yes_ratio_pct=60.0,
+        closes_at=datetime.now(timezone.utc) + timedelta(minutes=5),
+        liquidity=100.0,
+        ccxt_symbol="BTC/USDT",
+    )
+    signal = SimpleNamespace(direction="UP", score=71, breakdown={"ml_passes_gate": 1.0})
+    panel._market_finder = SimpleNamespace(last_cycle_stats={"gamma_markets": 1, "parsed_markets": 1, "reject_counts": {}}, find_symbol_candidates=lambda: asyncio.sleep(0, result=[market]))
+    panel._candidate_selector = SimpleNamespace(
+        select_best_opportunity=lambda _markets: asyncio.sleep(0, result=SimpleNamespace(symbol="BTC/USDT", market=market, signal=signal)),
+        last_engines={},
+    )
+    panel._signal_engine = _FakeSignalEngine()
+    panel._executor = SimpleNamespace(place_order=lambda **_kwargs: asyncio.sleep(0, result=None))
+    panel._vision_filter.result = SimpleNamespace(
+        allow=False,
+        reason_code="GEMINI_DIRECTION_MISMATCH",
+        reason_text="gemini direction mismatched indicator",
+        as_skip_detail=lambda: {"code": "GEMINI_DIRECTION_MISMATCH", "message": "gemini direction mismatched indicator"},
+    )
+
+    asyncio.run(panel._tick())
+
+    assert any(item.get("skip_code") == "GEMINI_DIRECTION_MISMATCH" for item in emitted)
+
+
+def test_auto_ml_controls_are_rendered() -> None:
+    _, panel, fake_dpg = _make_panel()
+    panel.build()
+
+    assert "btc_auto_ml_auto_enabled" in fake_dpg.values
+    assert "btc_auto_ml_auto_interval_hours" in fake_dpg.values
+    assert "btc_auto_ml_auto_next_run" in fake_dpg.values
+    assert "btc_auto_ml_auto_status" in fake_dpg.values
+    assert "btc_auto_ml_auto_lock_state" in fake_dpg.values
+    assert "btc_auto_ml_auto_last_run" in fake_dpg.values
+
+
+def test_auto_ml_state_event_locks_manual_buttons() -> None:
+    _, panel, fake_dpg = _make_panel()
+    panel.build()
+
+    panel._on_auto_ml_state_event(
+        {
+            "status": "RUNNING",
+            "next_run_at": None,
+            "entry_lock": True,
+            "busy": True,
+            "last_run_started_at": datetime.now(timezone.utc).isoformat(),
+            "last_run_finished_at": None,
+            "last_error": None,
+            "interval_hours": 1,
+            "enabled": True,
+        }
+    )
+
+    assert fake_dpg.values["btc_auto_ml_auto_lock_state"] == "ON"
+    assert fake_dpg.configured["btc_auto_ml_btn_backtest"]["enabled"] is False
+    assert fake_dpg.configured["btc_auto_ml_btn_train"]["enabled"] is False
+
+
+def test_auto_ml_failed_event_stops_session() -> None:
+    _, panel, _fake_dpg = _make_panel()
+    panel.build()
+    panel._session_manager.start_session(capital=100.0, tp_pct=10.0, sl_pct=15.0, config_snapshot=None)
+
+    panel._on_auto_ml_failed_event(
+        {
+            "error_type": "RuntimeError",
+            "error": "train failed",
+            "phase": "train",
+            "trace_tail": "RuntimeError: train failed",
+            "stopped_session_reason": "AUTO_ML_FAILED",
+        }
+    )
+
+    assert panel._session_manager.get_state().status == "STOPPED"
+    assert panel._session_manager.get_state().stopped_reason == "AUTO_ML_FAILED"

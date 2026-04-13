@@ -4,7 +4,15 @@ import asyncio
 from types import SimpleNamespace
 
 from src.btc_auto import BTCAutoConfig
-from src.btc_auto.signal_engine import BTCSignalEngine, _rsi
+from src.btc_auto.signal_engine import (
+    BTCSignalEngine,
+    _close_exchange,
+    _fallback_exchanges,
+    _is_symbol_missing_error,
+    _macd,
+    _rsi,
+    _symbol_variants,
+)
 
 
 def _fake_candles(count: int = 60) -> list[list[float]]:
@@ -327,4 +335,65 @@ def test_fetch_ohlcv_non_symbol_error_does_not_trigger_exchange_fallback() -> No
         assert "timeout" in str(exc).lower()
 
     assert all(exchange_name == "binance" for exchange_name, _ in attempted)
+
+
+def test_engine_uses_equal_weights_when_config_weights_total_non_positive() -> None:
+    cfg = BTCAutoConfig()
+    cfg.signal.weights = {
+        "rsi": 0.0,
+        "ema_cross": 0.0,
+        "macd": 0.0,
+        "volume": 0.0,
+        "bollinger": 0.0,
+    }
+    engine = BTCSignalEngine(config=cfg, exchange_factory=lambda _name: None)
+    weights = engine._weights  # noqa: SLF001
+    assert all(abs(value - 0.2) < 1e-9 for value in weights.values())
+
+
+def test_get_signal_from_insufficient_candles_returns_neutral_reason() -> None:
+    engine = BTCSignalEngine(config=BTCAutoConfig(), exchange_factory=lambda _name: None)
+    result = engine.get_signal_from_candles([[0, 1, 1, 1, 1, 1]])
+    assert result.direction == "NEUTRAL"
+    assert result.breakdown["reason_insufficient_candles"] == 1.0
+
+
+def test_on_trade_result_ignores_ml_errors() -> None:
+    class _BrokenML:
+        def on_trade_result(self, **_kwargs):  # noqa: ANN003
+            raise RuntimeError("boom")
+
+    engine = BTCSignalEngine(config=BTCAutoConfig(), exchange_factory=lambda _name: None, ml_signal_engine=_BrokenML())
+    engine._latest_feature_vector = {"x": 1}  # noqa: SLF001
+    engine.on_trade_result(won=True, signal_direction="UP")
+
+
+def test_symbol_variants_and_fallback_exchange_helpers() -> None:
+    assert _symbol_variants("BTC/USDT") == ["BTC/USDT", "BTC/USD", "BTC/USDC"]
+    assert _symbol_variants("ETH/JPY") == ["ETH/JPY", "ETH/USDT", "ETH/USD", "ETH/USDC"]
+    assert _fallback_exchanges("bybit", "HYPE")[0] == "okx"
+
+
+def test_symbol_missing_error_matcher() -> None:
+    assert _is_symbol_missing_error(RuntimeError("INVALID SYMBOL"))
+    assert _is_symbol_missing_error(RuntimeError("exchange does not have market symbol BTC/USDT"))
+    assert not _is_symbol_missing_error(RuntimeError("network timeout"))
+
+
+def test_macd_short_series_returns_same_macd_and_signal() -> None:
+    macd_line, signal_line = _macd([100.0, 101.0, 102.0], fast=12, slow=26, signal=9)
+    assert macd_line == signal_line
+
+
+def test_close_exchange_handles_sync_and_async_close_without_raising() -> None:
+    class _SyncClose:
+        def close(self) -> None:
+            return None
+
+    class _AsyncClose:
+        async def close(self) -> None:
+            return None
+
+    asyncio.run(_close_exchange(_SyncClose()))
+    asyncio.run(_close_exchange(_AsyncClose()))
 

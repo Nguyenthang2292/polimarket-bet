@@ -1,0 +1,155 @@
+from __future__ import annotations
+
+import pytest
+
+from src.btc_auto import BTCAutoConfig, PRESET_WEIGHTS
+
+
+def test_from_mapping_clamps_swaps_and_sanitizes_values() -> None:
+    cfg = BTCAutoConfig.from_mapping(
+        {
+            "enabled": True,
+            "signal": {
+                "score_threshold": 0,
+                "candles_lookback": 1,
+                "poll_interval_sec": 0,
+                "preset_profile": "not-supported",
+            },
+            "entry": {
+                "poly_ratio_min": 90,
+                "poly_ratio_max": 10,
+                "execution_mode": "invalid",
+                "market_like_best_ask_buffer_ticks": -1,
+                "market_like_fok_retry_attempts": 0,
+                "market_like_fok_retry_delay_ms": -100,
+            },
+            "market_selection": {
+                "close_window_min_sec": 500,
+                "close_window_max_sec": 100,
+                "min_liquidity": -9,
+            },
+            "sizing": {
+                "mode": "unknown",
+                "fixed_amount_usdc": 0.3,
+                "kelly_fraction": 9.0,
+                "max_single_bet_usdc": 0.2,
+            },
+            "session": {"tp_pct": 0, "sl_pct": 0},
+            "btc_auto_unresolved_unlock_enabled": "false",
+            "btc_auto_unresolved_grace_sec": -1,
+            "btc_auto_unresolved_max_queue": 0,
+            "ml": {
+                "enabled": True,
+                "probability_threshold": 9.0,
+                "sequence_length": 1,
+                "online_update_batch_size": 0,
+                "model_dir": "   ",
+                "backtester": {"months_history": 0},
+                "auto_pipeline": {"enabled": "yes", "interval_hours": 999},
+            },
+            "vision_filter": {
+                "enabled": "on",
+                "confidence_threshold": 2.0,
+                "timeout_ms": 10,
+                "timeframe": "  ",
+                "lookback_candles": 1,
+                "image_dir": "  ",
+                "keep_latest_only": "off",
+            },
+        }
+    )
+
+    assert cfg.enabled is True
+
+    assert cfg.signal.preset_profile == "momentum"
+    assert cfg.signal.score_threshold == 1
+    assert cfg.signal.candles_lookback == 20
+    assert cfg.signal.poll_interval_sec == 5
+
+    assert cfg.entry.poly_ratio_min == 10
+    assert cfg.entry.poly_ratio_max == 90
+    assert cfg.entry.execution_mode == "market_like_fok"
+    assert cfg.entry.market_like_best_ask_buffer_ticks == 0
+    assert cfg.entry.market_like_fok_retry_attempts == 1
+    assert cfg.entry.market_like_fok_retry_delay_ms == 0
+
+    assert cfg.market_selection.close_window_min_sec == 500
+    assert cfg.market_selection.close_window_max_sec == 500
+    assert cfg.market_selection.min_liquidity == 0.0
+
+    assert cfg.sizing.mode == "fixed"
+    assert cfg.sizing.fixed_amount_usdc == 1.0
+    assert cfg.sizing.kelly_fraction == 1.0
+    assert cfg.sizing.max_single_bet_usdc == 1.0
+
+    assert cfg.session.tp_pct == 0.1
+    assert cfg.session.sl_pct == 0.1
+    assert cfg.unresolved.unlock_enabled is False
+    assert cfg.unresolved.grace_sec == 0
+    assert cfg.unresolved.max_queue == 1
+
+    assert cfg.ml.enabled is True
+    assert cfg.ml.probability_threshold == 1.0
+    assert cfg.ml.sequence_length == 5
+    assert cfg.ml.online_update_batch_size == 1
+    assert cfg.ml.model_dir == "models/btc_ml"
+    assert cfg.ml.backtester.months_history == 1
+    assert cfg.ml.auto_pipeline.enabled is True
+    assert cfg.ml.auto_pipeline.interval_hours == 24
+
+    assert cfg.vision_filter.enabled is True
+    assert cfg.vision_filter.confidence_threshold == 1.0
+    assert cfg.vision_filter.timeout_ms == 1000
+    assert cfg.vision_filter.timeframe == "1m"
+    assert cfg.vision_filter.lookback_candles == 20
+    assert cfg.vision_filter.image_dir == "runtime/btc_auto/vision"
+    assert cfg.vision_filter.keep_latest_only is False
+
+
+def test_custom_weights_fallback_when_total_is_non_positive() -> None:
+    cfg = BTCAutoConfig.from_mapping(
+        {
+            "signal": {
+                "preset_profile": "custom",
+                "weights": {
+                    "rsi": -1,
+                    "ema_cross": 0,
+                    "macd": -3,
+                    "volume": 0,
+                    "bollinger": -2,
+                },
+            }
+        }
+    )
+
+    assert cfg.signal.preset_profile == "custom"
+    assert cfg.signal.weights == pytest.approx(_normalized(PRESET_WEIGHTS["momentum"]))
+
+
+def test_ensemble_weights_zero_total_falls_back_to_default_distribution() -> None:
+    cfg = BTCAutoConfig.from_mapping(
+        {
+            "ml": {
+                "ensemble_weights": {"xgboost": 0.0, "lstm": 0.0, "bayesian": 0.0},
+            }
+        }
+    )
+
+    assert cfg.ml.ensemble_weights.xgboost == pytest.approx(0.50)
+    assert cfg.ml.ensemble_weights.lstm == pytest.approx(0.35)
+    assert cfg.ml.ensemble_weights.bayesian == pytest.approx(0.15)
+
+
+def test_as_dict_exposes_unresolved_legacy_keys_and_weight_percentages() -> None:
+    cfg = BTCAutoConfig.from_mapping({"signal": {"preset_profile": "trend"}})
+    payload = cfg.as_dict()
+
+    assert payload["btc_auto_unresolved_unlock_enabled"] == payload["unresolved"]["unlock_enabled"]
+    assert payload["btc_auto_unresolved_grace_sec"] == payload["unresolved"]["grace_sec"]
+    assert payload["btc_auto_unresolved_max_queue"] == payload["unresolved"]["max_queue"]
+    assert pytest.approx(sum(payload["signal"]["weights"].values()), rel=1e-6) == 100.0
+
+
+def _normalized(raw: dict[str, float]) -> dict[str, float]:
+    total = sum(raw.values())
+    return {key: value / total for key, value in raw.items()}

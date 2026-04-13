@@ -48,7 +48,7 @@ class _FakeFetcher:
     def last_fetch_failed(self) -> bool:
         return self._failed
 
-    def _fetch_live_orders(self):
+    def fetch_open_orders(self) -> list[dict]:
         if self._raise_exc:
             raise RuntimeError("fetch failed")
         return list(self._orders)

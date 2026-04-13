@@ -153,7 +153,6 @@ class PolymarketQuoteResolver:
         return None
 
     @staticmethod
-    @staticmethod
     def _resolve_top_of_book(market: dict[str, Any], side: str) -> tuple[float | None, float | None]:
         yes_best_bid = PolymarketQuoteResolver._parse_float(market.get("bestBid"))
         yes_best_ask = PolymarketQuoteResolver._parse_float(market.get("bestAsk"))

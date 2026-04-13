@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 from collections import deque
-from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from queue import Empty, Queue
 import threading
@@ -13,68 +12,30 @@ import structlog
 
 from src.config import settings
 from src.execution.market_close_executor import MarketCloseExecutor, PositionCloseResult
+from src.execution.position_take_profit.events_mixin import PositionTakeProfitEventsMixin
+from src.execution.position_take_profit.metrics_mixin import PositionTakeProfitMetricsMixin
+from src.execution.position_take_profit.rows_mixin import PositionTakeProfitRowsMixin
+from src.execution.position_take_profit import utils as _tp_utils
+from src.execution.position_take_profit.models import (
+    ExecutionOutcome as _ExecutionOutcome,
+    ExecutionRequest as _ExecutionRequest,
+    LatencySample as _LatencySample,
+    TokenRuntime as _TokenRuntime,
+)
 from src.execution.wallet_position_provider import WalletPosition, WalletPositionProvider
 from src.gui.event_bus import AppEventBus
 
 if TYPE_CHECKING:
     from src.execution.positions_api_provider import PositionsApiProvider
 
-_DUST_QTY = 1e-4
-_STALE_QUOTE_SECONDS = 10.0
-_METRIC_WINDOWS_SEC = (60, 300, 3600)
-
 logger = structlog.get_logger()
 
 
-@dataclass(slots=True)
-class _TokenRuntime:
-    token_id: str
-    state: str = "IDLE"
-    cycle_id: int = 0
-    idempotency_key: str | None = None
-    t_detected: datetime | None = None
-    t_submit_ack: datetime | None = None
-    t_first_fill: datetime | None = None
-    t_full_fill: datetime | None = None
-    retry_count: int = 0
-    first_failure_at: datetime | None = None
-    last_error: str = ""
-    last_attempt_at: datetime | None = None
-    next_attempt_at: datetime | None = None
-    degraded_alerted: bool = False
-    stale_quote_used: bool = False
-
-
-@dataclass(slots=True)
-class _LatencySample:
-    recorded_at: datetime
-    ack_ms: float | None
-    first_fill_ms: float | None
-    full_fill_ms: float | None
-    sla_b_hit: bool
-    sla_c_hit: bool
-    stale_quote_used: bool
-
-
-@dataclass(slots=True)
-class _ExecutionRequest:
-    token_id: str
-    cycle_id: int
-    position: WalletPosition
-    idempotency_key: str | None
-    stale_quote_used: bool
-
-
-@dataclass(slots=True)
-class _ExecutionOutcome:
-    token_id: str
-    cycle_id: int
-    position: WalletPosition
-    result: PositionCloseResult
-    completed_at: datetime
-
-
-class PositionTakeProfitService:
+class PositionTakeProfitService(
+    PositionTakeProfitRowsMixin,
+    PositionTakeProfitMetricsMixin,
+    PositionTakeProfitEventsMixin,
+):
     """Position-level TP scanner for live wallet positions.
 
     Runtime model (Option A):
@@ -712,419 +673,6 @@ class PositionTakeProfitService:
 
         self._enqueue_pending_token(outcome.token_id)
 
-    def _build_row(self, position: WalletPosition) -> dict[str, Any]:
-        token_id = str(position.token_id)
-        state = self._position_state.get(token_id, {})
-        last_action = str(state.get("last_action", "NONE"))
-        last_error = str(state.get("last_error", ""))
-
-        current_price: float | None = None
-        for raw_price in (position.best_bid, position.mark_price):
-            if raw_price is None:
-                continue
-            try:
-                parsed_price = float(raw_price)
-            except (TypeError, ValueError):
-                continue
-            if parsed_price > 0:
-                current_price = parsed_price
-                break
-
-        current_usdc = current_price * position.net_qty if current_price is not None else None
-        pnl_abs = None
-        pnl_pct = None
-        will_trigger = "NO"
-
-        with self._override_lock:
-            override_threshold_pct = self._target_pct_overrides.get(token_id)
-            if override_threshold_pct is None:
-                effective_threshold_pct = float(self._target_pct)
-                threshold_source = "global"
-                has_override = False
-            else:
-                effective_threshold_pct = float(override_threshold_pct)
-                threshold_source = "override"
-                has_override = True
-
-        if position.net_qty <= _DUST_QTY:
-            will_trigger = "NO"
-            last_action = "SKIPPED"
-            last_error = "DUST"
-            self._count_skip_reason(last_error)
-            self._publish_log(
-                f"Skip token={token_id}: DUST qty={position.net_qty}",
-                level="warning",
-            )
-        elif position.cost_usdc <= 0:
-            will_trigger = "NO"
-            last_action = "SKIPPED"
-            last_error = "COST_ZERO"
-            self._count_skip_reason(last_error)
-            self._publish_log(
-                f"Skip token={token_id}: COST_ZERO cost={position.cost_usdc}",
-                level="warning",
-            )
-        elif current_usdc is None:
-            will_trigger = "NO"
-            last_action = "SKIPPED"
-            last_error = "QUOTE_MISSING"
-            self._count_skip_reason(last_error)
-            self._publish_log(
-                f"Skip token={token_id}: QUOTE_MISSING",
-                level="warning",
-            )
-        else:
-            pnl_abs = current_usdc - position.cost_usdc
-            pnl_pct = (current_usdc / position.cost_usdc - 1.0) * 100.0
-            if pnl_pct >= effective_threshold_pct:
-                runtime = self._token_runtime.get(token_id)
-                sticky_non_retryable = (
-                    runtime is not None
-                    and runtime.state == "DONE"
-                    and last_error == "NON_RETRYABLE_CLOSE_ERROR"
-                )
-                if sticky_non_retryable:
-                    will_trigger = "NO"
-                    last_action = "SKIPPED"
-                elif self._allow_stale_quote_close or not self._is_row_stale(position):
-                    will_trigger = "YES"
-                    last_action = "TRIGGERED"
-                    last_error = ""
-                else:
-                    will_trigger = "STALE"
-                    last_action = "SKIPPED"
-                    last_error = "STALE_QUOTE"
-                    self._count_skip_reason(last_error)
-
-        row: dict[str, Any] = {
-            "token_id": token_id,
-            "market": str(position.question or position.market_id or token_id),
-            "market_id": position.market_id,
-            "outcome": str(position.outcome or "-"),
-            "qty": float(position.net_qty),
-            "avg_entry": float(position.avg_entry_price),
-            "cost_usdc": float(position.cost_usdc),
-            "current_usdc": current_usdc,
-            "quote_age_sec": position.quote_age_seconds,
-            "pnl_abs_usdc": pnl_abs,
-            "pnl_pct": pnl_pct,
-            "threshold_pct": effective_threshold_pct,
-            "base_threshold_pct": float(self._target_pct),
-            "override_threshold_pct": override_threshold_pct,
-            "threshold_source": threshold_source,
-            "has_override": has_override,
-            "will_trigger": will_trigger,
-            "last_action": last_action,
-            "last_error": last_error,
-            "updated_at": datetime.now(timezone.utc).isoformat(),
-            "is_stale": self._is_row_stale(position),
-            "runtime_state": "IDLE",
-            "retry_count": 0,
-            "pending_age_sec": None,
-        }
-        self._position_state[token_id] = {
-            "last_action": str(row["last_action"]),
-            "last_error": str(row["last_error"]),
-        }
-        return row
-
-    def _is_row_stale(self, position: WalletPosition) -> bool:
-        if bool(position.quote_is_stale):
-            return True
-        age = position.quote_age_seconds
-        return age is not None and float(age) > _STALE_QUOTE_SECONDS
-
-    def _apply_close_result(self, row: dict[str, Any], result: PositionCloseResult) -> dict[str, Any]:
-        token_id = str(row.get("token_id", ""))
-        if result.success:
-            row["last_action"] = "CLOSED"
-            row["last_error"] = ""
-            self._close_success_count += 1
-        else:
-            row["last_action"] = "FAILED"
-            row["last_error"] = str(result.error or "close failed")
-            self._close_failure_count += 1
-        row["updated_at"] = datetime.now(timezone.utc).isoformat()
-        self._position_state[token_id] = {
-            "last_action": str(row["last_action"]),
-            "last_error": str(row["last_error"]),
-        }
-        return row
-
-    def _apply_runtime_overlay(self, rows: list[dict[str, Any]]) -> None:
-        now_utc = datetime.now(timezone.utc)
-        for row in rows:
-            token_id = str(row.get("token_id") or "").strip()
-            runtime = self._token_runtime.get(token_id)
-            if runtime is None:
-                continue
-            row["runtime_state"] = runtime.state
-            row["retry_count"] = runtime.retry_count
-            if runtime.t_detected is not None and runtime.state in {"TRIGGERED", "IN_FLIGHT", "RETRY_PENDING", "DEGRADED_ALERTED"}:
-                row["pending_age_sec"] = max(0.0, (now_utc - runtime.t_detected).total_seconds())
-            else:
-                row["pending_age_sec"] = None
-
-    def _record_latency_sample(self, runtime: _TokenRuntime, result: PositionCloseResult, now_utc: datetime) -> None:
-        detected = runtime.t_detected
-        if detected is None:
-            return
-
-        ack_dt = self._parse_iso_dt(result.t_submit_ack)
-        first_fill_dt = self._parse_iso_dt(result.t_first_fill)
-        full_fill_dt = self._parse_iso_dt(result.t_full_fill)
-
-        ack_ms = (ack_dt - detected).total_seconds() * 1000.0 if ack_dt is not None else None
-        first_fill_ms = (first_fill_dt - detected).total_seconds() * 1000.0 if first_fill_dt is not None else None
-        full_fill_ms = (full_fill_dt - detected).total_seconds() * 1000.0 if full_fill_dt is not None else None
-
-        cycle_key = runtime.idempotency_key or f"{runtime.token_id}:{runtime.cycle_id}"
-        sample = self._latency_samples_by_cycle.get(cycle_key)
-        if sample is None:
-            sample = _LatencySample(
-                recorded_at=detected,
-                ack_ms=ack_ms,
-                first_fill_ms=first_fill_ms,
-                full_fill_ms=full_fill_ms,
-                sla_b_hit=bool(ack_ms is not None and ack_ms <= 1000.0),
-                # SLA C is completion SLA (detect -> full fill), not first partial fill.
-                sla_c_hit=bool(full_fill_ms is not None and full_fill_ms <= 3000.0),
-                stale_quote_used=bool(result.stale_quote_used),
-            )
-        else:
-            if ack_ms is not None:
-                sample.ack_ms = ack_ms if sample.ack_ms is None else min(sample.ack_ms, ack_ms)
-            if first_fill_ms is not None:
-                sample.first_fill_ms = (
-                    first_fill_ms
-                    if sample.first_fill_ms is None
-                    else min(sample.first_fill_ms, first_fill_ms)
-                )
-            if full_fill_ms is not None:
-                sample.full_fill_ms = (
-                    full_fill_ms
-                    if sample.full_fill_ms is None
-                    else min(sample.full_fill_ms, full_fill_ms)
-                )
-            sample.stale_quote_used = sample.stale_quote_used or bool(result.stale_quote_used)
-
-        sample.sla_b_hit = bool(sample.ack_ms is not None and sample.ack_ms <= 1000.0)
-        sample.sla_c_hit = bool(sample.full_fill_ms is not None and sample.full_fill_ms <= 3000.0)
-        self._latency_samples_by_cycle[cycle_key] = sample
-
-        cutoff = now_utc - timedelta(seconds=max(_METRIC_WINDOWS_SEC))
-        stale_cycle_keys = [
-            key
-            for key, value in self._latency_samples_by_cycle.items()
-            if value.recorded_at < cutoff
-        ]
-        for stale_key in stale_cycle_keys:
-            del self._latency_samples_by_cycle[stale_key]
-
-    def _publish_metrics(self, cycle_elapsed_ms: float) -> None:
-        now_utc = datetime.now(timezone.utc)
-        windows_payload: dict[str, Any] = {}
-        for window_sec in _METRIC_WINDOWS_SEC:
-            windows_payload[f"w{window_sec}s"] = self._compute_window_metrics(now_utc, window_sec)
-
-        stale_ratio = float(self._stale_trigger_count) / float(self._trigger_count) if self._trigger_count > 0 else 0.0
-
-        metrics_payload: dict[str, Any] = {
-            "tp_scan_cycle_ms": round(cycle_elapsed_ms, 2),
-            "tp_trigger_count": self._trigger_count,
-            "tp_close_success_count": self._close_success_count,
-            "tp_close_failure_count": self._close_failure_count,
-            "tp_skip_reason_count": dict(self._skip_reason_count),
-            "pending_count": self._pending_runtime_count(),
-            "max_pending_age_sec": self._max_pending_age_seconds(now_utc),
-            "degraded_alert_count": self._degraded_alert_count,
-            "stale_quote_trigger_ratio": stale_ratio,
-            "latency_windows": windows_payload,
-        }
-        # This metric is emitted each scan cycle; keep it at debug to avoid
-        # flooding terminal output while still available when needed.
-        logger.debug("tp_position.metrics", **metrics_payload)
-
-        bus = self._event_bus
-        if bus is not None:
-            bus.publish("TP_REALTIME_METRICS", metrics_payload)
-
-    def _compute_window_metrics(self, now_utc: datetime, window_sec: int) -> dict[str, Any]:
-        cutoff = now_utc - timedelta(seconds=window_sec)
-        samples = [sample for sample in self._latency_samples_by_cycle.values() if sample.recorded_at >= cutoff]
-        total = len(samples)
-        ack_values = [float(sample.ack_ms) for sample in samples if sample.ack_ms is not None]
-        first_fill_values = [float(sample.first_fill_ms) for sample in samples if sample.first_fill_ms is not None]
-        full_fill_values = [float(sample.full_fill_ms) for sample in samples if sample.full_fill_ms is not None]
-
-        sla_b_ratio = (sum(1 for sample in samples if sample.sla_b_hit) / total) if total > 0 else None
-        sla_c_ratio = (sum(1 for sample in samples if sample.sla_c_hit) / total) if total > 0 else None
-
-        return {
-            "count": total,
-            "detect_to_ack_ms": self._percentiles(ack_values),
-            "detect_to_first_fill_ms": self._percentiles(first_fill_values),
-            "detect_to_full_fill_ms": self._percentiles(full_fill_values),
-            "sla_b_hit_ratio": sla_b_ratio,
-            "sla_c_hit_ratio": sla_c_ratio,
-        }
-
-    @staticmethod
-    def _percentiles(values: list[float]) -> dict[str, float | None]:
-        if not values:
-            return {"p50": None, "p95": None, "p99": None}
-        sorted_values = sorted(values)
-        return {
-            "p50": PositionTakeProfitService._percentile(sorted_values, 0.50),
-            "p95": PositionTakeProfitService._percentile(sorted_values, 0.95),
-            "p99": PositionTakeProfitService._percentile(sorted_values, 0.99),
-        }
-
-    @staticmethod
-    def _percentile(sorted_values: list[float], p: float) -> float:
-        if len(sorted_values) == 1:
-            return float(sorted_values[0])
-        idx = (len(sorted_values) - 1) * p
-        lo = int(idx)
-        hi = min(lo + 1, len(sorted_values) - 1)
-        frac = idx - lo
-        return float(sorted_values[lo] + (sorted_values[hi] - sorted_values[lo]) * frac)
-
-    def _max_pending_age_seconds(self, now_utc: datetime) -> float:
-        ages: list[float] = []
-        for runtime in self._token_runtime.values():
-            if runtime.t_detected is None:
-                continue
-            if runtime.state not in {"TRIGGERED", "IN_FLIGHT", "RETRY_PENDING", "DEGRADED_ALERTED"}:
-                continue
-            ages.append(max(0.0, (now_utc - runtime.t_detected).total_seconds()))
-        return max(ages) if ages else 0.0
-
-    def _pending_runtime_count(self) -> int:
-        return sum(
-            1
-            for runtime in self._token_runtime.values()
-            if runtime.state in {"TRIGGERED", "IN_FLIGHT", "RETRY_PENDING", "DEGRADED_ALERTED"}
-        )
-
-    def _publish_close_result(
-        self,
-        position: WalletPosition,
-        result: PositionCloseResult,
-        runtime: _TokenRuntime,
-    ) -> None:
-        bus = self._event_bus
-        if bus is None:
-            return
-        bus.publish(
-            "TP_POSITION_CLOSE_RESULT",
-            {
-                "token_id": position.token_id,
-                "market": position.question or position.market_id or position.token_id,
-                "market_id": position.market_id,
-                "outcome": position.outcome,
-                "success": result.success,
-                "retry_count": runtime.retry_count,
-                "order_id": result.order_id,
-                "status": result.status,
-                "fill_price": result.fill_price,
-                "fill_size": result.fill_size,
-                "error": result.error,
-                "action": "CLOSE",
-                "cycle_id": runtime.cycle_id,
-                "idempotency_key": result.idempotency_key,
-                "state": runtime.state,
-                "t_detected": runtime.t_detected.isoformat() if runtime.t_detected is not None else None,
-                "t_submit_ack": result.t_submit_ack,
-                "t_first_fill": result.t_first_fill,
-                "t_full_fill": result.t_full_fill,
-                "stale_quote_used": bool(result.stale_quote_used),
-                "pending_age_sec": self._max_pending_age_seconds(datetime.now(timezone.utc)),
-            },
-        )
-
-    def _publish_triggered(self, position: WalletPosition, row: dict[str, Any], runtime: _TokenRuntime) -> None:
-        bus = self._event_bus
-        if bus is None:
-            return
-        bus.publish(
-            "TP_POSITION_TRIGGERED",
-            {
-                "token_id": position.token_id,
-                "market": position.question or position.market_id or position.token_id,
-                "market_id": position.market_id,
-                "outcome": position.outcome,
-                "pnl_pct": row.get("pnl_pct"),
-                "threshold_pct": row.get("threshold_pct"),
-                "threshold_source": row.get("threshold_source"),
-                "base_threshold_pct": row.get("base_threshold_pct"),
-                "current_usdc": row.get("current_usdc"),
-                "cost_usdc": row.get("cost_usdc"),
-                "cycle_id": runtime.cycle_id,
-                "idempotency_key": runtime.idempotency_key,
-                "stale_quote_used": runtime.stale_quote_used,
-                "t_detected": runtime.t_detected.isoformat() if runtime.t_detected is not None else None,
-            },
-        )
-
-    def _publish_positions(self, rows: list[dict[str, Any]]) -> None:
-        bus = self._event_bus
-        if bus is None:
-            return
-        bus.publish("TP_POSITIONS_UPDATED", {"positions": rows})
-
-    def _publish_engine_status(self, state: str, *, reason: str, extra: dict[str, Any] | None = None) -> None:
-        bus = self._event_bus
-        if bus is None:
-            return
-        payload: dict[str, Any] = {
-            "state": str(state).upper(),
-            "reason": str(reason),
-            "running": state.upper() == "RUNNING",
-            "scan_enabled": bool(self._scan_enabled),
-            "pending_count": self._pending_runtime_count(),
-            "max_pending_age_sec": self._max_pending_age_seconds(datetime.now(timezone.utc)),
-            "degraded_alert_count": self._degraded_alert_count,
-            "scheduler_round": self._scheduler_round,
-        }
-        if isinstance(extra, dict):
-            payload.update(extra)
-        bus.publish("TP_ENGINE_STATUS", payload)
-
-    def _publish_degraded_alert(self, token_id: str, runtime: _TokenRuntime, position: WalletPosition) -> None:
-        bus = self._event_bus
-        if bus is None:
-            return
-        bus.publish(
-            "TP_POSITION_DEGRADED",
-            {
-                "token_id": token_id,
-                "market_id": position.market_id,
-                "market": position.question or position.market_id or token_id,
-                "state": runtime.state,
-                "cycle_id": runtime.cycle_id,
-                "idempotency_key": runtime.idempotency_key,
-                "retry_count": runtime.retry_count,
-                "first_failure_at": runtime.first_failure_at.isoformat() if runtime.first_failure_at is not None else None,
-                "last_error": runtime.last_error,
-                "alert_after_sec": self._degraded_alert_sec,
-            },
-        )
-
-    def _publish_log(self, message: str, *, level: str = "info") -> None:
-        bus = self._event_bus
-        if bus is None:
-            return
-        bus.publish(
-            "LOG_LINE",
-            {
-                "scope": "take_profit_position",
-                "source": "position_take_profit_service",
-                "level": level,
-                "message": message,
-            },
-        )
-
     def _set_cancelling_token(self, token_id: str, value: bool, market_id: str | None = None) -> None:
         with self._tp_cancelling_lock:
             if value:
@@ -1154,37 +702,26 @@ class PositionTakeProfitService:
 
     @staticmethod
     def _is_non_retryable_close_error(error_text: str) -> bool:
-        text = str(error_text or "").strip().lower()
-        if not text:
-            return False
-        return ("orderbook" in text and "does not exist" in text) or (
-            "order book" in text and "does not exist" in text
-        )
+        return _tp_utils.is_non_retryable_close_error(error_text)
 
     @staticmethod
     def _parse_iso_dt(value: str | None) -> datetime | None:
-        if not value:
-            return None
-        try:
-            parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-        except ValueError:
-            return None
-        if parsed.tzinfo is None:
-            return parsed.replace(tzinfo=timezone.utc)
-        return parsed.astimezone(timezone.utc)
+        return _tp_utils.parse_iso_dt(value)
 
     @staticmethod
     def _normalize_int(value: Any, *, default: int, minimum: int, maximum: int) -> int:
-        try:
-            parsed = int(value)
-        except (TypeError, ValueError):
-            parsed = int(default)
-        return max(minimum, min(parsed, maximum))
+        return _tp_utils.normalize_int(
+            value,
+            default=default,
+            minimum=minimum,
+            maximum=maximum,
+        )
 
     @staticmethod
     def _normalize_float(value: Any, *, default: float, minimum: float, maximum: float) -> float:
-        try:
-            parsed = float(value)
-        except (TypeError, ValueError):
-            parsed = float(default)
-        return max(minimum, min(parsed, maximum))
+        return _tp_utils.normalize_float(
+            value,
+            default=default,
+            minimum=minimum,
+            maximum=maximum,
+        )

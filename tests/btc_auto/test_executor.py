@@ -5,9 +5,12 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_DOWN
 from types import SimpleNamespace
 
+import pytest
+
 from src.btc_auto import BTCAutoConfig, SignalResult
-from src.btc_auto.executor import BTCExecutor
+from src.btc_auto.executor import BTCExecutor, Position
 from src.btc_auto.market_finder import Market
+from src.execution.order_builder import OrderBuilderError
 
 
 class _FakeTradesTable:
@@ -541,3 +544,318 @@ def test_skip_info_for_market_like_no_match_after_retries() -> None:
     assert position is None
     skip_info = executor.get_last_skip_info()
     assert skip_info.get("code") == "MARKET_LIKE_NO_MATCH"
+
+
+def test_place_order_rejects_invalid_entry_price() -> None:
+    executor = BTCExecutor(config=BTCAutoConfig(), trades_table=_FakeTradesTable())
+    market = _make_market()
+    market.yes_price = 0.0
+    session = SimpleNamespace(capital_current=100.0)
+
+    with pytest.raises(RuntimeError, match="Invalid entry price"):
+        asyncio.run(
+            executor.place_order(
+                market=market,
+                signal=SignalResult(direction="UP", score=70, breakdown={}, timestamp=datetime.now(timezone.utc)),
+                sizing_mode="fixed",
+                session=session,
+            )
+        )
+
+
+def test_place_order_rejects_non_positive_normalized_price(monkeypatch: pytest.MonkeyPatch) -> None:
+    executor = BTCExecutor(config=BTCAutoConfig(), trades_table=_FakeTradesTable())
+    monkeypatch.setattr(executor, "_normalize_order_price", lambda _price: 0.0)
+    session = SimpleNamespace(capital_current=100.0)
+
+    with pytest.raises(RuntimeError, match="Invalid normalized entry price"):
+        asyncio.run(
+            executor.place_order(
+                market=_make_market(),
+                signal=SignalResult(direction="UP", score=70, breakdown={}, timestamp=datetime.now(timezone.utc)),
+                sizing_mode="fixed",
+                session=session,
+            )
+        )
+
+
+def test_place_order_rejects_non_positive_amount(monkeypatch: pytest.MonkeyPatch) -> None:
+    executor = BTCExecutor(config=BTCAutoConfig(), trades_table=_FakeTradesTable())
+    monkeypatch.setattr(executor, "_compute_order_amount", lambda **_kwargs: 0.0)
+    session = SimpleNamespace(capital_current=100.0)
+
+    with pytest.raises(RuntimeError, match="Computed order amount is not positive"):
+        asyncio.run(
+            executor.place_order(
+                market=_make_market(),
+                signal=SignalResult(direction="UP", score=70, breakdown={}, timestamp=datetime.now(timezone.utc)),
+                sizing_mode="fixed",
+                session=session,
+            )
+        )
+
+
+def test_place_order_skips_when_capital_below_exchange_min_size() -> None:
+    config = BTCAutoConfig.from_mapping({"sizing": {"mode": "fixed", "fixed_amount_usdc": 1.0}})
+    executor = BTCExecutor(
+        config=config,
+        clob_client=_FakeCLOBClientMinSizeRejectOnce(),
+        order_builder=_FakeOrderBuilder(),  # type: ignore[arg-type]
+        trades_table=_FakeTradesTable(),
+    )
+    session = SimpleNamespace(capital_current=2.0)
+
+    result = asyncio.run(
+        executor.place_order(
+            market=_make_market(),
+            signal=SignalResult(direction="UP", score=70, breakdown={}, timestamp=datetime.now(timezone.utc)),
+            sizing_mode="fixed",
+            session=session,
+        )
+    )
+
+    assert result is None
+    assert executor.get_last_skip_info().get("code") == "CAPITAL_BELOW_EXCHANGE_MIN_SIZE"
+
+
+def test_submit_order_without_clob_returns_local_fallback_ids() -> None:
+    executor = BTCExecutor(config=BTCAutoConfig(), trades_table=_FakeTradesTable())
+    first = asyncio.run(
+        executor._submit_order(
+            market_id="m1",
+            outcome="YES",
+            size_shares=1.0,
+            price=0.5,
+            token_id="t1",
+        )
+    )
+    second = asyncio.run(
+        executor._submit_order(
+            market_id="m1",
+            outcome="YES",
+            size_shares=1.0,
+            price=0.5,
+            token_id="t1",
+        )
+    )
+    assert first == "btc-auto-1"
+    assert second == "btc-auto-2"
+
+
+def test_submit_order_requires_order_builder_when_live_client_present() -> None:
+    executor = BTCExecutor(config=BTCAutoConfig(), clob_client=_FakeCLOBClient(), trades_table=_FakeTradesTable())
+    with pytest.raises(RuntimeError, match="requires a SignedOrderBuilder"):
+        asyncio.run(
+            executor._submit_order(
+                market_id="m1",
+                outcome="YES",
+                size_shares=1.0,
+                price=0.5,
+                token_id="t1",
+            )
+        )
+
+
+def test_submit_order_wraps_order_builder_error() -> None:
+    class _BrokenBuilder:
+        def build_limit_order(self, _request):  # noqa: ANN001
+            raise OrderBuilderError("cannot build")
+
+    executor = BTCExecutor(
+        config=BTCAutoConfig(),
+        clob_client=_FakeCLOBClient(),
+        order_builder=_BrokenBuilder(),  # type: ignore[arg-type]
+        trades_table=_FakeTradesTable(),
+    )
+    with pytest.raises(RuntimeError, match="Failed to build signed order"):
+        asyncio.run(
+            executor._submit_order(
+                market_id="m1",
+                outcome="YES",
+                size_shares=1.0,
+                price=0.5,
+                token_id="t1",
+            )
+        )
+
+
+def test_submit_order_raises_after_exhausting_retries() -> None:
+    class _AlwaysFailCLOB:
+        async def post_signed_order(self, *_args, **_kwargs):  # noqa: ANN002
+            return SimpleNamespace(success=False, order_id="", error="not matched")
+
+    config = BTCAutoConfig.from_mapping(
+        {
+            "entry": {
+                "execution_mode": "market_like_fok",
+                "market_like_fok_retry_attempts": 2,
+                "market_like_fok_retry_delay_ms": 0,
+            }
+        }
+    )
+    executor = BTCExecutor(
+        config=config,
+        clob_client=_AlwaysFailCLOB(),  # type: ignore[arg-type]
+        order_builder=_FakeOrderBuilder(),  # type: ignore[arg-type]
+        trades_table=_FakeTradesTable(),
+    )
+    with pytest.raises(RuntimeError, match="not matched"):
+        asyncio.run(
+            executor._submit_order(
+                market_id="m1",
+                outcome="YES",
+                size_shares=1.0,
+                price=0.5,
+                token_id="t1",
+            )
+        )
+
+
+def test_get_position_result_returns_none_when_market_not_resolved(monkeypatch: pytest.MonkeyPatch) -> None:
+    executor = BTCExecutor(config=BTCAutoConfig(), trades_table=_FakeTradesTable())
+    position = Position(
+        market_id="m1",
+        outcome="YES",
+        amount_usdc=10.0,
+        entry_price=0.5,
+        closes_at=datetime.now(timezone.utc),
+        order_id="o1",
+        status="PENDING",
+    )
+
+    async def _snapshot(_market_id: str):  # noqa: ANN202
+        return {"winner": ""}
+
+    monkeypatch.setattr(executor, "_fetch_market_snapshot", _snapshot)
+    assert asyncio.run(executor.get_position_result(position)) is None
+
+
+def test_get_position_result_computes_profit_and_loss(monkeypatch: pytest.MonkeyPatch) -> None:
+    executor = BTCExecutor(config=BTCAutoConfig(), trades_table=_FakeTradesTable())
+    settled: list[tuple[float, str]] = []
+
+    def _persist_settlement(*, position, pnl_usdc, winner):  # noqa: ANN001, ANN202
+        _ = position
+        settled.append((float(pnl_usdc), str(winner)))
+
+    monkeypatch.setattr(executor, "_persist_settlement", _persist_settlement)
+
+    async def _snapshot_yes(_market_id: str):  # noqa: ANN202
+        return {"winner": "yes"}
+
+    async def _snapshot_no(_market_id: str):  # noqa: ANN202
+        return {"winner": "no"}
+
+    win_position = Position(
+        market_id="m1",
+        outcome="YES",
+        amount_usdc=10.0,
+        entry_price=0.5,
+        closes_at=datetime.now(timezone.utc),
+        order_id="o1",
+        status="PENDING",
+    )
+    lose_position = Position(
+        market_id="m1",
+        outcome="YES",
+        amount_usdc=10.0,
+        entry_price=0.5,
+        closes_at=datetime.now(timezone.utc),
+        order_id="o2",
+        status="PENDING",
+    )
+
+    monkeypatch.setattr(executor, "_fetch_market_snapshot", _snapshot_yes)
+    assert asyncio.run(executor.get_position_result(win_position)) == pytest.approx(10.0)
+    monkeypatch.setattr(executor, "_fetch_market_snapshot", _snapshot_no)
+    assert asyncio.run(executor.get_position_result(lose_position)) == pytest.approx(-10.0)
+    assert settled[0][1] == "YES"
+    assert settled[1][1] == "NO"
+
+
+@pytest.mark.parametrize(
+    "snapshot,expected",
+    [
+        ({"winner": "up"}, "YES"),
+        ({"winner": "down"}, "NO"),
+        ({"outcomes": '["Up","Down"]', "outcomePrices": "[0.99,0.01]"}, "YES"),
+        ({"outcomes": '["Yes","No"]', "outcomePrices": "[0.01,0.99]"}, "NO"),
+    ],
+)
+def test_resolve_winner_supports_multiple_snapshot_shapes(snapshot: dict[str, object], expected: str) -> None:
+    executor = BTCExecutor(config=BTCAutoConfig(), trades_table=_FakeTradesTable())
+    assert executor._resolve_winner(snapshot) == expected
+
+
+def test_fetch_best_ask_parses_orderbook_payload(monkeypatch: pytest.MonkeyPatch) -> None:
+    class _Response:
+        status_code = 200
+
+        @staticmethod
+        def json() -> list[dict[str, object]]:
+            return [
+                {"asset_id": "other", "asks": [{"price": "0.80"}]},
+                {"asset_id": "yes-token", "asks": [{"price": "0.61"}, {"price": 0.62}]},
+            ]
+
+    class _AsyncClient:
+        def __init__(self, *args, **kwargs) -> None:  # noqa: ANN003
+            _ = (args, kwargs)
+
+        async def __aenter__(self):  # noqa: ANN204
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb) -> None:  # noqa: ANN001
+            _ = (exc_type, exc, tb)
+
+        async def post(self, url: str, json: object):  # noqa: ANN401
+            _ = (url, json)
+            return _Response()
+
+    monkeypatch.setattr("src.btc_auto.executor.httpx.AsyncClient", _AsyncClient)
+    clob = _FakeCLOBClient()
+    clob.host = "https://clob.example"
+    executor = BTCExecutor(config=BTCAutoConfig(), clob_client=clob, trades_table=_FakeTradesTable())
+    best_ask = asyncio.run(executor._fetch_best_ask(token_id="yes-token"))
+    assert best_ask == pytest.approx(0.61)
+
+
+def test_parse_json_list_and_extract_min_size_helpers() -> None:
+    executor = BTCExecutor(config=BTCAutoConfig(), trades_table=_FakeTradesTable())
+    assert executor._parse_json_list(None) == []
+    assert executor._parse_json_list("") == []
+    assert executor._parse_json_list("not-json") == []
+    assert executor._parse_json_list("[1, 2]") == [1, 2]
+    assert executor._extract_min_size_from_error("no match") is None
+    assert executor._extract_min_size_from_error(RuntimeError("Size (1.2) lower than the minimum: 5")) == 5.0
+
+
+def test_persist_trade_and_settlement_disable_storage_after_errors() -> None:
+    class _BrokenTable:
+        def put_item(self, **_kwargs):
+            raise RuntimeError("ResourceNotFoundException")
+
+        def update_item(self, **_kwargs):
+            raise RuntimeError("ResourceNotFoundException")
+
+    executor = BTCExecutor(config=BTCAutoConfig(), trades_table=_BrokenTable())
+    position = Position(
+        market_id="m1",
+        outcome="YES",
+        amount_usdc=5.0,
+        entry_price=0.5,
+        closes_at=datetime.now(timezone.utc),
+        order_id="o1",
+        status="PENDING",
+    )
+    signal = SignalResult(direction="UP", score=70, breakdown={}, timestamp=datetime.now(timezone.utc))
+
+    executor._persist_trade(position=position, signal=signal, status="PENDING", session_id="s1")
+    assert executor._trades_storage_available is False  # noqa: SLF001
+    executor._persist_settlement(position=position, pnl_usdc=2.0, winner="YES")
+    assert executor._trades_storage_available is False  # noqa: SLF001
+
+
+def test_cancel_all_is_noop_without_clob_client() -> None:
+    executor = BTCExecutor(config=BTCAutoConfig(), trades_table=_FakeTradesTable())
+    asyncio.run(executor.cancel_all())
