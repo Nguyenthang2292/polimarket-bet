@@ -1,9 +1,8 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Sequence
 import time
-from typing import Any
+from typing import Any, cast
 
 import httpx
 import structlog
@@ -66,22 +65,39 @@ class GrokClient:
 
         self._raise_for_response_error(response=response)
 
-        payload = response.json()
-        raw_models = payload.get("data", payload)
-        if not isinstance(raw_models, list):
+        payload_obj = response.json()
+        if not isinstance(payload_obj, dict):
             raise GrokAPIError("Invalid /v1/models payload from Grok API")
 
+        payload_dict = cast(dict[str, object], payload_obj)
+        payload = payload_dict
+        raw_models_obj = payload.get("data")
+        if raw_models_obj is None:
+            raw_models_obj = payload_dict
+        if not isinstance(raw_models_obj, list):
+            raise GrokAPIError("Invalid /v1/models payload from Grok API")
+
+        raw_models = cast(list[object], raw_models_obj)
+
         parsed_models: list[tuple[str, int]] = []
-        for item in raw_models:
-            if not isinstance(item, dict):
+        for item_obj in raw_models:
+            if not isinstance(item_obj, dict):
                 continue
+            item = cast(dict[str, object], item_obj)
             model_id = item.get("id")
             if not isinstance(model_id, str) or not model_id.strip():
                 continue
-            created = item.get("created", 0)
-            try:
-                created_ts = int(created)
-            except (TypeError, ValueError):
+            created_value = item.get("created", 0)
+            if isinstance(created_value, int):
+                created_ts = created_value
+            elif isinstance(created_value, float):
+                created_ts = int(created_value)
+            elif isinstance(created_value, (str, bytes, bytearray)):
+                try:
+                    created_ts = int(created_value)
+                except (TypeError, ValueError):
+                    created_ts = 0
+            else:
                 created_ts = 0
             parsed_models.append((model_id.strip(), created_ts))
 
@@ -217,27 +233,32 @@ class GrokClient:
 
     @staticmethod
     def _extract_message_content(payload: dict[str, Any]) -> str:
-        choices = payload.get("choices")
-        if not isinstance(choices, Sequence) or not choices:
+        choices_obj = payload.get("choices")
+        if not isinstance(choices_obj, list) or not choices_obj:
             raise GrokAPIError("Grok response missing choices")
 
-        first_choice = choices[0]
-        if not isinstance(first_choice, dict):
+        choices = cast(list[object], choices_obj)
+        first_choice_obj = choices[0]
+        if not isinstance(first_choice_obj, dict):
             raise GrokAPIError("Grok response has malformed choice payload")
+        first_choice = cast(dict[str, object], first_choice_obj)
 
-        message = first_choice.get("message", {})
-        if not isinstance(message, dict):
+        message_obj = first_choice.get("message", {})
+        if not isinstance(message_obj, dict):
             raise GrokAPIError("Grok response missing message payload")
+        message = cast(dict[str, object], message_obj)
 
-        content = message.get("content")
-        if isinstance(content, str) and content.strip():
-            return content.strip()
+        content_obj = message.get("content")
+        if isinstance(content_obj, str) and content_obj.strip():
+            return content_obj.strip()
 
-        if isinstance(content, list):
+        if isinstance(content_obj, list):
             parts: list[str] = []
-            for part in content:
-                if not isinstance(part, dict):
+            content_parts = cast(list[object], content_obj)
+            for part_obj in content_parts:
+                if not isinstance(part_obj, dict):
                     continue
+                part = cast(dict[str, object], part_obj)
                 text = part.get("text")
                 if isinstance(text, str) and text.strip():
                     parts.append(text.strip())
@@ -255,23 +276,31 @@ class GrokClient:
             return top_level_text.strip()
 
         # Standard shape: output is a list of items (messages + tool call records)
-        output = payload.get("output")
-        if isinstance(output, list):
+        output_obj = payload.get("output")
+        if isinstance(output_obj, list):
             parts: list[str] = []
-            for item in output:
-                if not isinstance(item, dict):
+            output = cast(list[object], output_obj)
+            for item_obj in output:
+                if not isinstance(item_obj, dict):
                     continue
+                item = cast(dict[str, object], item_obj)
                 # Message items have a 'content' list of content blocks
-                content_blocks = item.get("content")
-                if isinstance(content_blocks, list):
-                    for block in content_blocks:
-                        if isinstance(block, dict) and block.get("type") == "output_text":
+                content_blocks_obj = item.get("content")
+                if isinstance(content_blocks_obj, list):
+                    content_blocks = cast(list[object], content_blocks_obj)
+                    for block_obj in content_blocks:
+                        if not isinstance(block_obj, dict):
+                            continue
+                        block = cast(dict[str, object], block_obj)
+                        if block.get("type") == "output_text":
                             text = block.get("text", "")
                             if isinstance(text, str) and text.strip():
                                 parts.append(text.strip())
                 # Fallback: direct text field on the item itself
-                elif isinstance(item.get("text"), str) and item["text"].strip():
-                    parts.append(item["text"].strip())
+                else:
+                    fallback_text = item.get("text")
+                    if isinstance(fallback_text, str) and fallback_text.strip():
+                        parts.append(fallback_text.strip())
             if parts:
                 return "\n".join(parts)
 

@@ -3,13 +3,13 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass
 import json
-from typing import Any
+from typing import Any, Callable, cast
 import uuid
 
 import httpx
-from py_clob_client.client import ClobClient as SDKClobClient
-from py_clob_client import client as pyclob_client_module
-from py_clob_client.clob_types import ApiCreds
+from py_clob_client.client import ClobClient as SDKClobClient  # pyright: ignore[reportMissingTypeStubs]
+from py_clob_client import client as pyclob_client_module  # pyright: ignore[reportMissingTypeStubs]
+from py_clob_client.clob_types import ApiCreds  # pyright: ignore[reportMissingTypeStubs]
 import structlog
 
 from src.execution.cancel_models import CancelAllResult
@@ -123,7 +123,7 @@ class CLOBClient:
         sdk_client = self._sdk_client()
         try:
             if idempotency_key:
-                payload = await asyncio.to_thread(
+                payload_obj = await asyncio.to_thread(
                     self._post_order_with_idempotency,
                     sdk_client,
                     sdk_order,
@@ -132,8 +132,13 @@ class CLOBClient:
                     idempotency_key,
                 )
             else:
-                payload = await asyncio.to_thread(
-                    sdk_client.post_order,
+                post_order_fn = cast(
+                    Callable[[SDKClobClient, _SignedOrderPayload, str, bool], dict[str, Any]],
+                    self._sdk_post_order,
+                )
+                payload_obj = await asyncio.to_thread(
+                    post_order_fn,
+                    sdk_client,
                     sdk_order,
                     order_type,
                     post_only,
@@ -141,8 +146,7 @@ class CLOBClient:
         except Exception as exc:
             raise CLOBError(f"CLOB order failed: {exc}") from exc
 
-        if not isinstance(payload, dict):
-            raise CLOBError(f"CLOB order response is invalid: {payload!r}")
+        payload = _coerce_payload_dict(payload_obj, context="order")
         return self._parse_order_payload(payload)
 
     async def get_order(self, order_id: str) -> OrderResult:
@@ -154,12 +158,11 @@ class CLOBClient:
 
         sdk_client = self._sdk_client()
         try:
-            payload = await asyncio.to_thread(sdk_client.get_order, order_value)
+            payload_obj = await asyncio.to_thread(self._sdk_get_order, sdk_client, order_value)
         except Exception as exc:
             raise CLOBError(f"CLOB get_order failed: {exc}") from exc
 
-        if not isinstance(payload, dict):
-            raise CLOBError(f"CLOB get_order response is invalid: {payload!r}")
+        payload = _coerce_payload_dict(payload_obj, context="get_order")
         return self._parse_order_payload(payload)
 
     async def cancel_order(self, order_id: str) -> bool:
@@ -172,22 +175,23 @@ class CLOBClient:
 
         sdk_client = self._sdk_client()
         try:
-            payload = await asyncio.to_thread(sdk_client.cancel, order_value)
+            payload_obj = await asyncio.to_thread(self._sdk_cancel_order, sdk_client, order_value)
         except Exception as exc:
             raise CLOBError(f"CLOB cancel failed: {exc}") from exc
 
-        if not isinstance(payload, dict):
-            raise CLOBError(f"CLOB cancel response invalid: {payload!r}")
+        payload = _coerce_payload_dict(payload_obj, context="cancel")
 
         canceled = payload.get("canceled")
         if isinstance(canceled, list):
-            return order_value in {str(item) for item in canceled if item is not None}
+            canceled_items = cast(list[object], canceled)
+            return order_value in {str(item) for item in canceled_items if item is not None}
         if isinstance(canceled, str):
             return canceled.strip() == order_value
 
         not_canceled = payload.get("not_canceled")
         if isinstance(not_canceled, dict):
-            return order_value not in {str(key) for key in not_canceled.keys()}
+            not_canceled_dict = cast(dict[object, object], not_canceled)
+            return order_value not in {str(key) for key in not_canceled_dict.keys()}
         return False
 
     async def post_heartbeat(self, heartbeat_id: str | None = None) -> str | None:
@@ -196,14 +200,17 @@ class CLOBClient:
 
         sdk_client = self._sdk_client()
         try:
-            payload = await asyncio.to_thread(sdk_client.post_heartbeat, heartbeat_id or "")
+            payload_obj = await asyncio.to_thread(
+                self._sdk_post_heartbeat,
+                sdk_client,
+                heartbeat_id or "",
+            )
         except Exception as exc:
             raise CLOBError(f"CLOB heartbeat failed: {exc}") from exc
 
-        if payload is None:
+        if payload_obj is None:
             return None
-        if not isinstance(payload, dict):
-            raise CLOBError(f"CLOB heartbeat response is invalid: {payload!r}")
+        payload = _coerce_payload_dict(payload_obj, context="heartbeat")
 
         raw_heartbeat_id = payload.get("heartbeat_id") or payload.get("heartbeatId") or payload.get("id")
         if raw_heartbeat_id is None:
@@ -219,25 +226,32 @@ class CLOBClient:
 
         sdk_client = self._sdk_client()
         try:
-            payload = await asyncio.to_thread(sdk_client.cancel_all)
+            payload_obj = await asyncio.to_thread(self._sdk_cancel_all, sdk_client)
         except Exception as exc:
             raise CLOBError(f"CLOB cancel_all failed: {exc}") from exc
 
-        if not isinstance(payload, dict):
-            raise CLOBError(f"CLOB cancel_all response invalid: {payload!r}")
+        payload = _coerce_payload_dict(payload_obj, context="cancel_all")
 
-        raw_canceled = payload.get("canceled") or []
-        raw_not_canceled = payload.get("not_canceled") or {}
-        if not isinstance(raw_canceled, list):
-            raw_canceled = [raw_canceled]
+        raw_canceled_obj = payload.get("canceled")
+        raw_not_canceled_obj = payload.get("not_canceled")
+
+        raw_canceled: list[object]
+        if isinstance(raw_canceled_obj, list):
+            raw_canceled = cast(list[object], raw_canceled_obj)
+        elif raw_canceled_obj is None:
+            raw_canceled = []
+        else:
+            raw_canceled = [raw_canceled_obj]
 
         canceled = [str(item) for item in raw_canceled if item is not None]
-        if isinstance(raw_not_canceled, list):
-            not_canceled = {str(index): str(value) for index, value in enumerate(raw_not_canceled)}
-        elif isinstance(raw_not_canceled, dict):
+        if isinstance(raw_not_canceled_obj, list):
+            raw_not_canceled_list = cast(list[object], raw_not_canceled_obj)
+            not_canceled = {str(index): str(value) for index, value in enumerate(raw_not_canceled_list)}
+        elif isinstance(raw_not_canceled_obj, dict):
+            raw_not_canceled = cast(dict[object, object], raw_not_canceled_obj)
             not_canceled = {str(key): str(value) for key, value in raw_not_canceled.items()}
         else:
-            not_canceled = {"unknown": str(raw_not_canceled)}
+            not_canceled = {"unknown": str(raw_not_canceled_obj)}
 
         return CancelAllResult(
             canceled=canceled,
@@ -254,7 +268,11 @@ class CLOBClient:
         idempotency_key: str,
     ) -> dict[str, Any]:
         sdk_client.assert_level_2_auth()
-        body = pyclob_client_module.order_to_json(
+        order_to_json = cast(
+            Callable[[Any, str, str, bool], dict[str, Any]],
+            getattr(pyclob_client_module, "order_to_json"),
+        )
+        body = order_to_json(
             sdk_order,
             sdk_client.creds.api_key,
             order_type,
@@ -266,37 +284,79 @@ class CLOBClient:
             body=body,
             serialized_body=json.dumps(body, separators=(",", ":"), ensure_ascii=False),
         )
-        headers = pyclob_client_module.create_level_2_headers(
-            sdk_client.signer,
+        serialized_body = request_args.serialized_body
+        if not isinstance(serialized_body, str):
+            raise CLOBError("CLOB order request body is invalid")
+
+        signer = getattr(sdk_client, "signer", None)
+        if signer is None:
+            raise CLOBError("CLOB signer is unavailable")
+
+        create_level_2_headers = cast(
+            Callable[[Any, ApiCreds, Any], dict[str, str]],
+            pyclob_client_module.create_level_2_headers,
+        )
+        headers = create_level_2_headers(
+            signer,
             sdk_client.creds,
             request_args,
         )
         headers["Idempotency-Key"] = idempotency_key
         headers["X-Idempotency-Key"] = idempotency_key
 
-        can_builder_auth = getattr(sdk_client, "can_builder_auth", None)
-        generate_builder_headers = getattr(sdk_client, "_generate_builder_headers", None)
+        can_builder_auth = cast(Callable[[], bool] | None, getattr(sdk_client, "can_builder_auth", None))
+        generate_builder_headers = cast(
+            Callable[[Any, dict[str, str]], object] | None,
+            getattr(sdk_client, "_generate_builder_headers", None),
+        )
         if callable(can_builder_auth) and can_builder_auth() and callable(generate_builder_headers):
-            builder_headers = generate_builder_headers(request_args, headers)
-            if builder_headers is not None:
+            builder_headers_obj = generate_builder_headers(request_args, headers)
+            if isinstance(builder_headers_obj, dict):
+                builder_headers_raw = cast(dict[object, object], builder_headers_obj)
+                builder_headers = {str(key): str(value) for key, value in builder_headers_raw.items()}
                 builder_headers["Idempotency-Key"] = idempotency_key
                 builder_headers["X-Idempotency-Key"] = idempotency_key
-                payload = pyclob_client_module.post(
-                    f"{self.host}{pyclob_client_module.POST_ORDER}",
-                    headers=builder_headers,
-                    data=request_args.serialized_body,
-                )
-                if isinstance(payload, dict):
+                payload = self._post_raw_order(builder_headers, serialized_body)
+                if payload:
                     return payload
 
-        payload = pyclob_client_module.post(
+        return self._post_raw_order(headers, serialized_body)
+
+    def _post_raw_order(self, headers: dict[str, str], serialized_body: str) -> dict[str, Any]:
+        post_fn = cast(Callable[..., object], getattr(pyclob_client_module, "post"))
+        payload_obj = post_fn(
             f"{self.host}{pyclob_client_module.POST_ORDER}",
             headers=headers,
-            data=request_args.serialized_body,
+            data=serialized_body,
         )
-        if not isinstance(payload, dict):
-            raise CLOBError(f"CLOB order response is invalid: {payload!r}")
-        return payload
+        return _coerce_payload_dict(payload_obj, context="order")
+
+    def _sdk_post_order(
+        self,
+        sdk_client: SDKClobClient,
+        sdk_order: _SignedOrderPayload,
+        order_type: str,
+        post_only: bool,
+    ) -> dict[str, Any]:
+        post_order = cast(Callable[[Any, str, bool], object], getattr(sdk_client, "post_order"))
+        payload_obj = post_order(sdk_order, order_type, post_only)
+        return _coerce_payload_dict(payload_obj, context="order")
+
+    def _sdk_get_order(self, sdk_client: SDKClobClient, order_id: str) -> object:
+        get_order = cast(Callable[[str], object], getattr(sdk_client, "get_order"))
+        return get_order(order_id)
+
+    def _sdk_cancel_order(self, sdk_client: SDKClobClient, order_id: str) -> object:
+        cancel = cast(Callable[[str], object], getattr(sdk_client, "cancel"))
+        return cancel(order_id)
+
+    def _sdk_post_heartbeat(self, sdk_client: SDKClobClient, heartbeat_id: str) -> object:
+        post_heartbeat = cast(Callable[[str], object], getattr(sdk_client, "post_heartbeat"))
+        return post_heartbeat(heartbeat_id)
+
+    def _sdk_cancel_all(self, sdk_client: SDKClobClient) -> object:
+        cancel_all = cast(Callable[[], object], getattr(sdk_client, "cancel_all"))
+        return cancel_all()
 
     def _parse_order_payload(self, payload: dict[str, Any]) -> OrderResult:
         order_id = payload.get("orderID") or payload.get("id")
@@ -329,6 +389,13 @@ class _SignedOrderPayload:
 
     def dict(self) -> dict[str, Any]:
         return dict(self.order)
+
+
+def _coerce_payload_dict(payload: object, *, context: str) -> dict[str, Any]:
+    if not isinstance(payload, dict):
+        raise CLOBError(f"CLOB {context} response invalid: {payload!r}")
+    raw_payload = cast(dict[object, object], payload)
+    return {str(key): value for key, value in raw_payload.items()}
 
 
 def _optional_float(value: object) -> float | None:

@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 import time
 from typing import Any, cast
 
-import pytest
 from pytest import MonkeyPatch
 
 from src.execution.market_close_executor import PositionCloseResult
@@ -80,6 +80,11 @@ def _position(
         quote_age_seconds=12.0 if stale else 1.0,
         quote_is_stale=stale,
     )
+
+
+def _assert_close(actual: object, expected: float, *, tol: float = 1e-9) -> None:
+    assert isinstance(actual, (int, float))
+    assert math.isclose(float(actual), expected, rel_tol=tol, abs_tol=tol)
 
 
 def test_scan_triggers_close_and_emits_events(monkeypatch: MonkeyPatch) -> None:
@@ -324,8 +329,8 @@ def test_effective_threshold_falls_back_to_global_when_no_override(monkeypatch: 
     )
 
     row = cast(Any, service)._build_row(_position(token_id="token-1", mark_price=0.55, best_bid=0.55))
-    assert row["threshold_pct"] == pytest.approx(11.0)
-    assert row["base_threshold_pct"] == pytest.approx(11.0)
+    _assert_close(row["threshold_pct"], 11.0)
+    _assert_close(row["base_threshold_pct"], 11.0)
     assert row["override_threshold_pct"] is None
     assert row["threshold_source"] == "global"
     assert row["has_override"] is False
@@ -356,9 +361,9 @@ def test_effective_threshold_uses_override_and_trigger_logic(monkeypatch: Monkey
     positions_payload = cast(dict[str, Any], seen_events["positions"])
     rows = cast(list[dict[str, Any]], positions_payload.get("positions", []))
     assert rows
-    assert rows[0]["threshold_pct"] == pytest.approx(10.0)
-    assert rows[0]["base_threshold_pct"] == pytest.approx(20.0)
-    assert rows[0]["override_threshold_pct"] == pytest.approx(10.0)
+    _assert_close(rows[0]["threshold_pct"], 10.0)
+    _assert_close(rows[0]["base_threshold_pct"], 20.0)
+    _assert_close(rows[0]["override_threshold_pct"], 10.0)
     assert rows[0]["threshold_source"] == "override"
     assert rows[0]["has_override"] is True
     assert rows[0]["last_action"] == "CLOSED"
@@ -377,13 +382,13 @@ def test_clear_override_reverts_row_to_global_threshold(monkeypatch: MonkeyPatch
     )
 
     service.set_target_pct_override("token-1", 9.0)
-    assert service.get_target_pct_override("token-1") == pytest.approx(9.0)
+    _assert_close(service.get_target_pct_override("token-1"), 9.0)
     assert service.clear_target_pct_override("token-1") is True
     assert service.get_target_pct_override("token-1") is None
     assert service.clear_target_pct_override("token-1") is False
 
     row = cast(Any, service)._build_row(_position(token_id="token-1", mark_price=0.55, best_bid=0.55))
-    assert row["threshold_pct"] == pytest.approx(15.0)
+    _assert_close(row["threshold_pct"], 15.0)
     assert row["threshold_source"] == "global"
 
 
@@ -449,8 +454,41 @@ def test_sync_failure_guard_skips_prune(monkeypatch: MonkeyPatch) -> None:
 
     cast(Any, service)._run_scan_cycle()
 
-    assert service.get_target_pct_override("token-keep") == pytest.approx(7.5)
+    _assert_close(service.get_target_pct_override("token-keep"), 7.5)
     assert "token-keep" in cast(Any, service)._position_state
+
+
+def test_non_retryable_orderbook_missing_error_stops_future_retries(monkeypatch: MonkeyPatch) -> None:
+    monkeypatch.setattr("src.execution.position_take_profit_service.settings.paper_mode", False)
+
+    provider = StubProvider(positions=[_position(token_id="token-missing-book", mark_price=0.7, best_bid=0.7)])
+    executor = StubExecutor(
+        PositionCloseResult(
+            token_id="token-missing-book",
+            success=False,
+            retry_count=1,
+            error=(
+                "CLOB order failed: PolyApiException[status_code=400, error_message={'error': "
+                "'the orderbook 123456 does not exist'}]"
+            ),
+        )
+    )
+    service = PositionTakeProfitService(
+        wallet_provider=provider,  # type: ignore[arg-type]
+        close_executor=executor,  # type: ignore[arg-type]
+        event_bus=AppEventBus(),
+        enabled=True,
+        target_pct=10.0,
+        scan_interval_sec=1,
+    )
+
+    cast(Any, service)._run_scan_cycle()
+    cast(Any, service)._run_scan_cycle()
+
+    assert executor.calls == 1
+    runtime = cast(Any, service)._token_runtime["token-missing-book"]
+    assert runtime.state == "DONE"
+    assert cast(Any, service)._position_state["token-missing-book"]["last_error"] == "NON_RETRYABLE_CLOSE_ERROR"
 
 
 def test_trigger_event_includes_threshold_source_and_base(monkeypatch: MonkeyPatch) -> None:
@@ -475,6 +513,6 @@ def test_trigger_event_includes_threshold_source_and_base(monkeypatch: MonkeyPat
     bus.drain()
 
     payload = cast(dict[str, Any], seen_events["triggered"])
-    assert payload["threshold_pct"] == pytest.approx(10.0)
+    _assert_close(payload["threshold_pct"], 10.0)
     assert payload["threshold_source"] == "override"
-    assert payload["base_threshold_pct"] == pytest.approx(20.0)
+    _assert_close(payload["base_threshold_pct"], 20.0)

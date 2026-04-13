@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from decimal import Decimal, ROUND_DOWN
+from typing import Any
 
 from py_clob_client.client import ClobClient
 from py_clob_client.clob_types import ApiCreds, OrderArgs, PartialCreateOrderOptions
@@ -53,7 +54,7 @@ class SignedOrderBuilder:
             funder=funder_address,
         )
 
-    def build_limit_order(self, request: LimitOrderRequest) -> dict:
+    def build_limit_order(self, request: LimitOrderRequest) -> dict[str, Any]:
         if request.price <= 0:
             raise OrderBuilderError("Order price must be greater than 0.")
         if request.size <= 0:
@@ -106,7 +107,7 @@ class SignedOrderBuilder:
         return float(normalized)
 
     @staticmethod
-    def _normalize_signed_order(signed_order: object) -> dict:
+    def _normalize_signed_order(signed_order: object) -> dict[str, Any]:
         if isinstance(signed_order, dict):
             return signed_order
 

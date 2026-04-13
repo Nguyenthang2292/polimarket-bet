@@ -35,7 +35,7 @@ class PositionCloseResult:
 
 
 class MarketCloseExecutor:
-    """Close a wallet position with FOK-only order placement and retry."""
+    """Close a wallet position with market-like fallback execution."""
 
     def __init__(
         self,
@@ -72,6 +72,13 @@ class MarketCloseExecutor:
             max_retries=max_retries,
             retry_backoff_sec=retry_backoff_sec,
         )
+
+        # Retry/fallback policy for close execution:
+        # 1) FOK with progressive slippage
+        # 2) IOC fallback
+        # 3) Chunked IOC fallback
+        self._fok_retry_before_ioc = 2
+        self._chunk_count = 4
 
     def update_config(
         self,
@@ -111,14 +118,259 @@ class MarketCloseExecutor:
                 error="missing valid reference price",
             )
 
-        limit_price = max(ref_price * (1.0 - self._slippage_pct / 100.0), 0.0001)
+        attempt = 0
+        last_failure: PositionCloseResult | None = None
+        attempt_budget = max(1, int(self._max_retries))
 
-        # Option A fairness: one executor attempt per scheduler dispatch.
-        attempt = 1
+        fok_attempts = max(1, min(self._fok_retry_before_ioc, attempt_budget))
+        for fok_idx in range(1, fok_attempts + 1):
+            attempt += 1
+            close_result = await self._submit_close_attempt(
+                token_id=token_id,
+                qty=qty,
+                ref_price=ref_price,
+                order_type="FOK",
+                attempt=attempt,
+                slippage_multiplier=float(fok_idx),
+                idempotency_key=self._derive_idempotency_key(idempotency_key, f"fok{fok_idx}"),
+                stale_quote_used=stale_quote_used,
+            )
+            if close_result.success:
+                return close_result
+            last_failure = close_result
+
+        if attempt >= attempt_budget:
+            return last_failure if last_failure is not None else PositionCloseResult(
+                token_id=token_id,
+                success=False,
+                retry_count=attempt,
+                ref_price=ref_price,
+                error="close attempt budget exhausted",
+                stale_quote_used=bool(stale_quote_used),
+            )
+
         self._publish_log(
-            f"Close attempt {attempt}/1 for token={token_id} qty={qty:.6f} ref={ref_price:.4f} limit={limit_price:.4f}",
+            (
+                "FOK fallback exhausted; trying IOC "
+                f"token={token_id} qty={qty:.6f} last_error={str(last_failure.error or '-') if last_failure else '-'}"
+            ),
+            level="warning",
+        )
+
+        attempt += 1
+        ioc_result = await self._submit_close_attempt(
+            token_id=token_id,
+            qty=qty,
+            ref_price=ref_price,
+            order_type="IOC",
+            attempt=attempt,
+            slippage_multiplier=float(fok_attempts + 1),
+            idempotency_key=self._derive_idempotency_key(idempotency_key, "ioc"),
+            stale_quote_used=stale_quote_used,
+        )
+        if ioc_result.success:
+            return ioc_result
+        last_failure = ioc_result
+
+        if attempt >= attempt_budget:
+            return ioc_result
+
+        ioc_filled_qty = min(self._filled_size(ioc_result.fill_size), qty)
+        remaining_after_ioc = max(qty - ioc_filled_qty, 0.0)
+        if remaining_after_ioc <= 1e-6:
+            return ioc_result
+
+        chunk_attempt_budget = max(attempt_budget - attempt, 0)
+        if chunk_attempt_budget <= 0:
+            return ioc_result
+
+        self._publish_log(
+            (
+                "IOC fallback failed; trying chunked close "
+                f"token={token_id} qty={remaining_after_ioc:.6f} chunks={min(self._chunk_count, chunk_attempt_budget)}"
+            ),
+            level="warning",
+        )
+
+        chunk_result = await self._submit_chunked_close(
+            token_id=token_id,
+            qty=remaining_after_ioc,
+            total_target_qty=qty,
+            ref_price=ref_price,
+            start_attempt=attempt,
+            base_idempotency_key=idempotency_key,
+            stale_quote_used=stale_quote_used,
+            start_slippage_multiplier=float(fok_attempts + 2),
+            max_chunk_attempts=chunk_attempt_budget,
+            seed_filled_qty=ioc_filled_qty,
+            seed_weighted_fill_notional=(
+                float(ioc_result.fill_price) * ioc_filled_qty
+                if ioc_result.fill_price is not None and ioc_filled_qty > 0
+                else 0.0
+            ),
+            seed_missing_fill_price=bool(ioc_filled_qty > 0 and ioc_result.fill_price is None),
+            seed_submit_ack=ioc_result.t_submit_ack,
+            seed_first_fill=ioc_result.t_first_fill,
+            seed_last_order_id=ioc_result.order_id,
+        )
+        if chunk_result.success:
+            return chunk_result
+
+        return chunk_result
+
+    async def _submit_chunked_close(
+        self,
+        *,
+        token_id: str,
+        qty: float,
+        total_target_qty: float,
+        ref_price: float,
+        start_attempt: int,
+        base_idempotency_key: str | None,
+        stale_quote_used: bool,
+        start_slippage_multiplier: float,
+        max_chunk_attempts: int,
+        seed_filled_qty: float,
+        seed_weighted_fill_notional: float,
+        seed_missing_fill_price: bool,
+        seed_submit_ack: str | None,
+        seed_first_fill: str | None,
+        seed_last_order_id: str | None,
+    ) -> PositionCloseResult:
+        remaining = float(qty)
+        total_filled = max(0.0, float(seed_filled_qty))
+        attempts = int(start_attempt)
+        first_ack: str | None = seed_submit_ack
+        first_fill: str | None = seed_first_fill
+        last_order_id: str | None = seed_last_order_id
+        weighted_fill_notional = max(0.0, float(seed_weighted_fill_notional))
+        missing_fill_price = bool(seed_missing_fill_price)
+        last_error = "chunked close did not fill any quantity"
+        planned_chunks = max(1, min(self._chunk_count, max_chunk_attempts))
+
+        for chunk_idx in range(1, planned_chunks + 1):
+            if remaining <= 1e-6:
+                break
+
+            # Keep chunk sizes even for better fill predictability; flush remainder on last chunk.
+            chunk_qty = remaining if chunk_idx == planned_chunks else max(remaining / float(planned_chunks - chunk_idx + 1), 1e-6)
+            chunk_qty = min(chunk_qty, remaining)
+
+            attempts += 1
+            chunk_result = await self._submit_close_attempt(
+                token_id=token_id,
+                qty=chunk_qty,
+                ref_price=ref_price,
+                order_type="IOC",
+                attempt=attempts,
+                slippage_multiplier=float(start_slippage_multiplier + (chunk_idx - 1)),
+                idempotency_key=self._derive_idempotency_key(base_idempotency_key, f"chunk{chunk_idx}"),
+                stale_quote_used=stale_quote_used,
+            )
+
+            if first_ack is None and chunk_result.t_submit_ack is not None:
+                first_ack = chunk_result.t_submit_ack
+            if first_fill is None and chunk_result.t_first_fill is not None:
+                first_fill = chunk_result.t_first_fill
+            if chunk_result.order_id:
+                last_order_id = chunk_result.order_id
+
+            filled_chunk = self._filled_size(chunk_result.fill_size)
+            if chunk_result.success and filled_chunk <= 0:
+                filled_chunk = float(chunk_qty)
+
+            if filled_chunk > 0:
+                used_fill_qty = min(filled_chunk, chunk_qty)
+                total_filled += used_fill_qty
+                remaining = max(remaining - used_fill_qty, 0.0)
+                if chunk_result.fill_price is not None:
+                    weighted_fill_notional += float(chunk_result.fill_price) * used_fill_qty
+                else:
+                    missing_fill_price = True
+            else:
+                last_error = str(chunk_result.error or last_error)
+
+            if total_filled >= max(total_target_qty - 1e-6, 0.0):
+                avg_fill_price = (
+                    None
+                    if missing_fill_price or total_filled <= 0
+                    else weighted_fill_notional / total_filled
+                )
+                return PositionCloseResult(
+                    token_id=token_id,
+                    success=True,
+                    retry_count=attempts,
+                    order_id=last_order_id,
+                    status="MATCHED",
+                    fill_price=avg_fill_price,
+                    fill_size=total_filled,
+                    ref_price=ref_price,
+                    limit_price=self._build_limit_price(
+                        ref_price=ref_price,
+                        slippage_multiplier=float(start_slippage_multiplier + (chunk_idx - 1)),
+                    ),
+                    error=None,
+                    t_submit_ack=first_ack,
+                    t_first_fill=first_fill,
+                    t_full_fill=datetime.now(timezone.utc).isoformat(),
+                    idempotency_key=self._derive_idempotency_key(base_idempotency_key, f"chunk{chunk_idx}"),
+                    stale_quote_used=bool(stale_quote_used),
+                )
+
+        partial_error = (
+            f"chunked close partial fill: filled={total_filled:.6f}/{total_target_qty:.6f}; last_error={last_error}"
+            if total_filled > 0
+            else f"chunked close failed: {last_error}"
+        )
+
+        return PositionCloseResult(
+            token_id=token_id,
+            success=False,
+            retry_count=attempts,
+            order_id=last_order_id,
+            status="PARTIAL" if total_filled > 0 else "FAILED",
+            fill_price=(
+                None
+                if missing_fill_price or total_filled <= 0
+                else weighted_fill_notional / total_filled
+            ),
+            fill_size=total_filled if total_filled > 0 else None,
+            ref_price=ref_price,
+            limit_price=self._build_limit_price(
+                ref_price=ref_price,
+                slippage_multiplier=float(start_slippage_multiplier + max(planned_chunks - 1, 0)),
+            ),
+            error=partial_error,
+            t_submit_ack=first_ack,
+            t_first_fill=first_fill,
+            t_full_fill=None,
+            idempotency_key=self._derive_idempotency_key(base_idempotency_key, "chunked"),
+            stale_quote_used=bool(stale_quote_used),
+        )
+
+    async def _submit_close_attempt(
+        self,
+        *,
+        token_id: str,
+        qty: float,
+        ref_price: float,
+        order_type: str,
+        attempt: int,
+        slippage_multiplier: float,
+        idempotency_key: str | None,
+        stale_quote_used: bool,
+    ) -> PositionCloseResult:
+        effective_slippage_pct = max(0.0, float(self._slippage_pct) * max(1.0, slippage_multiplier))
+        limit_price = self._build_limit_price(ref_price=ref_price, slippage_multiplier=slippage_multiplier)
+
+        self._publish_log(
+            (
+                f"Close attempt {attempt} [{order_type}] for token={token_id} qty={qty:.6f} "
+                f"ref={ref_price:.4f} limit={limit_price:.4f} slippage={effective_slippage_pct:.2f}%"
+            ),
             level="info",
         )
+
         try:
             signed_order = self._order_builder.build_limit_order(
                 LimitOrderRequest(
@@ -130,7 +382,7 @@ class MarketCloseExecutor:
             )
             result = await self._clob_client.post_signed_order(
                 signed_order,
-                order_type="FOK",
+                order_type=order_type,
                 post_only=False,
                 idempotency_key=idempotency_key,
             )
@@ -140,6 +392,7 @@ class MarketCloseExecutor:
                 "tp_position.close_attempt_exception",
                 token_id=token_id,
                 attempt=attempt,
+                order_type=order_type,
                 error=error_message,
             )
             return PositionCloseResult(
@@ -164,19 +417,35 @@ class MarketCloseExecutor:
             result=result,
             idempotency_key=idempotency_key,
             stale_quote_used=stale_quote_used,
+            order_type=order_type,
         )
-        if close_result.success:
-            if result.status == "DRY_RUN":
-                self._publish_log("DRY RUN - order not sent.", level="info")
-            return close_result
-
-        logger.warning(
-            "tp_position.close_attempt_failed",
-            token_id=token_id,
-            attempt=attempt,
-            error=close_result.error,
-        )
+        if close_result.success and result.status == "DRY_RUN":
+            self._publish_log("DRY RUN - order not sent.", level="info")
+        if not close_result.success:
+            logger.warning(
+                "tp_position.close_attempt_failed",
+                token_id=token_id,
+                attempt=attempt,
+                order_type=order_type,
+                error=close_result.error,
+            )
         return close_result
+
+    def _build_limit_price(self, *, ref_price: float, slippage_multiplier: float) -> float:
+        effective_slippage_pct = max(0.0, float(self._slippage_pct) * max(1.0, slippage_multiplier))
+        return max(ref_price * (1.0 - effective_slippage_pct / 100.0), 0.0001)
+
+    @staticmethod
+    def _derive_idempotency_key(base: str | None, suffix: str) -> str | None:
+        if base is None:
+            return None
+        base_text = str(base).strip()
+        if not base_text:
+            return None
+        suffix_text = str(suffix or "").strip()
+        if not suffix_text:
+            return base_text
+        return f"{base_text}:{suffix_text}"
 
     @staticmethod
     def _pick_reference_price(position: WalletPosition) -> float | None:
@@ -219,6 +488,7 @@ class MarketCloseExecutor:
         result: OrderResult,
         idempotency_key: str | None,
         stale_quote_used: bool,
+        order_type: str,
     ) -> PositionCloseResult:
         if not result.success:
             error = str(result.error or "order rejected").strip() or "order rejected"
@@ -238,7 +508,7 @@ class MarketCloseExecutor:
                 stale_quote_used=bool(stale_quote_used),
             )
 
-        if self._is_terminal_fill(result=result, expected_qty=qty):
+        if self._is_terminal_fill(result=result, expected_qty=qty, order_type=order_type):
             self._publish_log(
                 f"Close success token={token_id} order_id={result.order_id} status={result.status or '-'}",
                 level="info",
@@ -261,6 +531,20 @@ class MarketCloseExecutor:
                 stale_quote_used=bool(stale_quote_used),
             )
 
+        if self._is_terminal_partial_fill(result=result, expected_qty=qty, order_type=order_type):
+            return self._build_partial_fill_result(
+                token_id=token_id,
+                qty=qty,
+                attempt=attempt,
+                ref_price=ref_price,
+                limit_price=limit_price,
+                ack_at=ack_at,
+                result=result,
+                idempotency_key=idempotency_key,
+                stale_quote_used=stale_quote_used,
+                first_fill_at=ack_at,
+            )
+
         if (result.order_id or "").strip() and result.status != "DRY_RUN":
             return await self._wait_for_fill(
                 token_id=token_id,
@@ -272,6 +556,7 @@ class MarketCloseExecutor:
                 initial=result,
                 idempotency_key=idempotency_key,
                 stale_quote_used=stale_quote_used,
+                order_type=order_type,
             )
 
         error = str(result.error or "order acknowledged but not fully filled").strip()
@@ -303,6 +588,7 @@ class MarketCloseExecutor:
         initial: OrderResult,
         idempotency_key: str | None,
         stale_quote_used: bool,
+        order_type: str,
     ) -> PositionCloseResult:
         order_id = str(initial.order_id or "").strip()
         last_status = initial.status
@@ -329,7 +615,7 @@ class MarketCloseExecutor:
             if first_fill_at is None and self._filled_size(fill_size) > 0:
                 first_fill_at = observed_at
 
-            if self._is_terminal_fill(result=snapshot, expected_qty=qty):
+            if self._is_terminal_fill(result=snapshot, expected_qty=qty, order_type=order_type):
                 self._publish_log(
                     f"Close success token={token_id} order_id={order_id} status={snapshot.status or '-'}",
                     level="info",
@@ -350,6 +636,20 @@ class MarketCloseExecutor:
                     t_full_fill=observed_at,
                     idempotency_key=idempotency_key,
                     stale_quote_used=bool(stale_quote_used),
+                )
+
+            if self._is_terminal_partial_fill(result=snapshot, expected_qty=qty, order_type=order_type):
+                return self._build_partial_fill_result(
+                    token_id=token_id,
+                    qty=qty,
+                    attempt=attempt,
+                    ref_price=ref_price,
+                    limit_price=limit_price,
+                    ack_at=ack_at,
+                    result=snapshot,
+                    idempotency_key=idempotency_key,
+                    stale_quote_used=stale_quote_used,
+                    first_fill_at=first_fill_at or observed_at,
                 )
 
         cancel_note = ""
@@ -392,13 +692,58 @@ class MarketCloseExecutor:
         except (TypeError, ValueError):
             return 0.0
 
-    def _is_terminal_fill(self, *, result: OrderResult, expected_qty: float) -> bool:
+    def _is_terminal_fill(self, *, result: OrderResult, expected_qty: float, order_type: str) -> bool:
         status = str(result.status or "").strip().upper()
         if status == "DRY_RUN":
             return True
         if self._filled_size(result.fill_size) >= max(expected_qty - 1e-6, 0.0):
             return True
-        return status in {"MATCHED", "MINED"}
+        return str(order_type or "").strip().upper() == "FOK" and status in {"MATCHED", "MINED"}
+
+    def _is_terminal_partial_fill(self, *, result: OrderResult, expected_qty: float, order_type: str) -> bool:
+        if str(order_type or "").strip().upper() == "FOK":
+            return False
+        filled_qty = self._filled_size(result.fill_size)
+        if filled_qty <= 1e-6 or filled_qty >= max(expected_qty - 1e-6, 0.0):
+            return False
+        status = str(result.status or "").strip().upper()
+        return status in {"MATCHED", "MINED", "CANCELED", "CANCELLED", "EXPIRED"}
+
+    def _build_partial_fill_result(
+        self,
+        *,
+        token_id: str,
+        qty: float,
+        attempt: int,
+        ref_price: float,
+        limit_price: float,
+        ack_at: str,
+        result: OrderResult,
+        idempotency_key: str | None,
+        stale_quote_used: bool,
+        first_fill_at: str | None,
+    ) -> PositionCloseResult:
+        filled_qty = min(self._filled_size(result.fill_size), qty)
+        error = f"order partially filled: filled={filled_qty:.6f}/{qty:.6f}"
+        if result.error:
+            error = f"{error}; last_error={result.error}"
+        return PositionCloseResult(
+            token_id=token_id,
+            success=False,
+            retry_count=attempt,
+            order_id=result.order_id,
+            status="PARTIAL",
+            fill_price=result.fill_price,
+            fill_size=filled_qty if filled_qty > 0 else None,
+            ref_price=ref_price,
+            limit_price=limit_price,
+            error=error,
+            t_submit_ack=ack_at,
+            t_first_fill=first_fill_at,
+            t_full_fill=None,
+            idempotency_key=idempotency_key,
+            stale_quote_used=bool(stale_quote_used),
+        )
 
     def _publish_log(self, message: str, *, level: str) -> None:
         bus = self._event_bus

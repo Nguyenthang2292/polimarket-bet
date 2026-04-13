@@ -65,7 +65,7 @@ def _position(mark_price: float | None = 0.62, best_bid: float | None = 0.61, be
 
 
 @pytest.mark.asyncio
-async def test_close_position_uses_single_attempt_per_call_even_if_max_retries_configured() -> None:
+async def test_close_position_uses_progressive_fok_and_stops_on_success() -> None:
     order_builder = StubOrderBuilder()
     clob_client = StubCLOBClient(
         responses=[
@@ -82,9 +82,9 @@ async def test_close_position_uses_single_attempt_per_call_even_if_max_retries_c
 
     result = await executor.close_position(_position())
 
-    assert result.success is False
-    assert result.retry_count == 1
-    assert len(clob_client.calls) == 1
+    assert result.success is True
+    assert result.retry_count == 2
+    assert len(clob_client.calls) == 2
     assert all(call[0] == "FOK" for call in clob_client.calls)
 
 
@@ -105,28 +105,27 @@ async def test_close_position_fails_without_reference_price() -> None:
 
 
 @pytest.mark.asyncio
-async def test_close_position_fails_after_single_rejected_attempt() -> None:
+async def test_close_position_fails_after_fok_ioc_and_chunk_fallbacks() -> None:
     order_builder = StubOrderBuilder()
     clob_client = StubCLOBClient(
-        responses=[
-            OrderResult(order_id="ord-1", success=False, status="REJECTED", error="no fill"),
-            OrderResult(order_id="ord-2", success=False, status="REJECTED", error="still no fill"),
-            OrderResult(order_id="ord-3", success=False, status="REJECTED", error="final failure"),
-        ]
+        responses=[OrderResult(order_id=f"ord-{idx}", success=False, status="REJECTED", error=f"no fill-{idx}") for idx in range(1, 8)]
     )
     executor = MarketCloseExecutor(
         clob_client=clob_client,  # type: ignore[arg-type]
         order_builder=order_builder,  # type: ignore[arg-type]
-        max_retries=3,
+        max_retries=7,
         retry_backoff_sec=0.001,
     )
 
     result = await executor.close_position(_position())
 
     assert result.success is False
-    assert result.retry_count == 1
+    assert result.retry_count == 7
     assert result.error is not None
-    assert len(clob_client.calls) == 1
+    assert len(clob_client.calls) == 7
+    assert clob_client.calls[0][0] == "FOK"
+    assert clob_client.calls[1][0] == "FOK"
+    assert clob_client.calls[2][0] == "IOC"
 
 
 @pytest.mark.asyncio
@@ -196,7 +195,114 @@ async def test_close_position_waits_for_terminal_fill_after_ack() -> None:
     assert result.t_submit_ack is not None
     assert result.t_full_fill is not None
     assert clob_client.order_checks == ["ord-live"]
-    assert clob_client.calls[0][2] == "token-1:1"
+    assert clob_client.calls[0][2] == "token-1:1:fok1"
+
+
+@pytest.mark.asyncio
+async def test_close_position_fallbacks_to_ioc_after_two_fok_rejections() -> None:
+    order_builder = StubOrderBuilder()
+    clob_client = StubCLOBClient(
+        responses=[
+            OrderResult(order_id="ord-fok-1", success=False, status="REJECTED", error="fok fail #1"),
+            OrderResult(order_id="ord-fok-2", success=False, status="REJECTED", error="fok fail #2"),
+            OrderResult(order_id="ord-ioc-1", success=True, status="MATCHED", fill_price=0.59, fill_size=10.0),
+        ]
+    )
+    executor = MarketCloseExecutor(
+        clob_client=clob_client,  # type: ignore[arg-type]
+        order_builder=order_builder,  # type: ignore[arg-type]
+        max_retries=3,
+        retry_backoff_sec=0.001,
+    )
+
+    result = await executor.close_position(_position(), idempotency_key="token-1:cycle")
+
+    assert result.success is True
+    assert len(clob_client.calls) == 3
+    assert [call[0] for call in clob_client.calls] == ["FOK", "FOK", "IOC"]
+    assert clob_client.calls[0][2] == "token-1:cycle:fok1"
+    assert clob_client.calls[1][2] == "token-1:cycle:fok2"
+    assert clob_client.calls[2][2] == "token-1:cycle:ioc"
+
+
+@pytest.mark.asyncio
+async def test_close_position_respects_total_attempt_budget_across_fallbacks() -> None:
+    order_builder = StubOrderBuilder()
+    clob_client = StubCLOBClient(
+        responses=[
+            OrderResult(order_id="ord-fok-1", success=False, status="REJECTED", error="fok fail #1"),
+        ]
+    )
+    executor = MarketCloseExecutor(
+        clob_client=clob_client,  # type: ignore[arg-type]
+        order_builder=order_builder,  # type: ignore[arg-type]
+        max_retries=1,
+        retry_backoff_sec=0.001,
+    )
+
+    result = await executor.close_position(_position(), idempotency_key="token-1:budget")
+
+    assert result.success is False
+    assert result.retry_count == 1
+    assert len(clob_client.calls) == 1
+    assert clob_client.calls[0] == ("FOK", False, "token-1:budget:fok1")
+
+
+@pytest.mark.asyncio
+async def test_close_position_treats_partial_ioc_fill_as_failure_when_budget_exhausted() -> None:
+    order_builder = StubOrderBuilder()
+    clob_client = StubCLOBClient(
+        responses=[
+            OrderResult(order_id="ord-fok-1", success=False, status="REJECTED", error="fok fail #1"),
+            OrderResult(order_id="ord-fok-2", success=False, status="REJECTED", error="fok fail #2"),
+            OrderResult(order_id="ord-ioc-1", success=True, status="MATCHED", fill_price=0.59, fill_size=2.5),
+        ]
+    )
+    executor = MarketCloseExecutor(
+        clob_client=clob_client,  # type: ignore[arg-type]
+        order_builder=order_builder,  # type: ignore[arg-type]
+        max_retries=3,
+        retry_backoff_sec=0.001,
+    )
+
+    result = await executor.close_position(_position(), idempotency_key="token-1:partial")
+
+    assert result.success is False
+    assert result.status == "PARTIAL"
+    assert result.fill_size == 2.5
+    assert result.error is not None
+    assert "partially filled" in result.error
+    assert [call[0] for call in clob_client.calls] == ["FOK", "FOK", "IOC"]
+
+
+@pytest.mark.asyncio
+async def test_close_position_chunks_only_remaining_qty_after_partial_ioc_fill() -> None:
+    order_builder = StubOrderBuilder()
+    clob_client = StubCLOBClient(
+        responses=[
+            OrderResult(order_id="ord-fok-1", success=False, status="REJECTED", error="fok fail #1"),
+            OrderResult(order_id="ord-fok-2", success=False, status="REJECTED", error="fok fail #2"),
+            OrderResult(order_id="ord-ioc-1", success=True, status="MATCHED", fill_price=0.59, fill_size=2.5),
+            OrderResult(order_id="ord-chunk-1", success=True, status="MATCHED", fill_price=0.58, fill_size=3.75),
+            OrderResult(order_id="ord-chunk-2", success=True, status="MATCHED", fill_price=0.57, fill_size=3.75),
+        ]
+    )
+    executor = MarketCloseExecutor(
+        clob_client=clob_client,  # type: ignore[arg-type]
+        order_builder=order_builder,  # type: ignore[arg-type]
+        max_retries=5,
+        retry_backoff_sec=0.001,
+    )
+
+    result = await executor.close_position(_position(), idempotency_key="token-1:chunked")
+
+    assert result.success is True
+    assert result.retry_count == 5
+    assert result.fill_size == 10.0
+    assert len(clob_client.calls) == 5
+    assert [call[0] for call in clob_client.calls] == ["FOK", "FOK", "IOC", "IOC", "IOC"]
+    assert float(getattr(order_builder.requests[3], "size")) == 3.75
+    assert float(getattr(order_builder.requests[4], "size")) == 3.75
 
 
 @pytest.mark.asyncio

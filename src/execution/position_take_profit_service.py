@@ -667,6 +667,26 @@ class PositionTakeProfitService:
             return
 
         runtime.last_error = str(result.error or "close failed")
+        if self._is_non_retryable_close_error(runtime.last_error):
+            runtime.state = "DONE"
+            runtime.first_failure_at = None
+            runtime.next_attempt_at = None
+            runtime.degraded_alerted = False
+            if row is not None and rows_by_token is not None:
+                row["last_action"] = "SKIPPED"
+                row["last_error"] = "NON_RETRYABLE_CLOSE_ERROR"
+                rows_by_token[outcome.token_id] = row
+            self._position_state[outcome.token_id] = {
+                "last_action": "SKIPPED",
+                "last_error": "NON_RETRYABLE_CLOSE_ERROR",
+            }
+            self._count_skip_reason("NON_RETRYABLE_CLOSE_ERROR")
+            self._publish_log(
+                f"Skip retries token={outcome.token_id}: non-retryable close error ({runtime.last_error})",
+                level="warning",
+            )
+            return
+
         if runtime.first_failure_at is None:
             runtime.first_failure_at = outcome.completed_at
 
@@ -757,7 +777,16 @@ class PositionTakeProfitService:
             pnl_abs = current_usdc - position.cost_usdc
             pnl_pct = (current_usdc / position.cost_usdc - 1.0) * 100.0
             if pnl_pct >= effective_threshold_pct:
-                if self._allow_stale_quote_close or not self._is_row_stale(position):
+                runtime = self._token_runtime.get(token_id)
+                sticky_non_retryable = (
+                    runtime is not None
+                    and runtime.state == "DONE"
+                    and last_error == "NON_RETRYABLE_CLOSE_ERROR"
+                )
+                if sticky_non_retryable:
+                    will_trigger = "NO"
+                    last_action = "SKIPPED"
+                elif self._allow_stale_quote_close or not self._is_row_stale(position):
                     will_trigger = "YES"
                     last_action = "TRIGGERED"
                     last_error = ""
@@ -1122,6 +1151,15 @@ class PositionTakeProfitService:
         if not key:
             return
         self._skip_reason_count[key] = self._skip_reason_count.get(key, 0) + 1
+
+    @staticmethod
+    def _is_non_retryable_close_error(error_text: str) -> bool:
+        text = str(error_text or "").strip().lower()
+        if not text:
+            return False
+        return ("orderbook" in text and "does not exist" in text) or (
+            "order book" in text and "does not exist" in text
+        )
 
     @staticmethod
     def _parse_iso_dt(value: str | None) -> datetime | None:
