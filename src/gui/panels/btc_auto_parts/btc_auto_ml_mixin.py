@@ -30,6 +30,11 @@ def _panel_module() -> Any:
 
 
 class BTCAutoMLMixin:
+    _entry_locked_by_auto_ml: bool
+    _ml_busy: bool
+    _ml_live_trade_count: int
+    _auto_ml_state: AutoMLRuntimeState
+
     _VALID_AUTO_ML_STATUSES = {
         "DISABLED",
         "IDLE",
@@ -343,7 +348,7 @@ class BTCAutoMLMixin:
 
         self._auto_ml_state = AutoMLRuntimeState(
             enabled=bool(data.get("enabled", self._auto_ml_state.enabled)),
-            interval_hours=int(data.get("interval_hours", self._auto_ml_state.interval_hours) or 1),
+            interval_hours=float(data.get("interval_hours", self._auto_ml_state.interval_hours) or 1.0),
             next_run_at=self._parse_iso(data.get("next_run_at")),
             last_run_started_at=self._parse_iso(data.get("last_run_started_at")),
             last_run_finished_at=self._parse_iso(data.get("last_run_finished_at")),

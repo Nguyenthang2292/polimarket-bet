@@ -132,7 +132,7 @@ class PositionsApiProvider:
                 positions.append(position)
 
         self._last_sync_error = None
-        logger.info("positions_api_provider.fetched", count=len(positions))
+        logger.debug("positions_api_provider.fetched", count=len(positions))
         return positions
 
     def _parse_position(self, item: Any) -> WalletPosition | None:

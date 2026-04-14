@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import threading
 import time
+from typing import Callable
 
 import pytest
 
@@ -42,7 +43,7 @@ class _FailureCLOBClient:
         )
 
 
-def _wait_for(condition: "callable[[], bool]", timeout: float = 2.0, interval: float = 0.01) -> bool:
+def _wait_for(condition: Callable[[], bool], timeout: float = 2.0, interval: float = 0.01) -> bool:
     """Poll condition until True or timeout. Returns True if condition was met."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:

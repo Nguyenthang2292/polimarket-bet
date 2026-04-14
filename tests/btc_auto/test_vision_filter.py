@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
-from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 
@@ -57,7 +57,7 @@ async def test_vision_filter_allows_when_gemini_matches_and_confidence_is_high(t
         config=config,
         exchange_factory=lambda _name: _FakeExchange(_fake_candles()),
         chart_renderer=renderer,
-        gemini_judge=judge,
+        gemini_judge=cast(Any, judge),
     )
 
     result = await filter_.evaluate(symbol="BTC/USDT", indicator_direction="UP", ml_passes_gate=True)
@@ -76,7 +76,7 @@ async def test_vision_filter_blocks_when_ml_gate_is_false(tmp_path: Path) -> Non
     filter_ = VisionOrderFilter(
         config=config,
         exchange_factory=lambda _name: (_ for _ in ()).throw(AssertionError("fetch should not run")),
-        gemini_judge=_FakeJudge(GeminiChartJudgement(direction="UP", confidence=0.99, reason="unused")),
+        gemini_judge=cast(Any, _FakeJudge(GeminiChartJudgement(direction="UP", confidence=0.99, reason="unused"))),
     )
 
     result = await filter_.evaluate(symbol="BTC/USDT", indicator_direction="UP", ml_passes_gate=False)
@@ -92,7 +92,7 @@ async def test_vision_filter_blocks_on_direction_mismatch(tmp_path: Path) -> Non
     filter_ = VisionOrderFilter(
         config=config,
         exchange_factory=lambda _name: _FakeExchange(_fake_candles()),
-        gemini_judge=_FakeJudge(GeminiChartJudgement(direction="DOWN", confidence=0.93, reason="reversal")),
+        gemini_judge=cast(Any, _FakeJudge(GeminiChartJudgement(direction="DOWN", confidence=0.93, reason="reversal"))),
     )
 
     result = await filter_.evaluate(symbol="BTC/USDT", indicator_direction="UP", ml_passes_gate=True)
@@ -109,7 +109,7 @@ async def test_vision_filter_blocks_on_low_confidence(tmp_path: Path) -> None:
     filter_ = VisionOrderFilter(
         config=config,
         exchange_factory=lambda _name: _FakeExchange(_fake_candles()),
-        gemini_judge=_FakeJudge(GeminiChartJudgement(direction="UP", confidence=0.42, reason="weak")),
+        gemini_judge=cast(Any, _FakeJudge(GeminiChartJudgement(direction="UP", confidence=0.42, reason="weak"))),
     )
 
     result = await filter_.evaluate(symbol="BTC/USDT", indicator_direction="UP", ml_passes_gate=True)
@@ -219,7 +219,7 @@ async def test_vision_filter_timeout_returns_expected_code(tmp_path: Path, monke
     filter_ = VisionOrderFilter(
         config=config,
         exchange_factory=lambda _name: _FakeExchange(_fake_candles()),
-        gemini_judge=_FakeJudge(GeminiChartJudgement(direction="UP", confidence=0.9, reason="ok")),
+        gemini_judge=cast(Any, _FakeJudge(GeminiChartJudgement(direction="UP", confidence=0.9, reason="ok"))),
     )
 
     async def _raise_timeout(awaitable, timeout):  # noqa: ANN001

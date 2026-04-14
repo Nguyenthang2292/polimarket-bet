@@ -329,3 +329,38 @@ async def test_close_position_cancels_acknowledged_but_unfilled_order() -> None:
     assert result.t_submit_ack is not None
     assert result.t_full_fill is None
     assert clob_client.canceled_orders == ["ord-stuck"]
+
+
+@pytest.mark.asyncio
+async def test_close_position_normalizes_limit_price_to_tick_size() -> None:
+    order_builder = StubOrderBuilder()
+    clob_client = StubCLOBClient(
+        responses=[
+            OrderResult(order_id="ord-tick", success=True, status="MATCHED", fill_price=0.92, fill_size=10.0),
+        ]
+    )
+    executor = MarketCloseExecutor(
+        clob_client=clob_client,  # type: ignore[arg-type]
+        order_builder=order_builder,  # type: ignore[arg-type]
+        slippage_pct=2.0,
+        max_retries=1,
+    )
+
+    position = _position(mark_price=0.9470941905754567, best_bid=0.9470941905754567, best_ask=0.95)
+    result = await executor.close_position(position)
+
+    assert result.success is True
+    request = order_builder.requests[0]
+    assert float(getattr(request, "price")) == pytest.approx(0.92, abs=1e-9)
+
+
+def test_build_limit_price_clamps_to_tick_floor() -> None:
+    executor = MarketCloseExecutor(
+        clob_client=StubCLOBClient([]),  # type: ignore[arg-type]
+        order_builder=StubOrderBuilder(),  # type: ignore[arg-type]
+        slippage_pct=2.0,
+        max_retries=1,
+    )
+
+    price = executor._build_limit_price(ref_price=0.001, slippage_multiplier=1.0)  # noqa: SLF001
+    assert price == pytest.approx(0.01, abs=1e-9)

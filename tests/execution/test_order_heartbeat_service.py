@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Any, cast
+
 from src.execution.clob_client import CLOBError
 from src.execution.order_heartbeat_service import OrderHeartbeatService
 
@@ -43,8 +45,8 @@ class _StubHeartbeatClient:
 
 def test_heartbeat_service_bootstraps_with_empty_id_and_rotates_server_ids() -> None:
     client = _StubHeartbeatClient(["hb-1", "hb-2"])
-    service = OrderHeartbeatService(clob_client=client, interval_sec=5.0)
-    service._stop_event = _StubStopEvent(iterations=2)
+    service = OrderHeartbeatService(clob_client=cast(Any, client), interval_sec=5.0)
+    service._stop_event = cast(Any, _StubStopEvent(iterations=2))
 
     service._loop()
 
@@ -59,9 +61,9 @@ def test_heartbeat_service_resets_session_after_invalid_heartbeat_id() -> None:
             "hb-fresh",
         ]
     )
-    service = OrderHeartbeatService(clob_client=client, interval_sec=5.0)
+    service = OrderHeartbeatService(clob_client=cast(Any, client), interval_sec=5.0)
     service._heartbeat_id = "stale-id"
-    service._stop_event = _StubStopEvent(iterations=2)
+    service._stop_event = cast(Any, _StubStopEvent(iterations=2))
 
     service._loop()
 

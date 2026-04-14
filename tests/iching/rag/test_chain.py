@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import textwrap
+from collections.abc import Generator
 from pathlib import Path
 import shutil
+from typing import Any
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
@@ -14,7 +16,7 @@ from src.iching.rag.chain import ChainResult, RAGChain, StepResult
 
 class _MockLLM:
     def __init__(self, side_effect: list[str] | None = None) -> None:
-        self.complete = AsyncMock(side_effect=side_effect)
+        self.complete: Any = AsyncMock(side_effect=side_effect)
 
 
 def test_step_result_fields() -> None:
@@ -48,7 +50,7 @@ FAKE_RESULT = IChingResult(
 
 
 @pytest.fixture
-def kb_dir() -> Path:
+def kb_dir() -> Generator[Path, None, None]:
     tmp_path = Path.cwd() / "tmp_test_kb" / uuid4().hex
     tmp_path.mkdir(parents=True, exist_ok=True)
     start = textwrap.dedent(

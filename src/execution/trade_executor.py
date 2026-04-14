@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any, Protocol
 
 import structlog
 
 from src.events.schemas import ExecutionResultEvent, TradeDecisionEvent
-from src.execution.maker_execution_manager import MakerExecutionManager
-from src.execution.clob_client import CLOBClient, CLOBError
-from src.execution.order_builder import LimitOrderRequest, OrderBuilderError, SignedOrderBuilder
+from src.execution.clob_client import CLOBError
+from src.execution.order_builder import LimitOrderRequest, OrderBuilderError
 
 logger = structlog.get_logger()
 
@@ -24,14 +24,34 @@ class ExecutionQuote:
     price_source: str = "unknown"
 
 
+class _OrderBuilderLike(Protocol):
+    def build_limit_order(self, request: LimitOrderRequest) -> Any: ...
+
+
+class _CLOBClientLike(Protocol):
+    async def post_signed_order(self, signed_order: Any) -> Any: ...
+
+
+class _MakerExecutionManagerLike(Protocol):
+    async def execute_enter(
+        self,
+        *,
+        decision: TradeDecisionEvent,
+        quote: ExecutionQuote,
+        size: float,
+        order_builder: object,
+        clob_client: object,
+    ) -> ExecutionResultEvent: ...
+
+
 class TradeExecutor:
     """Execute ENTER decisions by signing and posting CLOB orders."""
 
     def __init__(
         self,
-        order_builder: SignedOrderBuilder,
-        clob_client: CLOBClient,
-        maker_execution_manager: MakerExecutionManager | None = None,
+        order_builder: _OrderBuilderLike,
+        clob_client: _CLOBClientLike,
+        maker_execution_manager: Any | None = None,
     ):
         self.order_builder = order_builder
         self.clob_client = clob_client

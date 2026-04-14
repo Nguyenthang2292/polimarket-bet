@@ -16,7 +16,7 @@ def repo():
 
 
 def _make_session(**kwargs) -> MartingaleSession:
-    defaults = dict(
+    defaults: dict[str, object] = dict(
         strategy="CLASSIC",
         base_stake=10.0,
         current_stake=10.0,
@@ -26,7 +26,7 @@ def _make_session(**kwargs) -> MartingaleSession:
         trigger_position_id="pos-001",
     )
     defaults.update(kwargs)
-    return MartingaleSession(**defaults)
+    return MartingaleSession.model_validate(defaults)
 
 
 def test_get_active_session_returns_none_when_empty(repo: MartingaleRepository) -> None:

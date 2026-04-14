@@ -281,7 +281,7 @@ class HedgePanel(BasePanel):
                     min_value=0.0,
                     min_clamped=True,
                     callback=self._on_input_changed,
-                    format="%.2f",
+                    format="%.1f",
                 )
             dpg.add_button(label="1",   tag="hg_stake_1",   width=42, callback=self._on_quick_stake, user_data=1.0)
             dpg.add_button(label="5",   tag="hg_stake_5",   width=42, callback=self._on_quick_stake, user_data=5.0)

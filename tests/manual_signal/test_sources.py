@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from typing import Any, cast
 
 from src.enrichment.serp_client import SerpResult
 from src.iching.weighted_agents.models import MatchInput
@@ -120,7 +121,7 @@ def test_default_is_binary_true() -> None:
 
 
 def test_grok_signal_source_parses_response() -> None:
-    source = GrokSignalSource(_StubGrokClient())
+    source = GrokSignalSource(cast(Any, _StubGrokClient()))
     result = asyncio.run(source.predict(_match()))
 
     assert result.error is None
@@ -130,7 +131,7 @@ def test_grok_signal_source_parses_response() -> None:
 
 def test_gemini_signal_source_parses_response() -> None:
     gemini = _StubGeminiClient("WINNER: Team Away\nCONFIDENCE: 0.66\nREASONING: Better defense.")
-    source = GeminiSignalSource(gemini)
+    source = GeminiSignalSource(cast(Any, gemini))
     result = asyncio.run(source.predict(_match()))
 
     assert result.error is None
@@ -140,7 +141,7 @@ def test_gemini_signal_source_parses_response() -> None:
 
 def test_gemini_signal_source_retries_after_timeout() -> None:
     gemini = _TimeoutThenSuccessGeminiClient()
-    source = GeminiSignalSource(gemini)
+    source = GeminiSignalSource(cast(Any, gemini))
 
     result = asyncio.run(source.predict(_match()))
 
@@ -155,7 +156,7 @@ def test_serp_signal_source_uses_serp_and_gemini_synthesis() -> None:
         search_response="",
         complete_response="WINNER: Draw\nCONFIDENCE: 55%\nREASONING: Balanced matchup.",
     )
-    source = SerpSignalSource(_StubSerpClient(), gemini)
+    source = SerpSignalSource(cast(Any, _StubSerpClient()), cast(Any, gemini))
     result = asyncio.run(source.predict(_match()))
 
     assert result.error is None

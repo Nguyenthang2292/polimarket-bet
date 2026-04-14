@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from typing import Any, cast
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
@@ -33,7 +34,7 @@ class _StubLinkResolver:
 
 @pytest.mark.asyncio
 async def test_resolver_accepts_2_outcome_market() -> None:
-    resolver = HedgeResolver(link_resolver=_StubLinkResolver())
+    resolver = HedgeResolver(link_resolver=cast(Any, _StubLinkResolver()))
     with patch("src.hedge.resolver.httpx.AsyncClient") as mock_client_cls:
         mock_client = AsyncMock()
         mock_client.__aenter__ = AsyncMock(return_value=mock_client)
@@ -63,7 +64,7 @@ async def test_resolver_accepts_2_outcome_market() -> None:
 
 @pytest.mark.asyncio
 async def test_resolver_rejects_3_outcome_market() -> None:
-    resolver = HedgeResolver(link_resolver=_StubLinkResolver())
+    resolver = HedgeResolver(link_resolver=cast(Any, _StubLinkResolver()))
     with patch("src.hedge.resolver.httpx.AsyncClient") as mock_client_cls:
         mock_client = AsyncMock()
         mock_client.__aenter__ = AsyncMock(return_value=mock_client)
@@ -89,7 +90,7 @@ async def test_resolver_rejects_3_outcome_market() -> None:
 
 @pytest.mark.asyncio
 async def test_resolver_token_mapping_not_by_display_order() -> None:
-    resolver = HedgeResolver(link_resolver=_StubLinkResolver())
+    resolver = HedgeResolver(link_resolver=cast(Any, _StubLinkResolver()))
     with patch("src.hedge.resolver.httpx.AsyncClient") as mock_client_cls:
         mock_client = AsyncMock()
         mock_client.__aenter__ = AsyncMock(return_value=mock_client)

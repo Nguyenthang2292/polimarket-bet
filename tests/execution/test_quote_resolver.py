@@ -3,6 +3,7 @@ from __future__ import annotations
 import httpx
 import pytest
 import respx
+from typing import Literal
 
 from src.events.schemas import TradeDecisionEvent
 from src.execution.quote_resolver import PolymarketQuoteResolver, QuoteResolutionError
@@ -20,7 +21,7 @@ SAMPLE_MARKET = {
 }
 
 
-def make_decision(side: str) -> TradeDecisionEvent:
+def make_decision(side: Literal["YES", "NO"]) -> TradeDecisionEvent:
     return TradeDecisionEvent(
         market_id="mkt-001",
         action="ENTER",

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -22,7 +23,7 @@ def _write_sample_pdf(path: Path) -> None:
 def _make_unstructured_mocks(
     *,
     partition_result: list[object] | None = None,
-    chunk_result: list[object] | None = None,
+    chunk_result: Sequence[object] | None = None,
     partition_side_effect: Exception | None = None,
 ) -> dict[str, object]:
     partition_pdf_mod = MagicMock()
@@ -32,7 +33,7 @@ def _make_unstructured_mocks(
         partition_pdf_mod.partition_pdf.return_value = partition_result or []
 
     chunk_title_mod = MagicMock()
-    chunk_title_mod.chunk_by_title.return_value = chunk_result or []
+    chunk_title_mod.chunk_by_title.return_value = list(chunk_result) if chunk_result is not None else []
 
     return {
         "unstructured": MagicMock(),

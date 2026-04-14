@@ -4,7 +4,7 @@ import asyncio
 import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable, cast
 
 import yaml
 
@@ -12,11 +12,28 @@ from src.btc_auto import SignalResult
 from src.btc_auto.candidate_selector import TradeOpportunity
 from src.btc_auto.market_finder import Market
 from src.gui.panels.btc_auto_parts.btc_auto_constants import RUNTIME_EVENT
-from tests.gui.test_btc_auto_panel import _make_panel
+from tests.gui import test_btc_auto_panel as _panel_test_module
+
+
+_MakePanelFn = Callable[..., tuple[Any, Any, Any]]
+make_panel = cast(_MakePanelFn, getattr(_panel_test_module, "_make_panel"))
+
+
+def _to_float(value: object) -> float:
+    if isinstance(value, (int, float)):
+        return float(value)
+    return float(str(value))
+
+
+def _load_cfg_yaml(cfg_path: Path) -> dict[str, Any]:
+    raw: object = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
+    if isinstance(raw, dict):
+        return cast(dict[str, Any], raw)
+    return {}
 
 
 def test_toggle_auto_persists_config() -> None:
-    _module, panel, fake_dpg = _make_panel()
+    _module, panel, fake_dpg = make_panel()
     panel.build()
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -27,12 +44,12 @@ def test_toggle_auto_persists_config() -> None:
         fake_dpg.set_value("btc_auto_ml_auto_enabled", True)
         panel._on_auto_ml_enabled_changed(None, None)
 
-        payload = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
+        payload = _load_cfg_yaml(cfg_path)
         assert bool(payload["btc_auto"]["ml"]["auto_pipeline"]["enabled"]) is True
 
 
 def test_interval_change_persists_and_recomputes_next_run() -> None:
-    _module, panel, fake_dpg = _make_panel()
+    _module, panel, fake_dpg = make_panel()
     panel.build()
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -56,8 +73,59 @@ def test_interval_change_persists_and_recomputes_next_run() -> None:
         assert second_next is not None
         assert second_next.hour % 2 == 0
 
-        payload = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
-        assert int(payload["btc_auto"]["ml"]["auto_pipeline"]["interval_hours"]) == 2
+        payload = _load_cfg_yaml(cfg_path)
+        assert float(payload["btc_auto"]["ml"]["auto_pipeline"]["interval_hours"]) == 2.0
+
+
+def test_fractional_interval_persists_and_updates_runtime_state() -> None:
+    _module, panel, fake_dpg = make_panel()
+    panel.build()
+
+    with tempfile.TemporaryDirectory() as tmp:
+        cfg_path = Path(tmp) / "control_config.yaml"
+        cfg_path.write_text(yaml.safe_dump({"btc_auto": {"enabled": False}}), encoding="utf-8")
+        panel._control_config_path = cfg_path
+
+        panel._session_manager.start_session(capital=100.0, tp_pct=10.0, sl_pct=15.0, config_snapshot=None)
+
+        fake_dpg.set_value("btc_auto_ml_auto_enabled", True)
+        panel._on_auto_ml_enabled_changed(None, None)
+
+        fake_dpg.set_value("btc_auto_ml_auto_interval_hours", 0.5)
+        panel._on_auto_ml_interval_changed(None, None)
+
+        snapshot = panel._auto_ml_orchestrator.snapshot()
+        assert snapshot.interval_hours == 0.5
+        assert snapshot.next_run_at is not None
+
+        payload = _load_cfg_yaml(cfg_path)
+        assert float(payload["btc_auto"]["ml"]["auto_pipeline"]["interval_hours"]) == 0.5
+
+
+def test_interval_step_buttons_adjust_by_half_hour() -> None:
+    _module, panel, fake_dpg = make_panel()
+    panel.build()
+
+    with tempfile.TemporaryDirectory() as tmp:
+        cfg_path = Path(tmp) / "control_config.yaml"
+        cfg_path.write_text(yaml.safe_dump({"btc_auto": {"enabled": False}}), encoding="utf-8")
+        panel._control_config_path = cfg_path
+
+        panel._session_manager.start_session(capital=100.0, tp_pct=10.0, sl_pct=15.0, config_snapshot=None)
+
+        fake_dpg.set_value("btc_auto_ml_auto_enabled", True)
+        panel._on_auto_ml_enabled_changed(None, None)
+        fake_dpg.set_value("btc_auto_ml_auto_interval_hours", 1.0)
+
+        panel._on_auto_ml_interval_decrement(None, None)
+        assert _to_float(fake_dpg.get_value("btc_auto_ml_auto_interval_hours")) == 0.5
+
+        panel._on_auto_ml_interval_increment(None, None)
+        panel._on_auto_ml_interval_increment(None, None)
+        assert _to_float(fake_dpg.get_value("btc_auto_ml_auto_interval_hours")) == 1.5
+
+        payload = _load_cfg_yaml(cfg_path)
+        assert float(payload["btc_auto"]["ml"]["auto_pipeline"]["interval_hours"]) == 1.5
 
 
 class _LockedOrchestrator:
@@ -113,7 +181,7 @@ def _capture_runtime_events(panel: Any) -> list[dict[str, Any]]:
 
     def _on_runtime(payload: Any) -> None:
         if isinstance(payload, dict):
-            captured.append(dict(payload))
+            captured.append(cast(dict[str, Any], payload))
 
     panel._bus.subscribe(RUNTIME_EVENT, _on_runtime)
     return captured
@@ -133,7 +201,7 @@ class _NoCandidateFinder:
 
 
 def test_runtime_payload_shape_no_market_skip() -> None:
-    _module, panel, _fake_dpg = _make_panel()
+    _module, panel, _fake_dpg = make_panel()
     panel.build()
 
     panel._session_manager.start_session(capital=100.0, tp_pct=10.0, sl_pct=15.0, config_snapshot=None)
@@ -156,7 +224,7 @@ def test_runtime_payload_shape_no_market_skip() -> None:
 
 
 def test_entry_lock_blocks_place_order() -> None:
-    _module, panel, fake_dpg = _make_panel()
+    _module, panel, fake_dpg = make_panel()
     panel.build()
 
     panel._session_manager.start_session(capital=100.0, tp_pct=10.0, sl_pct=15.0, config_snapshot=None)

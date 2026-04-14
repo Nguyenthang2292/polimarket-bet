@@ -31,10 +31,10 @@ class RepairWithGeminiTests(unittest.TestCase):
             mock_repair = MagicMock()
 
             gemini_module = types.ModuleType("src.utils.gemini_vision_client")
-            gemini_module.GeminiVisionClient = mock_client_cls
+            setattr(gemini_module, "GeminiVisionClient", mock_client_cls)
 
             repair_module = types.ModuleType("src.utils.pdf_hexagram_repair")
-            repair_module.repair_hexagram_tables = mock_repair
+            setattr(repair_module, "repair_hexagram_tables", mock_repair)
 
             with patch.dict(
                 sys.modules,
@@ -60,10 +60,10 @@ class RepairWithGeminiTests(unittest.TestCase):
             messages: list[str] = []
 
             gemini_module = types.ModuleType("src.utils.gemini_vision_client")
-            gemini_module.GeminiVisionClient = MagicMock(side_effect=RuntimeError("boom"))
+            setattr(gemini_module, "GeminiVisionClient", MagicMock(side_effect=RuntimeError("boom")))
 
             repair_module = types.ModuleType("src.utils.pdf_hexagram_repair")
-            repair_module.repair_hexagram_tables = MagicMock()
+            setattr(repair_module, "repair_hexagram_tables", MagicMock())
 
             with patch.dict(
                 sys.modules,

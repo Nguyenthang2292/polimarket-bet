@@ -5,6 +5,7 @@ import sys
 import types
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from uuid import uuid4
 
 
@@ -41,14 +42,14 @@ def _install_stubs() -> None:
     rag_mod = types.ModuleType("src.iching.rag")
 
     config_mod = types.ModuleType("src.iching._config")
-    config_mod.KNOWLEDGE_DIR = Path(".")
+    setattr(config_mod, "KNOWLEDGE_DIR", Path("."))
 
     data_models_mod = types.ModuleType("src.iching.core.data_models")
 
     class IChingResult:  # pragma: no cover
         pass
 
-    data_models_mod.IChingResult = IChingResult
+    setattr(data_models_mod, "IChingResult", IChingResult)
 
     result_extractor_mod = types.ModuleType("src.iching.core.result_extractor")
 
@@ -59,7 +60,7 @@ def _install_stubs() -> None:
         def extract_from_image(self, image_path: str):
             return None
 
-    result_extractor_mod.IChingResultExtractor = IChingResultExtractor
+    setattr(result_extractor_mod, "IChingResultExtractor", IChingResultExtractor)
 
     chain_mod = types.ModuleType("src.iching.rag.chain")
 
@@ -94,9 +95,9 @@ def _install_stubs() -> None:
         async def _synthesize(self, iching_result, accumulated_context: str) -> str:
             return ""
 
-    chain_mod.StepResult = StepResult
-    chain_mod.ChainResult = ChainResult
-    chain_mod.RAGChain = RAGChain
+    setattr(chain_mod, "StepResult", StepResult)
+    setattr(chain_mod, "ChainResult", ChainResult)
+    setattr(chain_mod, "RAGChain", RAGChain)
 
     knowledge_mod = types.ModuleType("src.iching.rag.knowledge_loader")
 
@@ -112,8 +113,8 @@ def _install_stubs() -> None:
         def load_steps(self):
             return []
 
-    knowledge_mod.ReasoningStep = ReasoningStep
-    knowledge_mod.KnowledgeLoader = KnowledgeLoader
+    setattr(knowledge_mod, "ReasoningStep", ReasoningStep)
+    setattr(knowledge_mod, "KnowledgeLoader", KnowledgeLoader)
 
     sys.modules["src"] = src_mod
     sys.modules["src.iching"] = iching_mod
@@ -126,13 +127,13 @@ def _install_stubs() -> None:
     sys.modules["src.iching.rag.knowledge_loader"] = knowledge_mod
 
 
-def _load_script_module():
+def _load_script_module() -> Any:
     _install_stubs()
     script_path = Path(__file__).resolve().parents[2] / "scripts" / "test_an_que.py"
     name = f"unified_iching_{uuid4().hex}"
     spec = importlib.util.spec_from_file_location(name, script_path)
     assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
+    module: Any = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 

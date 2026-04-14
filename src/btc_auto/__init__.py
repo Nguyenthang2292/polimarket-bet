@@ -92,7 +92,7 @@ class BTCSignalConfig:
     timeframe: str = "1m"
     candles_lookback: int = 50
     poll_interval_sec: int = 30
-    score_threshold: int = 65
+    score_threshold: int = 55
     preset_profile: str = "momentum"
     weights: dict[IndicatorKey, float] = field(
         default_factory=lambda: _normalize_weights(None, "momentum")
@@ -101,8 +101,8 @@ class BTCSignalConfig:
 
 @dataclass(slots=True)
 class BTCEntryConfig:
-    poly_ratio_min: float = 52.0
-    poly_ratio_max: float = 75.0
+    poly_ratio_min: float = 48.0
+    poly_ratio_max: float = 85.0
     execution_mode: Literal["limit_gtc", "market_like_fok"] = "market_like_fok"
     market_like_best_ask_buffer_ticks: int = 4
     market_like_fok_retry_attempts: int = 5
@@ -119,15 +119,15 @@ class BTCMarketSelectionConfig:
 @dataclass(slots=True)
 class BTCSizingConfig:
     mode: Literal["fixed", "kelly"] = "fixed"
-    fixed_amount_usdc: float = 10.0
+    fixed_amount_usdc: float = 1.0
     kelly_fraction: float = 0.5
     max_single_bet_usdc: float = 100.0
 
 
 @dataclass(slots=True)
 class BTCSessionConfig:
-    tp_pct: float = 10.0
-    sl_pct: float = 15.0
+    tp_pct: float = 30.0
+    sl_pct: float = 50.0
 
 
 @dataclass(slots=True)
@@ -164,13 +164,13 @@ class MLBacktesterConfig:
 @dataclass(slots=True)
 class MLAutoPipelineConfig:
     enabled: bool = False
-    interval_hours: int = 1
+    interval_hours: float = 1.0
 
 
 @dataclass(slots=True)
 class MLConfig:
     enabled: bool = False
-    probability_threshold: float = 0.60
+    probability_threshold: float = 0.45
     sequence_length: int = 20
     online_update_batch_size: int = 10
     ensemble_weights: EnsembleWeights = field(default_factory=EnsembleWeights)
@@ -182,8 +182,8 @@ class MLConfig:
 @dataclass(slots=True)
 class BTCVisionFilterConfig:
     enabled: bool = True
-    confidence_threshold: float = 0.70
-    timeout_ms: int = 8_000
+    confidence_threshold: float = 0.60
+    timeout_ms: int = 25_000
     timeframe: str = "1m"
     lookback_candles: int = 60
     image_dir: str = "runtime/btc_auto/vision"
@@ -222,7 +222,7 @@ class BTCAutoConfig:
         else:
             profile_for_default = profile
 
-        score_threshold = _coerce_int(signal_raw.get("score_threshold"), 65)
+        score_threshold = _coerce_int(signal_raw.get("score_threshold"), 55)
         score_threshold = min(max(score_threshold, 1), 99)
 
         signal = BTCSignalConfig(
@@ -239,8 +239,8 @@ class BTCAutoConfig:
             ),
         )
         entry = BTCEntryConfig(
-            poly_ratio_min=max(0.0, min(100.0, _coerce_float(entry_raw.get("poly_ratio_min"), 52.0))),
-            poly_ratio_max=max(0.0, min(100.0, _coerce_float(entry_raw.get("poly_ratio_max"), 75.0))),
+            poly_ratio_min=max(0.0, min(100.0, _coerce_float(entry_raw.get("poly_ratio_min"), 48.0))),
+            poly_ratio_max=max(0.0, min(100.0, _coerce_float(entry_raw.get("poly_ratio_max"), 85.0))),
             execution_mode=(
                 "limit_gtc"
                 if str(entry_raw.get("execution_mode", "market_like_fok")).strip().lower() == "limit_gtc"
@@ -274,13 +274,13 @@ class BTCAutoConfig:
         sizing_mode: Literal["fixed", "kelly"] = "kelly" if sizing_mode_raw == "kelly" else "fixed"
         sizing = BTCSizingConfig(
             mode=sizing_mode,
-            fixed_amount_usdc=max(1.0, _coerce_float(sizing_raw.get("fixed_amount_usdc"), 10.0)),
+            fixed_amount_usdc=max(1.0, _coerce_float(sizing_raw.get("fixed_amount_usdc"), 1.0)),
             kelly_fraction=max(0.0, min(1.0, _coerce_float(sizing_raw.get("kelly_fraction"), 0.5))),
             max_single_bet_usdc=max(1.0, _coerce_float(sizing_raw.get("max_single_bet_usdc"), 100.0)),
         )
         session = BTCSessionConfig(
-            tp_pct=max(0.1, _coerce_float(session_raw.get("tp_pct"), 10.0)),
-            sl_pct=max(0.1, _coerce_float(session_raw.get("sl_pct"), 15.0)),
+            tp_pct=max(0.1, _coerce_float(session_raw.get("tp_pct"), 30.0)),
+            sl_pct=max(0.1, _coerce_float(session_raw.get("sl_pct"), 50.0)),
         )
         unresolved = BTCUnresolvedConfig(
             unlock_enabled=_coerce_bool(
@@ -315,7 +315,7 @@ class BTCAutoConfig:
             enabled=bool(ml_raw.get("enabled", False)),
             probability_threshold=max(
                 0.0,
-                min(1.0, _coerce_float(ml_raw.get("probability_threshold"), 0.60)),
+                min(1.0, _coerce_float(ml_raw.get("probability_threshold"), 0.45)),
             ),
             sequence_length=max(5, _coerce_int(ml_raw.get("sequence_length"), 20)),
             online_update_batch_size=max(
@@ -331,19 +331,16 @@ class BTCAutoConfig:
             ),
             auto_pipeline=MLAutoPipelineConfig(
                 enabled=_coerce_bool(auto_pipeline_raw.get("enabled", False), False),
-                interval_hours=min(
-                    max(1, _coerce_int(auto_pipeline_raw.get("interval_hours"), 1)),
-                    24,
-                ),
+                interval_hours=min(max(0.25, _coerce_float(auto_pipeline_raw.get("interval_hours"), 1.0)), 24.0),
             ),
         )
         vision_filter = BTCVisionFilterConfig(
             enabled=_coerce_bool(vision_filter_raw.get("enabled", True), True),
             confidence_threshold=max(
                 0.0,
-                min(1.0, _coerce_float(vision_filter_raw.get("confidence_threshold"), 0.70)),
+                min(1.0, _coerce_float(vision_filter_raw.get("confidence_threshold"), 0.60)),
             ),
-            timeout_ms=max(1_000, _coerce_int(vision_filter_raw.get("timeout_ms"), 8_000)),
+            timeout_ms=max(1_000, _coerce_int(vision_filter_raw.get("timeout_ms"), 25_000)),
             timeframe=str(vision_filter_raw.get("timeframe", "1m")).strip() or "1m",
             lookback_candles=max(20, _coerce_int(vision_filter_raw.get("lookback_candles"), 60)),
             image_dir=str(vision_filter_raw.get("image_dir", "runtime/btc_auto/vision")).strip()

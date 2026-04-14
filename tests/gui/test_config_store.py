@@ -55,7 +55,7 @@ def test_save_writes_only_control_keys() -> None:
         "maker_repost_timeout_sec": 45,
         "maker_reprice_ticks": 3,
         "tp_pos_enabled": False,
-        "tp_pos_target_pct": 10.0,
+        "tp_pos_target_pct": 120.0,
         "tp_pos_slippage_pct": 2.0,
         "tp_pos_scan_interval_sec": 5,
         "tp_pos_retry_max": 3,

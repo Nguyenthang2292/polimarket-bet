@@ -1,5 +1,6 @@
 ﻿from __future__ import annotations
 
+from collections.abc import Generator
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -18,7 +19,7 @@ FAKE_RESULT = IChingResult(
 
 
 @pytest.fixture
-def mock_playwright_page() -> AsyncMock:
+def mock_playwright_page() -> Generator[AsyncMock, None, None]:
     page = AsyncMock()
     locator = AsyncMock()
     locator.count = AsyncMock(return_value=1)

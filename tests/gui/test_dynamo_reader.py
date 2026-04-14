@@ -2,6 +2,7 @@ import boto3
 from eth_account import Account
 from moto import mock_aws
 import pytest
+from typing import Any, cast
 
 from src.gui.models.dynamo_reader import DynamoReader
 
@@ -36,7 +37,7 @@ def test_get_open_positions_empty() -> None:
 def test_get_open_positions_returns_open_only() -> None:
     dynamodb = boto3.resource("dynamodb", region_name="ap-southeast-1")
     _create_table(dynamodb, f"{TABLE_PREFIX}-positions")
-    table = dynamodb.Table(f"{TABLE_PREFIX}-positions")
+    table = cast(Any, dynamodb).Table(f"{TABLE_PREFIX}-positions")
     table.put_item(
         Item={
             "pk": "POS#1",
@@ -73,7 +74,7 @@ def test_get_active_martingale_session_none() -> None:
 def test_get_active_martingale_session_returns_active() -> None:
     dynamodb = boto3.resource("dynamodb", region_name="ap-southeast-1")
     _create_table(dynamodb, f"{TABLE_PREFIX}-martingale_sessions")
-    table = dynamodb.Table(f"{TABLE_PREFIX}-martingale_sessions")
+    table = cast(Any, dynamodb).Table(f"{TABLE_PREFIX}-martingale_sessions")
     table.put_item(
         Item={
             "pk": "SESSION#1",

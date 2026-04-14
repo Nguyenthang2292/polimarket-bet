@@ -4,6 +4,7 @@ import asyncio
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_DOWN
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -23,8 +24,9 @@ class _FakeTradesTable:
 
 class _FakeCLOBClient:
     def __init__(self) -> None:
-        self.calls: list[dict[str, object]] = []
+        self.calls: list[dict[str, Any]] = []
         self.funder_address = "0xfunder"
+        self.host = ""
 
     async def post_signed_order(
         self,
@@ -46,7 +48,7 @@ class _FakeCLOBClient:
 
 class _FakeCLOBClientMinSizeRejectOnce:
     def __init__(self) -> None:
-        self.calls: list[dict[str, object]] = []
+        self.calls: list[dict[str, Any]] = []
         self.funder_address = "0xfunder"
         self._rejected_once = False
 
@@ -87,7 +89,7 @@ class _FakeOrderBuilder:
 
 class _FakeCLOBClientFailTwiceThenSuccess:
     def __init__(self) -> None:
-        self.calls: list[dict[str, object]] = []
+        self.calls: list[dict[str, Any]] = []
         self.funder_address = "0xfunder"
         self._attempt = 0
 
@@ -126,7 +128,7 @@ class _FakeOrderBuilderRoundPriceDown:
 
 class _FakeCLOBClientBuyMinNotionalReject:
     def __init__(self) -> None:
-        self.calls: list[dict[str, object]] = []
+        self.calls: list[dict[str, Any]] = []
         self.funder_address = "0xfunder"
 
     async def post_signed_order(
@@ -168,7 +170,7 @@ class _FakeCLOBClientSdkLikeBuyMinNotionalReject:
     """
 
     def __init__(self) -> None:
-        self.calls: list[dict[str, object]] = []
+        self.calls: list[dict[str, Any]] = []
         self.funder_address = "0xfunder"
 
     async def post_signed_order(
@@ -491,7 +493,7 @@ def test_one_usdc_order_survives_price_round_down_to_tick() -> None:
 def test_market_like_mode_uses_fok_with_configured_retry_window() -> None:
     class _FakeCLOBClientFailFourThenSuccess:
         def __init__(self) -> None:
-            self.calls: list[dict[str, object]] = []
+            self.calls: list[dict[str, Any]] = []
             self.funder_address = "0xfunder"
             self._attempt = 0
 
@@ -624,7 +626,7 @@ def test_skip_info_for_budget_below_market_min_shares() -> None:
 def test_skip_info_for_market_like_no_match_after_retries() -> None:
     class _AlwaysNoMatchCLOB:
         def __init__(self) -> None:
-            self.calls: list[dict[str, object]] = []
+            self.calls: list[dict[str, Any]] = []
             self.funder_address = "0xfunder"
 
         async def post_signed_order(
@@ -683,7 +685,7 @@ def test_skip_info_for_market_like_no_match_after_retries() -> None:
 def test_skip_info_for_market_like_invalid_amounts_error() -> None:
     class _InvalidAmountsCLOB:
         def __init__(self) -> None:
-            self.calls: list[dict[str, object]] = []
+            self.calls: list[dict[str, Any]] = []
             self.funder_address = "0xfunder"
 
         async def post_signed_order(
@@ -747,7 +749,7 @@ def test_skip_info_for_market_like_invalid_amounts_error() -> None:
 def test_skip_info_for_market_like_unknown_failure_uses_fallback_code() -> None:
     class _UnknownFailureCLOB:
         def __init__(self) -> None:
-            self.calls: list[dict[str, object]] = []
+            self.calls: list[dict[str, Any]] = []
             self.funder_address = "0xfunder"
 
         async def post_signed_order(
@@ -1084,7 +1086,7 @@ def test_parse_json_list_and_extract_min_size_helpers() -> None:
     assert executor._parse_json_list("") == []
     assert executor._parse_json_list("not-json") == []
     assert executor._parse_json_list("[1, 2]") == [1, 2]
-    assert executor._extract_min_size_from_error("no match") is None
+    assert executor._extract_min_size_from_error(RuntimeError("no match")) is None
     assert executor._extract_min_size_from_error(RuntimeError("Size (1.2) lower than the minimum: 5")) == 5.0
 
 

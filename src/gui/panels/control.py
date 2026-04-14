@@ -209,7 +209,7 @@ class ControlPanel(BasePanel):
             with dpg.group(horizontal=True):
                 dpg.add_text("Bankroll (USDC):")
                 dpg.add_spacer(width=8)
-                _dpg_any.add_input_float(tag="pos_bankroll", default_value=0.0, width=100, step=0)
+                _dpg_any.add_input_float(tag="pos_bankroll", default_value=0.0, width=100, step=0, format="%.1f")
 
     def _build_kill_switch_section(self) -> None:
         dpg.add_text("Kill Switch", color=(247, 37, 133))

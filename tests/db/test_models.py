@@ -1,4 +1,5 @@
 from moto import mock_aws
+from typing import Any, cast
 
 from src.db.engine import (
     ensure_tables_exist,
@@ -26,7 +27,8 @@ def test_table_key_schema() -> None:
     ensure_tables_exist(client=client, prefix="test-bot")
 
     table_name = resolve_table_name("market_snapshots", prefix="test-bot")
-    table_desc = client.describe_table(TableName=table_name)["Table"]
+    client_any = cast(Any, client)
+    table_desc = client_any.describe_table(TableName=table_name)["Table"]
     key_schema = {entry["AttributeName"]: entry["KeyType"] for entry in table_desc["KeySchema"]}
     assert key_schema == {"pk": "HASH", "sk": "RANGE"}
 

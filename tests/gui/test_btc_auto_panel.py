@@ -9,6 +9,7 @@ import types
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import yaml
 
@@ -124,6 +125,12 @@ class FakeDPG:
 
     def table_row(self, **_kwargs: object) -> _Ctx:
         return _Ctx()
+
+
+def _to_float(value: object) -> float:
+    if isinstance(value, (int, float, str)):
+        return float(value)
+    raise AssertionError(f"Value {value!r} is not numeric-convertible")
 
 
 def _install_dpg_stub() -> None:
@@ -257,7 +264,7 @@ class _FakeTPProxy:
     def __init__(self, config: dict[str, bool | float | int] | None = None) -> None:
         self._config = config or {
             "tp_pos_enabled": False,
-            "tp_pos_target_pct": 10.0,
+            "tp_pos_target_pct": 120.0,
             "tp_pos_slippage_pct": 2.0,
             "tp_pos_scan_interval_sec": 5,
             "tp_pos_retry_max": 3,
@@ -283,10 +290,10 @@ class _FakeTPService:
 
 def _make_panel(*, proxy=None, tp_service=None):
     _install_dpg_stub()
-    module = importlib.import_module("src.gui.panels.btc_auto")
+    module: Any = importlib.import_module("src.gui.panels.btc_auto")
     fake_dpg = FakeDPG()
     module.dpg = fake_dpg
-    base_module = importlib.import_module("src.gui.panels.base")
+    base_module: Any = importlib.import_module("src.gui.panels.base")
     base_module.dpg = fake_dpg
 
     module.BTCSessionManager = lambda *args, **kwargs: _FakeSessionManager()
@@ -388,6 +395,22 @@ def test_ml_controls_render() -> None:
     assert "btc_auto_vision_enabled" in fake_dpg.values
     assert "btc_auto_vision_threshold" in fake_dpg.values
     assert "btc_auto_vision_timeout_ms" in fake_dpg.values
+    assert "btc_auto_signal_apply_btn" in fake_dpg.values
+    assert "btc_auto_ml_filter_apply_btn" in fake_dpg.values
+    assert "btc_auto_vision_apply_btn" in fake_dpg.values
+
+
+def test_runtime_log_snapshot_renders_newest_first() -> None:
+    _, panel, fake_dpg = _make_panel()
+    panel.build()
+
+    panel._on_runtime_event({"type": "SKIP", "message": "neutral signal"})
+    panel._on_runtime_event({"type": "ENTRY", "market_id": "m1"})
+
+    lines = str(fake_dpg.values["btc_auto_logs"]).splitlines()
+    assert len(lines) >= 2
+    assert "entry placed: m1" in lines[0]
+    assert "skip: neutral signal" in lines[1]
 
 
 def test_skip_log_includes_gemini_detail_when_available() -> None:
@@ -419,7 +442,7 @@ def test_backtest_button_emits_progress() -> None:
     panel.build()
 
     panel._on_ml_backtest_progress({"progress": 0.5})
-    assert float(fake_dpg.values["btc_auto_ml_progress"]) == 0.5
+    assert _to_float(fake_dpg.values["btc_auto_ml_progress"]) == 0.5
 
 
 def test_train_button_emits_complete() -> None:
@@ -583,6 +606,12 @@ def test_idle_targets_fallback_to_ui_capital_tp_sl_values() -> None:
     panel._sync_ui_from_state()
 
     assert fake_dpg.values["btc_auto_targets"] == "TP target: $17.81 | SL floor: $6.85"
+    assert fake_dpg.values["btc_auto_targets_tp_value"] == "$17.81"
+    assert fake_dpg.values["btc_auto_targets_sl_value"] == "$6.85"
+    assert fake_dpg.configured["btc_auto_targets_tp_label"]["color"] == (123, 237, 159)
+    assert fake_dpg.configured["btc_auto_targets_tp_value"]["color"] == (123, 237, 159)
+    assert fake_dpg.configured["btc_auto_targets_sl_label"]["color"] == (255, 96, 96)
+    assert fake_dpg.configured["btc_auto_targets_sl_value"]["color"] == (255, 96, 96)
 
 
 def test_btca_tp_render_positions_supports_expand_detail_and_override_controls() -> None:
@@ -599,6 +628,7 @@ def test_btca_tp_render_positions_supports_expand_detail_and_override_controls()
             "cost": "42.00",
             "current": "44.00",
             "quote_age": "0.5",
+            "countdown": "00:04:59",
             "pnl_abs": "2.00",
             "pnl_pct": "4.76%",
             "_pnl_abs_value": 2.0,
@@ -638,7 +668,7 @@ def test_btca_tp_override_actions_delegate_to_service() -> None:
 
     assert service.set_calls == [("token-1", 17.5)]
     assert service.clear_calls == ["token-1"]
-    assert fake_dpg.values["btca_tp_override_input_token-1"] == 10.0
+    assert fake_dpg.values["btca_tp_override_input_token-1"] == 120.0
 
 
 def test_data_updated_syncs_capital_from_effective_balance_when_session_not_running() -> None:
@@ -655,7 +685,7 @@ def test_data_updated_syncs_capital_from_effective_balance_when_session_not_runn
         }
     )
 
-    assert float(fake_dpg.values["btc_auto_capital"]) == 456.75
+    assert _to_float(fake_dpg.values["btc_auto_capital"]) == 456.75
 
 
 def test_data_updated_does_not_sync_capital_while_session_running() -> None:
@@ -673,7 +703,7 @@ def test_data_updated_does_not_sync_capital_while_session_running() -> None:
         }
     )
 
-    assert float(fake_dpg.values["btc_auto_capital"]) == 100.0
+    assert _to_float(fake_dpg.values["btc_auto_capital"]) == 100.0
 
 
 def test_data_updated_falls_back_to_account_balance_when_effective_missing() -> None:
@@ -689,7 +719,7 @@ def test_data_updated_falls_back_to_account_balance_when_effective_missing() -> 
         }
     )
 
-    assert float(fake_dpg.values["btc_auto_capital"]) == 222.25
+    assert _to_float(fake_dpg.values["btc_auto_capital"]) == 222.25
 
 
 def test_start_session_pushes_latest_ui_config_into_executor() -> None:
@@ -726,6 +756,8 @@ def test_apply_session_config_updates_running_session_targets() -> None:
     assert state.tp_target_value == 130.0
     assert state.sl_floor_value == 60.0
     assert fake_dpg.values["btc_auto_targets"] == "TP target: $130.00 | SL floor: $60.00"
+    assert fake_dpg.values["btc_auto_targets_tp_value"] == "$130.00"
+    assert fake_dpg.values["btc_auto_targets_sl_value"] == "$60.00"
 
 
 def test_tick_unlocks_expired_unresolved_position_after_grace_timeout() -> None:

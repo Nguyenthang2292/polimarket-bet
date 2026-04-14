@@ -1,13 +1,16 @@
 from __future__ import annotations
 
 from datetime import date
+import importlib
+from typing import Any
 from unittest.mock import MagicMock
 
-import pandas as pd
 import pytest
 
 import src.pytrends.dailydata as dailydata
 from src.pytrends.exceptions import ResponseError
+
+pd = importlib.import_module("pandas")
 
 
 def test_get_last_date_of_month_handles_leap_year() -> None:
@@ -78,7 +81,7 @@ def test_get_daily_data_builds_scaled_output(monkeypatch: pytest.MonkeyPatch) ->
     timeframes: list[str] = []
     returns = iter([monthly, daily_jan, daily_feb])
 
-    def fake_fetch(pytrends, build_payload, timeframe: str) -> pd.DataFrame:
+    def fake_fetch(pytrends, build_payload, timeframe: str) -> Any:
         timeframes.append(timeframe)
         build_payload(timeframe=timeframe)
         return next(returns)

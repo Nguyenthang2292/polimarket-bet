@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from typing import Any, cast
 
 import pytest
 
@@ -45,7 +46,7 @@ def _fresh_quote(token_id: str, best_ask: float) -> WalletQuote:
 async def test_calculator_worst_case_net_formula(monkeypatch: pytest.MonkeyPatch) -> None:
     calculator = HedgeCalculator(
         clob_host="https://clob.polymarket.com",
-        fee_client=_StubFeeClient({"tok-yes": 0, "tok-no": 0}),
+        fee_client=cast(Any, _StubFeeClient({"tok-yes": 0, "tok-no": 0})),
         slippage_reserve_pct=0.0,
     )
     quotes = {
@@ -71,7 +72,7 @@ async def test_calculator_worst_case_net_formula(monkeypatch: pytest.MonkeyPatch
 async def test_calculator_reserve_application(monkeypatch: pytest.MonkeyPatch) -> None:
     calculator = HedgeCalculator(
         clob_host="https://clob.polymarket.com",
-        fee_client=_StubFeeClient({"tok-yes": 100, "tok-no": 100}),
+        fee_client=cast(Any, _StubFeeClient({"tok-yes": 100, "tok-no": 100})),
         slippage_reserve_pct=1.0,
     )
     quotes = {
@@ -107,7 +108,7 @@ async def test_calculator_mc_fallback_uses_base_score(monkeypatch: pytest.Monkey
     }
     calculator = HedgeCalculator(
         clob_host="https://clob.polymarket.com",
-        fee_client=_StubFeeClient({"tok-yes": 50, "tok-no": 50}),
+        fee_client=cast(Any, _StubFeeClient({"tok-yes": 50, "tok-no": 50})),
         runtime_config_payload=runtime_payload,
         slippage_reserve_pct=1.0,
     )

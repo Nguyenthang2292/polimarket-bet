@@ -7,13 +7,12 @@ import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal, ROUND_DOWN, ROUND_UP
-from typing import Any, Literal, cast
+from typing import Any, Literal, Protocol, cast
 
 import httpx
 
 from src.btc_auto import BTCAutoConfig, SignalResult
-from src.execution.clob_client import CLOBClient
-from src.execution.order_builder import LimitOrderRequest, OrderBuilderError, SignedOrderBuilder
+from src.execution.order_builder import LimitOrderRequest, OrderBuilderError
 from src.db.engine import get_table
 
 _LOGGER = logging.getLogger(__name__)
@@ -46,6 +45,22 @@ class Position:
     status: Literal["PENDING", "MATCHED", "SETTLED", "CANCELLED"]
 
 
+class _CLOBClientLike(Protocol):
+    async def post_signed_order(
+        self,
+        payload: Any,
+        order_type: str = "GTC",
+        post_only: bool = False,
+        idempotency_key: str | None = None,
+    ) -> Any: ...
+
+    async def cancel_all(self) -> Any: ...
+
+
+class _OrderBuilderLike(Protocol):
+    def build_limit_order(self, request: LimitOrderRequest) -> Any: ...
+
+
 class BTCExecutor:
     # Do not enforce an arbitrary share floor when market metadata doesn't
     # provide one. Polymarket UI allows small notional orders (e.g. $1).
@@ -75,8 +90,8 @@ class BTCExecutor:
         self,
         *,
         config: BTCAutoConfig,
-        clob_client: CLOBClient | None = None,
-        order_builder: SignedOrderBuilder | None = None,
+        clob_client: _CLOBClientLike | None = None,
+        order_builder: _OrderBuilderLike | None = None,
         table_prefix: str | None = None,
         trades_table: Any | None = None,
         gamma_base_url: str = "https://gamma-api.polymarket.com",

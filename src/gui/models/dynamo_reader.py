@@ -128,7 +128,7 @@ class DynamoReader:
         if clob_balance is None and clob_allowance is None and wallet_balance is None:
             return None
 
-        logger.info(
+        logger.debug(
             "dynamo_reader.balance_allowance_ok",
             clob_balance=clob_balance,
             clob_allowance=clob_allowance,

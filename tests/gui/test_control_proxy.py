@@ -19,7 +19,7 @@ def _settings_namespace() -> SimpleNamespace:
         maker_reprice_ticks=2,
         iching_filter_enabled=False,
         tp_pos_enabled=False,
-        tp_pos_target_pct=10.0,
+        tp_pos_target_pct=120.0,
         tp_pos_slippage_pct=2.0,
         tp_pos_scan_interval_sec=5,
         tp_pos_retry_max=3,
@@ -77,7 +77,7 @@ def test_circuit_breaker_state() -> None:
     cb = MagicMock()
     cb.state = CircuitState.CLOSED
     cb.failure_threshold = 5
-    cb._failures = 2
+    cb.failures = 2
     store = MagicMock()
     store.load.return_value = dict(DEFAULTS)
     with patch("src.gui.models.control_proxy.settings", _settings_namespace()):

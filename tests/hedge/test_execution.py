@@ -1,7 +1,7 @@
 ﻿from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -128,9 +128,9 @@ async def test_execution_recalc_blocks_negative_worst_case_when_feature_flag_off
     bus = AppEventBus()
     service = HedgeExecutionService(
         bus=bus,
-        calculator=_StubCalculator(_snapshot(worst_case_net=0.0, executable=False), feature_flag=False),
-        clob_client=_StubCLOBClient([]),  # type: ignore[arg-type]
-        order_builder=_StubOrderBuilder(),  # type: ignore[arg-type]
+        calculator=cast(Any, _StubCalculator(_snapshot(worst_case_net=0.0, executable=False), feature_flag=False)),
+        clob_client=cast(Any, _StubCLOBClient([])),
+        order_builder=cast(Any, _StubOrderBuilder()),
     )
 
     with pytest.raises(HedgeExecutionError):
@@ -142,7 +142,9 @@ async def test_execution_recalc_blocks_by_final_score_when_feature_flag_on() -> 
     bus = AppEventBus()
     service = HedgeExecutionService(
         bus=bus,
-        calculator=_StubCalculator(
+        calculator=cast(
+            Any,
+            _StubCalculator(
             _snapshot(
                 worst_case_net=1.0,
                 executable=True,
@@ -151,9 +153,10 @@ async def test_execution_recalc_blocks_by_final_score_when_feature_flag_on() -> 
                 execute_allowed=False,
             ),
             feature_flag=True,
+            ),
         ),
-        clob_client=_StubCLOBClient([]),  # type: ignore[arg-type]
-        order_builder=_StubOrderBuilder(),  # type: ignore[arg-type]
+        clob_client=cast(Any, _StubCLOBClient([])),
+        order_builder=cast(Any, _StubOrderBuilder()),
     )
 
     with pytest.raises(HedgeExecutionError):
@@ -165,14 +168,17 @@ async def test_execution_partial_fill_alert_path() -> None:
     bus = AppEventBus()
     service = HedgeExecutionService(
         bus=bus,
-        calculator=_StubCalculator(_snapshot(worst_case_net=0.1, executable=True), feature_flag=True),
-        clob_client=_StubCLOBClient(
+        calculator=cast(Any, _StubCalculator(_snapshot(worst_case_net=0.1, executable=True), feature_flag=True)),
+        clob_client=cast(
+            Any,
+            _StubCLOBClient(
             responses=[
                 OrderResult(order_id="leg1", success=True, status="MATCHED", fill_price=0.41, fill_size=25.0),
                 OrderResult(order_id="leg2", success=False, status="REJECTED", error="book moved"),
             ]
-        ),  # type: ignore[arg-type]
-        order_builder=_StubOrderBuilder(),  # type: ignore[arg-type]
+            ),
+        ),
+        order_builder=cast(Any, _StubOrderBuilder()),
     )
 
     result = await service.execute(market=_market(), stake_per_outcome=10.0)

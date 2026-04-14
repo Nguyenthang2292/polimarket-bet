@@ -114,14 +114,14 @@ def test_build_client_sets_http_timeout() -> None:
             fake_http_options_calls["timeout"] = timeout
             self.timeout = timeout
 
-    fake_types_module.HttpOptions = _FakeHttpOptions
+    setattr(fake_types_module, "HttpOptions", _FakeHttpOptions)
 
     fake_genai_module = types.ModuleType("google.genai")
-    fake_genai_module.types = fake_types_module
-    fake_genai_module.Client = MagicMock(return_value=sentinel)
+    setattr(fake_genai_module, "types", fake_types_module)
+    setattr(fake_genai_module, "Client", MagicMock(return_value=sentinel))
 
     fake_google_module = types.ModuleType("google")
-    fake_google_module.genai = fake_genai_module
+    setattr(fake_google_module, "genai", fake_genai_module)
 
     with patch.dict(
         sys.modules,

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from typing import Any, Literal, cast
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -29,7 +30,9 @@ def make_event() -> MarketCandidateEvent:
     )
 
 
-def make_gathered_data(source_used: str = "serp") -> GatheredData:
+def make_gathered_data(
+    source_used: Literal["serp", "grok", "gemini_search", "pytrends_only"] = "serp",
+) -> GatheredData:
     return GatheredData(
         serp_results=[
             SerpResult(
@@ -48,16 +51,16 @@ def make_gathered_data(source_used: str = "serp") -> GatheredData:
             summary="Google Trends (last 3 months): soccer - peak 90 at 2026-03-20, current 61",
             is_empty=False,
         ),
-        source_used=source_used,  # type: ignore[arg-type]
+        source_used=source_used,
     )
 
 
 class FakeEventBus:
     def __init__(self) -> None:
-        self.events: list[tuple[str, object]] = []
+        self.events: list[tuple[str, dict[str, Any]]] = []
 
-    def publish(self, event_type: str, payload: object = None) -> None:
-        self.events.append((event_type, payload))
+    def publish(self, event_type: str, payload: dict[str, Any] | None = None) -> None:
+        self.events.append((event_type, payload or {}))
 
 
 class _FakeExtractor:
@@ -187,8 +190,8 @@ async def test_process_publishes_gemini_status_for_search_grounding_fallback() -
 
     bus = FakeEventBus()
     service = EnrichmentService(
-        data_gatherer=_GathererWithGeminiSearch(),
-        extractor=_FakeExtractor(),
+        data_gatherer=cast(Any, _GathererWithGeminiSearch()),
+        extractor=cast(Any, _FakeExtractor()),
         publisher=MagicMock(),
         table=None,
         event_bus=bus,

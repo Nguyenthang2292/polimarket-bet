@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import importlib
-from datetime import datetime, timezone
+import re
+from datetime import datetime, timedelta, timezone
 from typing import Any, cast
+from zoneinfo import ZoneInfo
 
 from src.config import settings
 from src.gui.panels.btc_auto_parts.btc_auto_constants import (
@@ -25,6 +27,8 @@ dpg = _DPGProxy()
 
 
 class BTCAutoTPMixin:
+    _tp_subscriptions_bound: bool
+
     def _btca_tp_bind_subscriptions(self) -> None:
         if self._tp_subscriptions_bound:
             return
@@ -258,14 +262,23 @@ class BTCAutoTPMixin:
         if not isinstance(active, dict):
             return
 
-        # Match by market_id + outcome — both are present in the event and in active_position.
+        # Match primarily by market_id; fallback to order_id if available.
         event_market_id = str(close_data.get("market_id") or "").strip()
-        event_outcome = str(close_data.get("outcome") or "").strip()
+        event_order_id = str(close_data.get("order_id") or close_data.get("position_id") or "").strip()
         active_market_id = str(active.get("market_id") or "").strip()
-        active_outcome = str(active.get("outcome") or "").strip()
-        if not event_market_id or event_market_id != active_market_id:
+        active_order_id = str(active.get("order_id") or "").strip()
+
+        matched = False
+        if event_market_id and active_market_id and event_market_id == active_market_id:
+            matched = True
+        elif event_order_id and active_order_id and event_order_id == active_order_id:
+            matched = True
+        if not matched:
             return
-        if event_outcome and event_outcome != active_outcome:
+
+        event_outcome = self._btca_tp_normalize_outcome(close_data.get("outcome"))
+        active_outcome = self._btca_tp_normalize_outcome(active.get("outcome"))
+        if event_outcome and active_outcome and event_outcome != active_outcome:
             return
 
         # Compute realized PnL: proceeds - cost.
@@ -288,7 +301,6 @@ class BTCAutoTPMixin:
 
         signal_engine = getattr(self, "_signal_engine", None)
         if signal_engine is not None and callable(getattr(signal_engine, "on_trade_result", None)):
-            position = self._btca_tp_to_float(active.get("entry_price"), default=None)
             outcome_dir = active_outcome
             signal_engine.on_trade_result(won=pnl_usdc >= 0.0, signal_direction=outcome_dir)
 
@@ -296,6 +308,10 @@ class BTCAutoTPMixin:
             f"Active position settled via TP early close: pnl={pnl_usdc:.4f} USDC"
             + (f" | stop: {stop_reason}" if stop_reason else "")
         )
+
+        refresh_ui = getattr(self, "_sync_ui_from_state", None)
+        if callable(refresh_ui):
+            refresh_ui()
 
     def _btca_tp_on_position_triggered(self, payload: Any) -> None:
         data = self._payload_dict(payload)
@@ -385,6 +401,7 @@ class BTCAutoTPMixin:
             expanded = row_id in self._tp_expanded_rows
             expand_icon = "v" if expanded else ">"
             trigger = str(row["will_trigger"])
+            outcome_color = self._btca_tp_outcome_color(str(row.get("outcome", "-")))
             trigger_color = (220, 220, 220)
             if trigger == "YES":
                 trigger_color = (123, 237, 159)
@@ -395,7 +412,22 @@ class BTCAutoTPMixin:
 
             pnl_abs_color = self._btca_tp_pnl_color(self._btca_tp_to_float(row.get("_pnl_abs_value"), default=None))
             pnl_pct_color = self._btca_tp_pnl_color(self._btca_tp_to_float(row.get("_pnl_pct_value"), default=None))
+            current_color = self._btca_tp_value_delta_color(
+                self._btca_tp_to_float(row.get("_current_usdc_value"), default=None),
+                self._btca_tp_to_float(row.get("_cost_usdc_value"), default=None),
+            )
             threshold_color = _ERROR_TEXT_COLOR if bool(row.get("has_override")) else (220, 220, 220)
+            last_action = str(row.get("last_action", "-"))
+            last_action_color = self._btca_tp_last_action_color(last_action)
+            countdown_seconds = self._btca_tp_to_float(row.get("_countdown_seconds"), default=None)
+            countdown_color = (220, 220, 220)
+            if countdown_seconds is not None:
+                if countdown_seconds <= 0:
+                    countdown_color = (255, 96, 96)
+                elif countdown_seconds <= 300:
+                    countdown_color = (255, 214, 10)
+                else:
+                    countdown_color = (100, 210, 255)
 
             with dpg.table_row(parent="btca_tp_table"):
                 engine_running = str(self._tp_engine_state).upper() == "RUNNING"
@@ -403,31 +435,36 @@ class BTCAutoTPMixin:
                 with dpg.group(horizontal=True):
                     dpg.add_button(
                         label=f"{expand_icon}##btca_tp_expand_{row_id}",
-                        width=22,
+                        width=18,
                         callback=self._btca_tp_on_toggle_detail,
                         user_data=row_id,
                     )
                     dpg.add_button(
                         label=f"X##btca_tp_close_{row_id}",
                         tag=close_tag,
-                        width=22,
+                        width=18,
                         callback=self._btca_tp_on_manual_close,
                         user_data=row_id,
                         enabled=engine_running,
                     )
                     dpg.bind_item_theme(close_tag, "tp_btn_theme_red")
-                dpg.add_text(self._truncate(str(row["market"]), 56))
-                dpg.add_text(row["outcome"])
+                market_line_1, market_line_2 = self._btca_tp_market_display_lines(str(row.get("market", "-")))
+                with dpg.group(horizontal=False):
+                    dpg.add_text(self._truncate(market_line_1, 56))
+                    if market_line_2:
+                        dpg.add_text(self._truncate(market_line_2, 56), color=(160, 160, 160))
+                dpg.add_text(row["outcome"], color=outcome_color)
                 dpg.add_text(row["qty"])
                 dpg.add_text(row["avg_entry"])
                 dpg.add_text(row["cost"])
-                dpg.add_text(row["current"])
+                dpg.add_text(row["current"], color=current_color)
                 dpg.add_text(row["quote_age"])
+                dpg.add_text(str(row.get("countdown", "-")), color=countdown_color)
                 dpg.add_text(row["pnl_abs"], color=pnl_abs_color)
                 dpg.add_text(row["pnl_pct"], color=pnl_pct_color)
                 dpg.add_text(row["threshold"], color=threshold_color)
                 dpg.add_text(trigger, color=trigger_color)
-                dpg.add_text(row["last_action"])
+                dpg.add_text(last_action, color=last_action_color)
 
             if expanded:
                 detail_line_1, detail_line_2, detail_line_3 = self._btca_tp_build_detail_lines(row)
@@ -445,7 +482,8 @@ class BTCAutoTPMixin:
                         dpg.add_text(detail_line_3, color=_MATRIX_TEXT_COLOR)
                         with dpg.group(horizontal=True):
                             dpg.add_text("TP Override %", color=(255, 214, 10))
-                            override_default = float(row.get("override_input_default") or 10.0)
+                            default_target_pct = float(settings.tp_pos_target_pct)
+                            override_default = float(row.get("override_input_default") or default_target_pct)
                             if dpg.does_item_exist(input_tag):
                                 dpg.set_value(input_tag, override_default)
                             else:
@@ -458,7 +496,7 @@ class BTCAutoTPMixin:
                                     max_clamped=True,
                                     width=88,
                                     step=0.0,
-                                    format="%.2f",
+                                    format="%.1f",
                                 )
                             dpg.bind_item_theme(input_tag, "tp_input_theme_dark")
                             dpg.add_spacer(width=2)
@@ -502,9 +540,10 @@ class BTCAutoTPMixin:
         if not dpg.does_item_exist("btca_tp_log_container"):
             return
         dpg.delete_item("btca_tp_log_container", children_only=True)
-        for text, color in self._tp_logs:
+        for text, color in reversed(self._tp_logs):
             dpg.add_text(text, parent="btca_tp_log_container", color=color, wrap=0)
-        dpg.set_y_scroll("btca_tp_log_container", -1.0)
+        # Newest entries are rendered first, so keep the viewport pinned at top.
+        dpg.set_y_scroll("btca_tp_log_container", 0.0)
 
     def _btca_tp_append_log(self, message: str, *, level: str = "info", timestamp: Any = None) -> None:
         ts_value = timestamp if timestamp is not None else datetime.now(timezone.utc)
@@ -564,12 +603,13 @@ class BTCAutoTPMixin:
 
         current_value = self._btca_tp_normalize_override_value(dpg.get_value(input_tag))
         if current_value is None:
-            global_default = 10.0
+            default_target_pct = float(settings.tp_pos_target_pct)
+            global_default = default_target_pct
             if self._tp_proxy is not None:
                 global_default = self._btca_tp_to_float(
                     self._tp_proxy.get_take_profit_positions_config().get("tp_pos_target_pct"),
-                    default=10.0,
-                ) or 10.0
+                    default=default_target_pct,
+                ) or default_target_pct
             current_value = float(global_default)
         next_value = self._btca_tp_normalize_override_value(current_value + delta)
         if next_value is None:
@@ -641,12 +681,13 @@ class BTCAutoTPMixin:
             return
 
         if input_tag and dpg.does_item_exist(input_tag):
-            default_threshold = 10.0
+            default_target_pct = float(settings.tp_pos_target_pct)
+            default_threshold = default_target_pct
             if self._tp_proxy is not None:
                 default_threshold = self._btca_tp_to_float(
                     self._tp_proxy.get_take_profit_positions_config().get("tp_pos_target_pct"),
-                    default=10.0,
-                ) or 10.0
+                    default=default_target_pct,
+                ) or default_target_pct
             dpg.set_value(input_tag, float(default_threshold))
 
         if removed:
@@ -680,6 +721,10 @@ class BTCAutoTPMixin:
         threshold_text = self._btca_tp_format_percent(target)
         if has_override:
             threshold_text = f"{threshold_text} OVERRIDE"
+        closes_at = self._btca_tp_resolve_row_closes_at(data)
+        countdown_seconds = None
+        if closes_at is not None:
+            countdown_seconds = max(0.0, (closes_at - datetime.now(timezone.utc)).total_seconds())
 
         return {
             "_row_id": token_id
@@ -695,8 +740,12 @@ class BTCAutoTPMixin:
                 4,
             ),
             "cost": self._btca_tp_format_number(data.get("cost_usdc", data.get("cost")), 2),
+            "_cost_usdc_value": self._btca_tp_to_float(data.get("cost_usdc", data.get("cost")), default=None),
             "current": self._btca_tp_format_number(data.get("current_usdc", data.get("current")), 2),
+            "_current_usdc_value": self._btca_tp_to_float(data.get("current_usdc", data.get("current")), default=None),
             "quote_age": self._btca_tp_format_number(quote_age, 1),
+            "countdown": self._btca_tp_format_countdown(countdown_seconds),
+            "_countdown_seconds": countdown_seconds,
             "pnl_abs": self._btca_tp_format_number(pnl_abs, 2),
             "pnl_pct": self._btca_tp_format_percent(pnl_pct),
             "_pnl_abs_value": pnl_abs,
@@ -724,6 +773,15 @@ class BTCAutoTPMixin:
             return float(value)
         except (TypeError, ValueError):
             return default
+
+    @staticmethod
+    def _btca_tp_normalize_outcome(value: Any) -> str:
+        text = str(value or "").strip().upper()
+        if text in {"YES", "UP", "LONG", "BULL"}:
+            return "YES"
+        if text in {"NO", "DOWN", "SHORT", "BEAR"}:
+            return "NO"
+        return text
 
     @staticmethod
     def _btca_tp_format_number(value: Any, precision: int) -> str:
@@ -768,12 +826,133 @@ class BTCAutoTPMixin:
         return normalized_market, normalized_series
 
     @staticmethod
+    def _btca_tp_market_display_lines(market: str) -> tuple[str, str]:
+        market_name, series_name = BTCAutoTPMixin._btca_tp_split_market_series(market)
+        if series_name == "-":
+            return market_name, ""
+        return market_name, series_name
+
+    @staticmethod
     def _btca_tp_normalize_override_value(value: Any) -> float | None:
         try:
             parsed = float(value)
         except (TypeError, ValueError):
             return None
         return max(0.1, min(parsed, 1000.0))
+
+    def _btca_tp_resolve_row_closes_at(self, data: dict[str, Any]) -> datetime | None:
+        for key in ("closes_at", "close_at", "expires_at", "end_time", "market_closes_at"):
+            parsed = self._btca_tp_parse_datetime(data.get(key))
+            if parsed is not None:
+                return parsed
+
+        session_manager = getattr(self, "_session_manager", None)
+        get_state = getattr(session_manager, "get_state", None)
+        if callable(get_state):
+            active_state = get_state()
+            active_position = getattr(active_state, "active_position", None)
+            if isinstance(active_position, dict):
+                row_market_id = str(data.get("market_id") or "").strip()
+                active_market_id = str(active_position.get("market_id") or "").strip()
+                if not (row_market_id and active_market_id and row_market_id != active_market_id):
+                    row_outcome = self._btca_tp_normalize_outcome(data.get("outcome", data.get("side")))
+                    active_outcome = self._btca_tp_normalize_outcome(active_position.get("outcome"))
+                    if not (row_outcome and active_outcome and row_outcome != active_outcome):
+                        active_closes_at = self._btca_tp_parse_datetime(active_position.get("closes_at"))
+                        if active_closes_at is not None:
+                            return active_closes_at
+
+        return self._btca_tp_parse_market_series_closes_at(data)
+
+    @staticmethod
+    def _btca_tp_parse_market_series_closes_at(data: dict[str, Any]) -> datetime | None:
+        market_raw = str(data.get("market", data.get("question", "")) or "").strip()
+        if not market_raw:
+            return None
+
+        _, series_name = BTCAutoTPMixin._btca_tp_split_market_series(market_raw)
+        if series_name == "-":
+            return None
+
+        pattern = re.compile(
+            r"^\s*(?P<month>[A-Za-z]+)\s+(?P<day>\d{1,2}),\s*(?P<start>\d{1,2}:\d{2}\s*[AP]M)\s*-\s*(?P<end>\d{1,2}:\d{2}\s*[AP]M)(?:\s*(?P<tz>[A-Za-z]{2,4}))?\s*$",
+            flags=re.IGNORECASE,
+        )
+        match = pattern.match(series_name)
+        if match is None:
+            return None
+
+        month_text = str(match.group("month") or "").strip()
+        day_text = str(match.group("day") or "").strip()
+        start_text = str(match.group("start") or "").strip().upper().replace(" ", "")
+        end_text = str(match.group("end") or "").strip().upper().replace(" ", "")
+        tz_text = str(match.group("tz") or "ET").strip().upper()
+
+        try:
+            day = int(day_text)
+        except ValueError:
+            return None
+
+        month = None
+        for fmt in ("%B", "%b"):
+            try:
+                month = datetime.strptime(month_text, fmt).month
+                break
+            except ValueError:
+                continue
+        if month is None:
+            return None
+
+        try:
+            start_time = datetime.strptime(start_text, "%I:%M%p").time()
+            end_time = datetime.strptime(end_text, "%I:%M%p").time()
+        except ValueError:
+            return None
+
+        tzinfo = ZoneInfo("America/New_York") if tz_text in {"ET", "EST", "EDT"} else timezone.utc
+        now_local = datetime.now(tzinfo)
+
+        try:
+            start_dt = datetime(now_local.year, month, day, start_time.hour, start_time.minute, tzinfo=tzinfo)
+            end_dt = datetime(now_local.year, month, day, end_time.hour, end_time.minute, tzinfo=tzinfo)
+        except ValueError:
+            return None
+
+        if end_dt <= start_dt:
+            end_dt = end_dt + timedelta(days=1)
+
+        if end_dt < now_local - timedelta(days=180):
+            try:
+                end_dt = end_dt.replace(year=end_dt.year + 1)
+            except ValueError:
+                return None
+
+        return end_dt.astimezone(timezone.utc)
+
+    @staticmethod
+    def _btca_tp_parse_datetime(value: Any) -> datetime | None:
+        if isinstance(value, datetime):
+            parsed = value
+        elif value is None:
+            return None
+        else:
+            try:
+                parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+            except ValueError:
+                return None
+
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed
+
+    @staticmethod
+    def _btca_tp_format_countdown(seconds: float | None) -> str:
+        if seconds is None:
+            return "-"
+        whole_seconds = max(0, int(seconds))
+        hours, remainder = divmod(whole_seconds, 3600)
+        minutes, secs = divmod(remainder, 60)
+        return f"{hours:02d}:{minutes:02d}:{secs:02d}"
 
     @staticmethod
     def _btca_tp_pnl_color(value: float | None) -> tuple[int, int, int]:
@@ -783,6 +962,38 @@ class BTCAutoTPMixin:
             return (123, 237, 159)
         if value < 0:
             return (255, 107, 107)
+        return (220, 220, 220)
+
+    @staticmethod
+    def _btca_tp_outcome_color(outcome: str) -> tuple[int, int, int]:
+        text = str(outcome or "").strip().upper()
+        if text in {"UP", "YES", "LONG", "BULL"}:
+            return (123, 237, 159)
+        if text in {"DOWN", "NO", "SHORT", "BEAR"}:
+            return (255, 107, 107)
+        return (220, 220, 220)
+
+    @staticmethod
+    def _btca_tp_value_delta_color(current_value: float | None, cost_value: float | None) -> tuple[int, int, int]:
+        if current_value is None or cost_value is None:
+            return (220, 220, 220)
+        if current_value > cost_value:
+            return (123, 237, 159)
+        if current_value < cost_value:
+            return (255, 107, 107)
+        return (220, 220, 220)
+
+    @staticmethod
+    def _btca_tp_last_action_color(action: str) -> tuple[int, int, int]:
+        text = str(action or "").strip().upper()
+        if text == "CLOSED":
+            return (123, 237, 159)
+        if text in {"FAILED", "ERROR"}:
+            return (255, 107, 107)
+        if text in {"TRIGGERED", "CLOSING", "IN_FLIGHT", "RETRY_PENDING", "DEGRADED_ALERTED"}:
+            return (255, 214, 10)
+        if text in {"SKIPPED", "NONE", "IDLE", "-"}:
+            return (160, 160, 160)
         return (220, 220, 220)
 
     @staticmethod

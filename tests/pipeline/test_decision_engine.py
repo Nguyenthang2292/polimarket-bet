@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Any, Literal
 from unittest.mock import MagicMock
 
 import pytest
@@ -22,10 +23,10 @@ PROFILE = RiskProfileConfig(
 
 class FakeEventBus:
     def __init__(self) -> None:
-        self.events: list[tuple[str, object]] = []
+        self.events: list[tuple[str, dict[str, Any]]] = []
 
-    def publish(self, event_type: str, payload: object = None) -> None:
-        self.events.append((event_type, payload))
+    def publish(self, event_type: str, payload: dict[str, Any] | None = None) -> None:
+        self.events.append((event_type, payload or {}))
 
 
 def make_candidate(market_id: str = "m1", implied_prob_yes: float = 0.55, liquidity: float = 50_000) -> MarketCandidateEvent:
@@ -48,11 +49,11 @@ def make_signal(
     confidence: float = 0.80,
     predicted_yes_probability: float = 0.67,
     quality: float = 0.85,
-    status: str = "success",
+    status: Literal["success", "error"] = "success",
 ) -> EnrichedSignalEvent:
     return EnrichedSignalEvent(
         market_id="m1",
-        enrichment_status=status,  # type: ignore[arg-type]
+        enrichment_status=status,
         enrichment_source="serp",
         agreement_ratio=agreement,
         confidence_score=confidence,

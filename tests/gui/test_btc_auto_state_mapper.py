@@ -25,7 +25,7 @@ def test_parse_iso_valid_and_invalid() -> None:
 
 
 def test_position_roundtrip() -> None:
-    payload = {
+    payload: dict[str, object] = {
         "market_id": "m1",
         "outcome": "yes",
         "amount_usdc": 10.5,
@@ -37,7 +37,7 @@ def test_position_roundtrip() -> None:
     }
 
     position = mapper.position_from_state(payload)
-    roundtrip = mapper.position_to_dict(position, symbol=payload["symbol"])
+    roundtrip = mapper.position_to_dict(position, symbol=str(payload["symbol"]))
 
     assert roundtrip["market_id"] == "m1"
     assert roundtrip["outcome"] == "YES"
@@ -126,3 +126,42 @@ def test_collect_config_from_ui_accepts_zero_vision_threshold_value() -> None:
     cfg = mapper.collect_config_from_ui(dpg, base)
     assert cfg.vision_filter.confidence_threshold == 0.0
     assert cfg.vision_filter.timeout_ms == 1000
+
+
+def test_collect_config_from_ui_accepts_fractional_auto_interval() -> None:
+    base = BTCAutoConfig()
+    dpg = _FakeDPG(
+        {
+            "btc_auto_profile": "momentum",
+            "btc_auto_fallback_symbol": "btc/usdt",
+            "btc_auto_score_threshold": 65,
+            "btc_auto_ratio_min": 52.0,
+            "btc_auto_ratio_max": 75.0,
+            "btc_auto_sizing_mode": "fixed",
+            "btc_auto_fixed_amount": 10.0,
+            "btc_auto_kelly_fraction": 0.5,
+            "btc_auto_tp_pct": 10.0,
+            "btc_auto_sl_pct": 15.0,
+            "btc_auto_ml_enabled": "on",
+            "btc_auto_ml_threshold": 60.0,
+            "btc_auto_ml_seq_len": 20,
+            "btc_auto_ml_update_batch": 10,
+            "btc_auto_ml_w_xgb": 50.0,
+            "btc_auto_ml_w_lstm": 35.0,
+            "btc_auto_ml_w_bayes": 15.0,
+            "btc_auto_ml_months": 6,
+            "btc_auto_ml_auto_enabled": True,
+            "btc_auto_ml_auto_interval_hours": 0.5,
+            "btc_auto_vision_enabled": "on",
+            "btc_auto_vision_threshold": 83.0,
+            "btc_auto_vision_timeout_ms": 9500,
+            "btc_auto_weight_rsi": 20,
+            "btc_auto_weight_ema_cross": 20,
+            "btc_auto_weight_macd": 20,
+            "btc_auto_weight_volume": 20,
+            "btc_auto_weight_bollinger": 20,
+        }
+    )
+
+    cfg = mapper.collect_config_from_ui(dpg, base)
+    assert cfg.ml.auto_pipeline.interval_hours == 0.5

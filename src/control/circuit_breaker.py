@@ -23,6 +23,10 @@ class CircuitBreaker:
         self._opened_at: float | None = None
         self.state = CircuitState.CLOSED
 
+    @property
+    def failures(self) -> int:
+        return self._failures
+
     def record_failure(self) -> None:
         self._failures += 1
         if self._failures >= self.failure_threshold:

@@ -57,7 +57,7 @@ def _candidate_with_probability(market_id: str, implied_prob_yes: float, *, liqu
 def _enriched(market_id: str = "mkt-001") -> EnrichedSignalEvent:
     return EnrichedSignalEvent(
         market_id=market_id,
-        grok_status="success",
+        enrichment_status="success",
         agreement_ratio=0.82,
         confidence_score=0.79,
         source_quality=0.88,
@@ -81,7 +81,8 @@ class _FakeEnrichmentService:
 
 
 class _FakeQuoteResolver:
-    async def resolve(self, _decision) -> ExecutionQuote:
+    async def resolve(self, decision: object) -> ExecutionQuote:
+        _ = decision
         return ExecutionQuote(token_id="token-yes", price=0.60)
 
 
@@ -189,7 +190,7 @@ def test_run_cycle_skips_when_signal_fails(monkeypatch) -> None:
         enrichment_service=_FakeEnrichmentService(
             signal=EnrichedSignalEvent(
                 market_id="mkt-001",
-                grok_status="error",
+                enrichment_status="error",
                 agreement_ratio=None,
                 confidence_score=None,
                 source_quality=None,

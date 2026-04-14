@@ -3,6 +3,7 @@ from __future__ import annotations
 import threading
 import time
 from datetime import datetime
+from typing import Any, cast
 
 from src.events.schemas import MarketCandidateEvent
 from src.config import settings
@@ -160,9 +161,9 @@ def test_live_ingestion_backend_runs_real_cycle(monkeypatch) -> None:
     bus = _RecordingEventBus()
     publisher = _FakePublisher()
     backend = _LiveIngestionScanBackend(
-        bus=bus,
-        publisher=publisher,
-        client=_StubClient(),
+        bus=cast(Any, bus),
+        publisher=cast(Any, publisher),
+        client=cast(Any, _StubClient()),
         cycle_seconds=0.1,
     )
 
@@ -187,9 +188,9 @@ def test_live_ingestion_backend_runs_real_cycle(monkeypatch) -> None:
 def test_live_ingestion_backend_stop_disables_engine_state() -> None:
     bus = _RecordingEventBus()
     backend = _LiveIngestionScanBackend(
-        bus=bus,
-        publisher=_FakePublisher(),
-        client=_StubClient(),
+        bus=cast(Any, bus),
+        publisher=cast(Any, _FakePublisher()),
+        client=cast(Any, _StubClient()),
         cycle_seconds=0.1,
     )
 

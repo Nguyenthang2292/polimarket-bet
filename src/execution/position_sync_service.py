@@ -84,7 +84,7 @@ class PositionSyncService:
         while not self._stop_event.is_set():
             try:
                 closed_count = self._reconcile_cycle()
-                logger.info("position_sync.cycle_complete", closed_count=closed_count)
+                logger.debug("position_sync.cycle_complete", closed_count=closed_count)
             except Exception as exc:
                 logger.warning("position_sync.cycle_failed", error=str(exc))
             self._stop_event.wait(timeout=self._poll_seconds)

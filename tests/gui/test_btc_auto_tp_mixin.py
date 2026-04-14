@@ -1,3 +1,5 @@
+# pyright: reportPrivateUsage=false
+
 """Tests for BTCAutoTPMixin._btca_tp_settle_active_position.
 
 Locks the fix for: TP-closed positions leaving 'active position pending settlement'
@@ -9,8 +11,10 @@ must now call _btca_tp_settle_active_position to do it instead.
 """
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
+from zoneinfo import ZoneInfo
 
 from src.gui.panels.btc_auto_parts.btc_auto_tp_mixin import BTCAutoTPMixin
 
@@ -70,14 +74,20 @@ class _Harness(BTCAutoTPMixin):
             self._emit_runtime = lambda payload: self.emitted.append(dict(payload))  # type: ignore[method-assign]
 
         if with_signal_engine:
+            def _on_trade_result(won: bool, signal_direction: str) -> None:
+                _ = signal_direction
+                self.signal_won.append(bool(won))
+
             self._signal_engine = SimpleNamespace(
-                on_trade_result=lambda won, signal_direction: self.signal_won.append(bool(won))
+                on_trade_result=_on_trade_result,
             )
 
     # -- BTCAutoTPMixin protocol stubs --
 
     def _payload_dict(self, payload: Any) -> dict[str, Any]:
-        return dict(payload) if isinstance(payload, dict) else {}
+        if not isinstance(payload, dict):
+            return {}
+        return dict(cast(dict[str, Any], payload))
 
     def _set_text_value(self, _tag: str, _value: str) -> None:
         pass
@@ -184,6 +194,139 @@ def test_settle_noop_when_outcome_mismatch() -> None:
     harness = _Harness(session_manager=sm)
     harness._btca_tp_settle_active_position(_close_event(outcome="NO"))
     assert not sm.cleared
+
+
+def test_settle_accepts_outcome_alias_up_for_yes() -> None:
+    """Outcome aliases should not block settlement for equivalent directions."""
+    sm = _StubSessionManager(active_position=_active_position(outcome="YES"))
+    harness = _Harness(session_manager=sm)
+    harness._btca_tp_settle_active_position(_close_event(outcome="UP"))
+    assert sm.cleared
+
+
+def test_settle_matches_by_order_id_when_market_id_missing() -> None:
+    """Some payloads may omit market_id; matching by order_id should still settle."""
+    sm = _StubSessionManager(active_position=_active_position(market_id="market-1"))
+    harness = _Harness(session_manager=sm)
+    event = _close_event(market_id="")
+    event["order_id"] = "ord-1"
+    harness._btca_tp_settle_active_position(event)
+    assert sm.cleared
+
+
+def test_normalize_row_includes_countdown_from_payload_closes_at() -> None:
+    """When payload includes closes_at, row should render countdown."""
+    harness = _Harness(session_manager=_StubSessionManager(active_position=None))
+    closes_at = datetime.now(timezone.utc) + timedelta(seconds=95)
+
+    row = harness._btca_tp_normalize_position_row(
+        {
+            "token_id": "tok-1",
+            "market_id": "market-1",
+            "market": "BTC 15m",
+            "outcome": "YES",
+            "qty": 1.0,
+            "avg_entry": 0.45,
+            "cost_usdc": 10.0,
+            "current_usdc": 10.5,
+            "quote_age_sec": 0.4,
+            "closes_at": closes_at.isoformat(),
+        }
+    )
+
+    assert row is not None
+    assert row["countdown"] != "-"
+    countdown_seconds = float(row["_countdown_seconds"])
+    assert 0.0 < countdown_seconds <= 95.0
+
+
+def test_normalize_row_uses_active_position_closes_at_when_row_missing_deadline() -> None:
+    """Fallback to active_position closes_at for current running order row."""
+    active = _active_position(market_id="market-1", outcome="YES")
+    active["closes_at"] = (datetime.now(timezone.utc) + timedelta(seconds=75)).isoformat()
+    sm = _StubSessionManager(active_position=active)
+    harness = _Harness(session_manager=sm)
+
+    row = harness._btca_tp_normalize_position_row(
+        {
+            "token_id": "tok-1",
+            "market_id": "market-1",
+            "market": "BTC 15m",
+            "outcome": "YES",
+            "qty": 1.0,
+            "avg_entry": 0.45,
+            "cost_usdc": 10.0,
+            "current_usdc": 10.5,
+            "quote_age_sec": 0.4,
+        }
+    )
+
+    assert row is not None
+    assert row["countdown"] != "-"
+    countdown_seconds = float(row["_countdown_seconds"])
+    assert 0.0 < countdown_seconds <= 75.0
+
+
+def test_normalize_row_parses_countdown_from_market_series_when_deadline_missing() -> None:
+    """When closes_at is missing, parse ET series time window from market label."""
+    harness = _Harness(session_manager=_StubSessionManager(active_position=None))
+    et_now = datetime.now(ZoneInfo("America/New_York"))
+    end_et = et_now + timedelta(minutes=6)
+    start_et = end_et - timedelta(minutes=5)
+    start_clock = start_et.strftime("%I:%M%p").lstrip("0")
+    end_clock = end_et.strftime("%I:%M%p").lstrip("0")
+    market = f"BNB Up or Down - {end_et.strftime('%B')} {end_et.day}, {start_clock}-{end_clock} ET"
+
+    row = harness._btca_tp_normalize_position_row(
+        {
+            "token_id": "tok-1",
+            "market_id": "market-1",
+            "market": market,
+            "outcome": "UP",
+            "qty": 1.0,
+            "avg_entry": 0.68,
+            "cost_usdc": 1.46,
+            "current_usdc": 1.77,
+            "quote_age_sec": 0.0,
+        }
+    )
+
+    assert row is not None
+    assert row["countdown"] != "-"
+    countdown_seconds = float(row["_countdown_seconds"])
+    assert countdown_seconds > 0.0
+
+
+def test_outcome_color_maps_up_down_to_green_red() -> None:
+    assert _Harness._btca_tp_outcome_color("UP") == (123, 237, 159)
+    assert _Harness._btca_tp_outcome_color("YES") == (123, 237, 159)
+    assert _Harness._btca_tp_outcome_color("DOWN") == (255, 107, 107)
+    assert _Harness._btca_tp_outcome_color("NO") == (255, 107, 107)
+
+
+def test_current_value_color_uses_cost_comparison() -> None:
+    assert _Harness._btca_tp_value_delta_color(2.11, 1.98) == (123, 237, 159)
+    assert _Harness._btca_tp_value_delta_color(1.90, 1.98) == (255, 107, 107)
+    assert _Harness._btca_tp_value_delta_color(1.98, 1.98) == (220, 220, 220)
+
+
+def test_last_action_color_maps_key_states() -> None:
+    assert _Harness._btca_tp_last_action_color("CLOSED") == (123, 237, 159)
+    assert _Harness._btca_tp_last_action_color("FAILED") == (255, 107, 107)
+    assert _Harness._btca_tp_last_action_color("TRIGGERED") == (255, 214, 10)
+    assert _Harness._btca_tp_last_action_color("NONE") == (160, 160, 160)
+
+
+def test_market_display_lines_split_series_into_second_line() -> None:
+    line_1, line_2 = _Harness._btca_tp_market_display_lines("Bitcoin Up or Down - April 14, 2:15AM-2:20AM ET")
+    assert line_1 == "Bitcoin Up or Down"
+    assert line_2 == "April 14, 2:15AM-2:20AM ET"
+
+
+def test_market_display_lines_without_series_has_empty_second_line() -> None:
+    line_1, line_2 = _Harness._btca_tp_market_display_lines("Bitcoin Up or Down")
+    assert line_1 == "Bitcoin Up or Down"
+    assert line_2 == ""
 
 
 # ---------------------------------------------------------------------------

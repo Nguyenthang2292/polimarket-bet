@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any, cast
 from unittest.mock import MagicMock
 
 import pytest
@@ -36,7 +37,7 @@ async def test_run_ingestion_cycle_publishes_all_markets() -> None:
     event_bus = MagicMock()
     published = await run_ingestion_cycle(
         publisher=publisher,
-        client=StubClient(),
+        client=cast(Any, StubClient()),
         event_bus=event_bus,
     )
 
@@ -73,7 +74,7 @@ async def test_run_ingestion_cycle_returns_zero_on_api_error() -> None:
     event_bus = MagicMock()
     published = await run_ingestion_cycle(
         publisher=publisher,
-        client=FailingClient(),
+        client=cast(Any, FailingClient()),
         event_bus=event_bus,
     )
 
@@ -112,7 +113,7 @@ async def test_run_ingestion_cycle_skips_when_signal_api_lock_active(monkeypatch
     event_bus = MagicMock()
     published = await run_ingestion_cycle(
         publisher=publisher,
-        client=StubClient(),
+        client=cast(Any, StubClient()),
         event_bus=event_bus,
         open_position_counter=lambda: 2,
     )
@@ -137,7 +138,7 @@ async def test_run_ingestion_cycle_does_not_cap_markets_when_lock_is_idle(monkey
     event_bus = MagicMock()
     published = await run_ingestion_cycle(
         publisher=publisher,
-        client=StubClient(),
+        client=cast(Any, StubClient()),
         event_bus=event_bus,
         open_position_counter=lambda: 0,
     )

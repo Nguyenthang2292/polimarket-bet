@@ -55,7 +55,7 @@ class ControlProxy:
         settings.tp_pos_enabled = bool(data.get("tp_pos_enabled", False))
         settings.tp_pos_target_pct = self._normalize_float(
             data.get("tp_pos_target_pct"),
-            default=10.0,
+            default=120.0,
             minimum=0.1,
             maximum=1000.0,
         )
@@ -132,7 +132,7 @@ class ControlProxy:
     def circuit_breaker_state(self) -> dict[str, Any]:
         return {
             "state": self._cb.state.value,
-            "failures": self._cb._failures,
+            "failures": self._cb.failures,
             "threshold": self._cb.failure_threshold,
         }
 
@@ -211,7 +211,7 @@ class ControlProxy:
         if target_pct is not None:
             settings.tp_pos_target_pct = self._normalize_float(
                 target_pct,
-                default=10.0,
+                default=120.0,
                 minimum=0.1,
                 maximum=1000.0,
             )

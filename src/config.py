@@ -102,7 +102,7 @@ class Settings(BaseSettings):
     maker_repost_timeout_sec: int = 60
     maker_reprice_ticks: int = 2
     tp_pos_enabled: bool = False
-    tp_pos_target_pct: float = 10.0
+    tp_pos_target_pct: float = 120.0
     tp_pos_slippage_pct: float = 2.0
     tp_pos_scan_interval_sec: int = 5
     tp_pos_retry_max: int = 3

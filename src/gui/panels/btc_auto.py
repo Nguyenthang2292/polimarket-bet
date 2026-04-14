@@ -22,6 +22,7 @@ from src.gui.event_bus import AppEventBus
 from src.gui.models.control_proxy import ControlProxy
 from src.gui.panels.btc_auto_parts import btc_auto_state_mapper as _mapper
 from src.gui.panels.btc_auto_parts.btc_auto_constants import (
+    BTCA_TP_LOG_COLORS as _BTCA_TP_LOG_COLORS,
     BTCA_TP_LOG_LIMIT as _BTCA_TP_LOG_LIMIT,
     LOG_LIMIT as _LOG_LIMIT,
     utc_now as _utc_now,
@@ -72,7 +73,7 @@ class BTCAutoPanel(BTCAutoUIMixin, BTCAutoRuntimeMixin, BTCAutoTPMixin, BTCAutoM
         super().__init__(bus, tag="panel_btc_auto")
         self._control_config_path = control_config_path or Path("control_config.yaml")
         self._config = self._load_config()
-        self._logs: deque[str] = deque(maxlen=_LOG_LIMIT)
+        self._logs: deque[tuple[str, tuple[int, int, int]]] = deque(maxlen=_LOG_LIMIT)
         self._latest_signal: dict[str, Any] = {}
         self._latest_ml_predict: dict[str, Any] = {}
         self._latest_ratio: float | None = None
@@ -105,7 +106,7 @@ class BTCAutoPanel(BTCAutoUIMixin, BTCAutoRuntimeMixin, BTCAutoTPMixin, BTCAutoM
         self._vision_filter = self._build_vision_filter(self._config)
         self._auto_ml_state = AutoMLRuntimeState(
             enabled=bool(self._config.ml.auto_pipeline.enabled),
-            interval_hours=int(self._config.ml.auto_pipeline.interval_hours),
+            interval_hours=float(self._config.ml.auto_pipeline.interval_hours),
             next_run_at=None,
             last_run_started_at=None,
             last_run_finished_at=None,
@@ -131,8 +132,26 @@ class BTCAutoPanel(BTCAutoUIMixin, BTCAutoRuntimeMixin, BTCAutoTPMixin, BTCAutoM
             table_prefix=settings.dynamodb_table_prefix,
         )
 
-    def _append_log(self, message: str) -> None:
-        self._logs.append(f"{_utc_now().strftime('%H:%M:%S')} {message}")
+    @staticmethod
+    def _runtime_log_level(message: str, level: str | None) -> str:
+        normalized = str(level or "").strip().lower()
+        if normalized in _BTCA_TP_LOG_COLORS:
+            return normalized
+
+        lower_message = str(message or "").lower()
+        if "error" in lower_message or "failed" in lower_message or "traceback" in lower_message:
+            return "error"
+        if any(token in lower_message for token in ("skip", "blocked", "unavailable", "disabled", "deferred")):
+            return "warning"
+        if "debug" in lower_message:
+            return "debug"
+        return "info"
+
+    def _append_log(self, message: str, *, level: str | None = None) -> None:
+        text = f"{_utc_now().strftime('%H:%M:%S')} {message}"
+        resolved_level = self._runtime_log_level(text, level)
+        color = _BTCA_TP_LOG_COLORS.get(resolved_level, _BTCA_TP_LOG_COLORS["info"])
+        self._logs.append((text, color))
 
     @staticmethod
     def _build_order_builder() -> SignedOrderBuilder | None:

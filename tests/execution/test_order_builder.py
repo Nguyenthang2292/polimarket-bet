@@ -77,6 +77,8 @@ def test_build_limit_order_success(monkeypatch: pytest.MonkeyPatch) -> None:
 
     assert signed["signature"] == "0xsig"
     assert signed["feeRateBps"] == 12
+    assert sdk_client.last_options is not None
+    assert sdk_client.last_order_args is not None
     assert sdk_client.last_options.tick_size == "0.01"
     assert sdk_client.last_options.neg_risk is True
     assert float(sdk_client.last_order_args.price) == pytest.approx(0.65)
@@ -144,6 +146,7 @@ def test_build_limit_order_maps_no_to_buy(monkeypatch: pytest.MonkeyPatch) -> No
     )
 
     # Opening a bearish position buys NO token.
+    assert sdk_client.last_order_args is not None
     assert sdk_client.last_order_args.side == "BUY"
 
 
@@ -159,6 +162,7 @@ def test_build_limit_order_maps_down_to_buy(monkeypatch: pytest.MonkeyPatch) -> 
         ),
     )
 
+    assert sdk_client.last_order_args is not None
     assert sdk_client.last_order_args.side == "BUY"
 
 

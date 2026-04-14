@@ -159,7 +159,9 @@ def test_cancel_order_poly_address_uses_funder_signer(monkeypatch) -> None:
 
     monkeypatch.setattr("src.gui.models.open_orders_fetcher.httpx.request", _fake_delete)
     fetcher.cancel_order("ord-1")
-    assert captured["headers"].get("POLY_ADDRESS") == "0xEoaSigner"
+    headers = captured.get("headers")
+    assert isinstance(headers, dict)
+    assert headers.get("POLY_ADDRESS") == "0xEoaSigner"
 
 
 def test_cancel_order_stores_last_cancel_error_on_http_failure(monkeypatch) -> None:

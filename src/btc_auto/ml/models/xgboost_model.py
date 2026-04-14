@@ -150,8 +150,8 @@ class XGBoostMLModel:
         self._bias = float(b)
 
     def _update_normalization_stats(self, X: FloatArray) -> None:
-        mean = np.mean(X, axis=0, dtype=np.float32)
-        std = np.std(X, axis=0, dtype=np.float32)
+        mean = np.asarray(np.mean(X, axis=0, dtype=np.float32), dtype=np.float32).reshape(-1)
+        std = np.asarray(np.std(X, axis=0, dtype=np.float32), dtype=np.float32).reshape(-1)
         std = np.where(std < 1e-6, 1.0, std).astype(np.float32)
 
         if self._feature_mean is None or self._feature_std is None or self._feature_mean.shape != mean.shape:

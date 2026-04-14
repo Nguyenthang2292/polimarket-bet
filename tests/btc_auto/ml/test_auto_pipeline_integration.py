@@ -7,7 +7,7 @@ from src.btc_auto.ml.auto_orchestrator import AutoMLOrchestrator, AutoMLPipeline
 @dataclass(slots=True)
 class _AutoPipelineCfg:
     enabled: bool = True
-    interval_hours: int = 1
+    interval_hours: float = 1.0
 
 
 @dataclass(slots=True)
@@ -21,12 +21,18 @@ class _Cfg:
 
 
 def _config() -> _Cfg:
-    return _Cfg(ml=_MLCfg(auto_pipeline=_AutoPipelineCfg(enabled=True, interval_hours=1)))
+    return _Cfg(ml=_MLCfg(auto_pipeline=_AutoPipelineCfg(enabled=True, interval_hours=1.0)))
 
 
 def test_pipeline_success_emits_success_event() -> None:
     events: list[tuple[str, dict[str, object]]] = []
     cfg = _config()
+
+    def _run_pipeline(progress: object, _should_abort: object) -> dict[str, float]:
+        progress_cb = progress
+        if callable(progress_cb):
+            progress_cb("backtest", 1.0, "done")
+        return {"ensemble_accuracy": 0.71}
 
     orchestrator = AutoMLOrchestrator(
         config_provider=lambda: cfg,
@@ -34,7 +40,7 @@ def test_pipeline_success_emits_success_event() -> None:
         logger=lambda _msg: None,
         is_session_running=lambda: True,
         is_ml_busy=lambda: False,
-        run_pipeline=lambda progress, _should_abort: (progress("backtest", 1.0, "done"), {"ensemble_accuracy": 0.71})[1],
+        run_pipeline=_run_pipeline,
     )
 
     orchestrator.on_session_started()

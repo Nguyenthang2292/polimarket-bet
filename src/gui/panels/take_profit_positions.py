@@ -196,7 +196,7 @@ class TakeProfitPositionsPanel(BasePanel):
                         max_clamped=True,
                         width=100,
                         step=0.0,
-                        format="%.2f",
+                        format="%.1f",
                     )
                     dpg.add_spacer(width=8)
                     dpg.add_text("Slippage %")
@@ -209,7 +209,7 @@ class TakeProfitPositionsPanel(BasePanel):
                         max_clamped=True,
                         width=100,
                         step=0.0,
-                        format="%.2f",
+                        format="%.1f",
                     )
 
                 dpg.add_spacer(height=6)
@@ -248,7 +248,7 @@ class TakeProfitPositionsPanel(BasePanel):
                         max_clamped=True,
                         width=100,
                         step=0.0,
-                        format="%.2f",
+                        format="%.1f",
                     )
                     dpg.add_spacer(width=12)
                     dpg.add_button(label="Start", tag="tp_pos_start_btn", width=90, callback=self._on_start)
@@ -866,7 +866,8 @@ class TakeProfitPositionsPanel(BasePanel):
                         dpg.add_text(detail_line_3, color=_MATRIX_TEXT_COLOR)
                         with dpg.group(horizontal=True):
                             dpg.add_text("TP Override %", color=(255, 214, 10))
-                            override_default = float(row.get("override_input_default") or 10.0)
+                            default_target_pct = float(settings.tp_pos_target_pct)
+                            override_default = float(row.get("override_input_default") or default_target_pct)
                             if dpg.does_item_exist(input_tag):
                                 dpg.set_value(input_tag, override_default)
                             else:
@@ -879,7 +880,7 @@ class TakeProfitPositionsPanel(BasePanel):
                                     max_clamped=True,
                                     width=88,
                                     step=0.0,
-                                    format="%.2f",
+                                    format="%.1f",
                                 )
                             dpg.bind_item_theme(input_tag, "tp_input_theme_dark")
                             dpg.add_spacer(width=2)
@@ -933,11 +934,12 @@ class TakeProfitPositionsPanel(BasePanel):
 
         current_value = self._normalize_override_value(dpg.get_value(input_tag))
         if current_value is None:
+            default_target_pct = float(settings.tp_pos_target_pct)
             global_default = self._to_float(
                 self._proxy.get_take_profit_positions_config().get("tp_pos_target_pct"),
-                default=10.0,
+                default=default_target_pct,
             )
-            current_value = float(global_default or 10.0)
+            current_value = float(global_default or default_target_pct)
         next_value = self._normalize_override_value(current_value + delta)
         if next_value is None:
             return
@@ -1008,8 +1010,12 @@ class TakeProfitPositionsPanel(BasePanel):
             return
 
         if input_tag and dpg.does_item_exist(input_tag):
-            default_threshold = self._to_float(self._proxy.get_take_profit_positions_config().get("tp_pos_target_pct"), default=10.0)
-            dpg.set_value(input_tag, float(default_threshold or 10.0))
+            default_target_pct = float(settings.tp_pos_target_pct)
+            default_threshold = self._to_float(
+                self._proxy.get_take_profit_positions_config().get("tp_pos_target_pct"),
+                default=default_target_pct,
+            )
+            dpg.set_value(input_tag, float(default_threshold or default_target_pct))
 
         if removed:
             self._append_log(f"Cleared TP override for token={token_id}")

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import pytest
+from typing import Mapping, TypeVar
 
 from src.btc_auto import BTCAutoConfig, PRESET_WEIGHTS
 
@@ -158,6 +159,9 @@ def test_as_dict_exposes_unresolved_legacy_keys_and_weight_percentages() -> None
     assert pytest.approx(sum(payload["signal"]["weights"].values()), rel=1e-6) == 100.0
 
 
-def _normalized(raw: dict[str, float]) -> dict[str, float]:
+_Key = TypeVar("_Key")
+
+
+def _normalized(raw: Mapping[_Key, float]) -> dict[_Key, float]:
     total = sum(raw.values())
     return {key: value / total for key, value in raw.items()}

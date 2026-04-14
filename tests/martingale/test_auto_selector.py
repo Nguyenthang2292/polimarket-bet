@@ -4,17 +4,40 @@ from src.martingale.auto_selector import AutoSelectThresholds, select_strategy
 from src.martingale.strategies.base import AutoSelectContext, MartingaleStrategyEnum
 
 
+def _as_float(value: object) -> float:
+    if isinstance(value, (int, float)):
+        return float(value)
+    return float(str(value))
+
+
+def _as_int(value: object) -> int:
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        return int(value)
+    return int(str(value))
+
+
 def _ctx(**kwargs) -> AutoSelectContext:
-    defaults = dict(
-        confidence_score=0.50,
-        liquidity=50_000.0,
-        spread=0.02,
-        current_step=0,
-        drawdown_pct=0.02,
-        win_streak=0,
-    )
+    defaults: dict[str, object] = {
+        "confidence_score": 0.50,
+        "liquidity": 50_000.0,
+        "spread": 0.02,
+        "current_step": 0,
+        "drawdown_pct": 0.02,
+        "win_streak": 0,
+    }
     defaults.update(kwargs)
-    return AutoSelectContext(**defaults)
+    return AutoSelectContext(
+        confidence_score=_as_float(defaults["confidence_score"]),
+        liquidity=_as_float(defaults["liquidity"]),
+        spread=_as_float(defaults["spread"]),
+        current_step=_as_int(defaults["current_step"]),
+        drawdown_pct=_as_float(defaults["drawdown_pct"]),
+        win_streak=_as_int(defaults["win_streak"]),
+    )
 
 
 def test_win_streak_selects_paroli() -> None:

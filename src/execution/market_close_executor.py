@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation, ROUND_DOWN
 from datetime import datetime, timezone
 from typing import Any
 
@@ -433,7 +434,31 @@ class MarketCloseExecutor:
 
     def _build_limit_price(self, *, ref_price: float, slippage_multiplier: float) -> float:
         effective_slippage_pct = max(0.0, float(self._slippage_pct) * max(1.0, slippage_multiplier))
-        return max(ref_price * (1.0 - effective_slippage_pct / 100.0), 0.0001)
+        raw_price = ref_price * (1.0 - effective_slippage_pct / 100.0)
+        return self._normalize_price_to_tick(raw_price, tick_size="0.01")
+
+    @staticmethod
+    def _normalize_price_to_tick(price: float, *, tick_size: str) -> float:
+        tick = MarketCloseExecutor._safe_tick_decimal(tick_size)
+        value = Decimal(str(price))
+        normalized = value.quantize(tick, rounding=ROUND_DOWN)
+        floor = tick
+        ceiling = Decimal("1") - tick
+        if normalized < floor:
+            normalized = floor
+        elif normalized > ceiling:
+            normalized = ceiling
+        return float(normalized)
+
+    @staticmethod
+    def _safe_tick_decimal(tick_size: str) -> Decimal:
+        try:
+            tick = Decimal(str(tick_size).strip())
+        except (InvalidOperation, ValueError):
+            return Decimal("0.01")
+        if tick <= 0:
+            return Decimal("0.01")
+        return tick
 
     @staticmethod
     def _derive_idempotency_key(base: str | None, suffix: str) -> str | None:

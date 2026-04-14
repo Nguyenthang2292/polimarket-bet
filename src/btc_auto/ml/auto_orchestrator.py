@@ -27,7 +27,7 @@ class AutoMLPipelineError(RuntimeError):
 @dataclass(slots=True)
 class AutoMLRuntimeState:
     enabled: bool
-    interval_hours: int
+    interval_hours: float
     next_run_at: datetime | None
     last_run_started_at: datetime | None
     last_run_finished_at: datetime | None
@@ -58,7 +58,7 @@ class AutoMLOrchestrator:
         self._lock = Lock()
         self._state = AutoMLRuntimeState(
             enabled=False,
-            interval_hours=1,
+            interval_hours=1.0,
             next_run_at=None,
             last_run_started_at=None,
             last_run_finished_at=None,
@@ -318,11 +318,15 @@ class AutoMLOrchestrator:
             },
         )
 
-    def _read_auto_settings(self) -> tuple[bool, int]:
+    def _read_auto_settings(self) -> tuple[bool, float]:
         cfg = self._config_provider()
         enabled = bool(getattr(getattr(cfg.ml, "auto_pipeline", None), "enabled", False))
-        interval = int(getattr(getattr(cfg.ml, "auto_pipeline", None), "interval_hours", 1) or 1)
-        interval = max(1, min(interval, 24))
+        raw_interval = getattr(getattr(cfg.ml, "auto_pipeline", None), "interval_hours", 1.0)
+        try:
+            interval = float(raw_interval)
+        except (TypeError, ValueError):
+            interval = 1.0
+        interval = max(0.25, min(interval, 24.0))
         return enabled, interval
 
     def _is_run_stale(self, run_id: int) -> bool:
@@ -330,10 +334,18 @@ class AutoMLOrchestrator:
             return run_id != self._run_token
 
     @staticmethod
-    def compute_next_aligned_run(now: datetime, interval_hours: int) -> datetime:
-        interval = max(1, int(interval_hours))
-        base = now.replace(minute=0, second=0, microsecond=0)
-        candidate = base + timedelta(hours=1)
-        while candidate.hour % interval != 0:
-            candidate += timedelta(hours=1)
-        return candidate
+    def compute_next_aligned_run(now: datetime, interval_hours: float) -> datetime:
+        interval = max(0.25, float(interval_hours))
+
+        # Keep historical behavior for whole-hour intervals (calendar aligned).
+        rounded_interval = round(interval)
+        if abs(interval - rounded_interval) < 1e-9 and rounded_interval >= 1:
+            interval_int = int(rounded_interval)
+            base = now.replace(minute=0, second=0, microsecond=0)
+            candidate = base + timedelta(hours=1)
+            while candidate.hour % interval_int != 0:
+                candidate += timedelta(hours=1)
+            return candidate
+
+        # Fractional intervals schedule as fixed-duration cadence from "now".
+        return now + timedelta(hours=interval)

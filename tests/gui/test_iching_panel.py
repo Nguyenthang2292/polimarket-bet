@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import os
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 import pytest
 
@@ -309,7 +309,7 @@ def test_an_que_triggers_wa_when_enabled(monkeypatch: pytest.MonkeyPatch) -> Non
         bus=AppEventBus(),
         gemini_client=None,
         grok_client=None,
-        wa_runner=_Runner(),
+        wa_runner=cast(Any, _Runner()),
     )
     panel._home_team = "Home"
     panel._away_team = "Away"
@@ -344,7 +344,7 @@ def test_an_que_with_wa_enabled_without_match_does_not_start_wa(monkeypatch: pyt
         bus=AppEventBus(),
         gemini_client=None,
         grok_client=None,
-        wa_runner=_Runner(),
+        wa_runner=cast(Any, _Runner()),
     )
     panel._wa_enabled = True
 
@@ -367,7 +367,7 @@ def test_an_que_ignores_duplicate_click_while_analyzing(monkeypatch: pytest.Monk
         bus=AppEventBus(),
         gemini_client=None,
         grok_client=None,
-        wa_runner=_Runner(),
+        wa_runner=cast(Any, _Runner()),
     )
     panel._wa_enabled = True
     panel._home_team = "Home"

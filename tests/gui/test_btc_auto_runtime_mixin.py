@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 from src.gui.panels.btc_auto_parts.btc_auto_runtime_mixin import BTCAutoRuntimeMixin
 
@@ -47,7 +47,7 @@ def test_run_loop_error_burst_backoff_and_no_spawn_leak() -> None:
             self.errors.append(dict(payload))
 
     harness = _Harness()
-    BTCAutoRuntimeMixin._run_loop(harness)
+    BTCAutoRuntimeMixin._run_loop(cast(Any, harness))
 
     assert harness._worker_thread is None
     assert [int(item["error_streak"]) for item in harness.errors] == [1, 2, 3]
@@ -70,7 +70,8 @@ def test_runtime_event_branch_error_is_isolated_with_diagnostic_log() -> None:
         def _payload_dict(payload: Any) -> dict[str, Any]:
             return dict(payload) if isinstance(payload, dict) else {}
 
-        def _append_log(self, message: str) -> None:
+        def _append_log(self, message: str, *, level: str | None = None) -> None:
+            _ = level
             self.logs.append(str(message))
 
         def _handle_skip_runtime_event(self, _data: dict[str, Any]) -> None:
@@ -86,7 +87,7 @@ def test_runtime_event_branch_error_is_isolated_with_diagnostic_log() -> None:
             return None
 
     harness = _Harness()
-    BTCAutoRuntimeMixin._on_runtime_event(harness, {"type": "SKIP", "message": "x"})
+    BTCAutoRuntimeMixin._on_runtime_event(cast(Any, harness), {"type": "SKIP", "message": "x"})
 
     assert any("runtime handler error[SKIP]: skip branch failed" in msg for msg in harness.logs)
     assert harness.sync_calls == 1

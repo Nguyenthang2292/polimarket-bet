@@ -4,7 +4,6 @@ import pytest
 
 from src.events.schemas import (
     EnrichedSignalEvent,
-    ExecutionResultEvent,
     MarketCandidateEvent,
     TradeDecisionEvent,
 )

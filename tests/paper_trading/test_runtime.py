@@ -38,7 +38,7 @@ class _FakeEnrichmentService:
     async def process(self, event: MarketCandidateEvent) -> EnrichedSignalEvent:
         return EnrichedSignalEvent(
             market_id=event.market_id,
-            grok_status="success",
+            enrichment_status="success",
             agreement_ratio=0.82,
             confidence_score=0.79,
             source_quality=0.88,
@@ -46,7 +46,8 @@ class _FakeEnrichmentService:
 
 
 class _FakeQuoteResolver:
-    async def resolve(self, _decision) -> ExecutionQuote:
+    async def resolve(self, decision: object) -> ExecutionQuote:
+        _ = decision
         return ExecutionQuote(token_id="token-yes", price=0.50)
 
 
@@ -205,7 +206,7 @@ def test_runtime_cycle_stops_api_calls_after_first_open_position_when_lock_enabl
             self.calls += 1
             return EnrichedSignalEvent(
                 market_id=event.market_id,
-                grok_status="success",
+                enrichment_status="success",
                 agreement_ratio=0.82,
                 confidence_score=0.79,
                 source_quality=0.88,

@@ -59,7 +59,7 @@ def test_weighted_runner_publishes_started() -> None:
         recommended_team="Team Home",
         weighted_score=0.8,
         sources_agreement="unanimous",
-        source_breakdown={"grok": 0.8},
+        sources=[SourceResult("grok", 0.6, "Team Home", "ok", 0.8, None)],
     )
 
     asyncio.run(runner._run("Team Home", "Team Away", "League"))

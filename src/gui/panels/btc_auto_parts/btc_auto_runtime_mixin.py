@@ -62,7 +62,7 @@ class BTCAutoRuntimeMixin:
         def _build_candidate_selector(self) -> Any: ...
         def _build_vision_filter(self, config: BTCAutoConfig) -> Any: ...
         def _save_config(self, config: BTCAutoConfig) -> None: ...
-        def _append_log(self, message: str) -> None: ...
+        def _append_log(self, message: str, *, level: str | None = None) -> None: ...
         def _sync_ui_from_state(self) -> None: ...
         def _render_auto_ml_status(self) -> None: ...
         def _refresh_start_stop_buttons(self) -> None: ...
@@ -556,11 +556,11 @@ class BTCAutoRuntimeMixin:
         event_type = str(data.get("type") or "").upper()
         try:
             if event_type == "ERROR":
-                self._append_log(str(data.get("message") or "runtime error"))
+                self._append_log(str(data.get("message") or "runtime error"), level="error")
             elif event_type == "UNRESOLVED_DEFERRED":
                 order_id = str(data.get("order_id") or "-")
                 msg = str(data.get("message") or "position deferred for later reconciliation")
-                self._append_log(f"deferred unresolved: {order_id} | {msg}")
+                self._append_log(f"deferred unresolved: {order_id} | {msg}", level="warning")
             elif event_type == "SKIP":
                 self._handle_skip_runtime_event(data)
             elif event_type == "SIGNAL":
@@ -619,10 +619,10 @@ class BTCAutoRuntimeMixin:
                 pnl = data.get("pnl_usdc")
                 self._append_log(f"trade settled pnl={pnl}")
             elif event_type == "STOPPED":
-                self._append_log(f"session auto-stopped: {data.get('reason')}")
+                self._append_log(f"session auto-stopped: {data.get('reason')}", level="warning")
                 self._stop_worker()
         except Exception as exc:
-            self._append_log(f"runtime handler error[{event_type or 'UNKNOWN'}]: {exc}")
+            self._append_log(f"runtime handler error[{event_type or 'UNKNOWN'}]: {exc}", level="error")
         self._sync_ui_from_state()
         self._refresh_start_stop_buttons()
 

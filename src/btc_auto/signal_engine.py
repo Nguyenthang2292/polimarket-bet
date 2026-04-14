@@ -129,32 +129,48 @@ class BTCSignalEngine:
             direction = "DOWN"
         else:
             direction = "NEUTRAL"
+        pre_ml_direction = direction
 
         ml_result = self._predict_ml(candles)
         self._latest_ml_result = ml_result
         if ml_result is not None:
+            ml_threshold = float(self._config.ml.probability_threshold)
             breakdown["ml_probability"] = float(ml_result.probability)
             breakdown["ml_xgb_prob"] = float(ml_result.xgb_prob)
             breakdown["ml_lstm_prob"] = float(ml_result.lstm_prob)
             breakdown["ml_bayesian_prob"] = float(ml_result.bayesian_prob)
+            breakdown["ml_threshold"] = ml_threshold
             breakdown["ml_passes_gate"] = 1.0 if bool(ml_result.passes_gate) else 0.0
             breakdown["ml_is_cold_start"] = 1.0 if bool(ml_result.is_cold_start) else 0.0
-            if direction != "NEUTRAL" and not bool(ml_result.passes_gate):
+            if pre_ml_direction == "NEUTRAL":
+                _LOGGER.debug(
+                    "[BTCA][ML] symbol=%s ml_gate=SKIP pre_ml_direction=%s reason=base_signal_neutral ml_score=%.4f ml_threshold=%.4f cold_start=%s",
+                    self._symbol,
+                    pre_ml_direction,
+                    float(ml_result.probability),
+                    ml_threshold,
+                    bool(ml_result.is_cold_start),
+                )
+            elif not bool(ml_result.passes_gate):
                 direction = "NEUTRAL"
                 breakdown["ml_gate_blocked"] = 1.0
                 _LOGGER.info(
-                    "[BTCA][ML] symbol=%s ml_gate=BLOCK ml_score=%.4f direction=%s cold_start=%s",
+                    "[BTCA][ML] symbol=%s ml_gate=BLOCK pre_ml_direction=%s final_direction=%s ml_score=%.4f ml_threshold=%.4f cold_start=%s",
                     self._symbol,
-                    float(ml_result.probability),
+                    pre_ml_direction,
                     direction,
+                    float(ml_result.probability),
+                    ml_threshold,
                     bool(ml_result.is_cold_start),
                 )
-            elif direction != "NEUTRAL":
+            else:
                 _LOGGER.info(
-                    "[BTCA][ML] symbol=%s ml_gate=PASS  ml_score=%.4f direction=%s cold_start=%s",
+                    "[BTCA][ML] symbol=%s ml_gate=PASS  pre_ml_direction=%s final_direction=%s ml_score=%.4f ml_threshold=%.4f cold_start=%s",
                     self._symbol,
-                    float(ml_result.probability),
+                    pre_ml_direction,
                     direction,
+                    float(ml_result.probability),
+                    ml_threshold,
                     bool(ml_result.is_cold_start),
                 )
         elif bool(getattr(self._config, "ml", None) and self._config.ml.enabled):

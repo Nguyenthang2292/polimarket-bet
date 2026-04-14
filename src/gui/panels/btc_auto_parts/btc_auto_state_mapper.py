@@ -70,8 +70,11 @@ def collect_config_from_ui(dpg: DPGLike, current_config: BTCAutoConfig) -> BTCAu
     if not fallback_symbol:
         fallback_symbol = str(current_config.signal.symbol)
 
-    auto_interval_hours_raw = int(dpg.get_value("btc_auto_ml_auto_interval_hours") or 1)
-    auto_interval_hours = max(1, min(auto_interval_hours_raw, 24))
+    try:
+        auto_interval_hours_raw = float(dpg.get_value("btc_auto_ml_auto_interval_hours") or 1.0)
+    except (TypeError, ValueError):
+        auto_interval_hours_raw = 1.0
+    auto_interval_hours = max(0.25, min(auto_interval_hours_raw, 24.0))
     raw_vision_threshold = dpg.get_value("btc_auto_vision_threshold")
     if raw_vision_threshold in (None, ""):
         vision_threshold_pct = float(current_config.vision_filter.confidence_threshold) * 100.0
@@ -93,23 +96,23 @@ def collect_config_from_ui(dpg: DPGLike, current_config: BTCAutoConfig) -> BTCAu
             "timeframe": current_config.signal.timeframe,
             "candles_lookback": current_config.signal.candles_lookback,
             "poll_interval_sec": current_config.signal.poll_interval_sec,
-            "score_threshold": int(dpg.get_value("btc_auto_score_threshold") or 65),
+            "score_threshold": int(dpg.get_value("btc_auto_score_threshold") or 55),
             "preset_profile": profile,
             "weights": weights,
         },
         "entry": {
-            "poly_ratio_min": float(dpg.get_value("btc_auto_ratio_min") or 52.0),
-            "poly_ratio_max": float(dpg.get_value("btc_auto_ratio_max") or 75.0),
+            "poly_ratio_min": float(dpg.get_value("btc_auto_ratio_min") or 48.0),
+            "poly_ratio_max": float(dpg.get_value("btc_auto_ratio_max") or 85.0),
         },
         "sizing": {
             "mode": str(dpg.get_value("btc_auto_sizing_mode") or "fixed").strip().lower(),
-            "fixed_amount_usdc": float(dpg.get_value("btc_auto_fixed_amount") or 10.0),
+            "fixed_amount_usdc": float(dpg.get_value("btc_auto_fixed_amount") or 1.0),
             "kelly_fraction": float(dpg.get_value("btc_auto_kelly_fraction") or 0.5),
             "max_single_bet_usdc": float(current_config.sizing.max_single_bet_usdc),
         },
         "session": {
-            "tp_pct": float(dpg.get_value("btc_auto_tp_pct") or 10.0),
-            "sl_pct": float(dpg.get_value("btc_auto_sl_pct") or 15.0),
+            "tp_pct": float(dpg.get_value("btc_auto_tp_pct") or 30.0),
+            "sl_pct": float(dpg.get_value("btc_auto_sl_pct") or 50.0),
         },
         "unresolved": {
             "unlock_enabled": bool(current_config.unresolved.unlock_enabled),
@@ -118,7 +121,7 @@ def collect_config_from_ui(dpg: DPGLike, current_config: BTCAutoConfig) -> BTCAu
         },
         "ml": {
             "enabled": str(dpg.get_value("btc_auto_ml_enabled") or "off").strip().lower() == "on",
-            "probability_threshold": float(dpg.get_value("btc_auto_ml_threshold") or 60.0) / 100.0,
+            "probability_threshold": float(dpg.get_value("btc_auto_ml_threshold") or 45.0) / 100.0,
             "sequence_length": int(dpg.get_value("btc_auto_ml_seq_len") or 20),
             "online_update_batch_size": int(dpg.get_value("btc_auto_ml_update_batch") or 10),
             "ensemble_weights": {

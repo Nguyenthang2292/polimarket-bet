@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from typing import Any
 from unittest.mock import MagicMock
 
 from PIL import Image
@@ -14,9 +15,9 @@ from src.utils.gemini_vision_client import GeminiVisionClient
 class _FakeModels:
     def __init__(self, response: object) -> None:
         self.response = response
-        self.calls: list[dict[str, object]] = []
+        self.calls: list[dict[str, Any]] = []
 
-    def generate_content(self, **kwargs: object) -> object:
+    def generate_content(self, **kwargs: Any) -> object:
         self.calls.append(kwargs)
         return self.response
 

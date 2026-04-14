@@ -62,34 +62,72 @@ class SignedOrderBuilder:
 
     @staticmethod
     def _apply_sdk_rounding_compat_patch() -> None:
-        """Patch legacy SDK rounding config to match current CLOB precision rules.
+        """Install side-aware rounding adaptation for py-clob-client.
 
-        Some py-clob-client versions keep BUY rounding as size=2, amount>2.
-        Current CLOB validation expects maker amount precision=2 and taker
-        amount precision=price_precision+2 (e.g. 4 for tick_size 0.01).
+        CLOB validates payload precision asymmetrically by side. Older/newer SDK
+        variants may encode this differently in RoundConfig. Instead of mutating
+        global ROUNDING_CONFIG (which can break SELL while fixing BUY, or vice
+        versa), adapt the effective RoundConfig per call side.
         """
 
-        config = getattr(sdk_order_builder_module, "ROUNDING_CONFIG", None)
-        if not isinstance(config, dict):
+        order_builder_cls = getattr(sdk_order_builder_module, "OrderBuilder", None)
+        if order_builder_cls is None:
             return
 
-        patched_ticks: list[str] = []
-        for tick, raw_cfg in list(config.items()):
-            if not isinstance(raw_cfg, RoundConfig):
-                continue
+        original_get_order_amounts = getattr(order_builder_cls, "get_order_amounts", None)
+        original_get_market_order_amounts = getattr(order_builder_cls, "get_market_order_amounts", None)
+        if not callable(original_get_order_amounts) or not callable(original_get_market_order_amounts):
+            return
 
-            # Legacy pattern seen in older SDKs: size fixed at 2 while amount
-            # scales with tick precision (3/4/5/6). Swap to modern semantics.
-            if int(raw_cfg.size) == 2 and int(raw_cfg.amount) > 2:
-                config[tick] = RoundConfig(
-                    price=int(raw_cfg.price),
-                    size=int(raw_cfg.amount),
-                    amount=2,
-                )
-                patched_ticks.append(str(tick))
+        if bool(getattr(original_get_order_amounts, "_btca_side_aware_patch", False)):
+            return
 
-        if patched_ticks:
-            logger.warning("clob.order_builder.rounding_config_compat_patch", ticks=patched_ticks)
+        def _patched_get_order_amounts(self: object, side: str, size: float, price: float, round_config: RoundConfig):
+            adapted = SignedOrderBuilder.coerce_round_config_for_side(round_config, side)
+            return original_get_order_amounts(self, side, size, price, adapted)
+
+        def _patched_get_market_order_amounts(
+            self: object,
+            side: str,
+            amount: float,
+            price: float,
+            round_config: RoundConfig,
+        ):
+            adapted = SignedOrderBuilder.coerce_round_config_for_side(round_config, side)
+            return original_get_market_order_amounts(self, side, amount, price, adapted)
+
+        setattr(_patched_get_order_amounts, "_btca_side_aware_patch", True)
+        setattr(_patched_get_market_order_amounts, "_btca_side_aware_patch", True)
+
+        setattr(order_builder_cls, "get_order_amounts", _patched_get_order_amounts)
+        setattr(order_builder_cls, "get_market_order_amounts", _patched_get_market_order_amounts)
+        logger.warning("clob.order_builder.rounding_config_side_aware_patch_installed")
+
+    @staticmethod
+    def coerce_round_config_for_side(round_config: RoundConfig, side: str) -> RoundConfig:
+        maker_precision = min(int(round_config.size), int(round_config.amount))
+        taker_precision = max(int(round_config.size), int(round_config.amount))
+        side_text = str(side).strip().upper()
+
+        if side_text == str(BUY).upper():
+            # BUY should encode maker (quote/notional) at lower precision,
+            # taker (shares) at higher precision.
+            return RoundConfig(
+                price=int(round_config.price),
+                size=taker_precision,
+                amount=maker_precision,
+            )
+
+        if side_text == str(SELL).upper():
+            # SELL should encode maker (shares) at lower precision,
+            # taker (quote/notional) at higher precision.
+            return RoundConfig(
+                price=int(round_config.price),
+                size=maker_precision,
+                amount=taker_precision,
+            )
+
+        return round_config
 
     def build_limit_order(self, request: LimitOrderRequest) -> dict[str, Any]:
         if request.price <= 0:

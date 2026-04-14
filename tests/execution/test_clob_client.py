@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from typing import Any
 
 import httpx
 import pytest
@@ -36,13 +37,13 @@ def test_post_signed_order_dry_run() -> None:
 
 
 def test_post_signed_order_uses_sdk_client(monkeypatch: pytest.MonkeyPatch) -> None:
-    captured: dict = {}
+    captured: dict[str, Any] = {}
 
     class FakeSDKClient:
-        def __init__(self, **kwargs):
+        def __init__(self, **kwargs: Any) -> None:
             captured["ctor"] = kwargs
 
-        def post_order(self, order, order_type, post_only):
+        def post_order(self, order: Any, order_type: str, post_only: bool) -> dict[str, Any]:
             captured["order_payload"] = order.dict()
             captured["order_type"] = order_type
             captured["post_only"] = post_only
@@ -67,7 +68,8 @@ def test_post_signed_order_uses_sdk_client(monkeypatch: pytest.MonkeyPatch) -> N
     )
 
     assert result.order_id == "ord-001"
-    assert result.fill_price == pytest.approx(0.65)
+    assert result.fill_price is not None
+    assert abs(result.fill_price - 0.65) < 1e-9
     assert captured["ctor"]["host"] == CLOB_BASE
     assert captured["ctor"]["chain_id"] == 137
     assert captured["ctor"]["key"] == "0xabc"
@@ -78,10 +80,10 @@ def test_post_signed_order_uses_sdk_client(monkeypatch: pytest.MonkeyPatch) -> N
 
 def test_post_signed_order_maps_rejected_status_to_failure(monkeypatch: pytest.MonkeyPatch) -> None:
     class FakeSDKClient:
-        def __init__(self, **_kwargs):
+        def __init__(self, **_kwargs: Any) -> None:
             pass
 
-        def post_order(self, order, order_type, post_only):
+        def post_order(self, order: Any, order_type: str, post_only: bool) -> dict[str, Any]:
             _ = (order, order_type, post_only)
             return {
                 "orderID": "ord-002",
@@ -101,10 +103,10 @@ def test_post_signed_order_maps_rejected_status_to_failure(monkeypatch: pytest.M
 
 def test_post_signed_order_maps_unmatched_status_to_failure(monkeypatch: pytest.MonkeyPatch) -> None:
     class FakeSDKClient:
-        def __init__(self, **_kwargs):
+        def __init__(self, **_kwargs: Any) -> None:
             pass
 
-        def post_order(self, order, order_type, post_only):
+        def post_order(self, order: Any, order_type: str, post_only: bool) -> dict[str, Any]:
             _ = (order, order_type, post_only)
             return {
                 "orderID": "ord-003",
@@ -126,10 +128,10 @@ def test_post_heartbeat_uses_sdk_client(monkeypatch: pytest.MonkeyPatch) -> None
     captured: dict[str, object] = {}
 
     class FakeSDKClient:
-        def __init__(self, **_kwargs):
+        def __init__(self, **_kwargs: Any) -> None:
             pass
 
-        def post_heartbeat(self, heartbeat_id):
+        def post_heartbeat(self, heartbeat_id: str) -> dict[str, str]:
             captured["heartbeat_id"] = heartbeat_id
             return {"heartbeat_id": "hb-456"}
 
@@ -168,10 +170,10 @@ def test_cancel_all_dry_run() -> None:
 
 def test_cancel_all_uses_sdk_client(monkeypatch: pytest.MonkeyPatch) -> None:
     class FakeSDKClient:
-        def __init__(self, **_kwargs):
+        def __init__(self, **_kwargs: Any) -> None:
             pass
 
-        def cancel_all(self):
+        def cancel_all(self) -> dict[str, Any]:
             return {
                 "canceled": ["ord-1", "ord-2"],
                 "not_canceled": {"ord-3": "already matched"},
@@ -189,10 +191,10 @@ def test_cancel_all_uses_sdk_client(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_cancel_all_rejects_invalid_payload(monkeypatch: pytest.MonkeyPatch) -> None:
     class FakeSDKClient:
-        def __init__(self, **_kwargs):
+        def __init__(self, **_kwargs: Any) -> None:
             pass
 
-        def cancel_all(self):
+        def cancel_all(self) -> str:
             return "invalid"
 
     monkeypatch.setattr("src.execution.clob_client.SDKClobClient", FakeSDKClient)
@@ -204,7 +206,7 @@ def test_cancel_all_rejects_invalid_payload(monkeypatch: pytest.MonkeyPatch) -> 
 
 @respx.mock
 def test_get_fee_rate_bps_success() -> None:
-    route = respx.get(f"{CLOB_BASE}/fee-rate").mock(
+    route = respx.get(f"{CLOB_BASE}/fee-rate", params={"token_id": "0xYES"}).mock(
         return_value=httpx.Response(200, json={"feeRateBps": 12}),
     )
 
@@ -213,8 +215,6 @@ def test_get_fee_rate_bps_success() -> None:
 
     assert fee == 12
     assert route.called
-    request = route.calls[0].request
-    assert request.url.params.get("token_id") == "0xYES"
 
 
 @respx.mock

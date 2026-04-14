@@ -40,6 +40,8 @@ def _panel_module() -> Any:
 
 
 class BTCAutoUIMixin:
+    _subscriptions_bound: bool
+
     def build(self, visible: bool = True) -> None:
         self._ensure_button_themes()
         with dpg.child_window(tag=self._tag, show=visible, border=False):
@@ -54,11 +56,11 @@ class BTCAutoUIMixin:
                     dpg.add_text("SESSION CONFIG", color=(255, 214, 10))
                     with dpg.group(horizontal=True):
                         dpg.add_text("Capital", color=_INFO_TEXT_COLOR)
-                        dpg.add_input_float(tag="btc_auto_capital", default_value=100.0, width=120, min_value=1.0, min_clamped=True)
+                        dpg.add_input_float(tag="btc_auto_capital", default_value=100.0, width=120, min_value=1.0, min_clamped=True, format="%.1f")
                         dpg.add_text("TP%", color=_INFO_TEXT_COLOR)
-                        dpg.add_input_float(tag="btc_auto_tp_pct", default_value=float(self._config.session.tp_pct), width=110, min_value=0.1, min_clamped=True)
+                        dpg.add_input_float(tag="btc_auto_tp_pct", default_value=float(self._config.session.tp_pct), width=110, min_value=0.1, min_clamped=True, format="%.1f")
                         dpg.add_text("SL%", color=_INFO_TEXT_COLOR)
-                        dpg.add_input_float(tag="btc_auto_sl_pct", default_value=float(self._config.session.sl_pct), width=110, min_value=0.1, min_clamped=True)
+                        dpg.add_input_float(tag="btc_auto_sl_pct", default_value=float(self._config.session.sl_pct), width=110, min_value=0.1, min_clamped=True, format="%.1f")
 
                     with dpg.group(horizontal=True):
                         dpg.add_text("Sizing", color=_INFO_TEXT_COLOR)
@@ -75,6 +77,7 @@ class BTCAutoUIMixin:
                             width=120,
                             min_value=1.0,
                             min_clamped=True,
+                            format="%.1f",
                         )
                         dpg.add_text("Kelly Fraction", color=_INFO_TEXT_COLOR)
                         dpg.add_input_float(
@@ -85,6 +88,7 @@ class BTCAutoUIMixin:
                             max_value=1.0,
                             min_clamped=True,
                             max_clamped=True,
+                            format="%.1f",
                         )
 
                     with dpg.group(horizontal=True):
@@ -101,7 +105,19 @@ class BTCAutoUIMixin:
                     dpg.add_text("SESSION STATUS", color=(255, 214, 10))
                     dpg.add_text("PnL: $0.00 (0.00%)", tag="btc_auto_pnl", color=_DIM_TEXT_COLOR)
                     dpg.add_text("Trades: 0W / 0L", tag="btc_auto_trades", color=_DIM_TEXT_COLOR)
-                    dpg.add_text("TP target: - | SL floor: -", tag="btc_auto_targets", color=_WARNING_TEXT_COLOR)
+                    with dpg.group(horizontal=True):
+                        dpg.add_text("TP target:", tag="btc_auto_targets_tp_label", color=_SUCCESS_TEXT_COLOR)
+                        dpg.add_text("-", tag="btc_auto_targets_tp_value", color=_SUCCESS_TEXT_COLOR)
+                        dpg.add_text("|", tag="btc_auto_targets_sep", color=_DIM_TEXT_COLOR)
+                        dpg.add_text("SL floor:", tag="btc_auto_targets_sl_label", color=(255, 96, 96))
+                        dpg.add_text("-", tag="btc_auto_targets_sl_value", color=(255, 96, 96))
+                    # Backward-compatible snapshot tag used by tests/tooling.
+                    dpg.add_text(
+                        "TP target: - | SL floor: -",
+                        tag="btc_auto_targets",
+                        color=_WARNING_TEXT_COLOR,
+                        show=False,
+                    )
                     dpg.add_progress_bar(default_value=0.0, width=420, tag="btc_auto_progress")
 
             dpg.add_separator()
@@ -127,7 +143,7 @@ class BTCAutoUIMixin:
                         max_clamped=True,
                         width=100,
                         step=0.0,
-                        format="%.2f",
+                        format="%.1f",
                     )
                     dpg.add_spacer(width=8)
                     dpg.add_text("Slippage %")
@@ -140,7 +156,7 @@ class BTCAutoUIMixin:
                         max_clamped=True,
                         width=100,
                         step=0.0,
-                        format="%.2f",
+                        format="%.1f",
                     )
 
                 dpg.add_spacer(height=6)
@@ -179,7 +195,7 @@ class BTCAutoUIMixin:
                         max_clamped=True,
                         width=100,
                         step=0.0,
-                        format="%.2f",
+                        format="%.1f",
                     )
                     dpg.add_spacer(width=12)
                     dpg.add_button(label="Start", tag="btca_tp_start_btn", width=90, callback=self._btca_tp_on_start)
@@ -209,7 +225,7 @@ class BTCAutoUIMixin:
                     policy=dpg.mvTable_SizingStretchProp,
                 ):
                     for label, weight in (
-                        ("", 0.25),
+                        ("", 0.45),
                         ("Market", 1.95),
                         ("Outcome", 0.8),
                         ("Qty", 0.6),
@@ -217,6 +233,7 @@ class BTCAutoUIMixin:
                         ("Cost (USDC)", 0.8),
                         ("Current (USDC)", 0.8),
                         ("Quote Age (s)", 0.7),
+                        ("Countdown", 0.75),
                         ("PnL (USDC)", 0.7),
                         ("PnL %", 0.6),
                         ("Threshold", 0.6),
@@ -249,9 +266,15 @@ class BTCAutoUIMixin:
                 dpg.add_text("Score >= ", color=_INFO_TEXT_COLOR)
                 dpg.add_input_int(tag="btc_auto_score_threshold", default_value=int(self._config.signal.score_threshold), width=100, min_value=1, max_value=99, min_clamped=True, max_clamped=True)
                 dpg.add_text("Side min %", color=_INFO_TEXT_COLOR)
-                dpg.add_input_float(tag="btc_auto_ratio_min", default_value=float(self._config.entry.poly_ratio_min), width=105)
+                dpg.add_input_float(tag="btc_auto_ratio_min", default_value=float(self._config.entry.poly_ratio_min), width=105, format="%.1f")
                 dpg.add_text("Side max %", color=_INFO_TEXT_COLOR)
-                dpg.add_input_float(tag="btc_auto_ratio_max", default_value=float(self._config.entry.poly_ratio_max), width=105)
+                dpg.add_input_float(tag="btc_auto_ratio_max", default_value=float(self._config.entry.poly_ratio_max), width=105, format="%.1f")
+                dpg.add_button(
+                    label="Apply",
+                    tag="btc_auto_signal_apply_btn",
+                    callback=self._on_apply_session_config,
+                    width=90,
+                )
 
             dpg.add_text("Indicator Weights", color=(181, 228, 140))
             with dpg.table(
@@ -290,6 +313,7 @@ class BTCAutoUIMixin:
                     max_value=100.0,
                     min_clamped=True,
                     max_clamped=True,
+                    format="%.1f",
                 )
                 dpg.add_text("Seq", color=_INFO_TEXT_COLOR)
                 dpg.add_input_int(
@@ -311,6 +335,12 @@ class BTCAutoUIMixin:
                     min_clamped=True,
                     max_clamped=True,
                 )
+                dpg.add_button(
+                    label="Apply",
+                    tag="btc_auto_ml_filter_apply_btn",
+                    callback=self._on_apply_session_config,
+                    width=90,
+                )
 
             with dpg.group(horizontal=True):
                 dpg.add_checkbox(
@@ -320,15 +350,29 @@ class BTCAutoUIMixin:
                     callback=self._on_auto_ml_enabled_changed,
                 )
                 dpg.add_text("Interval (hours)", color=_INFO_TEXT_COLOR)
-                dpg.add_input_int(
+                dpg.add_input_float(
                     tag="btc_auto_ml_auto_interval_hours",
-                    default_value=int(self._config.ml.auto_pipeline.interval_hours),
-                    width=110,
-                    min_value=1,
-                    max_value=24,
+                    default_value=float(self._config.ml.auto_pipeline.interval_hours),
+                    width=90,
+                    min_value=0.25,
+                    max_value=24.0,
                     min_clamped=True,
                     max_clamped=True,
+                    step=0.0,
+                    format="%.1f",
                     callback=self._on_auto_ml_interval_changed,
+                )
+                dpg.add_button(
+                    label="-",
+                    tag="btc_auto_ml_auto_interval_dec",
+                    width=26,
+                    callback=self._on_auto_ml_interval_decrement,
+                )
+                dpg.add_button(
+                    label="+",
+                    tag="btc_auto_ml_auto_interval_inc",
+                    width=26,
+                    callback=self._on_auto_ml_interval_increment,
                 )
                 dpg.add_text("Next run:", color=_INFO_TEXT_COLOR)
                 dpg.add_text("-", tag="btc_auto_ml_auto_next_run", color=_DIM_TEXT_COLOR)
@@ -345,11 +389,11 @@ class BTCAutoUIMixin:
 
             with dpg.group(horizontal=True):
                 dpg.add_text("XGB %", color=_INFO_TEXT_COLOR)
-                dpg.add_input_float(tag="btc_auto_ml_w_xgb", default_value=float(self._config.ml.ensemble_weights.xgboost * 100.0), width=105)
+                dpg.add_input_float(tag="btc_auto_ml_w_xgb", default_value=float(self._config.ml.ensemble_weights.xgboost * 100.0), width=105, format="%.1f")
                 dpg.add_text("LSTM %", color=_INFO_TEXT_COLOR)
-                dpg.add_input_float(tag="btc_auto_ml_w_lstm", default_value=float(self._config.ml.ensemble_weights.lstm * 100.0), width=105)
+                dpg.add_input_float(tag="btc_auto_ml_w_lstm", default_value=float(self._config.ml.ensemble_weights.lstm * 100.0), width=105, format="%.1f")
                 dpg.add_text("Bayes %", color=_INFO_TEXT_COLOR)
-                dpg.add_input_float(tag="btc_auto_ml_w_bayes", default_value=float(self._config.ml.ensemble_weights.bayesian * 100.0), width=105)
+                dpg.add_input_float(tag="btc_auto_ml_w_bayes", default_value=float(self._config.ml.ensemble_weights.bayesian * 100.0), width=105, format="%.1f")
                 dpg.add_text("BT months", color=_INFO_TEXT_COLOR)
                 dpg.add_input_int(
                     tag="btc_auto_ml_months",
@@ -390,6 +434,7 @@ class BTCAutoUIMixin:
                     max_value=100.0,
                     min_clamped=True,
                     max_clamped=True,
+                    format="%.1f",
                 )
                 dpg.add_text("Timeout (ms)", color=_INFO_TEXT_COLOR)
                 dpg.add_input_int(
@@ -400,6 +445,12 @@ class BTCAutoUIMixin:
                     max_value=60000,
                     min_clamped=True,
                     max_clamped=True,
+                )
+                dpg.add_button(
+                    label="Apply",
+                    tag="btc_auto_vision_apply_btn",
+                    callback=self._on_apply_session_config,
+                    width=90,
                 )
 
             dpg.add_separator()
@@ -426,14 +477,7 @@ class BTCAutoUIMixin:
 
             dpg.add_separator()
             dpg.add_text("LOG", color=(123, 237, 159))
-            dpg.add_input_text(
-                tag="btc_auto_logs",
-                default_value="",
-                multiline=True,
-                readonly=True,
-                width=-1,
-                height=180,
-            )
+            dpg.add_child_window(tag="btc_auto_logs_panel", width=-1, height=280, border=True)
 
         self._bind_action_button_themes()
         if dpg.does_item_exist("btca_tp_start_btn"):
@@ -470,7 +514,9 @@ class BTCAutoUIMixin:
         self._refresh_start_stop_buttons()
 
     def show(self) -> None:
-        super().show()
+        parent_show = getattr(super(), "show", None)
+        if callable(parent_show):
+            parent_show()
         self._sync_ui_from_state()
         self._refresh_start_stop_buttons()
 
@@ -537,6 +583,9 @@ class BTCAutoUIMixin:
             ("btc_auto_btn_start", "btca_btn_theme_green"),
             ("btc_auto_btn_stop", "btca_btn_theme_red"),
             ("btc_auto_btn_apply", "tp_btn_theme_cyan"),
+            ("btc_auto_signal_apply_btn", "tp_btn_theme_cyan"),
+            ("btc_auto_ml_filter_apply_btn", "tp_btn_theme_cyan"),
+            ("btc_auto_vision_apply_btn", "tp_btn_theme_cyan"),
             ("btc_auto_ml_btn_backtest", "btca_btn_theme_orange"),
             ("btc_auto_ml_btn_train", "btca_btn_theme_green"),
         )
@@ -579,23 +628,44 @@ class BTCAutoUIMixin:
         self._auto_ml_orchestrator.on_auto_settings_changed()
         self._render_auto_ml_status()
 
+    def _on_auto_ml_interval_decrement(self, _sender: Any, _app_data: Any) -> None:
+        self._step_auto_ml_interval(-0.5)
+
+    def _on_auto_ml_interval_increment(self, _sender: Any, _app_data: Any) -> None:
+        self._step_auto_ml_interval(0.5)
+
+    def _step_auto_ml_interval(self, delta_hours: float) -> None:
+        tag = "btc_auto_ml_auto_interval_hours"
+        if not dpg.does_item_exist(tag):
+            return
+        try:
+            current = float(dpg.get_value(tag) or self._config.ml.auto_pipeline.interval_hours)
+        except (TypeError, ValueError):
+            current = float(self._config.ml.auto_pipeline.interval_hours)
+
+        stepped = current + float(delta_hours)
+        stepped = round(stepped * 2.0) / 2.0
+        stepped = max(0.25, min(stepped, 24.0))
+        dpg.set_value(tag, float(stepped))
+        self._on_auto_ml_interval_changed(None, None)
+
     def _persist_auto_ml_settings_from_ui(self) -> None:
         if dpg.does_item_exist("btc_auto_ml_auto_enabled"):
             self._config.ml.auto_pipeline.enabled = bool(dpg.get_value("btc_auto_ml_auto_enabled"))
         if dpg.does_item_exist("btc_auto_ml_auto_interval_hours"):
             try:
-                interval = int(dpg.get_value("btc_auto_ml_auto_interval_hours") or 1)
+                interval = float(dpg.get_value("btc_auto_ml_auto_interval_hours") or 1.0)
             except (TypeError, ValueError):
-                interval = 1
-            self._config.ml.auto_pipeline.interval_hours = max(1, min(interval, 24))
-            dpg.set_value("btc_auto_ml_auto_interval_hours", int(self._config.ml.auto_pipeline.interval_hours))
+                interval = 1.0
+            self._config.ml.auto_pipeline.interval_hours = max(0.25, min(interval, 24.0))
+            dpg.set_value("btc_auto_ml_auto_interval_hours", float(self._config.ml.auto_pipeline.interval_hours))
         self._save_config(self._config)
 
     def _sync_auto_ml_controls(self) -> None:
         if dpg.does_item_exist("btc_auto_ml_auto_enabled"):
             dpg.set_value("btc_auto_ml_auto_enabled", bool(self._config.ml.auto_pipeline.enabled))
         if dpg.does_item_exist("btc_auto_ml_auto_interval_hours"):
-            dpg.set_value("btc_auto_ml_auto_interval_hours", int(self._config.ml.auto_pipeline.interval_hours))
+            dpg.set_value("btc_auto_ml_auto_interval_hours", float(self._config.ml.auto_pipeline.interval_hours))
 
     def _render_auto_ml_status(self) -> None:
         state = self._auto_ml_state
@@ -666,8 +736,19 @@ class BTCAutoUIMixin:
         if sl_value == 0.0 and capital_base > 0.0 and sl_pct > 0.0:
             sl_value = capital_base * (1.0 - (sl_pct / 100.0))
 
-        self._set_text_value("btc_auto_targets", f"TP target: ${tp_value:.2f} | SL floor: ${sl_value:.2f}")
-        self._set_text_color("btc_auto_targets", _WARNING_TEXT_COLOR)
+        tp_text = f"${tp_value:.2f}"
+        sl_text = f"${sl_value:.2f}"
+        self._set_text_value("btc_auto_targets", f"TP target: {tp_text} | SL floor: {sl_text}")
+        self._set_text_value("btc_auto_targets_tp_label", "TP target:")
+        self._set_text_value("btc_auto_targets_tp_value", tp_text)
+        self._set_text_value("btc_auto_targets_sep", "|")
+        self._set_text_value("btc_auto_targets_sl_label", "SL floor:")
+        self._set_text_value("btc_auto_targets_sl_value", sl_text)
+        self._set_text_color("btc_auto_targets_tp_label", _SUCCESS_TEXT_COLOR)
+        self._set_text_color("btc_auto_targets_tp_value", _SUCCESS_TEXT_COLOR)
+        self._set_text_color("btc_auto_targets_sep", _DIM_TEXT_COLOR)
+        self._set_text_color("btc_auto_targets_sl_label", (255, 96, 96))
+        self._set_text_color("btc_auto_targets_sl_value", (255, 96, 96))
 
         progress = 0.0
         if state.tp_target_pct > 0:
@@ -759,8 +840,23 @@ class BTCAutoUIMixin:
                 self._set_text_color("btc_auto_ml_signal", _WARNING_TEXT_COLOR)
         self._set_text_value("btc_auto_ml_live_trades", str(int(self._ml_live_trade_count)))
         self._set_text_color("btc_auto_ml_live_trades", _MATRIX_TEXT_COLOR)
+        self._render_runtime_logs()
 
-        self._set_text_value("btc_auto_logs", "\n".join(self._logs))
+    def _render_runtime_logs(self) -> None:
+        if not dpg.does_item_exist("btc_auto_logs_panel"):
+            return
+
+        dpg.delete_item("btc_auto_logs_panel", children_only=True)
+        runtime_lines = [str(line) for line, _color in self._logs]
+
+        for line, color in reversed(self._logs):
+            dpg.add_text(str(line), color=color, parent="btc_auto_logs_panel")
+
+        # Newest logs are rendered first, so keep the viewport pinned to top.
+        dpg.set_y_scroll("btc_auto_logs_panel", 0.0)
+
+        # Backward-compatible string snapshot used by legacy tests and tooling.
+        self._set_text_value("btc_auto_logs", "\n".join(reversed(runtime_lines)))
 
     def _refresh_start_stop_buttons(self) -> None:
         status = self._session_manager.get_state().status

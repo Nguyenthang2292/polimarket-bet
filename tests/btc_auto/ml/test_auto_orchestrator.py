@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from threading import Event
 
 from src.btc_auto.ml.auto_orchestrator import AutoMLOrchestrator
@@ -10,7 +10,7 @@ from src.btc_auto.ml.auto_orchestrator import AutoMLOrchestrator
 @dataclass(slots=True)
 class _AutoPipelineCfg:
     enabled: bool = False
-    interval_hours: int = 1
+    interval_hours: float = 1.0
 
 
 @dataclass(slots=True)
@@ -23,7 +23,7 @@ class _Cfg:
     ml: _MLCfg
 
 
-def _make_config(enabled: bool = False, interval: int = 1) -> _Cfg:
+def _make_config(enabled: bool = False, interval: float = 1.0) -> _Cfg:
     return _Cfg(ml=_MLCfg(auto_pipeline=_AutoPipelineCfg(enabled=enabled, interval_hours=interval)))
 
 
@@ -43,6 +43,12 @@ def test_compute_next_aligned_run_interval_3h() -> None:
     now = datetime(2026, 4, 13, 10, 37, tzinfo=timezone.utc)
     next_run = AutoMLOrchestrator.compute_next_aligned_run(now, 3)
     assert next_run.hour == 12 and next_run.minute == 0
+
+
+def test_compute_next_aligned_run_interval_half_hour() -> None:
+    now = datetime(2026, 4, 13, 10, 37, tzinfo=timezone.utc)
+    next_run = AutoMLOrchestrator.compute_next_aligned_run(now, 0.5)
+    assert next_run == now + timedelta(minutes=30)
 
 
 def test_session_started_auto_enabled_sets_scheduled() -> None:
