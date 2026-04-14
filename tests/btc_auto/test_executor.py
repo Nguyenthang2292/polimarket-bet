@@ -159,6 +159,58 @@ class _FakeCLOBClientBuyMinNotionalReject:
         return SimpleNamespace(success=True)
 
 
+class _FakeCLOBClientSdkLikeBuyMinNotionalReject:
+    """Reject when SDK/CLOB-like maker notional truncates below $1.
+
+    SDK-like approximation used here:
+    - size rounded down to 4 decimals
+    - maker notional rounded down to 2 decimals
+    """
+
+    def __init__(self) -> None:
+        self.calls: list[dict[str, object]] = []
+        self.funder_address = "0xfunder"
+
+    async def post_signed_order(
+        self,
+        payload,
+        order_type: str = "GTC",
+        post_only: bool = False,
+        idempotency_key: str | None = None,
+    ):
+        call_payload = dict(payload)
+        call_payload["__order_type"] = order_type
+        call_payload["__post_only"] = post_only
+        call_payload["__idempotency_key"] = idempotency_key
+        self.calls.append(call_payload)
+
+        side = str(call_payload.get("side") or "").strip().upper()
+        price_dec = Decimal(str(float(call_payload.get("price") or 0.0)))
+        size_dec = Decimal(str(float(call_payload.get("size") or 0.0))).quantize(
+            Decimal("0.0001"),
+            rounding=ROUND_DOWN,
+        )
+        maker_notional = (size_dec * price_dec).quantize(Decimal("0.01"), rounding=ROUND_DOWN)
+
+        if side in {"YES", "NO", "BUY"} and maker_notional < Decimal("1.00"):
+            raise RuntimeError(
+                "CLOB order failed: PolyApiException[status_code=400, error_message={'error': "
+                f"'invalid amount for a marketable BUY order (${maker_notional:.2f}), min size: $1'"
+                "}]"
+            )
+        return SimpleNamespace(success=True, order_id="order-1", error=None)
+
+    async def cancel_all(self):
+        return SimpleNamespace(success=True)
+
+
+def _sdk_like_maker_notional(price: float, size: float) -> float:
+    price_dec = Decimal(str(price))
+    size_dec = Decimal(str(size)).quantize(Decimal("0.0001"), rounding=ROUND_DOWN)
+    notional = (size_dec * price_dec).quantize(Decimal("0.01"), rounding=ROUND_DOWN)
+    return float(notional)
+
+
 def _make_market() -> Market:
     return Market(
         market_id="m1",
@@ -286,6 +338,8 @@ def test_direction_to_outcome_mapping() -> None:
         )
     )
 
+    assert up_position is not None
+    assert down_position is not None
     assert up_position.outcome == "YES"
     assert down_position.outcome == "NO"
 
@@ -342,7 +396,8 @@ def test_allow_order_when_budget_is_one_usdc() -> None:
     assert position is not None
     assert len(fake_clob.calls) == 1
     submitted_size = float(fake_clob.calls[0]["size"])
-    assert abs(submitted_size - (1.0 / 0.58)) < 1e-6
+    assert submitted_size >= (1.0 / 0.58)
+    assert _sdk_like_maker_notional(price=0.58, size=submitted_size) >= 1.0
 
 
 def test_retry_with_exchange_min_size_when_clob_rejects() -> None:
@@ -370,9 +425,38 @@ def test_retry_with_exchange_min_size_when_clob_rejects() -> None:
     assert len(fake_clob.calls) == 2
     first_size = float(fake_clob.calls[0]["size"])
     second_size = float(fake_clob.calls[1]["size"])
-    assert abs(first_size - (1.0 / 0.58)) < 1e-6
+    assert first_size >= (1.0 / 0.58)
+    assert _sdk_like_maker_notional(price=0.58, size=first_size) >= 1.0
     assert second_size == 5.0
     assert abs(position.amount_usdc - (5.0 * 0.58)) < 1e-6
+
+
+def test_one_usdc_order_survives_sdk_like_buy_min_notional_rounding() -> None:
+    config = BTCAutoConfig.from_mapping({"sizing": {"mode": "fixed", "fixed_amount_usdc": 1.0}})
+    fake_clob = _FakeCLOBClientSdkLikeBuyMinNotionalReject()
+    executor = BTCExecutor(
+        config=config,
+        clob_client=fake_clob,
+        order_builder=_FakeOrderBuilder(),  # type: ignore[arg-type]
+        trades_table=_FakeTradesTable(),
+    )
+    market = _make_market()
+    session = SimpleNamespace(capital_current=100.0)
+
+    position = asyncio.run(
+        executor.place_order(
+            market=market,
+            signal=SignalResult(direction="DOWN", score=57, breakdown={}, timestamp=datetime.now(timezone.utc)),
+            sizing_mode="fixed",
+            session=session,
+        )
+    )
+
+    assert position is not None
+    assert len(fake_clob.calls) == 1
+    submitted_price = float(fake_clob.calls[0]["price"])
+    submitted_size = float(fake_clob.calls[0]["size"])
+    assert _sdk_like_maker_notional(price=submitted_price, size=submitted_size) >= 1.0
 
 
 def test_one_usdc_order_survives_price_round_down_to_tick() -> None:
@@ -404,18 +488,44 @@ def test_one_usdc_order_survives_price_round_down_to_tick() -> None:
     assert (submitted_price * submitted_size) >= 1.0
 
 
-def test_market_like_mode_uses_fok_and_short_retry() -> None:
+def test_market_like_mode_uses_fok_with_configured_retry_window() -> None:
+    class _FakeCLOBClientFailFourThenSuccess:
+        def __init__(self) -> None:
+            self.calls: list[dict[str, object]] = []
+            self.funder_address = "0xfunder"
+            self._attempt = 0
+
+        async def post_signed_order(
+            self,
+            payload,
+            order_type: str = "GTC",
+            post_only: bool = False,
+            idempotency_key: str | None = None,
+        ):
+            self._attempt += 1
+            call_payload = dict(payload)
+            call_payload["__order_type"] = order_type
+            call_payload["__post_only"] = post_only
+            call_payload["__idempotency_key"] = idempotency_key
+            self.calls.append(call_payload)
+            if self._attempt < 5:
+                return SimpleNamespace(success=False, order_id="", error="no immediate match")
+            return SimpleNamespace(success=True, order_id="order-5", error=None)
+
+        async def cancel_all(self):
+            return SimpleNamespace(success=True)
+
     config = BTCAutoConfig.from_mapping(
         {
             "entry": {
                 "execution_mode": "market_like_fok",
-                "market_like_fok_retry_attempts": 3,
+                "market_like_fok_retry_attempts": 5,
                 "market_like_fok_retry_delay_ms": 0,
             },
             "sizing": {"mode": "fixed", "fixed_amount_usdc": 1.0},
         }
     )
-    fake_clob = _FakeCLOBClientFailTwiceThenSuccess()
+    fake_clob = _FakeCLOBClientFailFourThenSuccess()
     executor = BTCExecutor(
         config=config,
         clob_client=fake_clob,
@@ -435,7 +545,7 @@ def test_market_like_mode_uses_fok_and_short_retry() -> None:
     )
 
     assert position is not None
-    assert len(fake_clob.calls) == 3
+    assert len(fake_clob.calls) == 5
     assert all(str(call.get("__order_type")) == "FOK" for call in fake_clob.calls)
 
 
@@ -444,7 +554,7 @@ def test_market_like_mode_prices_from_best_ask_plus_buffer() -> None:
         {
             "entry": {
                 "execution_mode": "market_like_fok",
-                "market_like_best_ask_buffer_ticks": 1,
+                "market_like_best_ask_buffer_ticks": 4,
                 "market_like_fok_retry_attempts": 1,
                 "market_like_fok_retry_delay_ms": 0,
             },
@@ -466,7 +576,7 @@ def test_market_like_mode_prices_from_best_ask_plus_buffer() -> None:
 
     executor._fetch_best_ask = _fake_fetch_best_ask  # type: ignore[method-assign]
 
-    market = _make_market()  # fallback yes price = 0.58, best ask + 1 tick => 0.62
+    market = _make_market()  # fallback yes price = 0.58, best ask + 4 ticks => 0.65
     session = SimpleNamespace(capital_current=100.0)
 
     position = asyncio.run(
@@ -481,7 +591,7 @@ def test_market_like_mode_prices_from_best_ask_plus_buffer() -> None:
     assert position is not None
     assert len(fake_clob.calls) == 1
     submitted_price = float(fake_clob.calls[0]["price"])
-    assert submitted_price == 0.62
+    assert submitted_price == 0.65
 
 
 def test_skip_info_for_budget_below_market_min_shares() -> None:
@@ -508,21 +618,43 @@ def test_skip_info_for_budget_below_market_min_shares() -> None:
     assert position is None
     skip_info = executor.get_last_skip_info()
     assert skip_info.get("code") == "BUDGET_BELOW_MARKET_MIN_SHARES"
-    assert str(skip_info.get("message") or "").strip() == "budget không đủ min shares"
+    assert str(skip_info.get("message") or "").strip() == "budget below minimum shares"
 
 
 def test_skip_info_for_market_like_no_match_after_retries() -> None:
+    class _AlwaysNoMatchCLOB:
+        def __init__(self) -> None:
+            self.calls: list[dict[str, object]] = []
+            self.funder_address = "0xfunder"
+
+        async def post_signed_order(
+            self,
+            payload,
+            order_type: str = "GTC",
+            post_only: bool = False,
+            idempotency_key: str | None = None,
+        ):
+            call_payload = dict(payload)
+            call_payload["__order_type"] = order_type
+            call_payload["__post_only"] = post_only
+            call_payload["__idempotency_key"] = idempotency_key
+            self.calls.append(call_payload)
+            return SimpleNamespace(success=False, order_id="", error="no immediate match")
+
+        async def cancel_all(self):
+            return SimpleNamespace(success=True)
+
     config = BTCAutoConfig.from_mapping(
         {
             "entry": {
                 "execution_mode": "market_like_fok",
-                "market_like_fok_retry_attempts": 2,
+                "market_like_fok_retry_attempts": 5,
                 "market_like_fok_retry_delay_ms": 0,
             },
             "sizing": {"mode": "fixed", "fixed_amount_usdc": 1.0},
         }
     )
-    fake_clob = _FakeCLOBClientFailTwiceThenSuccess()
+    fake_clob = _AlwaysNoMatchCLOB()
     executor = BTCExecutor(
         config=config,
         clob_client=fake_clob,
@@ -542,8 +674,134 @@ def test_skip_info_for_market_like_no_match_after_retries() -> None:
     )
 
     assert position is None
+    assert len(fake_clob.calls) == 5
     skip_info = executor.get_last_skip_info()
     assert skip_info.get("code") == "MARKET_LIKE_NO_MATCH"
+    assert str(skip_info.get("message") or "").strip() == "market-like did not match after retries"
+
+
+def test_skip_info_for_market_like_invalid_amounts_error() -> None:
+    class _InvalidAmountsCLOB:
+        def __init__(self) -> None:
+            self.calls: list[dict[str, object]] = []
+            self.funder_address = "0xfunder"
+
+        async def post_signed_order(
+            self,
+            payload,
+            order_type: str = "GTC",
+            post_only: bool = False,
+            idempotency_key: str | None = None,
+        ):
+            call_payload = dict(payload)
+            call_payload["__order_type"] = order_type
+            call_payload["__post_only"] = post_only
+            call_payload["__idempotency_key"] = idempotency_key
+            self.calls.append(call_payload)
+            raise RuntimeError(
+                "CLOB order failed: PolyApiException[status_code=400, error_message={'error': "
+                "'invalid amounts, the market buy orders maker amount supports a max accuracy of 2 decimals, "
+                "taker amount a max of 4 decimals'}]"
+            )
+
+        async def cancel_all(self):
+            return SimpleNamespace(success=True)
+
+    config = BTCAutoConfig.from_mapping(
+        {
+            "entry": {
+                "execution_mode": "market_like_fok",
+                "market_like_fok_retry_attempts": 5,
+                "market_like_fok_retry_delay_ms": 0,
+            },
+            "sizing": {"mode": "fixed", "fixed_amount_usdc": 1.0},
+        }
+    )
+    fake_clob = _InvalidAmountsCLOB()
+    executor = BTCExecutor(
+        config=config,
+        clob_client=fake_clob,
+        order_builder=_FakeOrderBuilder(),  # type: ignore[arg-type]
+        trades_table=_FakeTradesTable(),
+    )
+    market = _make_market()
+    session = SimpleNamespace(capital_current=100.0)
+
+    position = asyncio.run(
+        executor.place_order(
+            market=market,
+            signal=SignalResult(direction="DOWN", score=57, breakdown={}, timestamp=datetime.now(timezone.utc)),
+            sizing_mode="fixed",
+            session=session,
+        )
+    )
+
+    assert position is None
+    assert len(fake_clob.calls) == 1
+    skip_info = executor.get_last_skip_info()
+    assert skip_info.get("code") == "MARKET_LIKE_INVALID_ORDER_AMOUNT"
+    assert str(skip_info.get("message") or "").strip() == "market-like order rejected: invalid amount precision"
+    assert "invalid amounts" in str(skip_info.get("error") or "")
+
+
+def test_skip_info_for_market_like_unknown_failure_uses_fallback_code() -> None:
+    class _UnknownFailureCLOB:
+        def __init__(self) -> None:
+            self.calls: list[dict[str, object]] = []
+            self.funder_address = "0xfunder"
+
+        async def post_signed_order(
+            self,
+            payload,
+            order_type: str = "GTC",
+            post_only: bool = False,
+            idempotency_key: str | None = None,
+        ):
+            call_payload = dict(payload)
+            call_payload["__order_type"] = order_type
+            call_payload["__post_only"] = post_only
+            call_payload["__idempotency_key"] = idempotency_key
+            self.calls.append(call_payload)
+            raise RuntimeError("CLOB order failed: upstream gateway timeout while posting order")
+
+        async def cancel_all(self):
+            return SimpleNamespace(success=True)
+
+    config = BTCAutoConfig.from_mapping(
+        {
+            "entry": {
+                "execution_mode": "market_like_fok",
+                "market_like_fok_retry_attempts": 5,
+                "market_like_fok_retry_delay_ms": 0,
+            },
+            "sizing": {"mode": "fixed", "fixed_amount_usdc": 1.0},
+        }
+    )
+    fake_clob = _UnknownFailureCLOB()
+    executor = BTCExecutor(
+        config=config,
+        clob_client=fake_clob,
+        order_builder=_FakeOrderBuilder(),  # type: ignore[arg-type]
+        trades_table=_FakeTradesTable(),
+    )
+    market = _make_market()
+    session = SimpleNamespace(capital_current=100.0)
+
+    position = asyncio.run(
+        executor.place_order(
+            market=market,
+            signal=SignalResult(direction="UP", score=64, breakdown={}, timestamp=datetime.now(timezone.utc)),
+            sizing_mode="fixed",
+            session=session,
+        )
+    )
+
+    assert position is None
+    assert len(fake_clob.calls) == 1
+    skip_info = executor.get_last_skip_info()
+    assert skip_info.get("code") == "MARKET_LIKE_ORDER_FAILED"
+    assert str(skip_info.get("message") or "").strip() == "market-like entry failed"
+    assert "gateway timeout" in str(skip_info.get("error") or "")
 
 
 def test_place_order_rejects_invalid_entry_price() -> None:

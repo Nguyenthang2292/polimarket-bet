@@ -215,7 +215,7 @@ Exit criteria Phase 6:
 - [x] - direction badge
 - [x] - score
 - [x] - indicator breakdown
-- [x] - current poly YES ratio + entry valid/invalid
+- [x] - current poly selected-side ratio (`UP -> YES`, `DOWN -> NO`) + entry valid/invalid
 - [x] Build section ACTIVE POSITION:
 - [x] - market id
 - [x] - side

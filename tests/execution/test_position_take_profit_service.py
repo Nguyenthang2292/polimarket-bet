@@ -436,6 +436,165 @@ def test_set_and_clear_override_wake_scan_event(monkeypatch: MonkeyPatch) -> Non
     assert wake_event.is_set() is True
 
 
+# ---------------------------------------------------------------------------
+# trigger_close — thread-safety and correctness tests
+# ---------------------------------------------------------------------------
+
+
+def test_trigger_close_returns_false_for_empty_token_id(monkeypatch: MonkeyPatch) -> None:
+    """trigger_close must reject blank/empty token IDs immediately."""
+    monkeypatch.setattr("src.execution.position_take_profit_service.settings.paper_mode", False)
+
+    service = PositionTakeProfitService(
+        wallet_provider=StubProvider(positions=[]),  # type: ignore[arg-type]
+        close_executor=StubExecutor(PositionCloseResult(token_id="t", success=True, retry_count=0)),  # type: ignore[arg-type]
+        event_bus=AppEventBus(),
+        enabled=True,
+        target_pct=10.0,
+        scan_interval_sec=1,
+    )
+
+    assert service.trigger_close("") is False
+    assert service.trigger_close("   ") is False
+    assert cast(Any, service)._manual_trigger_queue.empty()
+
+
+def test_trigger_close_returns_false_when_position_unknown(monkeypatch: MonkeyPatch) -> None:
+    """trigger_close returns False when the token has no cached position."""
+    monkeypatch.setattr("src.execution.position_take_profit_service.settings.paper_mode", False)
+
+    service = PositionTakeProfitService(
+        wallet_provider=StubProvider(positions=[]),  # type: ignore[arg-type]
+        close_executor=StubExecutor(PositionCloseResult(token_id="t", success=True, retry_count=0)),  # type: ignore[arg-type]
+        event_bus=AppEventBus(),
+        enabled=True,
+        target_pct=10.0,
+        scan_interval_sec=1,
+    )
+
+    assert service.trigger_close("no-such-token") is False
+    assert cast(Any, service)._manual_trigger_queue.empty()
+
+
+def test_trigger_close_posts_to_queue_not_pending(monkeypatch: MonkeyPatch) -> None:
+    """trigger_close must NOT touch _pending_queue directly (thread-safety).
+
+    After the call, the token must be in _manual_trigger_queue only.
+    _pending_queue is only populated later by _drain_manual_triggers on the worker thread.
+    """
+    monkeypatch.setattr("src.execution.position_take_profit_service.settings.paper_mode", False)
+
+    pos = _position(token_id="token-1", mark_price=0.3)
+    service = PositionTakeProfitService(
+        wallet_provider=StubProvider(positions=[pos]),  # type: ignore[arg-type]
+        close_executor=StubExecutor(PositionCloseResult(token_id="token-1", success=True, retry_count=0)),  # type: ignore[arg-type]
+        event_bus=AppEventBus(),
+        enabled=True,
+        target_pct=10.0,
+        scan_interval_sec=1,
+    )
+    # Seed _latest_positions_by_token without running a full scan cycle
+    cast(Any, service)._latest_positions_by_token["token-1"] = pos
+
+    result = service.trigger_close("token-1")
+
+    assert result is True
+    assert cast(Any, service)._manual_trigger_queue.get_nowait() == "token-1"
+    # _pending_queue must NOT have been touched by trigger_close itself
+    assert len(cast(Any, service)._pending_queue) == 0
+
+
+def test_trigger_close_wakes_event(monkeypatch: MonkeyPatch) -> None:
+    """trigger_close must set _wake_event so the service loop wakes promptly."""
+    monkeypatch.setattr("src.execution.position_take_profit_service.settings.paper_mode", False)
+
+    pos = _position(token_id="token-1", mark_price=0.3)
+    service = PositionTakeProfitService(
+        wallet_provider=StubProvider(positions=[pos]),  # type: ignore[arg-type]
+        close_executor=StubExecutor(PositionCloseResult(token_id="token-1", success=True, retry_count=0)),  # type: ignore[arg-type]
+        event_bus=AppEventBus(),
+        enabled=True,
+        target_pct=10.0,
+        scan_interval_sec=1,
+    )
+    cast(Any, service)._latest_positions_by_token["token-1"] = pos
+    cast(Any, service)._wake_event.clear()
+
+    service.trigger_close("token-1")
+
+    assert cast(Any, service)._wake_event.is_set()
+
+
+def test_trigger_close_executes_close_on_next_scan_cycle(monkeypatch: MonkeyPatch) -> None:
+    """After trigger_close, the next _run_scan_cycle drains the queue and closes via FOK→IOC→chunk."""
+    monkeypatch.setattr("src.execution.position_take_profit_service.settings.paper_mode", False)
+
+    bus = AppEventBus()
+    close_events: list[object] = []
+    bus.subscribe("TP_POSITION_CLOSE_RESULT", close_events.append)
+
+    # Position PnL is well below target (0.3 mark on 0.5 entry = loss) so normal scan won't trigger.
+    pos = _position(token_id="token-1", mark_price=0.3, best_bid=0.3)
+    executor = StubExecutor(PositionCloseResult(token_id="token-1", success=True, retry_count=1))
+    service = PositionTakeProfitService(
+        wallet_provider=StubProvider(positions=[pos]),  # type: ignore[arg-type]
+        close_executor=executor,  # type: ignore[arg-type]
+        event_bus=bus,
+        enabled=True,
+        target_pct=50.0,  # high threshold — normal scan won't trigger
+        scan_interval_sec=1,
+    )
+
+    # First cycle populates _latest_positions_by_token without triggering close.
+    cast(Any, service)._run_scan_cycle()
+    bus.drain()
+    assert executor.calls == 0
+
+    # Manual close request from "GUI thread".
+    assert service.trigger_close("token-1") is True
+
+    # Second cycle picks up the manual trigger via _drain_manual_triggers.
+    cast(Any, service)._run_scan_cycle()
+    bus.drain()
+
+    assert executor.calls == 1
+    assert len(close_events) == 1
+    result_payload = cast(dict[str, Any], close_events[0])
+    assert result_payload.get("success") is True
+
+
+def test_trigger_close_idempotent_when_already_in_flight(monkeypatch: MonkeyPatch) -> None:
+    """If a token is already TRIGGERED/IN_FLIGHT, _enqueue_trigger's guard prevents double close."""
+    monkeypatch.setattr("src.execution.position_take_profit_service.settings.paper_mode", False)
+
+    pos = _position(token_id="token-1", mark_price=0.3, best_bid=0.3)
+    executor = StubExecutor(PositionCloseResult(token_id="token-1", success=True, retry_count=1))
+    service = PositionTakeProfitService(
+        wallet_provider=StubProvider(positions=[pos]),  # type: ignore[arg-type]
+        close_executor=executor,  # type: ignore[arg-type]
+        event_bus=AppEventBus(),
+        enabled=True,
+        target_pct=50.0,
+        scan_interval_sec=1,
+    )
+
+    cast(Any, service)._run_scan_cycle()  # populate _latest_positions_by_token
+
+    # Simulate token already in TRIGGERED state from a prior close attempt.
+    from src.execution.position_take_profit.models import TokenRuntime as _TR
+    runtime = _TR(token_id="token-1")
+    runtime.state = "TRIGGERED"
+    cast(Any, service)._token_runtime["token-1"] = runtime
+
+    # Two manual close calls back-to-back — should still only enqueue once.
+    service.trigger_close("token-1")
+    service.trigger_close("token-1")
+    cast(Any, service)._run_scan_cycle()
+
+    # _enqueue_trigger guard blocks the second trigger; executor called at most once.
+    assert executor.calls <= 1
+
+
 def test_sync_failure_guard_skips_prune(monkeypatch: MonkeyPatch) -> None:
     monkeypatch.setattr("src.execution.position_take_profit_service.settings.paper_mode", False)
 

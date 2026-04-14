@@ -3,7 +3,9 @@ from __future__ import annotations
 from unittest.mock import MagicMock
 
 import pytest
+from py_clob_client.clob_types import RoundConfig  # pyright: ignore[reportMissingTypeStubs]
 
+import src.execution.order_builder as order_builder_module
 from src.execution.order_builder import LimitOrderRequest, OrderBuilderError, SignedOrderBuilder
 
 
@@ -177,3 +179,18 @@ def test_build_limit_order_missing_fee_rate(monkeypatch: pytest.MonkeyPatch) -> 
                 size=100,
             ),
         )
+
+
+def test_builder_patches_legacy_sdk_rounding_config(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(
+        order_builder_module.sdk_order_builder_module.ROUNDING_CONFIG,
+        "0.01",
+        RoundConfig(price=2, size=2, amount=4),
+    )
+
+    _builder, _sdk_client = make_builder(monkeypatch)
+
+    patched = order_builder_module.sdk_order_builder_module.ROUNDING_CONFIG["0.01"]
+    assert int(patched.price) == 2
+    assert int(patched.size) == 4
+    assert int(patched.amount) == 2

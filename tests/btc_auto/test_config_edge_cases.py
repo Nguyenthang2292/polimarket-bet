@@ -126,6 +126,14 @@ def test_custom_weights_fallback_when_total_is_non_positive() -> None:
     assert cfg.signal.weights == pytest.approx(_normalized(PRESET_WEIGHTS["momentum"]))
 
 
+def test_from_mapping_uses_updated_market_like_defaults() -> None:
+    cfg = BTCAutoConfig.from_mapping({})
+
+    assert cfg.entry.market_like_best_ask_buffer_ticks == 4
+    assert cfg.entry.market_like_fok_retry_attempts == 5
+    assert cfg.entry.market_like_fok_retry_delay_ms == 500
+
+
 def test_ensemble_weights_zero_total_falls_back_to_default_distribution() -> None:
     cfg = BTCAutoConfig.from_mapping(
         {

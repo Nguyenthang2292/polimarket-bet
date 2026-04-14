@@ -652,6 +652,31 @@ class TakeProfitPositionsPanel(BasePanel):
             self._expanded_rows.add(row_id)
         self._render_positions()
 
+    def _on_manual_close(self, _sender: Any, _app_data: Any, user_data: Any) -> None:
+        row_id = str(user_data or "").strip()
+        if not row_id:
+            return
+        service = self._service
+        if service is None:
+            self._append_log(f"Cannot close {row_id}: TP service unavailable.", level="warning")
+            return
+        trigger_method = getattr(service, "trigger_close", None)
+        if not callable(trigger_method):
+            self._append_log("Manual close not supported by current service.", level="warning")
+            return
+        token_id = next(
+            (str(r.get("token_id") or "") for r in self._positions if str(r.get("_row_id", "")) == row_id),
+            row_id,
+        )
+        if not token_id:
+            self._append_log(f"Cannot close row {row_id}: no token_id available.", level="warning")
+            return
+        queued = trigger_method(token_id)
+        if queued:
+            self._append_log(f"Manual close queued for {token_id}.")
+        else:
+            self._append_log(f"Cannot close {token_id}: position not found in service.", level="warning")
+
     def _on_position_close_result(self, payload: Any) -> None:
         data = self._payload_dict(payload)
         if not data:
@@ -793,12 +818,24 @@ class TakeProfitPositionsPanel(BasePanel):
             pnl_pct_color = self._pnl_color(self._to_float(row.get("_pnl_pct_value"), default=None))
 
             with dpg.table_row(parent=_TABLE_TAG):
-                dpg.add_button(
-                    label=f"{expand_icon}##tp_pos_expand_{row_id}",
-                    width=24,
-                    callback=self._on_toggle_detail,
-                    user_data=row_id,
-                )
+                engine_running = str(self._engine_state).upper() == "RUNNING"
+                close_tag = f"tp_pos_close_{row_id}"
+                with dpg.group(horizontal=True):
+                    dpg.add_button(
+                        label=f"{expand_icon}##tp_pos_expand_{row_id}",
+                        width=22,
+                        callback=self._on_toggle_detail,
+                        user_data=row_id,
+                    )
+                    dpg.add_button(
+                        label=f"X##tp_pos_close_{row_id}",
+                        tag=close_tag,
+                        width=22,
+                        callback=self._on_manual_close,
+                        user_data=row_id,
+                        enabled=engine_running,
+                    )
+                    dpg.bind_item_theme(close_tag, "tp_btn_theme_red")
                 dpg.add_text(self._truncate_text(str(row["market"]), 56))
                 dpg.add_text(row["outcome"])
                 dpg.add_text(row["qty"])

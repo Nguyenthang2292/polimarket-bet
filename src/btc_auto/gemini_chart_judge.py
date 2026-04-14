@@ -68,8 +68,11 @@ class GeminiChartJudge:
         direction = str(payload.get("direction") or "").strip().upper()
         if direction not in {"UP", "DOWN", "NEUTRAL"}:
             raise ValueError("Gemini chart response direction is invalid")
+        if "confidence" not in payload:
+            raise ValueError("Gemini chart response confidence is missing")
+        raw_confidence = payload["confidence"]
         try:
-            confidence = float(payload.get("confidence"))
+            confidence = float(raw_confidence)
         except (TypeError, ValueError) as exc:
             raise ValueError("Gemini chart response confidence is invalid") from exc
         if not 0.0 <= confidence <= 1.0:

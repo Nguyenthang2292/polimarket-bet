@@ -480,6 +480,83 @@ def test_runtime_event_updates_symbol_display() -> None:
     assert "BTC/USDT" in str(fake_dpg.values["btc_auto_last_scanned_symbols"])
 
 
+def test_signal_event_clears_stale_ratio_during_no_to_yes_transition() -> None:
+    _, panel, fake_dpg = _make_panel()
+    panel.build()
+
+    panel._on_runtime_event(
+        {
+            "type": "RATIO",
+            "symbol": "BTC/USDT",
+            "entry_outcome": "NO",
+            "entry_ratio_pct": 52.0,
+            "yes_ratio_pct": 48.0,
+        }
+    )
+    assert fake_dpg.values["btc_auto_signal_ratio"] == "Polymarket side ratio (NO): 52.00%"
+
+    panel._on_runtime_event(
+        {
+            "type": "SIGNAL",
+            "symbol": "ETH/USDT",
+            "direction": "UP",
+            "score": 72,
+            "candidate_count": 3,
+            "breakdown": {},
+        }
+    )
+    assert fake_dpg.values["btc_auto_signal_ratio"] == "Polymarket side ratio: -"
+
+    panel._on_runtime_event(
+        {
+            "type": "RATIO",
+            "symbol": "ETH/USDT",
+            "entry_outcome": "YES",
+            "entry_ratio_pct": 61.5,
+            "yes_ratio_pct": 61.5,
+        }
+    )
+    assert fake_dpg.values["btc_auto_signal_ratio"] == "Polymarket side ratio (YES): 61.50%"
+
+
+def test_signal_event_clears_stale_ratio_during_yes_to_no_transition() -> None:
+    _, panel, fake_dpg = _make_panel()
+    panel.build()
+
+    panel._on_runtime_event(
+        {
+            "type": "RATIO",
+            "symbol": "ETH/USDT",
+            "entry_outcome": "YES",
+            "entry_ratio_pct": 63.0,
+            "yes_ratio_pct": 63.0,
+        }
+    )
+    assert fake_dpg.values["btc_auto_signal_ratio"] == "Polymarket side ratio (YES): 63.00%"
+
+    panel._on_runtime_event(
+        {
+            "type": "SIGNAL",
+            "symbol": "BTC/USDT",
+            "direction": "DOWN",
+            "score": 31,
+            "candidate_count": 3,
+            "breakdown": {},
+        }
+    )
+    assert fake_dpg.values["btc_auto_signal_ratio"] == "Polymarket side ratio: -"
+
+    panel._on_runtime_event(
+        {
+            "type": "RATIO",
+            "symbol": "BTC/USDT",
+            "entry_outcome": "NO",
+            "entry_ratio_pct": 56.0,
+            "yes_ratio_pct": 44.0,
+        }
+    )
+    assert fake_dpg.values["btc_auto_signal_ratio"] == "Polymarket side ratio (NO): 56.00%"
+
 def test_fallback_symbol_label_is_rendered() -> None:
     _, panel, fake_dpg = _make_panel()
     panel.build()
@@ -804,6 +881,83 @@ def test_tick_skips_when_vision_filter_rejects() -> None:
     assert any(item.get("skip_code") == "GEMINI_DIRECTION_MISMATCH" for item in emitted)
 
 
+def test_tick_uses_selected_outcome_ratio_for_down_signal_gate() -> None:
+    _, panel, _fake_dpg = _make_panel()
+    state = panel._session_manager.get_state()
+    state.status = "RUNNING"
+    panel._entry_locked_by_auto_ml = False
+    panel._config.entry.poly_ratio_min = 51.0
+    panel._config.entry.poly_ratio_max = 75.0
+
+    emitted: list[dict[str, object]] = []
+    panel._emit_runtime = lambda payload: emitted.append(dict(payload))
+
+    market = SimpleNamespace(
+        market_id="m-down",
+        yes_price=0.48,
+        no_price=0.52,
+        yes_ratio_pct=48.0,
+        closes_at=datetime.now(timezone.utc) + timedelta(minutes=5),
+        liquidity=100.0,
+        ccxt_symbol="BTC/USDT",
+    )
+    signal = SimpleNamespace(direction="DOWN", score=74, breakdown={"ml_passes_gate": 1.0})
+
+    class _Executor:
+        def __init__(self) -> None:
+            self.place_order_calls = 0
+
+        async def place_order(self, **_kwargs):
+            self.place_order_calls += 1
+            return None
+
+    executor = _Executor()
+    panel._market_finder = SimpleNamespace(
+        last_cycle_stats={"gamma_markets": 1, "parsed_markets": 1, "reject_counts": {}},
+        find_symbol_candidates=lambda: asyncio.sleep(0, result=[market]),
+    )
+    panel._candidate_selector = SimpleNamespace(
+        select_best_opportunity=lambda _markets: asyncio.sleep(0, result=SimpleNamespace(symbol="BTC/USDT", market=market, signal=signal)),
+        last_engines={},
+    )
+    panel._signal_engine = _FakeSignalEngine()
+    panel._executor = executor
+
+    asyncio.run(panel._tick())
+
+    assert executor.place_order_calls == 1
+    assert any(
+        item.get("type") == "RATIO"
+        and item.get("entry_outcome") == "NO"
+        and item.get("entry_ratio_pct") == 52.0
+        and item.get("yes_ratio_pct") == 48.0
+        for item in emitted
+    )
+    assert not any(
+        item.get("type") == "SKIP" and "ratio gate rejected" in str(item.get("message") or "")
+        for item in emitted
+    )
+
+
+def test_ratio_runtime_event_updates_ui_with_selected_outcome_ratio() -> None:
+    _, panel, fake_dpg = _make_panel()
+    panel.build()
+    panel._config.entry.poly_ratio_min = 51.0
+    panel._config.entry.poly_ratio_max = 75.0
+
+    panel._on_runtime_event(
+        {
+            "type": "RATIO",
+            "symbol": "BTC/USDT",
+            "entry_outcome": "NO",
+            "entry_ratio_pct": 52.0,
+            "yes_ratio_pct": 48.0,
+        }
+    )
+
+    assert fake_dpg.values["btc_auto_signal_ratio"] == "Polymarket side ratio (NO): 52.00%"
+
+
 def test_auto_ml_controls_are_rendered() -> None:
     _, panel, fake_dpg = _make_panel()
     panel.build()
@@ -856,3 +1010,5 @@ def test_auto_ml_failed_event_stops_session() -> None:
 
     assert panel._session_manager.get_state().status == "STOPPED"
     assert panel._session_manager.get_state().stopped_reason == "AUTO_ML_FAILED"
+
+

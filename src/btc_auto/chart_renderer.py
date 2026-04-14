@@ -146,14 +146,19 @@ class CandleChartRenderer:
             draw.line((center_x, wick_top, center_x, wick_bottom), fill=color, width=2)
             left_x = center_x - (candle_body_width / 2.0)
             right_x = center_x + (candle_body_width / 2.0)
-            if abs(body_bottom - body_top) < 2:
-                draw.line((left_x, body_bottom, right_x, body_bottom), fill=color, width=3)
+            body_y0 = min(body_top, body_bottom)
+            body_y1 = max(body_top, body_bottom)
+            if abs(body_y1 - body_y0) < 2:
+                draw.line((left_x, body_y1, right_x, body_y1), fill=color, width=3)
             else:
-                draw.rectangle((left_x, body_top, right_x, body_bottom), fill=color, outline=color)
+                draw.rectangle((left_x, body_y0, right_x, body_y1), fill=color, outline=color)
 
             volume_y = volume_to_y(volume)
+            volume_base = volume_bottom - 8
+            volume_y0 = min(volume_y, volume_base)
+            volume_y1 = max(volume_y, volume_base)
             draw.rectangle(
-                (left_x, volume_y, right_x, volume_bottom - 8),
+                (left_x, volume_y0, right_x, volume_y1),
                 fill=(*color[:3],),
                 outline=color,
             )

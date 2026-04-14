@@ -54,6 +54,7 @@ class BTCAutoRuntimeMixin:
         _bus: Any
         _latest_signal: dict[str, Any]
         _latest_ratio: float | None
+        _latest_ratio_outcome: str | None
 
         def _collect_config_from_ui(self) -> BTCAutoConfig: ...
         def _build_ml_engine(self, config: BTCAutoConfig) -> Any: ...
@@ -89,6 +90,32 @@ class BTCAutoRuntimeMixin:
         base = max(0.1, float(poll_interval_sec))
         streak = max(1, min(int(error_streak), 5))
         return min(base * float(2 ** (streak - 1)), base * 8.0)
+
+    @staticmethod
+    def _entry_outcome_for_direction(direction: Any) -> str:
+        return "YES" if str(direction or "").strip().upper() == "UP" else "NO"
+
+    @staticmethod
+    def _market_yes_ratio_pct(market: Any) -> float:
+        yes_ratio = _safe_float(getattr(market, "yes_ratio_pct", None), float("nan"))
+        if yes_ratio == yes_ratio:
+            return yes_ratio
+        yes_price = _safe_float(getattr(market, "yes_price", None), float("nan"))
+        if yes_price == yes_price:
+            return yes_price * 100.0
+        return float("nan")
+
+    @classmethod
+    def _market_ratio_pct_for_outcome(cls, market: Any, outcome: str) -> tuple[float, float]:
+        yes_ratio = cls._market_yes_ratio_pct(market)
+        if str(outcome).upper() == "NO":
+            no_price = _safe_float(getattr(market, "no_price", None), float("nan"))
+            if no_price == no_price:
+                return no_price * 100.0, yes_ratio
+            if yes_ratio == yes_ratio:
+                return max(0.0, 100.0 - yes_ratio), yes_ratio
+            return float("nan"), yes_ratio
+        return yes_ratio, yes_ratio
 
     def _on_apply_session_config(self, *_args: Any) -> None:
         panel_module = _panel_module()
@@ -332,13 +359,23 @@ class BTCAutoRuntimeMixin:
             }
         )
 
-        ratio = float(market.yes_ratio_pct)
-        self._emit_runtime({"type": "RATIO", "symbol": selected_symbol, "yes_ratio_pct": ratio})
-        if ratio < float(self._config.entry.poly_ratio_min) or ratio > float(self._config.entry.poly_ratio_max):
+        entry_outcome = self._entry_outcome_for_direction(signal.direction)
+        ratio, yes_ratio = self._market_ratio_pct_for_outcome(market, entry_outcome)
+        self._emit_runtime(
+            {
+                "type": "RATIO",
+                "symbol": selected_symbol,
+                "entry_outcome": entry_outcome,
+                "entry_ratio_pct": ratio if ratio == ratio else None,
+                "yes_ratio_pct": yes_ratio if yes_ratio == yes_ratio else None,
+            }
+        )
+        if ratio != ratio or ratio < float(self._config.entry.poly_ratio_min) or ratio > float(self._config.entry.poly_ratio_max):
+            ratio_text = f"{entry_outcome} {ratio:.2f}%" if ratio == ratio else f"{entry_outcome} unavailable"
             self._emit_runtime(
                 {
                     "type": "SKIP",
-                    "message": f"ratio gate rejected ({ratio:.2f}%)",
+                    "message": f"ratio gate rejected ({ratio_text})",
                     "symbol": selected_symbol,
                     "candidate_count": len(markets),
                 }
@@ -413,7 +450,9 @@ class BTCAutoRuntimeMixin:
                 "symbol": selected_symbol,
                 "position": position_dict,
                 "market_id": market.market_id,
-                "yes_ratio_pct": ratio,
+                "entry_outcome": entry_outcome,
+                "entry_ratio_pct": ratio if ratio == ratio else None,
+                "yes_ratio_pct": yes_ratio if yes_ratio == yes_ratio else None,
             }
         )
 
@@ -531,6 +570,10 @@ class BTCAutoRuntimeMixin:
                     "score": data.get("score"),
                     "breakdown": data.get("breakdown") or {},
                 }
+                # Prevent stale ratio/outcome from previous cycle while waiting
+                # for the upcoming RATIO event.
+                self._latest_ratio = None
+                self._latest_ratio_outcome = None
                 if data.get("symbol"):
                     self._selected_symbol = str(data.get("symbol"))
                 if data.get("candidate_count") is not None:
@@ -552,8 +595,10 @@ class BTCAutoRuntimeMixin:
                         },
                     )
             elif event_type == "RATIO":
-                ratio = _safe_float(data.get("yes_ratio_pct"), float("nan"))
+                ratio = _safe_float(data.get("entry_ratio_pct", data.get("yes_ratio_pct")), float("nan"))
                 self._latest_ratio = ratio if ratio == ratio else None
+                raw_outcome = str(data.get("entry_outcome") or "").strip().upper()
+                self._latest_ratio_outcome = raw_outcome or None
             elif event_type == "ENTRY":
                 symbol_text = f"{data.get('symbol')} -> " if data.get("symbol") else ""
                 self._append_log(f"entry placed: {symbol_text}{data.get('market_id')}")
@@ -683,3 +728,4 @@ class BTCAutoRuntimeMixin:
             if preview_parts:
                 msg += " | scan=" + ", ".join(preview_parts)
         self._append_log(f"skip{extra}: {msg}")
+

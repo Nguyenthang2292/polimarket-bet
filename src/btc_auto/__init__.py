@@ -104,9 +104,9 @@ class BTCEntryConfig:
     poly_ratio_min: float = 52.0
     poly_ratio_max: float = 75.0
     execution_mode: Literal["limit_gtc", "market_like_fok"] = "market_like_fok"
-    market_like_best_ask_buffer_ticks: int = 1
-    market_like_fok_retry_attempts: int = 3
-    market_like_fok_retry_delay_ms: int = 250
+    market_like_best_ask_buffer_ticks: int = 4
+    market_like_fok_retry_attempts: int = 5
+    market_like_fok_retry_delay_ms: int = 500
 
 
 @dataclass(slots=True)
@@ -248,15 +248,15 @@ class BTCAutoConfig:
             ),
             market_like_best_ask_buffer_ticks=max(
                 0,
-                _coerce_int(entry_raw.get("market_like_best_ask_buffer_ticks"), 1),
+                _coerce_int(entry_raw.get("market_like_best_ask_buffer_ticks"), 4),
             ),
             market_like_fok_retry_attempts=max(
                 1,
-                _coerce_int(entry_raw.get("market_like_fok_retry_attempts"), 3),
+                _coerce_int(entry_raw.get("market_like_fok_retry_attempts"), 5),
             ),
             market_like_fok_retry_delay_ms=max(
                 0,
-                _coerce_int(entry_raw.get("market_like_fok_retry_delay_ms"), 250),
+                _coerce_int(entry_raw.get("market_like_fok_retry_delay_ms"), 500),
             ),
         )
         if entry.poly_ratio_min > entry.poly_ratio_max:

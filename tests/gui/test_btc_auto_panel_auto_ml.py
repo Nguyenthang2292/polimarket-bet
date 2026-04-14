@@ -215,7 +215,13 @@ def test_entry_lock_blocks_place_order() -> None:
         "breakdown",
         "candidate_count",
     }
-    assert set(captured[2].keys()) == {"type", "symbol", "yes_ratio_pct"}
+    assert set(captured[2].keys()) == {
+        "type",
+        "symbol",
+        "entry_outcome",
+        "entry_ratio_pct",
+        "yes_ratio_pct",
+    }
     assert set(captured[3].keys()) == {
         "type",
         "message",

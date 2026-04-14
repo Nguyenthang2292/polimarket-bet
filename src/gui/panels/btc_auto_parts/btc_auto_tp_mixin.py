@@ -237,11 +237,65 @@ class BTCAutoTPMixin:
         error = str(data.get("error", data.get("last_error", ""))).strip()
         if success:
             self._btca_tp_append_log(f"{action} success for {market}.")
+            self._btca_tp_settle_active_position(data)
             return
         if error:
             self._btca_tp_append_log(f"{action} failed for {market}: {error}", level="warning")
             return
         self._btca_tp_append_log(f"{action} failed for {market}.", level="warning")
+
+    def _btca_tp_settle_active_position(self, close_data: dict[str, Any]) -> None:
+        """Clear active_position in session_manager when TP closes a position early.
+
+        Prevents infinite 'active position pending settlement' skips in _tick()
+        for positions closed by the TP engine before market expiry.
+        """
+        session_manager = getattr(self, "_session_manager", None)
+        if session_manager is None:
+            return
+        state = session_manager.get_state()
+        active = state.active_position
+        if not isinstance(active, dict):
+            return
+
+        # Match by market_id + outcome — both are present in the event and in active_position.
+        event_market_id = str(close_data.get("market_id") or "").strip()
+        event_outcome = str(close_data.get("outcome") or "").strip()
+        active_market_id = str(active.get("market_id") or "").strip()
+        active_outcome = str(active.get("outcome") or "").strip()
+        if not event_market_id or event_market_id != active_market_id:
+            return
+        if event_outcome and event_outcome != active_outcome:
+            return
+
+        # Compute realized PnL: proceeds - cost.
+        fill_price = self._btca_tp_to_float(close_data.get("fill_price"), default=None)
+        fill_size = self._btca_tp_to_float(close_data.get("fill_size"), default=None)
+        amount_usdc = self._btca_tp_to_float(active.get("amount_usdc"), default=0.0) or 0.0
+        if fill_price is not None and fill_size is not None and fill_size > 0:
+            pnl_usdc = fill_price * fill_size - amount_usdc
+        else:
+            pnl_usdc = 0.0
+
+        stop_reason = session_manager.on_trade_result(pnl_usdc)
+        session_manager.clear_active_position()
+
+        emit = getattr(self, "_emit_runtime", None)
+        if callable(emit):
+            emit({"type": "TRADE_RESULT", "pnl_usdc": pnl_usdc, "stop_reason": stop_reason, "source": "tp_early_close"})
+            if stop_reason:
+                emit({"type": "STOPPED", "reason": stop_reason})
+
+        signal_engine = getattr(self, "_signal_engine", None)
+        if signal_engine is not None and callable(getattr(signal_engine, "on_trade_result", None)):
+            position = self._btca_tp_to_float(active.get("entry_price"), default=None)
+            outcome_dir = active_outcome
+            signal_engine.on_trade_result(won=pnl_usdc >= 0.0, signal_direction=outcome_dir)
+
+        self._btca_tp_append_log(
+            f"Active position settled via TP early close: pnl={pnl_usdc:.4f} USDC"
+            + (f" | stop: {stop_reason}" if stop_reason else "")
+        )
 
     def _btca_tp_on_position_triggered(self, payload: Any) -> None:
         data = self._payload_dict(payload)
@@ -344,12 +398,24 @@ class BTCAutoTPMixin:
             threshold_color = _ERROR_TEXT_COLOR if bool(row.get("has_override")) else (220, 220, 220)
 
             with dpg.table_row(parent="btca_tp_table"):
-                dpg.add_button(
-                    label=f"{expand_icon}##btca_tp_expand_{row_id}",
-                    width=24,
-                    callback=self._btca_tp_on_toggle_detail,
-                    user_data=row_id,
-                )
+                engine_running = str(self._tp_engine_state).upper() == "RUNNING"
+                close_tag = f"btca_tp_close_{row_id}"
+                with dpg.group(horizontal=True):
+                    dpg.add_button(
+                        label=f"{expand_icon}##btca_tp_expand_{row_id}",
+                        width=22,
+                        callback=self._btca_tp_on_toggle_detail,
+                        user_data=row_id,
+                    )
+                    dpg.add_button(
+                        label=f"X##btca_tp_close_{row_id}",
+                        tag=close_tag,
+                        width=22,
+                        callback=self._btca_tp_on_manual_close,
+                        user_data=row_id,
+                        enabled=engine_running,
+                    )
+                    dpg.bind_item_theme(close_tag, "tp_btn_theme_red")
                 dpg.add_text(self._truncate(str(row["market"]), 56))
                 dpg.add_text(row["outcome"])
                 dpg.add_text(row["qty"])
@@ -458,6 +524,31 @@ class BTCAutoTPMixin:
         else:
             self._tp_expanded_rows.add(row_id)
         self._btca_tp_render_positions()
+
+    def _btca_tp_on_manual_close(self, _sender: Any, _app_data: Any, user_data: Any) -> None:
+        row_id = str(user_data or "").strip()
+        if not row_id:
+            return
+        service = self._tp_service
+        if service is None:
+            self._btca_tp_append_log(f"Cannot close {row_id}: TP service unavailable.", level="warning")
+            return
+        trigger_method = getattr(service, "trigger_close", None)
+        if not callable(trigger_method):
+            self._btca_tp_append_log("Manual close not supported by current service.", level="warning")
+            return
+        token_id = next(
+            (str(r.get("token_id") or "") for r in self._tp_positions if str(r.get("_row_id", "")) == row_id),
+            row_id,
+        )
+        if not token_id:
+            self._btca_tp_append_log(f"Cannot close row {row_id}: no token_id available.", level="warning")
+            return
+        queued = trigger_method(token_id)
+        if queued:
+            self._btca_tp_append_log(f"Manual close queued for {token_id}.")
+        else:
+            self._btca_tp_append_log(f"Cannot close {token_id}: position not found in service.", level="warning")
 
     def _btca_tp_on_adjust_row_tp_override(self, _sender: Any, _app_data: Any, user_data: Any) -> None:
         data = self._payload_dict(user_data)

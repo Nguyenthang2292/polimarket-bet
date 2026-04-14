@@ -6,7 +6,7 @@ import logging
 import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from decimal import Decimal, ROUND_DOWN
+from decimal import Decimal, ROUND_DOWN, ROUND_UP
 from typing import Any, Literal, cast
 
 import httpx
@@ -53,6 +53,22 @@ class BTCExecutor:
     _MIN_SIZE_ERROR_RE = re.compile(
         r"Size\s*\([^\)]*\)\s*lower than the minimum:\s*([0-9]+(?:\.[0-9]+)?)",
         re.IGNORECASE,
+    )
+    _MARKETABLE_BUY_MIN_NOTIONAL_USDC = Decimal("1.00")
+    _CLOB_SIZE_STEP = Decimal("0.0001")
+    _CLOB_NOTIONAL_STEP = Decimal("0.01")
+    _INVALID_AMOUNT_MARKERS = (
+        "invalid amounts",
+        "maker amount supports a max accuracy",
+        "taker amount a max accuracy",
+        "invalid amount for a marketable buy order",
+    )
+    _NO_MATCH_MARKERS = (
+        "no immediate match",
+        "did not match",
+        "fok did not match",
+        "unmatched",
+        "not matched",
     )
 
     def __init__(
@@ -128,12 +144,16 @@ class BTCExecutor:
             raise RuntimeError("Computed order amount is not positive")
 
         size_shares = amount / max(entry_price, 1e-9)
+        # CLOB validates marketable BUY notional at 2-decimal maker precision.
+        # Ensure our effective rounded payload still satisfies min $1 after
+        # SDK/CLOB style truncation (size 4dp, maker amount 2dp).
+        size_shares = self._ensure_min_marketable_buy_size(size_shares=size_shares, price=entry_price)
         min_shares = self._resolve_min_shares(market)
         if min_shares > 0.0 and size_shares < min_shares:
             market_id = str(getattr(market, "market_id", ""))
             self._set_skip_info(
                 "BUDGET_BELOW_MARKET_MIN_SHARES",
-                "budget không đủ min shares",
+                "budget below minimum shares",
                 market_id=market_id,
                 budget_usdc=float(amount),
                 price=float(entry_price),
@@ -141,7 +161,7 @@ class BTCExecutor:
                 min_shares=float(min_shares),
             )
             _LOGGER.warning(
-                "[BTCA] budget không đủ min shares: market=%s budget_usdc=%.4f price=%.6f size_shares=%.6f min_shares=%.6f",
+                "[BTCA] budget below minimum shares: market=%s budget_usdc=%.4f price=%.6f size_shares=%.6f min_shares=%.6f",
                 market_id,
                 float(amount),
                 float(entry_price),
@@ -167,19 +187,15 @@ class BTCExecutor:
             if min_size_required is None or size_shares >= min_size_required:
                 if self._is_market_like_enabled():
                     market_id = str(getattr(market, "market_id", ""))
+                    code, message, log_template = self._classify_market_like_skip_error(str(exc))
                     self._set_skip_info(
-                        "MARKET_LIKE_NO_MATCH",
-                        "market-like không khớp sau retry",
+                        code,
+                        message,
                         market_id=market_id,
                         outcome=outcome,
                         error=str(exc),
                     )
-                    _LOGGER.warning(
-                        "[BTCA] market-like entry not filled after retries: market=%s outcome=%s error=%s",
-                        market_id,
-                        outcome,
-                        str(exc),
-                    )
+                    _LOGGER.warning(log_template, market_id, outcome, str(exc))
                     return None
                 raise
 
@@ -189,7 +205,7 @@ class BTCExecutor:
             if adjusted_notional > session_capital:
                 self._set_skip_info(
                     "CAPITAL_BELOW_EXCHANGE_MIN_SIZE",
-                    "capital không đủ để retry min-size",
+                    "capital insufficient for min-size retry",
                     required_usdc=adjusted_notional,
                     capital_usdc=session_capital,
                     min_shares=adjusted_size,
@@ -387,6 +403,53 @@ class BTCExecutor:
         if value <= 0:
             return None
         return value
+
+    @classmethod
+    def _classify_market_like_skip_error(cls, error_text: str) -> tuple[str, str, str]:
+        lowered = str(error_text or "").lower()
+        if any(marker in lowered for marker in cls._INVALID_AMOUNT_MARKERS):
+            return (
+                "MARKET_LIKE_INVALID_ORDER_AMOUNT",
+                "market-like order rejected: invalid amount precision",
+                "[BTCA] market-like entry rejected (invalid amount precision): market=%s outcome=%s error=%s",
+            )
+        if any(marker in lowered for marker in cls._NO_MATCH_MARKERS):
+            return (
+                "MARKET_LIKE_NO_MATCH",
+                "market-like did not match after retries",
+                "[BTCA] market-like entry not filled after retries: market=%s outcome=%s error=%s",
+            )
+        return (
+            "MARKET_LIKE_ORDER_FAILED",
+            "market-like entry failed",
+            "[BTCA] market-like entry failed: market=%s outcome=%s error=%s",
+        )
+
+    @classmethod
+    def _ensure_min_marketable_buy_size(cls, *, size_shares: float, price: float) -> float:
+        if size_shares <= 0 or price <= 0:
+            return size_shares
+
+        price_dec = Decimal(str(price))
+        size_dec = Decimal(str(size_shares))
+
+        # Reflect SDK truncation used in marketable BUY flow.
+        rounded_size = size_dec.quantize(cls._CLOB_SIZE_STEP, rounding=ROUND_DOWN)
+        maker_notional = (rounded_size * price_dec).quantize(cls._CLOB_NOTIONAL_STEP, rounding=ROUND_DOWN)
+        if maker_notional >= cls._MARKETABLE_BUY_MIN_NOTIONAL_USDC:
+            return size_shares
+
+        required_size = (cls._MARKETABLE_BUY_MIN_NOTIONAL_USDC / price_dec).quantize(
+            cls._CLOB_SIZE_STEP,
+            rounding=ROUND_UP,
+        )
+        while (
+            (required_size * price_dec).quantize(cls._CLOB_NOTIONAL_STEP, rounding=ROUND_DOWN)
+            < cls._MARKETABLE_BUY_MIN_NOTIONAL_USDC
+        ):
+            required_size += cls._CLOB_SIZE_STEP
+
+        return float(required_size)
 
     async def _submit_order(
         self,

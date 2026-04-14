@@ -416,7 +416,9 @@ def _optional_float(value: object) -> float | None:
     return None
 
 
-_SUCCESS_STATUSES = {"LIVE", "MATCHED", "MINED", "DELAYED", "UNMATCHED"}
+# UNMATCHED means the order did not match and should be handled as a failure
+# for execution flows that require immediate or confirmed fills.
+_SUCCESS_STATUSES = {"LIVE", "MATCHED", "MINED", "DELAYED"}
 
 
 def _normalize_status(value: object) -> str | None:

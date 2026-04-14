@@ -11,7 +11,7 @@
 | # | Hạng mục | Chi tiết |
 |---|----------|----------|
 | 1 | **Mục tiêu** | Tab auto trade Polymarket BTC Up/Down 5-min |
-| 2 | **Entry filter** | CCXT signal (score ≥ 65) → confirm Polymarket YES ratio ≥ ngưỡng% |
+| 2 | **Entry filter** | CCXT signal (score ≥ 65) → confirm Polymarket selected-side ratio đạt ngưỡng% (`UP -> YES`, `DOWN -> NO`) |
 | 3 | **Signal engine** | Binance BTC/USDT, composite scoring từ nhiều chỉ báo kỹ thuật |
 | 4 | **Scoring config** | Trọng số config trong UI + preset profiles: Momentum / Trend / Volatility |
 | 5 | **Sizing** | Fixed USDC/lệnh hoặc Kelly Criterion — chọn trong UI |
@@ -29,7 +29,7 @@
 |----|------------|
 | A1 | Poll Binance CCXT mỗi **30 giây** để lấy candle data mới nhất (1m timeframe, 50 candles) |
 | A2 | Score ngưỡng vào lệnh default **≥ 65/100** |
-| A3 | Polymarket YES ratio: default min **52%**, max **75%** (tránh EV thấp khi quá lệch) |
+| A3 | Polymarket selected-side ratio: default min **52%**, max **75%** (`UP -> YES`, `DOWN -> NO`, tránh EV thấp khi quá lệch) |
 | A4 | Session state lưu DynamoDB với prefix `btc_auto_*` |
 | A5 | Sử dụng CLOB client hiện có (`src/execution/clob_client.py`) để execute |
 | A6 | Không trade trực tiếp trên Binance — chỉ lấy data CCXT, execute trên Polymarket |
@@ -96,8 +96,8 @@ btc_auto:
       volume: 15
       bollinger: 10
   entry:
-    poly_ratio_min: 52        # YES% min để vào lệnh
-    poly_ratio_max: 75        # YES% max để vào lệnh
+    poly_ratio_min: 52        # selected-side % min để vào lệnh (UP=YES, DOWN=NO)
+    poly_ratio_max: 75        # selected-side % max để vào lệnh (UP=YES, DOWN=NO)
   sizing:
     mode: fixed               # fixed | kelly
     fixed_amount_usdc: 10

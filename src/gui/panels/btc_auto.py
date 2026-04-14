@@ -76,6 +76,7 @@ class BTCAutoPanel(BTCAutoUIMixin, BTCAutoRuntimeMixin, BTCAutoTPMixin, BTCAutoM
         self._latest_signal: dict[str, Any] = {}
         self._latest_ml_predict: dict[str, Any] = {}
         self._latest_ratio: float | None = None
+        self._latest_ratio_outcome: str | None = None
         self._selected_symbol: str = str(self._config.signal.symbol)
         self._last_scanned_symbols: list[str] = []
         self._candidate_count: int = 0

@@ -17,6 +17,7 @@ from src.btc_auto.signal_engine import (
     _symbol_variants,
 )
 from src.config import settings
+from src.enrichment.provider_mesh.key_pool import parse_key_string
 
 
 @dataclass(slots=True)
@@ -55,6 +56,8 @@ class VisionOrderFilter:
         self._exchange_factory = exchange_factory or _default_exchange_factory
         self._chart_renderer = chart_renderer or CandleChartRenderer()
         self._gemini_judge = gemini_judge
+        self._gemini_judges: list[GeminiChartJudge] | None = None
+        self._gemini_judge_idx = 0
 
     def update_config(self, config: BTCAutoConfig) -> None:
         self._config = config
@@ -154,14 +157,40 @@ class VisionOrderFilter:
     def _judge_image(self, image_path: Path) -> GeminiChartJudgement:
         judge = self._gemini_judge
         if judge is None:
-            api_key = str(getattr(settings, "gemini_text_api_key", "") or "").strip()
-            if not api_key:
+            if self._gemini_judges is None:
+                key_string = str(
+                    getattr(settings, "gemini_text_api_keys", "") or getattr(settings, "gemini_text_api_key", "") or ""
+                ).strip()
+                api_keys = parse_key_string(key_string)
+                if not api_keys:
+                    raise ValueError("GEMINI_TEXT_API_KEY is empty")
+                model = str(getattr(settings, "gemini_text_model", "auto") or "auto")
+                self._gemini_judges = [
+                    GeminiChartJudge(api_key=api_key, model=model) for api_key in api_keys
+                ]
+
+            if not self._gemini_judges:
                 raise ValueError("GEMINI_TEXT_API_KEY is empty")
-            judge = GeminiChartJudge(
-                api_key=api_key,
-                model=str(getattr(settings, "gemini_text_model", "auto") or "auto"),
-            )
-            self._gemini_judge = judge
+
+            total = len(self._gemini_judges)
+            last_exc: Exception | None = None
+            for offset in range(total):
+                idx = (self._gemini_judge_idx + offset) % total
+                judge = self._gemini_judges[idx]
+                try:
+                    result = judge.judge_image(image_path)
+                    self._gemini_judge_idx = (idx + 1) % total
+                    return result
+                except Exception as exc:
+                    last_exc = exc
+                    text = str(exc)
+                    if "API_KEY_INVALID" in text or "API key not valid" in text:
+                        continue
+                    raise
+
+            if last_exc is not None:
+                raise last_exc
+            raise RuntimeError("Gemini chart judge failed without explicit error")
         return judge.judge_image(image_path)
 
     def _image_path(self) -> Path:

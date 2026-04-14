@@ -5,7 +5,8 @@ from decimal import Decimal, ROUND_DOWN
 from typing import Any, Literal, cast
 
 from py_clob_client.client import ClobClient  # type: ignore
-from py_clob_client.clob_types import ApiCreds, OrderArgs, PartialCreateOrderOptions  # type: ignore
+from py_clob_client.clob_types import ApiCreds, OrderArgs, PartialCreateOrderOptions, RoundConfig  # type: ignore
+from py_clob_client.order_builder import builder as sdk_order_builder_module  # type: ignore
 from py_clob_client.order_builder.constants import BUY, SELL  # type: ignore
 import structlog
 
@@ -43,6 +44,8 @@ class SignedOrderBuilder:
         signature_type: int,
         funder_address: str,
     ):
+        self._apply_sdk_rounding_compat_patch()
+
         creds = ApiCreds(
             api_key=api_key,
             api_secret=api_secret,
@@ -56,6 +59,37 @@ class SignedOrderBuilder:
             signature_type=signature_type,
             funder=funder_address,
         )
+
+    @staticmethod
+    def _apply_sdk_rounding_compat_patch() -> None:
+        """Patch legacy SDK rounding config to match current CLOB precision rules.
+
+        Some py-clob-client versions keep BUY rounding as size=2, amount>2.
+        Current CLOB validation expects maker amount precision=2 and taker
+        amount precision=price_precision+2 (e.g. 4 for tick_size 0.01).
+        """
+
+        config = getattr(sdk_order_builder_module, "ROUNDING_CONFIG", None)
+        if not isinstance(config, dict):
+            return
+
+        patched_ticks: list[str] = []
+        for tick, raw_cfg in list(config.items()):
+            if not isinstance(raw_cfg, RoundConfig):
+                continue
+
+            # Legacy pattern seen in older SDKs: size fixed at 2 while amount
+            # scales with tick precision (3/4/5/6). Swap to modern semantics.
+            if int(raw_cfg.size) == 2 and int(raw_cfg.amount) > 2:
+                config[tick] = RoundConfig(
+                    price=int(raw_cfg.price),
+                    size=int(raw_cfg.amount),
+                    amount=2,
+                )
+                patched_ticks.append(str(tick))
+
+        if patched_ticks:
+            logger.warning("clob.order_builder.rounding_config_compat_patch", ticks=patched_ticks)
 
     def build_limit_order(self, request: LimitOrderRequest) -> dict[str, Any]:
         if request.price <= 0:

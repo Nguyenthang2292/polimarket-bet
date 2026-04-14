@@ -248,9 +248,9 @@ class BTCAutoUIMixin:
                 )
                 dpg.add_text("Score >= ", color=_INFO_TEXT_COLOR)
                 dpg.add_input_int(tag="btc_auto_score_threshold", default_value=int(self._config.signal.score_threshold), width=100, min_value=1, max_value=99, min_clamped=True, max_clamped=True)
-                dpg.add_text("YES min %", color=_INFO_TEXT_COLOR)
+                dpg.add_text("Side min %", color=_INFO_TEXT_COLOR)
                 dpg.add_input_float(tag="btc_auto_ratio_min", default_value=float(self._config.entry.poly_ratio_min), width=105)
-                dpg.add_text("YES max %", color=_INFO_TEXT_COLOR)
+                dpg.add_text("Side max %", color=_INFO_TEXT_COLOR)
                 dpg.add_input_float(tag="btc_auto_ratio_max", default_value=float(self._config.entry.poly_ratio_max), width=105)
 
             dpg.add_text("Indicator Weights", color=(181, 228, 140))
@@ -407,7 +407,7 @@ class BTCAutoUIMixin:
             dpg.add_text("Direction: -", tag="btc_auto_signal_direction", color=_DIM_TEXT_COLOR)
             dpg.add_text("Score: -", tag="btc_auto_signal_score", color=_DIM_TEXT_COLOR)
             dpg.add_text("Breakdown: -", tag="btc_auto_signal_breakdown", color=_INFO_TEXT_COLOR)
-            dpg.add_text("Polymarket YES ratio: -", tag="btc_auto_signal_ratio", color=_DIM_TEXT_COLOR)
+            dpg.add_text("Polymarket side ratio: -", tag="btc_auto_signal_ratio", color=_DIM_TEXT_COLOR)
             dpg.add_text("Selected symbol: -", tag="btc_auto_selected_symbol", color=_INFO_TEXT_COLOR)
             dpg.add_text("Candidates: 0", tag="btc_auto_candidate_count", color=_DIM_TEXT_COLOR)
             dpg.add_text("Last scanned symbols: -", tag="btc_auto_last_scanned_symbols", color=_DIM_TEXT_COLOR)
@@ -695,10 +695,11 @@ class BTCAutoUIMixin:
         self._set_text_color("btc_auto_signal_breakdown", _INFO_TEXT_COLOR)
 
         if self._latest_ratio is None:
-            self._set_text_value("btc_auto_signal_ratio", "Polymarket YES ratio: -")
+            self._set_text_value("btc_auto_signal_ratio", "Polymarket side ratio: -")
             self._set_text_color("btc_auto_signal_ratio", _DIM_TEXT_COLOR)
         else:
-            self._set_text_value("btc_auto_signal_ratio", f"Polymarket YES ratio: {self._latest_ratio:.2f}%")
+            outcome_suffix = f" ({self._latest_ratio_outcome})" if self._latest_ratio_outcome else ""
+            self._set_text_value("btc_auto_signal_ratio", f"Polymarket side ratio{outcome_suffix}: {self._latest_ratio:.2f}%")
             if float(self._config.entry.poly_ratio_min) <= self._latest_ratio <= float(self._config.entry.poly_ratio_max):
                 self._set_text_color("btc_auto_signal_ratio", _SUCCESS_TEXT_COLOR)
             else:

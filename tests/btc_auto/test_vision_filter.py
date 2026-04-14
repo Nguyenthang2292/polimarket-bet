@@ -146,6 +146,24 @@ def test_chart_renderer_requires_at_least_two_candles(tmp_path: Path) -> None:
         )
 
 
+def test_chart_renderer_handles_zero_volume_candles(tmp_path: Path) -> None:
+    renderer = CandleChartRenderer(width=480, height=320)
+    output = tmp_path / "latest.png"
+    candles = _fake_candles()
+    for row in candles:
+        row[5] = 0.0
+
+    renderer.render(
+        candles=candles,
+        symbol="BTC/USDT",
+        indicator_direction="UP",
+        output_path=output,
+    )
+
+    assert output.exists()
+    assert output.stat().st_size > 0
+
+
 def test_vision_filter_result_as_skip_detail_contains_all_fields() -> None:
     result = VisionFilterResult(
         allow=False,

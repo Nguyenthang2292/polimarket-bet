@@ -99,6 +99,29 @@ def test_post_signed_order_maps_rejected_status_to_failure(monkeypatch: pytest.M
     assert "post-only would cross" in (result.error or "")
 
 
+def test_post_signed_order_maps_unmatched_status_to_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    class FakeSDKClient:
+        def __init__(self, **_kwargs):
+            pass
+
+        def post_order(self, order, order_type, post_only):
+            _ = (order, order_type, post_only)
+            return {
+                "orderID": "ord-003",
+                "status": "UNMATCHED",
+                "errorMsg": "fok did not match immediately",
+            }
+
+    monkeypatch.setattr("src.execution.clob_client.SDKClobClient", FakeSDKClient)
+
+    client = make_client(dry_run=False)
+    result = asyncio.run(client.post_signed_order({"signature": "0xsig", "feeRateBps": 0}))
+
+    assert result.success is False
+    assert result.status == "UNMATCHED"
+    assert "fok did not match immediately" in (result.error or "")
+
+
 def test_post_heartbeat_uses_sdk_client(monkeypatch: pytest.MonkeyPatch) -> None:
     captured: dict[str, object] = {}
 

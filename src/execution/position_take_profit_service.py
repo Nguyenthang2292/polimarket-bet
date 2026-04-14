@@ -68,6 +68,7 @@ class PositionTakeProfitService(
         self._worker_thread: threading.Thread | None = None
         self._execution_queue: Queue[_ExecutionRequest] = Queue()
         self._execution_results: Queue[_ExecutionOutcome] = Queue()
+        self._manual_trigger_queue: Queue[str] = Queue()
 
         self._scan_enabled = bool(enabled)
         self._target_pct = 10.0
@@ -199,6 +200,21 @@ class PositionTakeProfitService(
             return None
         with self._override_lock:
             return self._target_pct_overrides.get(token_key)
+
+    def trigger_close(self, token_id: str) -> bool:
+        """Manually enqueue a position for immediate close via FOK→IOC→chunk.
+
+        Thread-safe: posts to _manual_trigger_queue; actual enqueue happens on
+        the service worker thread in _drain_manual_triggers().
+        """
+        token_key = str(token_id or "").strip()
+        if not token_key:
+            return False
+        if token_key not in self._latest_positions_by_token:
+            return False
+        self._manual_trigger_queue.put(token_key)
+        self._wake_event.set()
+        return True
 
     def prune_target_pct_overrides(self, active_token_ids: set[str]) -> None:
         with self._override_lock:
@@ -391,6 +407,7 @@ class PositionTakeProfitService(
             if row.get("will_trigger") == "YES":
                 self._enqueue_trigger(position, row, now_utc)
 
+        self._drain_manual_triggers(rows_by_token, now_utc)
         self._run_scheduler_round(rows_by_token, now_utc, async_dispatch=async_dispatch)
         self._drain_execution_outcomes(rows_by_token=rows_by_token)
 
@@ -408,6 +425,19 @@ class PositionTakeProfitService(
             },
         )
         self._publish_metrics((time.perf_counter() - cycle_started) * 1000.0)
+
+    def _drain_manual_triggers(self, rows_by_token: dict[str, Any], now_utc: datetime) -> None:
+        """Process manual close requests posted by trigger_close() from the GUI thread."""
+        while True:
+            try:
+                token_id = self._manual_trigger_queue.get_nowait()
+            except Empty:
+                break
+            position = self._latest_positions_by_token.get(token_id)
+            if position is None:
+                continue
+            row = rows_by_token.get(token_id, dict(self._position_state.get(token_id) or {}))
+            self._enqueue_trigger(position, row, now_utc)
 
     def _cleanup_inactive_tokens(self, active_token_ids: set[str]) -> None:
         stale_state = [token_id for token_id in self._position_state if token_id not in active_token_ids]
