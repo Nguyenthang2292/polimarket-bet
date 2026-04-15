@@ -3,11 +3,11 @@ from __future__ import annotations
 import asyncio
 import logging
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Literal, cast
 
 import httpx
 
-from .models import NewPositionEvent, WalletTrade, WalletCopyMonitorConfig, utc_now
+from .models import NewPositionEvent, WalletCopyMonitorConfig, WalletTrade, utc_now
 from .repository import WalletCopyRepository
 
 LOGGER = logging.getLogger(__name__)
@@ -47,10 +47,11 @@ class WalletActivityMonitor:
         tasks = [self._check_wallet(address) for address in tracked_wallets]
         results = await asyncio.gather(*tasks, return_exceptions=True)
         for result in results:
-            if isinstance(result, Exception):
+            if isinstance(result, BaseException):
                 LOGGER.warning("wallet_copy_monitor_wallet_failed", extra={"error": str(result)})
                 continue
-            for event in result:
+            events = cast(list[NewPositionEvent], result)
+            for event in events:
                 await self._signal_queue.put(event)
 
     def stop(self) -> None:
@@ -61,7 +62,6 @@ class WalletActivityMonitor:
         previous = self._last_known.get(address, {})
 
         if address not in self._initialized_wallets:
-            # First sync after startup should not emit entries.
             self._last_known[address] = current
             self._initialized_wallets.add(address)
             return []
@@ -78,11 +78,12 @@ class WalletActivityMonitor:
                 continue
 
             profile = self._repo.get_wallet_profile(address)
+            side = cast(Literal["YES", "NO"], str(snap.get("side") or "YES"))
             event = NewPositionEvent(
                 wallet_address=address,
                 market_id=market_id,
                 token_id=str(snap.get("token_id") or ""),
-                side=str(snap.get("side") or "YES"),
+                side=side,
                 size_usdc=size_usdc,
                 entry_price=float(snap.get("price") or 0.0),
                 detected_at=now,
@@ -94,7 +95,7 @@ class WalletActivityMonitor:
                 id=f"{address}#{market_id}#{int(now.timestamp())}",
                 wallet_address=address,
                 market_id=market_id,
-                side=event.side,
+                side=side,
                 entry_price=event.entry_price,
                 exit_price=None,
                 size=float(snap.get("size") or 0.0),
@@ -120,10 +121,7 @@ class WalletActivityMonitor:
         return events
 
     async def _fetch_open_positions(self, address: str) -> dict[str, dict[str, Any]]:
-        params = {
-            "user": address,
-            "sizeThreshold": "0.01",
-        }
+        params = {"user": address, "sizeThreshold": "0.01"}
         async with httpx.AsyncClient(timeout=8.0) as client:
             response = await client.get(f"{self._data_api_host}/positions", params=params)
         if response.status_code != 200:
@@ -136,12 +134,7 @@ class WalletActivityMonitor:
         for item in payload:
             if not isinstance(item, dict):
                 continue
-            market_id = str(
-                item.get("conditionId")
-                or item.get("market_id")
-                or item.get("marketId")
-                or ""
-            ).strip()
+            market_id = str(item.get("conditionId") or item.get("market_id") or item.get("marketId") or "").strip()
             token_id = str(item.get("asset") or item.get("token_id") or "").strip()
             if not market_id or not token_id:
                 continue
@@ -167,7 +160,7 @@ def _safe_float(value: Any, default: float) -> float:
         return float(default)
 
 
-def _normalize_side(value: Any) -> str:
+def _normalize_side(value: Any) -> Literal["YES", "NO"]:
     text = str(value or "").strip().upper()
     if text in {"NO", "DOWN"}:
         return "NO"

@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Any, Callable, Literal
 
 import httpx
 
@@ -103,7 +103,7 @@ class DuneWalletScanner:
         wallet_trades_query_id: int = 0,
         max_retries: int = 3,
         retry_backoff_sec: float = 2.0,
-        now_provider: callable | None = None,
+        now_provider: Callable[[], datetime] | None = None,
         dune_client: DuneClient | None = None,
     ) -> None:
         self._repo = repo
@@ -255,16 +255,13 @@ class DuneWalletScanner:
         trade_id = str(row.get("trade_id") or row.get("id") or "").strip()
         market_id = str(row.get("market_id") or row.get("condition_id") or "").strip()
         side_raw = str(row.get("side") or "YES").strip().upper()
-        side = "YES" if side_raw == "YES" else "NO"
+        side: Literal["YES", "NO"] = "YES" if side_raw == "YES" else "NO"
         if not trade_id or not market_id:
             return None
 
         opened_at = self._parse_datetime(row.get("opened_at")) or self._now_provider()
         closed_at = self._parse_datetime(row.get("closed_at"))
-        outcome_raw = str(row.get("outcome") or "OPEN").strip().upper()
-        outcome = "OPEN"
-        if outcome_raw in {"WIN", "LOSS", "OPEN"}:
-            outcome = outcome_raw
+        outcome = cast_outcome(str(row.get("outcome") or "OPEN").strip().upper())
 
         entry_price = float(row.get("entry_price") or row.get("price") or 0.0)
         size = float(row.get("size") or row.get("quantity") or 0.0)
@@ -276,15 +273,11 @@ class DuneWalletScanner:
             market_id=market_id,
             side=side,
             entry_price=entry_price,
-            exit_price=(
-                float(row.get("exit_price")) if row.get("exit_price") is not None else None
-            ),
+            exit_price=_optional_float(row.get("exit_price")),
             size=size,
             stake_usdc=stake_usdc,
-            outcome=cast_outcome(outcome),
-            pnl_usdc=(
-                float(row.get("pnl_usdc")) if row.get("pnl_usdc") is not None else None
-            ),
+            outcome=outcome,
+            pnl_usdc=_optional_float(row.get("pnl_usdc")),
             opened_at=opened_at,
             closed_at=closed_at,
             data_source="dune",
@@ -306,7 +299,18 @@ class DuneWalletScanner:
         return dt
 
 
-def cast_outcome(value: str) -> Any:
-    if value in {"WIN", "LOSS", "OPEN"}:
-        return value
+def _optional_float(value: Any) -> float | None:
+    if value is None:
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def cast_outcome(value: str) -> Literal["WIN", "LOSS", "OPEN"]:
+    if value == "WIN":
+        return "WIN"
+    if value == "LOSS":
+        return "LOSS"
     return "OPEN"

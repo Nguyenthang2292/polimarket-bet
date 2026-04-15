@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections import defaultdict
 from datetime import datetime, timezone
+from queue import Empty, Queue
 from typing import Any
 
 from src.btc_auto.executor import BTCExecutor, Position
@@ -74,14 +76,24 @@ class WalletCopyRuntime:
 
         self._background_tasks: list[asyncio.Task[Any]] = []
         self._stopping = False
+        self._tp_close_events: Queue[dict[str, Any]] = Queue()
+        self._settled_order_ids: set[str] = set()
+
+        self._metrics_signal_reject_total: dict[str, int] = defaultdict(int)
+        self._metrics_tracked_count = 0
+        self._metrics_open_positions = 0
+        self._metrics_unresolved_count = 0
+        self._metrics_daily_pnl_usdc = 0.0
 
     async def run(self) -> None:
         ensure_tables_exist(prefix=self._config.dynamodb_table_prefix)
         await self._ensure_session_started()
 
+        LOGGER.info("wallet_copy_bootstrap_start")
         seeded = await self._scanner.bootstrap(limit=self._config.scanner.top_wallet_limit)
         if seeded > 0:
             self._rescore_and_update_tracked()
+        LOGGER.info("wallet_copy_bootstrap_success", extra={"wallets_seeded": seeded})
 
         self._background_tasks = [
             asyncio.create_task(self._daily_rescan_loop(), name="wallet-copy-daily-rescan"),
@@ -90,8 +102,10 @@ class WalletCopyRuntime:
 
         try:
             while not self._stopping:
+                self._drain_tp_close_results()
                 await self._reconcile_unresolved_positions()
                 await self._process_entry_once()
+                self._metrics_open_positions = 1 if self._has_active_position() else 0
                 await asyncio.sleep(max(float(self._config.monitor.poll_interval_sec), 1.0))
         finally:
             self._monitor.stop()
@@ -102,6 +116,10 @@ class WalletCopyRuntime:
 
     async def stop(self) -> None:
         self._stopping = True
+
+    def enqueue_tp_close_result(self, payload: dict[str, Any]) -> None:
+        if isinstance(payload, dict):
+            self._tp_close_events.put({str(k): v for k, v in payload.items()})
 
     async def _ensure_session_started(self) -> None:
         state = self._session_manager.get_state()
@@ -124,6 +142,17 @@ class WalletCopyRuntime:
 
         event = await self._signal_gen.next_signal()
         if event is None:
+            reject_reason = getattr(self._signal_gen, "consume_last_reject_reason", lambda: None)()
+            if reject_reason:
+                reason = str(reject_reason)
+                self._metrics_signal_reject_total[reason] += 1
+                LOGGER.info(
+                    "wallet_copy_signal_rejected",
+                    extra={
+                        "reason": reason,
+                        "count": self._metrics_signal_reject_total[reason],
+                    },
+                )
             return
 
         bankroll = float(self._session_manager.get_state().capital_current)
@@ -133,11 +162,30 @@ class WalletCopyRuntime:
             bankroll=bankroll,
         )
         if position is None:
+            skip_info = getattr(self._executor, "get_last_skip_info", lambda: None)()
+            LOGGER.info(
+                "wallet_copy_order_skipped",
+                extra={
+                    "wallet": event.wallet_address,
+                    "market_id": event.market_id,
+                    "reason": str(skip_info) if skip_info is not None else "decision_none",
+                },
+            )
             return
 
         position_payload = self._position_to_dict(position)
         self._session_manager.set_active_position(position_payload)
         self._repo.record_copy_position_open(event=event, position=position)
+        self._metrics_open_positions = 1
+        LOGGER.info(
+            "wallet_copy_order_opened",
+            extra={
+                "wallet": event.wallet_address,
+                "market_id": event.market_id,
+                "order_id": position.order_id,
+                "stake_usdc": float(position.amount_usdc),
+            },
+        )
 
     async def _handle_active_position_exit(self, state: SessionState) -> None:
         payload = state.active_position
@@ -159,14 +207,22 @@ class WalletCopyRuntime:
             if elapsed >= float(self._config.exit.unresolved_grace_sec):
                 self._repo.add_to_unresolved_queue(payload)
                 self._session_manager.clear_active_position()
+                self._metrics_unresolved_count += 1
+                LOGGER.info(
+                    "wallet_copy_unresolved_deferred",
+                    extra={"order_id": position.order_id, "market_id": position.market_id},
+                )
             return
 
-        self._session_manager.on_trade_result(float(pnl))
-        self._repo.close_copy_position(order_id=position.order_id, pnl_usdc=float(pnl))
-        self._session_manager.clear_active_position()
+        self._settle_position_once(
+            order_id=position.order_id,
+            pnl_usdc=float(pnl),
+            source="resolve_time",
+        )
 
     async def _reconcile_unresolved_positions(self) -> None:
         unresolved_positions = self._repo.get_unresolved_positions()
+        reconciled = 0
         for payload in unresolved_positions:
             position = self._position_from_dict(payload)
             if position is None:
@@ -174,13 +230,123 @@ class WalletCopyRuntime:
             pnl = await self._executor.get_position_result(position)
             if pnl is None:
                 continue
+            if self._settle_position_once(order_id=position.order_id, pnl_usdc=float(pnl), source="unresolved"):
+                reconciled += 1
 
-            self._session_manager.on_trade_result(float(pnl))
-            self._repo.close_copy_position(order_id=position.order_id, pnl_usdc=float(pnl))
-            self._repo.remove_from_unresolved_queue(position.order_id)
+        self._metrics_unresolved_count = len(self._repo.get_unresolved_positions())
+        if reconciled > 0:
+            LOGGER.info(
+                "wallet_copy_unresolved_reconciled",
+                extra={"count": reconciled, "remaining": self._metrics_unresolved_count},
+            )
+
+    def _drain_tp_close_results(self) -> None:
+        processed = 0
+        settled = 0
+        while True:
+            try:
+                payload = self._tp_close_events.get_nowait()
+            except Empty:
+                break
+            processed += 1
+            if self._handle_tp_close_result(payload):
+                settled += 1
+
+        if processed > 0:
+            LOGGER.info(
+                "wallet_copy_tp_close_events_processed",
+                extra={"processed": processed, "settled": settled},
+            )
+
+    def _handle_tp_close_result(self, payload: dict[str, Any]) -> bool:
+        state = self._session_manager.get_state()
+        active = state.active_position
+        if not isinstance(active, dict):
+            return False
+
+        event_market_id = str(payload.get("market_id") or "").strip()
+        event_order_id = str(payload.get("order_id") or payload.get("position_id") or "").strip()
+        active_market_id = str(active.get("market_id") or "").strip()
+        active_order_id = str(active.get("order_id") or "").strip()
+
+        matched = False
+        if event_market_id and active_market_id and event_market_id == active_market_id:
+            matched = True
+        elif event_order_id and active_order_id and event_order_id == active_order_id:
+            matched = True
+        if not matched:
+            return False
+
+        event_outcome = self._normalize_outcome(payload.get("outcome"))
+        active_outcome = self._normalize_outcome(active.get("outcome"))
+        if event_outcome and active_outcome and event_outcome != active_outcome:
+            return False
+
+        order_id = active_order_id or event_order_id
+        pnl_usdc = self._compute_tp_pnl(payload=payload, active=active)
+        return self._settle_position_once(order_id=order_id, pnl_usdc=pnl_usdc, source="tp_early_close")
+
+    def _compute_tp_pnl(self, *, payload: dict[str, Any], active: dict[str, Any]) -> float:
+        direct_pnl = self._safe_float(payload.get("pnl_usdc"), None)
+        if direct_pnl is not None:
+            return float(direct_pnl)
+
+        fill_price = self._safe_float(payload.get("fill_price"), None)
+        fill_size = self._safe_float(payload.get("fill_size"), None)
+        amount_usdc = self._safe_float(active.get("amount_usdc"), 0.0) or 0.0
+        if fill_price is not None and fill_size is not None and fill_size > 0:
+            return float(fill_price) * float(fill_size) - amount_usdc
+        return 0.0
+
+    def _settle_position_once(self, *, order_id: str, pnl_usdc: float, source: str) -> bool:
+        normalized_order_id = str(order_id or "").strip()
+        if not normalized_order_id:
+            return False
+        if normalized_order_id in self._settled_order_ids:
+            return False
+
+        self._settled_order_ids.add(normalized_order_id)
+        stop_reason = self._session_manager.on_trade_result(float(pnl_usdc))
+        self._repo.close_copy_position(order_id=normalized_order_id, pnl_usdc=float(pnl_usdc))
+
+        remove_unresolved = getattr(self._repo, "remove_from_unresolved_queue", None)
+        if callable(remove_unresolved):
+            try:
+                remove_unresolved(normalized_order_id)
+            except Exception:
+                pass
+
+        active = self._session_manager.get_state().active_position
+        if isinstance(active, dict):
+            active_order_id = str(active.get("order_id") or "").strip()
+            if active_order_id == normalized_order_id:
+                self._session_manager.clear_active_position()
+
+        self._metrics_daily_pnl_usdc += float(pnl_usdc)
+        self._metrics_open_positions = 1 if self._has_active_position() else 0
+        self._metrics_unresolved_count = len(self._repo.get_unresolved_positions())
+
+        LOGGER.info(
+            "wallet_copy_order_closed",
+            extra={
+                "order_id": normalized_order_id,
+                "pnl_usdc": float(pnl_usdc),
+                "source": source,
+                "daily_pnl_usdc": self._metrics_daily_pnl_usdc,
+            },
+        )
+        if stop_reason:
+            LOGGER.info("wallet_copy_session_stopped", extra={"reason": stop_reason})
+        return True
 
     def _rescore_and_update_tracked(self) -> None:
         profiles = self._repo.list_all_wallet_profiles()
+        before_tracked = {
+            profile.address
+            for profile in profiles
+            if str(profile.is_tracked).upper() == "TRUE"
+        }
+
         updated = self._scorer.rank_and_select(
             profiles,
             min_score_to_track=self._config.scanner.min_score_to_track,
@@ -189,15 +355,57 @@ class WalletCopyRuntime:
         for profile in updated:
             self._repo.upsert_wallet_profile(profile)
 
+        after_tracked = {
+            profile.address
+            for profile in updated
+            if str(profile.is_tracked).upper() == "TRUE"
+        }
+        self._metrics_tracked_count = len(after_tracked)
+        if before_tracked != after_tracked:
+            LOGGER.info(
+                "wallet_copy_tracked_wallets_changed",
+                extra={
+                    "before": len(before_tracked),
+                    "after": len(after_tracked),
+                    "added": max(len(after_tracked - before_tracked), 0),
+                    "removed": max(len(before_tracked - after_tracked), 0),
+                },
+            )
+
     async def _daily_rescan_loop(self) -> None:
         while not self._stopping:
             interval_sec = max(float(self._config.scanner.rescan_interval_hours) * 3600.0, 1.0)
             await asyncio.sleep(interval_sec)
             try:
-                await self._scanner.daily_rescan(limit=self._config.scanner.top_wallet_limit)
+                LOGGER.info("wallet_copy_daily_rescan_start")
+                updated = await self._scanner.daily_rescan(limit=self._config.scanner.top_wallet_limit)
                 self._rescore_and_update_tracked()
+                LOGGER.info(
+                    "wallet_copy_daily_rescan_success",
+                    extra={"updated_wallets": len(updated)},
+                )
             except Exception as exc:
                 LOGGER.warning("wallet_copy_daily_rescan_failed", extra={"error": str(exc)})
+
+    def _has_active_position(self) -> bool:
+        state = self._session_manager.get_state()
+        return isinstance(state.active_position, dict)
+
+    @staticmethod
+    def _normalize_outcome(value: Any) -> str:
+        text = str(value or "").strip().upper()
+        if text in {"YES", "UP", "LONG"}:
+            return "YES"
+        if text in {"NO", "DOWN", "SHORT"}:
+            return "NO"
+        return ""
+
+    @staticmethod
+    def _safe_float(value: Any, default: float | None) -> float | None:
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return default
 
     @staticmethod
     def _position_to_dict(position: Position) -> dict[str, Any]:

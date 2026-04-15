@@ -75,6 +75,7 @@ class CopySignalGenerator:
         self._market = market_client
         self._queue = signal_queue
         self._config = config
+        self._last_reject_reason: str | None = None
         self._pipeline: list[Callable[..., bool]] = [
             self._check_market_still_active,
             self._check_time_to_resolution,
@@ -85,6 +86,7 @@ class CopySignalGenerator:
         ]
 
     async def next_signal(self) -> NewPositionEvent | None:
+        self._last_reject_reason = None
         try:
             event = self._queue.get_nowait()
         except asyncio.QueueEmpty:
@@ -92,10 +94,12 @@ class CopySignalGenerator:
 
         market = await self._market.get_market_snapshot(event.market_id)
         if market is None:
+            self._last_reject_reason = "market_not_found"
             return None
 
         for check in self._pipeline:
             if not check(event=event, market=market):
+                self._last_reject_reason = check.__name__
                 LOGGER.info(
                     "wallet_copy_signal_rejected",
                     extra={
@@ -108,6 +112,11 @@ class CopySignalGenerator:
 
         event.resolve_time = market.resolve_time
         return event
+
+    def consume_last_reject_reason(self) -> str | None:
+        reason = self._last_reject_reason
+        self._last_reject_reason = None
+        return reason
 
     def _check_market_still_active(self, *, event: NewPositionEvent, market: MarketSnapshot) -> bool:
         _ = event

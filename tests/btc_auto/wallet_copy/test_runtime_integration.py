@@ -192,3 +192,48 @@ def test_reconcile_unresolved_eventually_settles() -> None:
     assert session.trade_results == [5.0]
     assert repo.close_calls == 1
     assert repo.removed == 1
+
+
+def test_tp_early_close_settles_once_without_double_settle() -> None:
+    repo = _FakeRepo()
+    session = _FakeSessionManager()
+    session.start_session(300.0, 10.0, 10.0)
+    session.set_active_position(
+        {
+            "market_id": "m1",
+            "outcome": "YES",
+            "amount_usdc": 20.0,
+            "entry_price": 0.61,
+            "closes_at": (utc_now() + timedelta(hours=2)).isoformat(),
+            "order_id": "oid-1",
+            "status": "PENDING",
+        }
+    )
+
+    runtime = WalletCopyRuntime(
+        config=_config(),
+        repo=repo,
+        scanner=_FakeScanner(),
+        monitor=_FakeMonitor(),
+        signal_generator=_FakeSignalGenerator(None),
+        decision_engine=_FakeDecision(None),
+        session_manager=session,
+        executor=_FakeExecutor(pnl=None),
+    )
+
+    payload = {
+        "market_id": "m1",
+        "outcome": "YES",
+        "order_id": "oid-1",
+        "fill_price": 0.7,
+        "fill_size": 30.0,
+    }
+
+    runtime.enqueue_tp_close_result(payload)
+    runtime.enqueue_tp_close_result(payload)
+    runtime._drain_tp_close_results()
+
+    assert session.trade_results == [1.0]
+    assert repo.close_calls == 1
+    assert repo.removed == 1
+    assert session.get_state().active_position is None

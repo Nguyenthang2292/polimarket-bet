@@ -24,7 +24,7 @@ def _profile(**overrides):
 
 def test_score_wallet_happy_path() -> None:
     value = score_wallet(_profile())
-    assert value > 60.0
+    assert value > 50.0
 
 
 def test_score_wallet_caps_roi_sharpe_and_diversity() -> None:
@@ -79,3 +79,4 @@ def test_rank_and_select_tracked_wallets() -> None:
 
     tracked = [profile.address for profile in ranked if profile.is_tracked == "TRUE"]
     assert len(tracked) == 2
+

@@ -3,7 +3,7 @@ from __future__ import annotations
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import Any
+from typing import Any, Literal
 
 from src.btc_auto import BTCAutoConfig, SignalResult
 from src.btc_auto.executor import BTCExecutor, Position
@@ -116,7 +116,7 @@ class CopyTradeDecisionEngine:
 
     @staticmethod
     def _make_copy_signal(event: NewPositionEvent) -> SignalResult:
-        direction = "UP" if event.side == "YES" else "DOWN"
+        direction: Literal["UP", "DOWN", "NEUTRAL"] = "UP" if event.side == "YES" else "DOWN"
         score = int(max(min(round(event.wallet_score), 99), 1))
         return SignalResult(
             direction=direction,
@@ -150,3 +150,4 @@ class CopyTradeDecisionEngine:
         updater = getattr(self._executor, "update_config", None)
         if callable(updater):
             updater(config)
+

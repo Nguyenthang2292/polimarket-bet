@@ -122,7 +122,7 @@ class WalletCopyRepository:
             is_tracked=str(item.get("is_tracked") or "FALSE").upper(),
             is_disqualified=bool(item.get("is_disqualified", False)),
             disqualify_reason=str(item.get("disqualify_reason")) if item.get("disqualify_reason") else None,
-            data_source=str(item.get("data_source") or "dune"),
+            data_source=("clob" if str(item.get("data_source") or "dune") == "clob" else "dune"),
         )
 
     def list_all_wallet_profiles(self) -> list[WalletProfile]:
@@ -320,3 +320,4 @@ class WalletCopyRepository:
         )
         items = cast(list[dict[str, Any]], response.get("Items", []))
         return [cast(dict[str, Any], _to_plain(item)) for item in items]
+

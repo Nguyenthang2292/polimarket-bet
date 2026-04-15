@@ -15,6 +15,7 @@ from src.ingestion.polymarket_client import PolymarketClient
 from src.messaging.sqs import SQSPublisher
 from src.gui.poller import AWSReaderLike, BackgroundPoller, DynamoReaderLike
 from src.live_trading.runtime import LiveTradingRuntime
+from src.btc_auto.wallet_copy import WalletCopyConfig, WalletCopyRuntime
 from src.paper_trading.event_helpers import publish_paper_log_line as _publish_paper_log_line
 from src.paper_trading.event_helpers import publish_paper_status as _publish_paper_status
 
@@ -175,6 +176,84 @@ class _LiveProgramScanController:
         self._publish_status(reason="live program scan shutdown")
 
 
+
+class _WalletCopyRuntimeController:
+    def __init__(self, *, bus: AppEventBus, wallet_copy_payload: dict[str, object] | None) -> None:
+        self._bus = bus
+        self._config = WalletCopyConfig.from_mapping(cast(dict[str, Any] | None, wallet_copy_payload))
+        self._runtime: WalletCopyRuntime | None = None
+        self._thread: threading.Thread | None = None
+
+        if self._config.enabled:
+            self._runtime = WalletCopyRuntime(config=self._config)
+
+        self._bus.subscribe("TP_POSITION_CLOSE_RESULT", self._on_tp_close_result)
+
+    def start(self) -> None:
+        runtime = self._runtime
+        if runtime is None:
+            self._publish_status("DISABLED", "wallet_copy.enabled=false")
+            return
+
+        thread = self._thread
+        if thread is not None and thread.is_alive():
+            return
+
+        self._thread = threading.Thread(target=self._run_loop, daemon=True, name="wallet-copy-runtime")
+        self._thread.start()
+        self._publish_status("RUNNING", "wallet copy runtime started")
+
+    def stop(self) -> None:
+        runtime = self._runtime
+        thread = self._thread
+        if runtime is None or thread is None:
+            return
+
+        try:
+            asyncio.run(runtime.stop())
+        except Exception as exc:
+            self._publish_log(f"wallet copy stop error: {exc}", level="warning")
+
+        timeout_sec = max(5.0, float(self._config.monitor.poll_interval_sec) + 2.0)
+        thread.join(timeout=timeout_sec)
+        self._publish_status("STOPPED", "wallet copy runtime stopped")
+
+    def _run_loop(self) -> None:
+        runtime = self._runtime
+        if runtime is None:
+            return
+        try:
+            asyncio.run(runtime.run())
+        except Exception as exc:
+            self._publish_log(f"wallet copy runtime crashed: {exc}", level="error")
+            self._publish_status("ERROR", str(exc))
+
+    def _on_tp_close_result(self, payload: Any) -> None:
+        runtime = self._runtime
+        if runtime is None or not isinstance(payload, dict):
+            return
+        runtime.enqueue_tp_close_result({str(k): v for k, v in payload.items()})
+
+    def _publish_status(self, state: str, reason: str) -> None:
+        self._bus.publish(
+            "WALLET_COPY_RUNTIME_STATUS",
+            {
+                "state": str(state).upper(),
+                "reason": str(reason),
+                "enabled": bool(self._config.enabled),
+            },
+        )
+
+    def _publish_log(self, message: str, *, level: str = "info") -> None:
+        self._bus.publish(
+            "LOG_LINE",
+            {
+                "scope": "wallet_copy",
+                "source": "wallet_copy_runtime",
+                "level": level,
+                "message": message,
+            },
+        )
 class _LiveIngestionScanBackend:
     def __init__(
         self,
@@ -428,6 +507,7 @@ def main() -> None:
     control_proxy = ControlProxy()
     control_config = control_proxy.get_control_config()
     hedge_runtime_payload = control_config.get("hedge") if isinstance(control_config, dict) else None
+    wallet_copy_payload = control_config.get("wallet_copy") if isinstance(control_config, dict) else None
 
     shared_grok_client = None
     shared_gemini_client: GeminiTextClient | None = None
@@ -627,6 +707,10 @@ def main() -> None:
             enrichment_service=shared_enrichment_service,
         )
     live_scan_controller = _LiveProgramScanController(bus=bus, backend=live_scan_backend)
+    wallet_copy_controller = _WalletCopyRuntimeController(
+        bus=bus,
+        wallet_copy_payload=cast(dict[str, object] | None, wallet_copy_payload),
+    )
     _publish_paper_status(
         bus,
         source="main",
@@ -648,6 +732,7 @@ def main() -> None:
     if heartbeat_service is not None:
         heartbeat_service.start()
     live_scan_controller.bootstrap()
+    wallet_copy_controller.start()
 
     poller = BackgroundPoller(
         bus=bus,
@@ -827,6 +912,7 @@ def main() -> None:
         if paper_resolver is not None:
             paper_resolver.stop()
         live_scan_controller.shutdown()
+        wallet_copy_controller.stop()
         if tp_position_service is not None:
             tp_position_service.shutdown()
         if position_sync_service is not None:
@@ -843,6 +929,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-
-
-
