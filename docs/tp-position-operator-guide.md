@@ -86,3 +86,22 @@ Expected behavior in dry-run:
 - tp_skip_reason_count
 
 These metrics should be collected from TP scanner logs/events and dashboarded for operations.
+
+## 8) Wallet Copy-Trade Operations
+
+When `wallet_copy.enabled=true`, the copy runtime runs in parallel and uses the same
+TP/unresolved-close principles as BTC auto.
+
+Operator checklist:
+
+1. Keep `wallet_copy.dry_run=true` during paper phase.
+2. Confirm Dune bootstrap completed (wallet profiles seeded) before enabling live copy.
+3. Monitor tracked wallet count and unresolved queue count.
+4. If resolver stalls, disable quickly with `wallet_copy.enabled=false`.
+5. For rollback, keep DynamoDB `copy-trade-*` tables for forensic analysis.
+
+Recommended canary:
+
+- Day 1: `track_top_n=1..3`
+- Day 2-3: `track_top_n=5`
+- Day 4+: increase gradually if unresolved queue remains stable.

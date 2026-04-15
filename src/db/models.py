@@ -234,4 +234,47 @@ TABLE_DEFINITIONS: dict[str, DynamoTableDefinition] = {
             ),
         ),
     ),
+    "wallet_profiles": DynamoTableDefinition(
+        logical_name="wallet_profiles",
+        partition_key="address",
+        sort_key="sk",
+        gsis=(
+            DynamoGlobalSecondaryIndexDefinition(
+                name="score-index",
+                partition_key="is_tracked",
+                sort_key="score",
+            ),
+        ),
+    ),
+    "wallet_trades": DynamoTableDefinition(
+        logical_name="wallet_trades",
+        partition_key="wallet_address",
+        sort_key="id",
+        gsis=(
+            DynamoGlobalSecondaryIndexDefinition(
+                name="market-index",
+                partition_key="market_id",
+                sort_key="opened_at",
+            ),
+        ),
+    ),
+    "copy_positions": DynamoTableDefinition(
+        logical_name="copy_positions",
+        partition_key="id",
+        sort_key="sk",
+        gsis=(
+            DynamoGlobalSecondaryIndexDefinition(
+                name="wallet-index",
+                partition_key="source_wallet",
+                sort_key="opened_at",
+            ),
+            DynamoGlobalSecondaryIndexDefinition(
+                name="status-index",
+                partition_key="status",
+                sort_key="opened_at",
+            ),
+        ),
+    ),
 }
+
+

@@ -138,6 +138,9 @@ class Settings(BaseSettings):
     dynamodb_table_prefix: str = "polymarket-bot"
     dynamodb_endpoint_url: str = ""
 
+    # Dune Analytics
+    dune_api_key: str = ""
+
     # SQS
     sqs_market_candidates_url: str = ""
     sqs_enriched_signals_url: str = ""
@@ -149,3 +152,4 @@ class Settings(BaseSettings):
 
 
 settings = Settings()  # type: ignore[call-arg]
+
