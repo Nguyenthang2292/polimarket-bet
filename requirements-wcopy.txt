@@ -1,0 +1,25 @@
+# Minimal dependencies for WCOPY headless runtime on EC2 (linux/arm64).
+# Intentionally excludes heavy packages from pyproject.toml (torch, dearpygui,
+# selenium, pandas, etc.) that are not needed for headless wallet-copy operation.
+#
+# To regenerate after adding a new import to src/btc_auto/wallet_copy/**:
+#   uv pip compile pyproject.toml --extra wcopy -o requirements-wcopy.txt
+#
+# Packages verified via import tracing (2026-04-20):
+#   httpx           — scanner, monitor, signal_generator, telegram notifier
+#   boto3           — src/db/engine.py (DynamoDB)
+#   pydantic        — data models throughout
+#   pydantic-settings — src/config.py (BaseSettings)
+#   python-dotenv   — headless.py (load_dotenv)
+#   PyYAML          — headless.py (yaml.safe_load control_config.yaml)
+#   py-clob-client  — src/execution/order_builder.py (Polymarket CLOB API)
+#   structlog       — src/execution/order_builder.py + logging config
+
+httpx>=0.27
+boto3>=1.34
+pydantic>=2.7
+pydantic-settings>=2.3
+python-dotenv>=1.0
+PyYAML>=6.0
+py-clob-client>=0.25.0
+structlog>=24.1
