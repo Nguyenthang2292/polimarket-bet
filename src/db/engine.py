@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import time
 from typing import Any, Callable, Protocol, TypedDict, cast
 
 import boto3  # type: ignore[import-untyped]
@@ -16,6 +17,8 @@ class _DynamoDbClientProtocol(Protocol):
     def list_tables(self) -> _ListTablesResponse: ...
 
     def create_table(self, **kwargs: Any) -> Any: ...
+
+    def describe_table(self, **kwargs: Any) -> dict[str, Any]: ...
 
 
 class _DynamoDbResourceProtocol(Protocol):
@@ -116,4 +119,41 @@ def ensure_tables_exist(
         dynamodb_client.create_table(**create_kwargs)
         created_tables.append(table_name)
 
+    for table_name in created_tables:
+        _wait_table_active(
+            client=dynamodb_client,
+            table_name=table_name,
+            timeout_sec=60.0,
+            poll_sec=0.5,
+        )
+
     return created_tables
+
+
+def _wait_table_active(
+    *,
+    client: _DynamoDbClientProtocol,
+    table_name: str,
+    timeout_sec: float,
+    poll_sec: float,
+) -> None:
+    deadline = time.monotonic() + max(timeout_sec, 1.0)
+    interval = max(poll_sec, 0.1)
+
+    while True:
+        try:
+            response = client.describe_table(TableName=table_name)
+            table_info = response.get("Table")
+            status = ""
+            if isinstance(table_info, dict):
+                status = str(table_info.get("TableStatus") or "").upper()
+            if status == "ACTIVE":
+                return
+        except Exception:
+            # New tables can transiently return ResourceNotFoundException before
+            # reaching ACTIVE. Keep polling until timeout.
+            pass
+
+        if time.monotonic() >= deadline:
+            raise TimeoutError(f"Timed out waiting for DynamoDB table to become ACTIVE: {table_name}")
+        time.sleep(interval)

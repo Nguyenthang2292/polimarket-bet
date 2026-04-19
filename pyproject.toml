@@ -28,6 +28,7 @@ dependencies = [
     "pdf2image>=1.17",
     "marker-pdf>=1.6.0,<2.0.0",
     "openai>=1.109.1",
+    "chardet>=5.0.0,<6.0.0",
     "ccxt>=4.4.95",
     "ccxtpro>=1.0.1",
     "numpy>=1.26",

@@ -69,6 +69,30 @@ class SignedOrderBuilder:
         global ROUNDING_CONFIG (which can break SELL while fixing BUY, or vice
         versa), adapt the effective RoundConfig per call side.
         """
+        rounding_config = getattr(sdk_order_builder_module, "ROUNDING_CONFIG", None)
+        patched_ticks: list[str] = []
+        if isinstance(rounding_config, dict):
+            for tick_size, config in list(rounding_config.items()):
+                if not isinstance(config, RoundConfig):
+                    continue
+                price_precision = int(config.price)
+                size_precision = int(config.size)
+                amount_precision = int(config.amount)
+
+                # Legacy SDK values can be inverted (size lower precision than amount).
+                # Normalize to BUY-friendly baseline: size=max, amount=min.
+                if size_precision < amount_precision:
+                    rounding_config[tick_size] = RoundConfig(
+                        price=price_precision,
+                        size=amount_precision,
+                        amount=size_precision,
+                    )
+                    patched_ticks.append(str(tick_size))
+        if patched_ticks:
+            logger.warning(
+                "clob.order_builder.legacy_rounding_config_patched",
+                ticks=patched_ticks,
+            )
 
         order_builder_cls = getattr(sdk_order_builder_module, "OrderBuilder", None)
         if order_builder_cls is None:

@@ -10,6 +10,8 @@ from boto3.dynamodb.conditions import Key
 from src.db.engine import get_table
 
 from .models import CopyPosition, NewPositionEvent, WalletProfile, WalletTrade
+from .pagination import build_positions_page, build_wallets_page
+from .query_models import PageSnapshot, TableQuery
 
 
 def utc_now() -> datetime:
@@ -78,6 +80,8 @@ class WalletCopyRepository:
             "display_name": profile.display_name,
             "win_rate": profile.win_rate,
             "roi_90d": profile.roi_90d,
+            "roi_30d": profile.roi_30d,
+            "roi_7d": profile.roi_7d,
             "total_trades": profile.total_trades,
             "avg_position_size_usdc": profile.avg_position_size_usdc,
             "sharpe_ratio": profile.sharpe_ratio,
@@ -103,27 +107,7 @@ class WalletCopyRepository:
         if not isinstance(raw_item, dict):
             return None
         item = cast(dict[str, Any], _to_plain(raw_item))
-
-        first_seen = _parse_iso(item.get("first_seen_at")) or utc_now()
-        last_active = _parse_iso(item.get("last_active_at")) or first_seen
-        return WalletProfile(
-            address=str(item.get("address") or address),
-            display_name=str(item.get("display_name")) if item.get("display_name") else None,
-            win_rate=float(item.get("win_rate") or 0.0),
-            roi_90d=float(item.get("roi_90d") or 0.0),
-            total_trades=int(item.get("total_trades") or 0),
-            avg_position_size_usdc=float(item.get("avg_position_size_usdc") or 0.0),
-            sharpe_ratio=float(item.get("sharpe_ratio") or 0.0),
-            market_diversity=int(item.get("market_diversity") or 0),
-            avg_hold_duration_hours=float(item.get("avg_hold_duration_hours") or 0.0),
-            first_seen_at=first_seen,
-            last_active_at=last_active,
-            score=float(item.get("score_value") or 0.0),
-            is_tracked=str(item.get("is_tracked") or "FALSE").upper(),
-            is_disqualified=bool(item.get("is_disqualified", False)),
-            disqualify_reason=str(item.get("disqualify_reason")) if item.get("disqualify_reason") else None,
-            data_source=("clob" if str(item.get("data_source") or "dune") == "clob" else "dune"),
-        )
+        return self._wallet_profile_from_item(item)
 
     def list_all_wallet_profiles(self) -> list[WalletProfile]:
         items = self._scan_all(self._wallet_profiles)
@@ -132,9 +116,8 @@ class WalletCopyRepository:
             item = cast(dict[str, Any], _to_plain(raw_item))
             if str(item.get("sk") or "") != "#PROFILE":
                 continue
-            profile = self.get_wallet_profile(str(item.get("address") or ""))
-            if profile is not None:
-                profiles.append(profile)
+            profile = self._wallet_profile_from_item(item)
+            profiles.append(profile)
         return profiles
 
     def get_tracked_wallets(self, *, limit: int = 10) -> list[str]:
@@ -149,8 +132,20 @@ class WalletCopyRepository:
         return [address for address in addresses if address]
 
     def count_wallet_profiles(self) -> int:
+        total = 0
         response = self._wallet_profiles.scan(Select="COUNT")
-        return int(response.get("Count", 0) or 0)
+        total += int(response.get("Count", 0) or 0)
+        while "LastEvaluatedKey" in response:
+            response = self._wallet_profiles.scan(
+                Select="COUNT", ExclusiveStartKey=response["LastEvaluatedKey"]
+            )
+            total += int(response.get("Count", 0) or 0)
+        return total
+
+    def query_wallets_page(self, query: TableQuery) -> PageSnapshot:
+        profiles = self.list_all_wallet_profiles()
+        rows = [self._wallet_profile_to_row(profile) for profile in profiles]
+        return build_wallets_page(rows, query)
 
     # ------------------------------------------------------------------
     # wallet_trades
@@ -234,7 +229,7 @@ class WalletCopyRepository:
             "order_id": order_id,
             "entry_price": float(getattr(position, "entry_price", event.entry_price) or event.entry_price),
             "fill_price": None,
-            "status": "OPEN",
+            "status": "PENDING",
             "opened_at": utc_now().isoformat(),
             "event_detected_at": event.detected_at.isoformat(),
         }
@@ -260,7 +255,7 @@ class WalletCopyRepository:
     def has_open_copy_position(self, *, market_id: str, side: str) -> bool:
         response = self._copy_positions.query(
             IndexName="status-index",
-            KeyConditionExpression=Key("status").eq("OPEN"),
+            KeyConditionExpression=Key("status").eq("PENDING"),
         )
         items = cast(list[dict[str, Any]], response.get("Items", []))
         for raw_item in items:
@@ -300,6 +295,44 @@ class WalletCopyRepository:
     def remove_from_unresolved_queue(self, order_id: str) -> None:
         self._copy_positions.delete_item(Key={"id": order_id, "sk": "#UNRESOLVED"})
 
+    def get_copy_positions_snapshot(self) -> list[dict[str, Any]]:
+        """Return all non-CLOSED copy positions as plain dicts for UI snapshot."""
+        items = self._scan_all(self._copy_positions)
+        result: list[dict[str, Any]] = []
+        for raw_item in items:
+            item = cast(dict[str, Any], _to_plain(raw_item))
+            if str(item.get("sk") or "") != "#POS":
+                continue
+            status = str(item.get("status") or "").upper()
+            if status == "CLOSED":
+                continue
+            result.append(item)
+        result.sort(key=lambda x: str(x.get("opened_at") or ""), reverse=True)
+        return result
+
+    def query_positions_page(self, query: TableQuery) -> PageSnapshot:
+        rows = self.list_position_rows()
+        return build_positions_page(rows, query)
+
+    def list_position_rows(self) -> list[dict[str, Any]]:
+        items = self._scan_all(self._copy_positions)
+        rows: list[dict[str, Any]] = []
+        for raw_item in items:
+            item = cast(dict[str, Any], _to_plain(raw_item))
+            sk = str(item.get("sk") or "")
+            if sk == "#POS":
+                rows.append(self._position_item_to_row(item))
+                continue
+            if sk == "#UNRESOLVED":
+                nested = item.get("position")
+                if isinstance(nested, dict):
+                    unresolved_item = cast(dict[str, Any], _to_plain(nested))
+                    row = self._position_item_to_row(unresolved_item)
+                    row["status"] = "UNRESOLVED"
+                    rows.append(row)
+        rows.sort(key=lambda x: str(x.get("opened_at") or ""), reverse=True)
+        return rows
+
     # ------------------------------------------------------------------
     # helpers
     # ------------------------------------------------------------------
@@ -320,4 +353,75 @@ class WalletCopyRepository:
         )
         items = cast(list[dict[str, Any]], response.get("Items", []))
         return [cast(dict[str, Any], _to_plain(item)) for item in items]
+
+    @staticmethod
+    def _wallet_profile_to_row(profile: WalletProfile) -> dict[str, Any]:
+        return {
+            "address": profile.address,
+            "score": float(profile.score),
+            "win_rate": float(profile.win_rate),
+            "roi_90d": float(profile.roi_90d),
+            "roi_30d": float(profile.roi_30d),
+            "roi_7d": float(profile.roi_7d),
+            "total_trades": int(profile.total_trades),
+            "tracked": str(profile.is_tracked or "").upper() == "TRUE",
+            "disqualified": bool(profile.is_disqualified),
+            "reason": profile.disqualify_reason or "",
+        }
+
+    @staticmethod
+    def _wallet_profile_from_item(item: dict[str, Any]) -> WalletProfile:
+        first_seen = _parse_iso(item.get("first_seen_at")) or utc_now()
+        last_active = _parse_iso(item.get("last_active_at")) or first_seen
+        return WalletProfile(
+            address=str(item.get("address") or ""),
+            display_name=str(item.get("display_name")) if item.get("display_name") else None,
+            win_rate=float(item.get("win_rate") or 0.0),
+            roi_90d=float(item.get("roi_90d") or 0.0),
+            roi_30d=float(item.get("roi_30d") or 0.0),
+            roi_7d=float(item.get("roi_7d") or 0.0),
+            total_trades=int(item.get("total_trades") or 0),
+            avg_position_size_usdc=float(item.get("avg_position_size_usdc") or 0.0),
+            sharpe_ratio=float(item.get("sharpe_ratio") or 0.0),
+            market_diversity=int(item.get("market_diversity") or 0),
+            avg_hold_duration_hours=float(item.get("avg_hold_duration_hours") or 0.0),
+            first_seen_at=first_seen,
+            last_active_at=last_active,
+            score=float(item.get("score_value") or 0.0),
+            is_tracked=str(item.get("is_tracked") or "FALSE").upper(),
+            is_disqualified=bool(item.get("is_disqualified", False)),
+            disqualify_reason=str(item.get("disqualify_reason")) if item.get("disqualify_reason") else None,
+            data_source=("clob" if str(item.get("data_source") or "dune") == "clob" else "dune"),
+        )
+
+    @staticmethod
+    def _position_item_to_row(item: dict[str, Any]) -> dict[str, Any]:
+        side = str(item.get("side") or item.get("outcome") or "").upper()
+        stake_usdc = item.get("our_stake_usdc")
+        if stake_usdc is None:
+            stake_usdc = item.get("amount_usdc")
+        if stake_usdc is None:
+            stake_usdc = item.get("source_stake_usdc")
+
+        try:
+            stake_value = float(stake_usdc or 0.0)
+        except (TypeError, ValueError):
+            stake_value = 0.0
+
+        pnl_raw = item.get("pnl_usdc")
+        try:
+            pnl_value = float(pnl_raw) if pnl_raw is not None else None
+        except (TypeError, ValueError):
+            pnl_value = None
+
+        return {
+            "market_id": str(item.get("market_id") or ""),
+            "side": side,
+            "stake_usdc": stake_value,
+            "wallet": str(item.get("source_wallet") or item.get("wallet") or ""),
+            "status": str(item.get("status") or "").upper(),
+            "opened_at": item.get("opened_at"),
+            "closes_at": item.get("closes_at") or item.get("event_detected_at"),
+            "pnl_usdc": pnl_value,
+        }
 

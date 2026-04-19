@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
@@ -47,6 +48,20 @@ def _as_mapping(value: Any) -> dict[str, Any]:
     return {str(key): inner for key, inner in value.items()}
 
 
+def _resolve_env_placeholder(value: Any, *, fallback: str = "") -> str:
+    raw = str(value or "").strip()
+    if not raw:
+        return str(fallback or "").strip()
+    if raw.startswith("${") and raw.endswith("}"):
+        env_name = raw[2:-1].strip()
+        if env_name:
+            resolved = str(os.getenv(env_name, "")).strip()
+            if resolved:
+                return resolved
+        return str(fallback or "").strip()
+    return raw
+
+
 @dataclass(slots=True)
 class WalletProfile:
     address: str
@@ -54,6 +69,8 @@ class WalletProfile:
 
     win_rate: float = 0.0
     roi_90d: float = 0.0
+    roi_30d: float = 0.0
+    roi_7d: float = 0.0
     total_trades: int = 0
     avg_position_size_usdc: float = 0.0
     sharpe_ratio: float = 0.0
@@ -221,7 +238,10 @@ class WalletCopyConfig:
             bankroll_usdc=_coerce_float(payload.get("bankroll_usdc"), 300.0, 1.0),
             dynamodb_table_prefix=str(payload.get("dynamodb_table_prefix", "copy-trade")).strip()
             or "copy-trade",
-            dune_api_key=str(payload.get("dune_api_key") or getattr(settings, "dune_api_key", "") or "").strip(),
+            dune_api_key=_resolve_env_placeholder(
+                payload.get("dune_api_key"),
+                fallback=str(getattr(settings, "dune_api_key", "") or ""),
+            ),
             dune_query_id_top_traders=_coerce_int(payload.get("dune_query_id_top_traders"), 0, 0),
             dune_query_id_wallet_trades=_coerce_int(payload.get("dune_query_id_wallet_trades"), 0, 0),
             dry_run=_coerce_bool(payload.get("dry_run"), True),

@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import os
 import threading
+from pathlib import Path
 from typing import Any, cast
 
 from src.config import settings
@@ -185,7 +186,10 @@ class _WalletCopyRuntimeController:
         self._thread: threading.Thread | None = None
 
         if self._config.enabled:
-            self._runtime = WalletCopyRuntime(config=self._config)
+            self._runtime = WalletCopyRuntime(
+                config=self._config,
+                event_bus=self._bus,
+            )
 
         self._bus.subscribe("TP_POSITION_CLOSE_RESULT", self._on_tp_close_result)
 
@@ -206,7 +210,13 @@ class _WalletCopyRuntimeController:
     def stop(self) -> None:
         runtime = self._runtime
         thread = self._thread
-        if runtime is None or thread is None:
+        if runtime is None:
+            state = "DISABLED" if not bool(self._config.enabled) else "STOPPED"
+            self._publish_status(state, "wallet copy runtime not initialized")
+            return
+        if thread is None or not thread.is_alive():
+            state = "DISABLED" if not bool(self._config.enabled) else "STOPPED"
+            self._publish_status(state, "wallet copy runtime already stopped")
             return
 
         try:
@@ -216,6 +226,7 @@ class _WalletCopyRuntimeController:
 
         timeout_sec = max(5.0, float(self._config.monitor.poll_interval_sec) + 2.0)
         thread.join(timeout=timeout_sec)
+        self._thread = None
         self._publish_status("STOPPED", "wallet copy runtime stopped")
 
     def _run_loop(self) -> None:
@@ -227,6 +238,69 @@ class _WalletCopyRuntimeController:
         except Exception as exc:
             self._publish_log(f"wallet copy runtime crashed: {exc}", level="error")
             self._publish_status("ERROR", str(exc))
+
+    def toggle_enabled(self, enabled: bool, config_path: Path) -> None:
+        """Persist wallet_copy.enabled to yaml then start/stop the runtime thread."""
+        import yaml as _yaml
+        path = Path(config_path)
+        raw: dict[str, Any] = {}
+        if path.exists():
+            try:
+                raw = _yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+            except Exception:
+                raw = {}
+        if not isinstance(raw, dict):
+            raw = {}
+        wc = raw.setdefault("wallet_copy", {})
+        if not isinstance(wc, dict):
+            wc = {}
+            raw["wallet_copy"] = wc
+        wc["enabled"] = bool(enabled)
+        path.write_text(_yaml.dump(raw, allow_unicode=True, sort_keys=False), encoding="utf-8")
+        self._config = WalletCopyConfig.from_mapping(cast(dict[str, Any] | None, wc))
+
+        if bool(enabled):
+            if self._runtime is None:
+                self._runtime = WalletCopyRuntime(
+                    config=self._config,
+                    event_bus=self._bus,
+                )
+            self.start()
+            return
+
+        self.stop()
+        self._runtime = None
+        self._publish_status("DISABLED", "wallet copy runtime disabled")
+
+    def query_wallets_page(self, query_payload: dict[str, Any]) -> dict[str, Any]:
+        runtime = self._runtime
+        if runtime is None:
+            return {
+                "items": [],
+                "wallets": [],
+                "total": 0,
+                "page": 1,
+                "page_size": 50,
+                "has_more": False,
+                "sort": list(query_payload.get("sort") or []),
+                "filter": dict(query_payload.get("filter") or {"search": "", "preset": "all"}),
+            }
+        return runtime.query_wallets_page(query_payload)
+
+    def query_positions_page(self, query_payload: dict[str, Any]) -> dict[str, Any]:
+        runtime = self._runtime
+        if runtime is None:
+            return {
+                "items": [],
+                "positions": [],
+                "total": 0,
+                "page": 1,
+                "page_size": 50,
+                "has_more": False,
+                "sort": list(query_payload.get("sort") or []),
+                "filter": dict(query_payload.get("filter") or {"search": "", "preset": "all"}),
+            }
+        return runtime.query_positions_page(query_payload)
 
     def _on_tp_close_result(self, payload: Any) -> None:
         runtime = self._runtime
@@ -476,7 +550,7 @@ def main() -> None:
     from src.enrichment.signal_extractor import SignalExtractor
     from src.gui.models.control_proxy import ControlProxy
     from src.gui.models.open_orders_fetcher import OpenOrdersFetcher
-    from src.gui.panels import btc_auto, control, hedge, iching, paper, pipeline, take_profit_positions
+    from src.gui.panels import btc_auto, control, hedge, iching, paper, pipeline, take_profit_positions, wallet_copy as wallet_copy_panel
     from src.hedge import (
         HedgeCalculator,
         HedgeExecutionService,
@@ -886,6 +960,11 @@ def main() -> None:
         quick_orchestrator=hedge_quick_orchestrator,
         scanner=live_bet_scanner,
         time_checker=time_checker,
+    )
+    PANEL_REGISTRY["wallet_copy"] = wallet_copy_panel.WalletCopyPanel(
+        bus=bus,
+        controller=wallet_copy_controller,
+        control_config_path=Path("control_config.yaml"),
     )
 
     poller.start()

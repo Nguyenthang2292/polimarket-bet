@@ -5,7 +5,7 @@ import logging
 from collections import defaultdict
 from datetime import datetime, timezone
 from queue import Empty, Queue
-from typing import Any
+from typing import Any, Callable, Protocol
 
 from src.btc_auto.executor import BTCExecutor, Position
 from src.btc_auto.session_manager import BTCSessionManager, SessionState
@@ -15,11 +15,22 @@ from .decision import CopyTradeDecisionEngine, build_btca_config
 from .models import WalletCopyConfig
 from .monitor import WalletActivityMonitor
 from .repository import WalletCopyRepository
+from .query_models import TableQuery
 from .scanner import DuneWalletScanner
 from .scorer import WalletPerformanceScorer
 from .signal_generator import CopySignalGenerator, PolymarketMarketSnapshotProvider
 
 LOGGER = logging.getLogger(__name__)
+
+
+_EVENT_WALLETS_UPDATE = "WALLET_COPY_WALLETS_UPDATE"
+_EVENT_POSITIONS_UPDATE = "WALLET_COPY_POSITIONS_UPDATE"
+_EVENT_LOG_LINE = "LOG_LINE"
+
+
+class _EventBusLike(Protocol):
+    def publish(self, event_type: str, payload: Any = None) -> None:
+        ...
 
 
 class WalletCopyRuntime:
@@ -35,6 +46,8 @@ class WalletCopyRuntime:
         decision_engine: CopyTradeDecisionEngine | None = None,
         session_manager: BTCSessionManager | None = None,
         executor: BTCExecutor | None = None,
+        event_bus: _EventBusLike | None = None,
+        event_publisher: Callable[[str, Any], None] | None = None,
     ) -> None:
         self._config = config
         self._signal_queue: asyncio.Queue = asyncio.Queue()
@@ -74,6 +87,13 @@ class WalletCopyRuntime:
             config=config,
         )
 
+        # Resolve event publishing dependency via explicit constructor injection.
+        # Prefer event_bus.publish when a bus is provided, otherwise fall back to
+        # a direct callable publisher for testability/backward compatibility.
+        self._event_publisher: Callable[[str, Any], None] | None = (
+            event_bus.publish if event_bus is not None else event_publisher
+        )
+
         self._background_tasks: list[asyncio.Task[Any]] = []
         self._stopping = False
         self._tp_close_events: Queue[dict[str, Any]] = Queue()
@@ -85,15 +105,27 @@ class WalletCopyRuntime:
         self._metrics_unresolved_count = 0
         self._metrics_daily_pnl_usdc = 0.0
 
+    def query_wallets_page(self, query_payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        query = TableQuery.from_mapping(query_payload or {})
+        snapshot = self._repo.query_wallets_page(query)
+        payload = snapshot.to_mapping()
+        payload["wallets"] = list(payload.get("items") or [])
+        return payload
+
+    def query_positions_page(self, query_payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        query = TableQuery.from_mapping(query_payload or {})
+        snapshot = self._repo.query_positions_page(query)
+        payload = snapshot.to_mapping()
+        payload["positions"] = list(payload.get("items") or [])
+        return payload
+
     async def run(self) -> None:
         ensure_tables_exist(prefix=self._config.dynamodb_table_prefix)
         await self._ensure_session_started()
 
-        LOGGER.info("wallet_copy_bootstrap_start")
-        seeded = await self._scanner.bootstrap(limit=self._config.scanner.top_wallet_limit)
-        if seeded > 0:
-            self._rescore_and_update_tracked()
-        LOGGER.info("wallet_copy_bootstrap_success", extra={"wallets_seeded": seeded})
+        LOGGER.info("wallet_copy_startup_sync_start")
+        startup_summary = await self._hydrate_wallet_profiles_on_startup()
+        LOGGER.info("wallet_copy_startup_sync_complete", extra=startup_summary)
 
         self._background_tasks = [
             asyncio.create_task(self._daily_rescan_loop(), name="wallet-copy-daily-rescan"),
@@ -118,6 +150,16 @@ class WalletCopyRuntime:
         self._stopping = True
 
     def enqueue_tp_close_result(self, payload: dict[str, Any]) -> None:
+        """Nhánh C integration point — external push model.
+
+        Called by _WalletCopyRuntimeController._on_tp_close_result() whenever
+        a TP_POSITION_CLOSE_RESULT event arrives on the AppEventBus.
+        _drain_tp_close_results() processes these each main-loop tick.
+
+        Note: the main PositionTakeProfitService uses the btca DynamoDB prefix
+        and does not scan copy-trade positions automatically. A dedicated TP
+        service for the copy-trade prefix can be wired in Phase 2.
+        """
         if isinstance(payload, dict):
             self._tp_close_events.put({str(k): v for k, v in payload.items()})
 
@@ -177,6 +219,7 @@ class WalletCopyRuntime:
         self._session_manager.set_active_position(position_payload)
         self._repo.record_copy_position_open(event=event, position=position)
         self._metrics_open_positions = 1
+        self._publish_positions_snapshot()
         LOGGER.info(
             "wallet_copy_order_opened",
             extra={
@@ -239,6 +282,7 @@ class WalletCopyRuntime:
                 "wallet_copy_unresolved_reconciled",
                 extra={"count": reconciled, "remaining": self._metrics_unresolved_count},
             )
+            self._publish_positions_snapshot()
 
     def _drain_tp_close_results(self) -> None:
         processed = 0
@@ -325,6 +369,7 @@ class WalletCopyRuntime:
         self._metrics_daily_pnl_usdc += float(pnl_usdc)
         self._metrics_open_positions = 1 if self._has_active_position() else 0
         self._metrics_unresolved_count = len(self._repo.get_unresolved_positions())
+        self._publish_positions_snapshot()
 
         LOGGER.info(
             "wallet_copy_order_closed",
@@ -338,6 +383,42 @@ class WalletCopyRuntime:
         if stop_reason:
             LOGGER.info("wallet_copy_session_stopped", extra={"reason": stop_reason})
         return True
+
+    def _publish_event(self, event: str, payload: Any) -> None:
+        if self._event_publisher is not None:
+            try:
+                self._event_publisher(event, payload)
+            except Exception:
+                pass
+
+    def _publish_runtime_log(self, message: str, *, level: str = "info") -> None:
+        self._publish_event(
+            _EVENT_LOG_LINE,
+            {
+                "scope": "wallet_copy",
+                "source": "wallet_copy_runtime",
+                "level": str(level or "info"),
+                "message": str(message),
+            },
+        )
+
+    def _publish_wallets_update(self) -> None:
+        try:
+            payload = self.query_wallets_page({"page": 1, "page_size": 50, "sort": [], "filter": {"preset": "all", "search": ""}})
+            self._publish_event(_EVENT_WALLETS_UPDATE, payload)
+        except Exception:
+            pass
+
+    def _publish_positions_snapshot(self) -> None:
+        try:
+            payload = self.query_positions_page({"page": 1, "page_size": 50, "sort": [], "filter": {"preset": "all", "search": ""}})
+            self._publish_event(_EVENT_POSITIONS_UPDATE, payload)
+        except Exception:
+            pass
+
+    def _publish_positions_update(self) -> None:
+        """Backward compatible alias for older tests/call sites."""
+        self._publish_positions_snapshot()
 
     def _rescore_and_update_tracked(self) -> None:
         profiles = self._repo.list_all_wallet_profiles()
@@ -371,11 +452,40 @@ class WalletCopyRuntime:
                     "removed": max(len(before_tracked - after_tracked), 0),
                 },
             )
+        self._publish_wallets_update()
+
+    async def _hydrate_wallet_profiles_on_startup(self) -> dict[str, int]:
+        limit = self._config.scanner.top_wallet_limit
+        seeded = await self._scanner.bootstrap(limit=limit)
+        rescanned = 0
+
+        if seeded > 0:
+            self._rescore_and_update_tracked()
+        else:
+            # DB already has data — publish immediately so UI shows something,
+            # then fetch fresh data from Dune and re-publish.
+            self._rescore_and_update_tracked()
+            try:
+                updated = await self._scanner.daily_rescan(limit=limit)
+            except Exception as exc:
+                LOGGER.warning("wallet_copy_startup_rescan_failed", extra={"error": str(exc)})
+                self._publish_runtime_log(f"wallet copy startup rescan failed: {exc}", level="warning")
+            else:
+                rescanned = len(updated)
+                LOGGER.info(
+                    "wallet_copy_startup_rescan_success",
+                    extra={"updated_wallets": rescanned},
+                )
+                self._rescore_and_update_tracked()
+
+        return {"wallets_seeded": int(seeded), "wallets_rescanned": int(rescanned)}
 
     async def _daily_rescan_loop(self) -> None:
         while not self._stopping:
             interval_sec = max(float(self._config.scanner.rescan_interval_hours) * 3600.0, 1.0)
             await asyncio.sleep(interval_sec)
+            if self._stopping:
+                break
             try:
                 LOGGER.info("wallet_copy_daily_rescan_start")
                 updated = await self._scanner.daily_rescan(limit=self._config.scanner.top_wallet_limit)
@@ -386,6 +496,7 @@ class WalletCopyRuntime:
                 )
             except Exception as exc:
                 LOGGER.warning("wallet_copy_daily_rescan_failed", extra={"error": str(exc)})
+                self._publish_runtime_log(f"wallet copy daily rescan failed: {exc}", level="warning")
 
     def _has_active_position(self) -> bool:
         state = self._session_manager.get_state()
