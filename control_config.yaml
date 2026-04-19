@@ -1,0 +1,84 @@
+risk_profile: BALANCED
+dry_run: false
+martingale_enabled: true
+paper_mode: false
+martingale_strategy: DALEMBERT
+sports_max_horizon_hours: 24
+live_orders_refresh_sec: 5
+maker_repost_timeout_sec: 60
+maker_reprice_ticks: 2
+tp_pos_enabled: true
+tp_pos_target_pct: 150.0
+tp_pos_slippage_pct: 5.0
+tp_pos_scan_interval_sec: 5
+tp_pos_retry_max: 3
+tp_pos_retry_backoff_sec: 1.0
+tp_pos_fast_scan_interval_ms: 250
+tp_pos_degraded_alert_sec: 60.0
+tp_pos_allow_stale_quote_close: true
+hedge:
+  hybrid:
+    feature_flag: false
+    debug_dual_values: false
+    ev_weight: 0.7
+    hrs_weight: 0.3
+    mc_weight: 0.2
+    execute_threshold: 0.48
+    strong_threshold: 0.68
+    ev_sigmoid_k: 20.0
+    delta_cap_min: 0.03
+    delta_cap_max: 0.15
+  sizing:
+    default_mode: balanced
+    aggressive:
+      base_tilt: 0.05
+      edge_multiplier: 0.5
+      tilt_min: 0.05
+      tilt_max: 0.2
+    safestest:
+      min_high_prob_weight: 0.5
+      max_high_prob_weight: 0.95
+      breakeven_tolerance_usdc: 0.25
+  monte_carlo:
+    enabled: true
+    interactive_paths: 1000
+    candidate_steps_per_side: 4
+    prob_sigma_min: 0.01
+    prob_sigma_hrs: 0.06
+    prob_sigma_drift: 0.25
+    slippage_multiplier_min: 0.5
+    slippage_multiplier_mode: 1.0
+    slippage_multiplier_max: 1.5
+    fee_jitter_pct: 0.1
+    mc_p50_sigmoid_k: 10.0
+    mc_cvar_sigmoid_k: 10.0
+wallet_copy:
+  enabled: true
+  bankroll_usdc: 300
+  dynamodb_table_prefix: copy-trade
+  dune_api_key: ${DUNE_API_KEY}
+  dune_query_id_top_traders: 0
+  dune_query_id_wallet_trades: 0
+  dry_run: true
+  scanner:
+    top_wallet_limit: 500
+    track_top_n: 50
+    rescan_interval_hours: 24
+    min_score_to_track: 70.0
+  monitor:
+    poll_interval_sec: 30
+    min_source_position_usdc: 500
+  signal:
+    min_liquidity_usdc: 5000
+    min_hours_to_resolution: 4
+    max_price_drift_pct: 5
+    dedup_window_minutes: 60
+  sizing:
+    base_copy_ratio: 0.05
+    max_copy_ratio: 0.15
+    max_single_bet_usdc: 30
+    min_bet_usdc: 1
+  exit:
+    take_profit_pct: 130
+    stop_loss_pct: 40
+    unresolved_grace_sec: 3600
