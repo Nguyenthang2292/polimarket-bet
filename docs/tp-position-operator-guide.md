@@ -87,6 +87,24 @@ Expected behavior in dry-run:
 
 These metrics should be collected from TP scanner logs/events and dashboarded for operations.
 
+## 7) Headless WCOPY Deploy + Telegram Monitoring
+
+For 24/7 headless operation on EC2:
+
+1. Build image with `Dockerfile.wcopy`.
+2. Copy image archive and run `scripts/deploy_wcopy.sh`.
+3. Ensure container is started with `--restart unless-stopped`.
+4. Verify:
+   - `docker ps --filter name=wcopy`
+   - `docker logs --tail 200 wcopy`
+   - Telegram receives signal/trade/error events and periodic summary.
+
+Required env vars on server `.env`:
+
+- `TELEGRAM_BOT_TOKEN`
+- `TELEGRAM_CHAT_ID`
+- `TELEGRAM_SUMMARY_INTERVAL_SEC` (default `3600`)
+
 ## 8) Wallet Copy-Trade Operations
 
 When `wallet_copy.enabled=true`, the copy runtime runs in parallel and uses the same
@@ -105,3 +123,31 @@ Recommended canary:
 - Day 1: `track_top_n=1..3`
 - Day 2-3: `track_top_n=5`
 - Day 4+: increase gradually if unresolved queue remains stable.
+
+## 9) GitHub Actions Secrets (WCOPY Deploy)
+
+Required repository secrets:
+
+- `EC2_HOST` (Elastic IP / DNS)
+- `EC2_SSH_KEY` (private key used by runner)
+- `EC2_USER` (optional, default `ec2-user`)
+
+Rotation procedure:
+
+1. Create new EC2 keypair and update `~/.ssh/authorized_keys`.
+2. Update `EC2_SSH_KEY` in GitHub Secrets.
+3. If host changed, update `EC2_HOST`.
+4. Trigger one deploy and verify `docker ps --filter name=wcopy`.
+
+## 10) Rollback Runbook (Headless WCOPY)
+
+Rollback to previous known-good image tag:
+
+1. SSH into EC2 host.
+2. Stop/remove current container.
+3. Run previous tag:
+   - `WCOPY_IMAGE_TAG=wcopy:<previous_sha> ~/wcopy/deploy_wcopy.sh ~/wcopy/wcopy.tar.gz`
+4. Verify:
+   - `docker ps --filter name=wcopy`
+   - `docker logs --tail 200 wcopy`
+   - Telegram receives signal/summary again.

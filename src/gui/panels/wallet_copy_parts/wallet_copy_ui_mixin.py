@@ -166,6 +166,9 @@ class WalletCopyUIMixin:
             dpg.add_table_column(label="tracked", width_fixed=True, init_width_or_weight=70)
             dpg.add_table_column(label="disqualified", width_fixed=True, init_width_or_weight=90)
             dpg.add_table_column(label="reason", width_fixed=False)
+            dpg.add_table_column(label="wallet_pos", width_fixed=False)
+            dpg.add_table_column(label="copy_pos", width_fixed=False)
+            dpg.add_table_column(label="time_left", width_fixed=True, init_width_or_weight=70)
 
     def _refresh_wallets_state_view(self) -> None:
         state = self._wc_wallets_state
@@ -227,6 +230,9 @@ class WalletCopyUIMixin:
             tracked = bool(wallet.get("tracked"))
             disqualified = bool(wallet.get("disqualified"))
             reason = str(wallet.get("reason") or "")
+            wallet_pos = str(wallet.get("wallet_pos") or "-")
+            copy_pos = str(wallet.get("copy_pos") or "-")
+            time_left = str(wallet.get("time_left") or "-")
             with dpg.table_row(parent="wc_wallets_table"):
                 dpg.add_text(self._truncate(address, 26))
                 dpg.add_text(f"{score:.2f}")
@@ -238,6 +244,9 @@ class WalletCopyUIMixin:
                 dpg.add_text("TRUE" if tracked else "FALSE", color=(100, 220, 100) if tracked else (160, 160, 160))
                 dpg.add_text("TRUE" if disqualified else "FALSE", color=(220, 80, 80) if disqualified else (160, 160, 160))
                 dpg.add_text(self._truncate(reason, 34))
+                dpg.add_text(self._truncate(wallet_pos, 30))
+                dpg.add_text(self._truncate(copy_pos, 24))
+                dpg.add_text(time_left, color=(100, 220, 100) if time_left != "-" else (160, 160, 160))
 
     # Positions panel
     def _build_positions_panel(self) -> None:

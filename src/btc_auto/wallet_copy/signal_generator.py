@@ -111,6 +111,17 @@ class CopySignalGenerator:
                 return None
 
         event.resolve_time = market.resolve_time
+        LOGGER.info(
+            "wallet_copy_signal_accepted",
+            extra={
+                "wallet": event.wallet_address,
+                "market_id": event.market_id,
+                "side": event.side,
+                "entry_price": round(float(event.entry_price), 4),
+                "size_usdc": round(float(event.size_usdc), 2),
+                "wallet_score": round(float(event.wallet_score), 1),
+            },
+        )
         return event
 
     def consume_last_reject_reason(self) -> str | None:

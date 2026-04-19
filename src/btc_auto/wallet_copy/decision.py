@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import logging
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any, Literal
+
+LOGGER = logging.getLogger(__name__)
 
 from src.btc_auto import BTCAutoConfig, SignalResult
 from src.btc_auto.executor import BTCExecutor, Position
@@ -38,7 +41,17 @@ def compute_copy_stake(
 
     raw_stake = float(source_stake) * copy_ratio
     capped = min(raw_stake, float(config.sizing.max_single_bet_usdc), float(our_bankroll))
-    return max(float(config.sizing.min_bet_usdc), capped)
+    final = max(float(config.sizing.min_bet_usdc), capped)
+    LOGGER.info(
+        "wallet_copy_stake_computed",
+        extra={
+            "source_stake_usdc": round(source_stake, 2),
+            "wallet_score": round(wallet_score, 1),
+            "copy_ratio": round(copy_ratio, 3),
+            "stake_usdc": round(final, 2),
+        },
+    )
+    return final
 
 
 @dataclass(slots=True)

@@ -142,9 +142,47 @@ class WalletCopyRepository:
             total += int(response.get("Count", 0) or 0)
         return total
 
+    def get_wallet_position_summary(self) -> dict[str, dict[str, Any]]:
+        """Return per-wallet position summary for Wallets table enrichment."""
+        copy_by_wallet: dict[str, dict[str, Any]] = {}
+        for item in self.get_copy_positions_snapshot():
+            wallet = str(item.get("source_wallet") or "")
+            if wallet and wallet not in copy_by_wallet:
+                copy_by_wallet[wallet] = item
+
+        trades_by_wallet: dict[str, list[dict[str, Any]]] = {}
+        for raw_item in self._scan_all(self._wallet_trades):
+            item = cast(dict[str, Any], _to_plain(raw_item))
+            if str(item.get("outcome") or "").upper() != "OPEN":
+                continue
+            if item.get("closed_at"):
+                continue
+            wallet = str(item.get("wallet_address") or "")
+            if wallet:
+                trades_by_wallet.setdefault(wallet, []).append(item)
+
+        now = utc_now()
+        result: dict[str, dict[str, Any]] = {}
+        for wallet in set(copy_by_wallet) | set(trades_by_wallet):
+            copy_text, time_left_sec = _format_copy_pos(copy_by_wallet.get(wallet), now)
+            result[wallet] = {
+                "wallet_pos": _format_wallet_pos(trades_by_wallet.get(wallet, [])),
+                "copy_pos": copy_text,
+                "time_left_sec": time_left_sec,
+            }
+        return result
+
     def query_wallets_page(self, query: TableQuery) -> PageSnapshot:
         profiles = self.list_all_wallet_profiles()
-        rows = [self._wallet_profile_to_row(profile) for profile in profiles]
+        position_summary = self.get_wallet_position_summary()
+        rows = []
+        for profile in profiles:
+            row = self._wallet_profile_to_row(profile)
+            summary = position_summary.get(profile.address, {})
+            row["wallet_pos"] = str(summary.get("wallet_pos") or "-")
+            row["copy_pos"] = str(summary.get("copy_pos") or "-")
+            row["time_left"] = _format_time_left(int(summary.get("time_left_sec") or 0))
+            rows.append(row)
         return build_wallets_page(rows, query)
 
     # ------------------------------------------------------------------
@@ -214,6 +252,7 @@ class WalletCopyRepository:
         order_id = str(getattr(position, "order_id", "") or "")
         if not order_id:
             return
+        closes_at_val = getattr(position, "closes_at", None)
         payload: dict[str, Any] = {
             "id": order_id,
             "sk": "#POS",
@@ -231,6 +270,7 @@ class WalletCopyRepository:
             "fill_price": None,
             "status": "PENDING",
             "opened_at": utc_now().isoformat(),
+            "closes_at": closes_at_val.isoformat() if isinstance(closes_at_val, datetime) else None,
             "event_detected_at": event.detected_at.isoformat(),
         }
         self._copy_positions.put_item(
@@ -424,4 +464,38 @@ class WalletCopyRepository:
             "closes_at": item.get("closes_at") or item.get("event_detected_at"),
             "pnl_usdc": pnl_value,
         }
+
+
+def _format_wallet_pos(trades: list[dict[str, Any]]) -> str:
+    parts: list[str] = []
+    for trade in sorted(trades, key=lambda t: str(t.get("opened_at") or ""), reverse=True):
+        side = str(trade.get("side") or "").upper()
+        stake = float(trade.get("stake_usdc") or 0.0)
+        if side and stake > 0:
+            parts.append(f"{side} ${stake:.0f}")
+    return " / ".join(parts) if parts else "-"
+
+
+def _format_copy_pos(item: dict[str, Any] | None, now: datetime) -> tuple[str, int]:
+    if item is None:
+        return "-", 0
+    side = str(item.get("side") or "").upper()
+    stake = float(item.get("our_stake_usdc") or 0.0)
+    status = str(item.get("status") or "PENDING").upper()
+    pnl_raw = item.get("pnl_usdc")
+    pnl_str = f" {float(pnl_raw):+.1f}" if pnl_raw is not None else ""
+    label = f"{side} ${stake:.0f}{pnl_str} {status}" if side else f"${stake:.0f} {status}"
+    closes_at = _parse_iso(item.get("closes_at"))
+    if closes_at is None:
+        return label, 0
+    remaining = max(int((closes_at - now).total_seconds()), 0)
+    return label, remaining
+
+
+def _format_time_left(seconds: int) -> str:
+    if seconds <= 0:
+        return "-"
+    h, rem = divmod(int(seconds), 3600)
+    m = rem // 60
+    return f"{h}h{m:02d}m" if h > 0 else f"{m}m"
 

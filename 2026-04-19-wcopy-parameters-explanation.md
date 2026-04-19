@@ -7,7 +7,7 @@ Tài liệu này tổng hợp đầy đủ phần giải thích cho các cột t
 Score được tính từ 5 thành phần đã chuẩn hóa về khoảng [0, 1], sau đó nhân trọng số và quy đổi sang thang 100:
 
 - win_score: từ win_rate
-- roi_score: từ roi_90d
+- roi_score: từ trung bình có trọng số roi_90d / roi_30d / roi_7d
 - sharpe_score: từ sharpe_ratio
 - consistency: độ đều đặn hoạt động theo thời gian
 - diversity_score: độ đa dạng thị trường
@@ -19,10 +19,17 @@ Score = round(100 *(0.35* win_score + 0.25 *roi_score + 0.20* sharpe_score + 0.1
 Chi tiết chuẩn hóa:
 
 - win_score = clamp(win_rate, 0, 1)
-- roi_score = clamp(roi_90d / 2.0, 0, 1)
+- roi_combined = roi_90d * 0.5 + roi_30d * 0.3 + roi_7d * 0.2
+- roi_score = clamp(roi_combined / 2.0, 0, 1)
 - sharpe_score = clamp(sharpe_ratio / 3.0, 0, 1)
 - consistency = clamp((total_trades / days_since_first / 2.0), 0, 1)
 - diversity_score = clamp(market_diversity / 30.0, 0, 1)
+
+Lý do dùng trọng số 50/30/20 cho roi:
+
+- roi_90d (50%): phản ánh hiệu suất dài hạn ổn định
+- roi_30d (30%): xu hướng trung hạn
+- roi_7d (20%): tín hiệu ngắn hạn, biến động cao hơn nên trọng số thấp hơn
 
 Lưu ý quan trọng:
 
@@ -49,7 +56,7 @@ Nếu không thỏa, tracked = FALSE.
 
 Giá trị config hiện tại trong control_config.yaml:
 
-- track_top_n = 10
+- track_top_n = 50
 - min_score_to_track = 70.0
 
 Nguồn code:
@@ -63,13 +70,20 @@ Nguồn code:
 
 Disqualified = TRUE nghĩa là wallet bị loại theo bộ rule chất lượng tối thiểu.
 
-Các rule hiện tại:
+Các rule hiện tại (theo thứ tự kiểm tra, rule đầu tiên fail = reason):
 
-- history_too_short: total_trades < 20
+- history_too_short: total_trades < 30
 - inactive_30d: không hoạt động quá 30 ngày
-- single_market: market_diversity < 3
+- single_market: market_diversity < 5
 - win_rate_too_low: win_rate < 0.55
-- roi_negative: roi_90d < 0.0
+- roi_negative_7d: roi_7d < 0.0 (tín hiệu ngắn hạn xấu — luôn loại)
+- roi_negative_medium: roi_30d < 0.0 VÀ roi_90d < 0.0 (cả trung hạn lẫn dài hạn đều âm)
+
+Ghi chú về logic roi_negative:
+
+- roi_negative_7d được kiểm tra trước — nếu tuần gần nhất lỗ là tín hiệu đủ mạnh để loại ngay.
+- roi_negative_medium yêu cầu CẢ HAI roi_30d VÀ roi_90d cùng âm. Nếu chỉ một trong hai âm thì wallet không bị loại bởi rule này.
+- Một wallet có roi_90d âm nhưng roi_30d dương và roi_7d dương sẽ KHÔNG bị disqualified — đây là trường hợp phục hồi đang diễn ra.
 
 Khi bị disqualified:
 
@@ -103,11 +117,14 @@ Nguồn code:
 
 Bảng mapping gợi ý hiển thị thân thiện cho người dùng:
 
-- history_too_short: Lịch sử giao dịch chưa đủ (ít hơn 20 lệnh)
-- inactive_30d: Vì không hoạt động quá 30 ngày gần đây
-- single_market: Do đa dạng thị trường thấp (dưới 3 thị trường)
-- win_rate_too_low: Tỉ lệ thắng thấp (dưới 55%)
-- roi_negative: ROI 90 ngày đang âm
+| Reason code | Nhãn thân thiện |
+|---|---|
+| history_too_short | Lịch sử giao dịch chưa đủ (ít hơn 30 lệnh) |
+| inactive_30d | Không hoạt động quá 30 ngày gần đây |
+| single_market | Đa dạng thị trường thấp (dưới 5 thị trường) |
+| win_rate_too_low | Tỉ lệ thắng thấp (dưới 55%) |
+| roi_negative_7d | ROI 7 ngày gần nhất đang âm |
+| roi_negative_medium | ROI trung hạn và dài hạn cùng âm (30d + 90d) |
 
 Gợi ý UX:
 
@@ -118,7 +135,10 @@ Gợi ý UX:
 
 Ngoài cột reason của bảng Wallets, UI WCOPY còn có reason trong status bar runtime (RUNNING/STOPPED/ERROR/DISABLED | reason).
 
-Reason này là thông điệp trạng thái runtime, khác hoàn toàn với disqualify_reason của từng wallet.
+Reason này là thông điệp trạng thái runtime, khác hoàn toàn với disqualify_reason của từng wallet:
+
+- disqualify_reason (bảng Wallets): mã rule chất lượng của từng wallet, ví dụ roi_negative_7d
+- status bar reason: thông điệp trạng thái hệ thống, ví dụ "Started by user" hoặc mô tả lỗi runtime
 
 Nguồn code:
 

@@ -75,10 +75,31 @@ class WalletActivityMonitor:
 
             size_usdc = float(snap.get("size", 0.0)) * float(snap.get("price", 0.0))
             if size_usdc < self._min_position_size_usdc:
+                LOGGER.info(
+                    "wallet_copy_position_skipped_too_small",
+                    extra={
+                        "wallet": address,
+                        "market_id": market_id,
+                        "size_usdc": round(size_usdc, 2),
+                        "min_usdc": self._min_position_size_usdc,
+                    },
+                )
                 continue
 
             profile = self._repo.get_wallet_profile(address)
             side = cast(Literal["YES", "NO"], str(snap.get("side") or "YES"))
+            wallet_score = float(profile.score) if profile is not None else 70.0
+            LOGGER.info(
+                "wallet_copy_position_detected",
+                extra={
+                    "wallet": address,
+                    "market_id": market_id,
+                    "side": side,
+                    "size_usdc": round(size_usdc, 2),
+                    "entry_price": round(float(snap.get("price") or 0.0), 4),
+                    "wallet_score": round(wallet_score, 1),
+                },
+            )
             event = NewPositionEvent(
                 wallet_address=address,
                 market_id=market_id,
@@ -87,7 +108,7 @@ class WalletActivityMonitor:
                 size_usdc=size_usdc,
                 entry_price=float(snap.get("price") or 0.0),
                 detected_at=now,
-                wallet_score=float(profile.score) if profile is not None else 70.0,
+                wallet_score=wallet_score,
             )
             events.append(event)
 

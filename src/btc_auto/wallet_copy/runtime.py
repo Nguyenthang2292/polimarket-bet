@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections import defaultdict
-from datetime import datetime, timezone
+from collections import defaultdict, deque
+from datetime import datetime, timedelta, timezone
 from queue import Empty, Queue
 from typing import Any, Callable, Protocol
 
@@ -19,6 +19,7 @@ from .query_models import TableQuery
 from .scanner import DuneWalletScanner
 from .scorer import WalletPerformanceScorer
 from .signal_generator import CopySignalGenerator, PolymarketMarketSnapshotProvider
+from src.notifications import TelegramNotifier
 
 LOGGER = logging.getLogger(__name__)
 
@@ -26,6 +27,7 @@ LOGGER = logging.getLogger(__name__)
 _EVENT_WALLETS_UPDATE = "WALLET_COPY_WALLETS_UPDATE"
 _EVENT_POSITIONS_UPDATE = "WALLET_COPY_POSITIONS_UPDATE"
 _EVENT_LOG_LINE = "LOG_LINE"
+
 
 
 class _EventBusLike(Protocol):
@@ -48,9 +50,12 @@ class WalletCopyRuntime:
         executor: BTCExecutor | None = None,
         event_bus: _EventBusLike | None = None,
         event_publisher: Callable[[str, Any], None] | None = None,
+        telegram_notifier: TelegramNotifier | None = None,
+        telegram_summary_interval_sec: float = 3600.0,
     ) -> None:
         self._config = config
         self._signal_queue: asyncio.Queue = asyncio.Queue()
+        self._runtime_started_at = datetime.now(timezone.utc)
 
         self._repo = repo or WalletCopyRepository(prefix=config.dynamodb_table_prefix)
         self._scorer = scorer or WalletPerformanceScorer()
@@ -98,6 +103,13 @@ class WalletCopyRuntime:
         self._stopping = False
         self._tp_close_events: Queue[dict[str, Any]] = Queue()
         self._settled_order_ids: set[str] = set()
+        self._telegram_notifier = telegram_notifier
+        self._telegram_summary_interval_sec = max(float(telegram_summary_interval_sec), 0.01)
+        self._summary_window_seconds = 3600.0
+        self._telegram_signal_events: deque[datetime] = deque()
+        self._telegram_trade_events: deque[datetime] = deque()
+        self._telegram_trade_pnl_events: deque[tuple[datetime, float]] = deque()
+        self._telegram_error_events: deque[datetime] = deque()
 
         self._metrics_signal_reject_total: dict[str, int] = defaultdict(int)
         self._metrics_tracked_count = 0
@@ -122,6 +134,7 @@ class WalletCopyRuntime:
     async def run(self) -> None:
         ensure_tables_exist(prefix=self._config.dynamodb_table_prefix)
         await self._ensure_session_started()
+        self._runtime_started_at = datetime.now(timezone.utc)
 
         LOGGER.info("wallet_copy_startup_sync_start")
         startup_summary = await self._hydrate_wallet_profiles_on_startup()
@@ -131,6 +144,10 @@ class WalletCopyRuntime:
             asyncio.create_task(self._daily_rescan_loop(), name="wallet-copy-daily-rescan"),
             asyncio.create_task(self._monitor.run(), name="wallet-copy-monitor"),
         ]
+        if self._telegram_notifier is not None:
+            self._background_tasks.append(
+                asyncio.create_task(self._telegram_summary_loop(), name="wallet-copy-telegram-summary")
+            )
 
         try:
             while not self._stopping:
@@ -139,12 +156,16 @@ class WalletCopyRuntime:
                 await self._process_entry_once()
                 self._metrics_open_positions = 1 if self._has_active_position() else 0
                 await asyncio.sleep(max(float(self._config.monitor.poll_interval_sec), 1.0))
+        except Exception as exc:
+            self._publish_runtime_log(f"wallet copy runtime error: {exc}", level="error")
+            raise
         finally:
             self._monitor.stop()
             for task in self._background_tasks:
                 task.cancel()
             await asyncio.gather(*self._background_tasks, return_exceptions=True)
             self._background_tasks = []
+            self._shutdown_telegram_notifier()
 
     async def stop(self) -> None:
         self._stopping = True
@@ -197,6 +218,13 @@ class WalletCopyRuntime:
                 )
             return
 
+        wallet_short = str(event.wallet_address)[:10] + "..."
+        self._publish_runtime_log(
+            f"signal detected: wallet={wallet_short} market={event.market_id[:14]}... side={event.side}"
+            f" size=${event.size_usdc:.1f} score={event.wallet_score:.1f}",
+            level="signal",
+        )
+
         bankroll = float(self._session_manager.get_state().capital_current)
         position = await self._decision.decide_and_execute(
             event=event,
@@ -228,6 +256,11 @@ class WalletCopyRuntime:
                 "order_id": position.order_id,
                 "stake_usdc": float(position.amount_usdc),
             },
+        )
+        self._publish_runtime_log(
+            f"order opened: wallet={wallet_short} market={event.market_id[:14]}..."
+            f" side={event.side} stake=${float(position.amount_usdc):.2f} order={position.order_id[:10]}...",
+            level="trade",
         )
 
     async def _handle_active_position_exit(self, state: SessionState) -> None:
@@ -380,6 +413,11 @@ class WalletCopyRuntime:
                 "daily_pnl_usdc": self._metrics_daily_pnl_usdc,
             },
         )
+        self._record_trade_pnl(float(pnl_usdc))
+        self._publish_runtime_log(
+            f"order closed: order={normalized_order_id[:10]}... pnl=${float(pnl_usdc):+.2f} source={source}",
+            level="trade",
+        )
         if stop_reason:
             LOGGER.info("wallet_copy_session_stopped", extra={"reason": stop_reason})
         return True
@@ -392,15 +430,112 @@ class WalletCopyRuntime:
                 pass
 
     def _publish_runtime_log(self, message: str, *, level: str = "info") -> None:
+        normalized_level = str(level or "info").strip().lower()
         self._publish_event(
             _EVENT_LOG_LINE,
             {
                 "scope": "wallet_copy",
                 "source": "wallet_copy_runtime",
-                "level": str(level or "info"),
+                "level": normalized_level,
                 "message": str(message),
             },
         )
+        self._record_telegram_event(level=normalized_level)
+        if normalized_level not in {"signal", "trade", "error"}:
+            return
+        notifier = self._telegram_notifier
+        if notifier is None:
+            return
+        try:
+            notifier.send_async(str(message), level=normalized_level)
+        except Exception:
+            LOGGER.warning("wallet_copy_telegram_send_async_failed", exc_info=True)
+
+    def _record_telegram_event(self, *, level: str, pnl_usdc: float | None = None) -> None:
+        now = datetime.now(timezone.utc)
+        normalized = str(level or "").strip().lower()
+        if normalized == "signal":
+            self._telegram_signal_events.append(now)
+        elif normalized == "trade":
+            self._telegram_trade_events.append(now)
+            if pnl_usdc is not None:
+                self._telegram_trade_pnl_events.append((now, float(pnl_usdc)))
+        elif normalized == "error":
+            self._telegram_error_events.append(now)
+        self._trim_summary_windows(now)
+
+    def _trim_summary_windows(self, now: datetime) -> None:
+        cutoff = now - timedelta(seconds=self._summary_window_seconds)
+        while self._telegram_signal_events and self._telegram_signal_events[0] < cutoff:
+            self._telegram_signal_events.popleft()
+        while self._telegram_trade_events and self._telegram_trade_events[0] < cutoff:
+            self._telegram_trade_events.popleft()
+        while self._telegram_error_events and self._telegram_error_events[0] < cutoff:
+            self._telegram_error_events.popleft()
+        while self._telegram_trade_pnl_events and self._telegram_trade_pnl_events[0][0] < cutoff:
+            self._telegram_trade_pnl_events.popleft()
+
+    def _record_trade_pnl(self, pnl_usdc: float) -> None:
+        now = datetime.now(timezone.utc)
+        self._telegram_trade_pnl_events.append((now, float(pnl_usdc)))
+        self._trim_summary_windows(now)
+
+    async def _telegram_summary_loop(self) -> None:
+        while not self._stopping:
+            await asyncio.sleep(self._telegram_summary_interval_sec)
+            if self._stopping:
+                break
+            try:
+                self._publish_periodic_summary()
+            except Exception:
+                LOGGER.warning("wallet_copy_periodic_summary_failed", exc_info=True)
+
+    def _publish_periodic_summary(self) -> None:
+        notifier = self._telegram_notifier
+        if notifier is None:
+            return
+        now = datetime.now(timezone.utc)
+        self._trim_summary_windows(now)
+        message = TelegramNotifier.format_periodic_summary(
+            tracked_wallets=self._count_tracked_wallets(),
+            signals_1h=len(self._telegram_signal_events),
+            trades_1h=len(self._telegram_trade_events),
+            pnl_1h=sum(value for _, value in self._telegram_trade_pnl_events),
+            open_positions=1 if self._has_active_position() else 0,
+            errors_1h=len(self._telegram_error_events),
+            uptime=self._format_uptime(now),
+            generated_at=now,
+        )
+        notifier.send_async(message, level="info")
+
+    def _count_tracked_wallets(self) -> int:
+        try:
+            profiles = self._repo.list_all_wallet_profiles()
+        except Exception:
+            return int(self._metrics_tracked_count)
+        return sum(1 for profile in profiles if str(getattr(profile, "is_tracked", "")).upper() == "TRUE")
+
+    def _format_uptime(self, now: datetime) -> str:
+        elapsed = max((now - self._runtime_started_at).total_seconds(), 0.0)
+        total_minutes = int(elapsed // 60)
+        hours = total_minutes // 60
+        minutes = total_minutes % 60
+        if hours <= 0:
+            return f"{minutes}m"
+        return f"{hours}h{minutes:02d}m"
+
+    def _shutdown_telegram_notifier(self) -> None:
+        notifier = self._telegram_notifier
+        if notifier is None:
+            return
+        try:
+            notifier.flush(timeout_sec=5.0)
+        except Exception:
+            LOGGER.warning("wallet_copy_telegram_flush_failed", exc_info=True)
+        try:
+            notifier.close(timeout_sec=5.0)
+        except Exception:
+            LOGGER.warning("wallet_copy_telegram_close_failed", exc_info=True)
 
     def _publish_wallets_update(self) -> None:
         try:

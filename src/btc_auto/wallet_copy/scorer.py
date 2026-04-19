@@ -12,14 +12,19 @@ def utc_now() -> datetime:
 
 
 DISQUALIFY_RULES: list[tuple[str, Callable[[WalletProfile], bool]]] = [
-    ("history_too_short", lambda profile: int(profile.total_trades) < 20),
+    ("history_too_short", lambda profile: int(profile.total_trades) < 30),
     (
         "inactive_30d",
         lambda profile: (utc_now() - profile.last_active_at).days > 30,
     ),
-    ("single_market", lambda profile: int(profile.market_diversity) < 3),
+    ("single_market", lambda profile: int(profile.market_diversity) < 5),
     ("win_rate_too_low", lambda profile: float(profile.win_rate) < 0.55),
-    ("roi_negative", lambda profile: float(profile.roi_90d) < 0.0),
+    ("roi_negative_7d", lambda profile: float(profile.roi_7d) < 0.0),
+    (
+        "roi_negative_medium",
+        lambda profile: float(profile.roi_30d) < 0.0 and float(profile.roi_90d) < 0.0,
+    ),
+    ("roi_30d_severe", lambda profile: float(profile.roi_30d) < -0.5),
 ]
 
 
@@ -31,7 +36,12 @@ def _consistency_score(profile: WalletProfile) -> float:
 
 def score_wallet(profile: WalletProfile) -> float:
     win_score = max(0.0, min(float(profile.win_rate), 1.0))
-    roi_score = max(0.0, min(float(profile.roi_90d) / 2.0, 1.0))
+    roi_combined = (
+        float(profile.roi_90d) * 0.5
+        + float(profile.roi_30d) * 0.3
+        + float(profile.roi_7d) * 0.2
+    )
+    roi_score = max(0.0, min(roi_combined / 2.0, 1.0))
     sharpe_score = max(0.0, min(float(profile.sharpe_ratio) / 3.0, 1.0))
     consistency = _consistency_score(profile)
     diversity_score = max(0.0, min(float(profile.market_diversity) / 30.0, 1.0))

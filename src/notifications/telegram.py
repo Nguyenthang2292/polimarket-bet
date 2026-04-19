@@ -1,0 +1,296 @@
+from __future__ import annotations
+
+import logging
+import threading
+import time
+from collections import deque
+from datetime import datetime, timezone
+from queue import Empty, Full, Queue
+from typing import Any
+
+import httpx
+
+LOGGER = logging.getLogger(__name__)
+
+_TELEGRAM_MAX_TEXT_LEN = 4096
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class TelegramNotifier:
+    """Best-effort Telegram notifier with queue, retry, and throttle guards."""
+
+    _LEVEL_PREFIX: dict[str, str] = {
+        "info": "ℹ️",
+        "warning": "⚠️",
+        "error": "🚨",
+        "signal": "📡",
+        "trade": "💰",
+    }
+
+    def __init__(
+        self,
+        bot_token: str,
+        chat_id: str,
+        *,
+        timeout_sec: float = 5.0,
+        max_retries: int = 3,
+        max_queue_size: int = 200,
+        max_messages_per_minute: int = 30,
+        drop_oldest_when_full: bool = True,
+    ) -> None:
+        if not isinstance(bot_token, str):
+            raise TypeError("bot_token must be a string")
+        if not isinstance(chat_id, str):
+            raise TypeError("chat_id must be a string")
+
+        self._bot_token = bot_token.strip()
+        self._chat_id = chat_id.strip()
+        self._timeout_sec = max(float(timeout_sec), 0.1)
+        self._max_retries = max(int(max_retries), 1)
+        self._drop_oldest_when_full = bool(drop_oldest_when_full)
+        self._max_messages_per_minute = max(int(max_messages_per_minute), 0)
+
+        self._enabled = bool(self._bot_token and self._chat_id)
+        self._queue: Queue[tuple[str, str]] = Queue(maxsize=max(int(max_queue_size), 1))
+        self._stop_event = threading.Event()
+        self._throttle_timestamps: deque[float] = deque()
+
+        self._worker = threading.Thread(target=self._worker_loop, daemon=True, name="telegram-notifier-worker")
+        self._worker.start()
+
+        if not self._enabled:
+            LOGGER.warning("telegram_notifier_disabled_missing_credentials")
+
+    @property
+    def enabled(self) -> bool:
+        return self._enabled
+
+    def send(self, text: str, *, level: str = "info") -> bool:
+        """Send one message synchronously with retries."""
+        if not self._enabled:
+            return False
+
+        message = self._format_level_message(text, level=level)
+        url = f"https://api.telegram.org/bot{self._bot_token}/sendMessage"
+        payload = {
+            "chat_id": self._chat_id,
+            "text": message,
+            "disable_web_page_preview": True,
+        }
+
+        last_error: str | None = None
+        for attempt in range(1, self._max_retries + 1):
+            try:
+                self._enforce_throttle()
+                with httpx.Client(timeout=self._timeout_sec) as client:
+                    response = client.post(url, data=payload)
+                if response.status_code >= 400:
+                    last_error = f"status={response.status_code} body={response.text[:200]}"
+                    raise RuntimeError(last_error)
+                body = response.json()
+                if not isinstance(body, dict) or not bool(body.get("ok")):
+                    last_error = str(body)[:300]
+                    raise RuntimeError(f"telegram_api_not_ok: {last_error}")
+                return True
+            except Exception as exc:
+                last_error = str(exc)
+                if attempt >= self._max_retries:
+                    break
+                backoff_sec = float(attempt)
+                time.sleep(backoff_sec)
+
+        LOGGER.warning("telegram_send_failed", extra={"error": last_error or "unknown"})
+        return False
+
+    def send_async(self, text: str, *, level: str = "info") -> bool:
+        """Queue one message without blocking the caller."""
+        if not self._enabled:
+            return False
+
+        item = (str(text), str(level or "info"))
+        try:
+            self._queue.put_nowait(item)
+            return True
+        except Full:
+            if not self._drop_oldest_when_full:
+                LOGGER.warning("telegram_queue_full_drop_newest")
+                return False
+
+        try:
+            self._queue.get_nowait()
+        except Empty:
+            return False
+
+        try:
+            self._queue.put_nowait(item)
+            LOGGER.warning("telegram_queue_full_drop_oldest")
+            return True
+        except Full:
+            LOGGER.warning("telegram_queue_full_drop_newest")
+            return False
+
+    def flush(self, *, timeout_sec: float = 5.0) -> None:
+        deadline = time.monotonic() + max(float(timeout_sec), 0.0)
+        while time.monotonic() < deadline:
+            if self._queue.empty():
+                return
+            time.sleep(0.05)
+
+    def close(self, *, timeout_sec: float = 5.0) -> None:
+        if self._stop_event.is_set():
+            return
+        self._stop_event.set()
+        self.flush(timeout_sec=timeout_sec)
+        self._worker.join(timeout=max(float(timeout_sec), 0.1))
+
+    def _worker_loop(self) -> None:
+        while True:
+            if self._stop_event.is_set() and self._queue.empty():
+                break
+            try:
+                text, level = self._queue.get(timeout=0.2)
+            except Empty:
+                continue
+            try:
+                self.send(text, level=level)
+            except Exception:
+                LOGGER.exception("telegram_async_worker_error")
+            finally:
+                self._queue.task_done()
+
+    def _enforce_throttle(self) -> None:
+        if self._max_messages_per_minute <= 0:
+            return
+        while True:
+            now = time.monotonic()
+            while self._throttle_timestamps and (now - self._throttle_timestamps[0]) >= 60.0:
+                self._throttle_timestamps.popleft()
+            if len(self._throttle_timestamps) < self._max_messages_per_minute:
+                self._throttle_timestamps.append(now)
+                return
+            sleep_for = 60.0 - (now - self._throttle_timestamps[0])
+            if sleep_for > 0:
+                time.sleep(sleep_for)
+            else:
+                time.sleep(0.01)
+
+    @classmethod
+    def _emoji_prefix_for(cls, level: str) -> str:
+        normalized = str(level or "info").strip().lower()
+        return cls._LEVEL_PREFIX.get(normalized, cls._LEVEL_PREFIX["info"])
+
+    @classmethod
+    def _normalize_level(cls, level: str) -> str:
+        normalized = str(level or "info").strip().lower()
+        return normalized if normalized in cls._LEVEL_PREFIX else "info"
+
+    @classmethod
+    def _truncate(cls, text: str) -> str:
+        raw = str(text)
+        if len(raw) <= _TELEGRAM_MAX_TEXT_LEN:
+            return raw
+        return raw[: _TELEGRAM_MAX_TEXT_LEN - 3] + "..."
+
+    @classmethod
+    def _format_level_message(cls, text: str, *, level: str) -> str:
+        normalized_level = cls._normalize_level(level)
+        prefix = cls._emoji_prefix_for(normalized_level)
+        payload = cls._truncate(str(text))
+        return f"{prefix} [{normalized_level.upper()}] {payload}"
+
+    @classmethod
+    def format_signal_event(
+        cls,
+        *,
+        wallet_address: str,
+        market_label: str,
+        side: str,
+        price: float,
+        score: float,
+        detected_at: datetime | None = None,
+    ) -> str:
+        timestamp = (detected_at or _utc_now()).astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+        wallet_short = str(wallet_address)[:10] + "..."
+        return cls._truncate(
+            "\n".join(
+                [
+                    f"[SIGNAL] {timestamp}",
+                    f"Wallet: {wallet_short}",
+                    f"Market: {market_label}",
+                    f"Side: {str(side).upper()} ${float(price):.4f} | Score: {float(score):.1f}",
+                ]
+            )
+        )
+
+    @classmethod
+    def format_trade_event(
+        cls,
+        *,
+        market_id: str,
+        side: str,
+        stake_usdc: float,
+        order_id: str,
+        status: str,
+        pnl_usdc: float | None = None,
+    ) -> str:
+        lines = [
+            f"[TRADE] {status}",
+            f"Market: {market_id}",
+            f"Side: {str(side).upper()} | Stake: ${float(stake_usdc):.2f}",
+            f"Order: {order_id}",
+        ]
+        if pnl_usdc is not None:
+            lines.append(f"PnL: ${float(pnl_usdc):+.2f}")
+        return cls._truncate("\n".join(lines))
+
+    @classmethod
+    def format_error_event(
+        cls,
+        *,
+        source: str,
+        exception_name: str,
+        context: str | None = None,
+    ) -> str:
+        lines = [f"[ERROR] {source}", f"Exception: {exception_name}"]
+        if context:
+            lines.append(f"Context: {context}")
+        return cls._truncate("\n".join(lines))
+
+    @classmethod
+    def format_periodic_summary(
+        cls,
+        *,
+        tracked_wallets: int,
+        signals_1h: int,
+        trades_1h: int,
+        pnl_1h: float,
+        open_positions: int,
+        errors_1h: int,
+        uptime: str,
+        generated_at: datetime | None = None,
+    ) -> str:
+        timestamp = (generated_at or _utc_now()).astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+        return cls._truncate(
+            "\n".join(
+                [
+                    f"WCOPY Summary - {timestamp}",
+                    "",
+                    f"Tracked wallets: {int(tracked_wallets)}",
+                    f"Signals (1h): {int(signals_1h)}",
+                    f"Trades (1h): {int(trades_1h)} | PnL: ${float(pnl_1h):+.2f}",
+                    f"Open positions: {int(open_positions)}",
+                    f"Errors (1h): {int(errors_1h)}",
+                    "",
+                    f"Uptime: {uptime}",
+                ]
+            )
+        )
+
+    def __enter__(self) -> "TelegramNotifier":
+        return self
+
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        self.close()
