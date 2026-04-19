@@ -8,6 +8,7 @@ on:
       - "src/btc_auto/wallet_copy/**"
       - "src/notifications/**"
       - "Dockerfile.wcopy"
+      - "requirements-wcopy.txt"
       - "scripts/deploy_wcopy.sh"
       - ".github/workflows/deploy-wcopy.yml"
 
