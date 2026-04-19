@@ -1,6 +1,7 @@
 name: Deploy WCOPY
 
 on:
+  workflow_dispatch:
   push:
     branches:
       - main
@@ -8,6 +9,7 @@ on:
       - "src/btc_auto/wallet_copy/**"
       - "src/notifications/**"
       - "Dockerfile.wcopy"
+      - "control_config.yaml"
       - "requirements-wcopy.txt"
       - "scripts/deploy_wcopy.sh"
       - ".github/workflows/deploy-wcopy.yml"
