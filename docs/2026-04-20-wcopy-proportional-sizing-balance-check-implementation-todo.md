@@ -42,21 +42,21 @@ Muc tieu: thay doi sizing theo ty le von thuc te (proportional) va check so du U
 
 ## Phase 0 - Alignment va implementation contract
 
-- [ ] Chot final formula va guard rails:
-- [ ] - `position_pct = min(source_stake/source_bankroll, 1.0)`.
-- [ ] - Khi `source_bankroll <= 0`: fallback behavior theo design (khong crash, stake theo min_bet path).
-- [ ] - `wallet_score` giu de log/filter, KHONG tac dong stake formula.
-- [ ] Chot contract `BalanceFetcher.get_usdc_balance()`:
-- [ ] - Return `float` khi thanh cong, `None` khi fail.
-- [ ] - Khong raise exception ra caller.
-- [ ] Chot contract skip trade:
-- [ ] - `source_bankroll is None` -> skip + warning.
-- [ ] - `our_bankroll is None` -> skip + warning.
-- [ ] - `our_bankroll < stake` -> skip + warning `wallet_copy_insufficient_balance_skip`.
+- [x] Chot final formula va guard rails:
+- [x] - `position_pct = min(source_stake/source_bankroll, 1.0)`.
+- [x] - Khi `source_bankroll <= 0`: fallback behavior theo design (khong crash, stake theo min_bet path).
+- [x] - `wallet_score` giu de log/filter, KHONG tac dong stake formula.
+- [x] Chot contract `BalanceFetcher.get_usdc_balance()`:
+- [x] - Return `float` khi thanh cong, `None` khi fail.
+- [x] - Khong raise exception ra caller.
+- [x] Chot contract skip trade:
+- [x] - `source_bankroll is None` -> skip + warning.
+- [x] - `our_bankroll is None` -> skip + warning.
+- [x] - `our_bankroll < stake` -> skip + warning `wallet_copy_insufficient_balance_skip`.
 
 Exit criteria Phase 0:
 
-- [ ] Team thong nhat behavior fail-safe va expected logs truoc khi code.
+- [x] Team thong nhat behavior fail-safe va expected logs truoc khi code.
 
 ## Phase 1 - BalanceFetcher module
 

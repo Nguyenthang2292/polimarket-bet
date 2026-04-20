@@ -57,13 +57,21 @@ def _parse_summary_interval_sec(raw_value: str | None) -> int:
     return max(parsed, 60)
 
 
-def _build_telegram_notifier() -> TelegramNotifier | None:
+def _build_telegram_notifier() -> tuple[TelegramNotifier | None, str, int | None]:
     bot_token = str(os.getenv("TELEGRAM_BOT_TOKEN", "")).strip()
-    chat_id = str(os.getenv("TELEGRAM_CHAT_ID", "")).strip()
-    if not bot_token or not chat_id:
+    chat_id_raw = str(os.getenv("TELEGRAM_CHAT_ID", "")).strip()
+    if not bot_token or not chat_id_raw:
         LOGGER.warning("wallet_copy_headless_telegram_disabled_missing_env")
-        return None
-    return TelegramNotifier(bot_token=bot_token, chat_id=chat_id)
+        return None, "", None
+
+    try:
+        authorized_chat_id = int(chat_id_raw)
+    except (TypeError, ValueError):
+        LOGGER.warning("wallet_copy_headless_telegram_disabled_invalid_chat_id")
+        return None, "", None
+
+    notifier = TelegramNotifier(bot_token=bot_token, chat_id=chat_id_raw)
+    return notifier, bot_token, authorized_chat_id
 
 
 def _validate_runtime_env() -> None:
@@ -104,11 +112,13 @@ async def main() -> None:
     config = WalletCopyConfig.from_mapping(wallet_copy_payload)
 
     summary_interval_sec = _parse_summary_interval_sec(os.getenv("TELEGRAM_SUMMARY_INTERVAL_SEC"))
-    notifier = _build_telegram_notifier()
+    notifier, telegram_bot_token, telegram_chat_id = _build_telegram_notifier()
 
     runtime = WalletCopyRuntime(
         config=config,
         telegram_notifier=notifier,
+        telegram_bot_token=telegram_bot_token,
+        telegram_authorized_chat_id=telegram_chat_id,
         telegram_summary_interval_sec=float(summary_interval_sec),
     )
 

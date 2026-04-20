@@ -19,6 +19,7 @@
 ### Task 1: Fix `_build_analysis_prompt()` — binary-aware, remove "football" hardcode
 
 **Files:**
+
 - Modify: `src/manual_signal/sources.py` (function `_build_analysis_prompt` ~line 27)
 - Test: `tests/manual_signal/test_sources.py`
 
@@ -157,6 +158,7 @@ git commit -m "feat(manual-signal): binary-aware prompt — remove Draw/football
 ### Task 2: Thêm `MarketLookupResult` vào models
 
 **Files:**
+
 - Modify: `src/manual_signal/models.py`
 - Test: `tests/manual_signal/test_sources.py` (chỉ verify import, no logic test needed)
 
@@ -194,6 +196,7 @@ Expected: `FAILED` — `MarketLookupResult` chưa tồn tại.
 **Step 3: Thêm dataclasses vào `src/manual_signal/models.py`**
 
 Thêm import ở đầu file:
+
 ```python
 from typing import Literal
 ```
@@ -243,6 +246,7 @@ class WinnerPrediction:
 ```
 
 Và thêm field vào `ManualSignalReport`:
+
 ```python
 @dataclass(slots=True)
 class ManualSignalReport:
@@ -283,6 +287,7 @@ git commit -m "feat(manual-signal): add MarketLookupResult, LiveBetCandidate mod
 ### Task 3: Tạo `PolymarketMarketLookup` class
 
 **Files:**
+
 - Create: `src/manual_signal/market_lookup.py`
 - Create: `tests/manual_signal/test_market_lookup.py`
 
@@ -620,6 +625,7 @@ git commit -m "feat(manual-signal): add PolymarketMarketLookup — odds soft gat
 ### Task 4: Tích hợp Market Lookup vào Runner (Task 4 parallel)
 
 **Files:**
+
 - Modify: `src/manual_signal/runner.py`
 - Test: `tests/manual_signal/test_runner.py`
 
@@ -783,6 +789,7 @@ git commit -m "feat(manual-signal): integrate PolymarketMarketLookup into runner
 ### Task 5: Thêm Polymarket Odds Bar + Three-way Warning vào GUI Panel
 
 **Files:**
+
 - Modify: `src/gui/panels/manual_signal.py`
 - Test: `tests/gui/test_manual_signal_panel.py`
 
@@ -834,6 +841,7 @@ python -m pytest tests/gui/test_manual_signal_panel.py -v
 Trong `src/gui/panels/manual_signal.py`:
 
 **4a. Thêm tag constants** (cùng chỗ với các tag khác):
+
 ```python
 _TAG_POLY_MARKET_LABEL = "manual_poly_market_label"
 _TAG_POLY_ODDS_TEXT = "manual_poly_odds_text"
@@ -844,11 +852,13 @@ _TAG_THREE_WAY_BANNER = "manual_three_way_banner"
 ```
 
 **4b. Subscribe event** trong `__init__` hoặc `_build_ui`:
+
 ```python
 bus.subscribe("MANUAL_SIGNAL_MARKET_LOOKUP", self._on_market_lookup)
 ```
 
 **4c. Thêm UI section** (sau I-Ching section trong `_build_ui`):
+
 ```python
 # Polymarket Odds Section
 with dpg.group(tag="manual_poly_section"):
@@ -868,6 +878,7 @@ with dpg.group(tag=_TAG_THREE_WAY_BANNER, show=False):
 ```
 
 **4d. Thêm handler**:
+
 ```python
 def _on_market_lookup(self, result: "MarketLookupResult") -> None:
     if result.market_id is None:
@@ -929,6 +940,7 @@ git commit -m "feat(gui): add Polymarket odds bar + three-way market warning
 ### Task 6: Tạo `LiveBetScanner`
 
 **Files:**
+
 - Create: `src/manual_signal/live_scanner.py`
 - Create: `tests/manual_signal/test_live_scanner.py`
 
@@ -1204,6 +1216,7 @@ git commit -m "feat(manual-signal): add LiveBetScanner
 ### Task 7: Thêm "Find Live Bets" Button + Live List vào GUI Panel
 
 **Files:**
+
 - Modify: `src/gui/panels/manual_signal.py`
 - Test: `tests/gui/test_manual_signal_panel.py`
 
@@ -1233,6 +1246,7 @@ def test_panel_subscribes_live_scan_events():
 **Step 2: Implement GUI changes trong `src/gui/panels/manual_signal.py`**
 
 **2a. Thêm tag constants:**
+
 ```python
 _TAG_LIVE_BETS_BTN = "manual_live_bets_btn"
 _TAG_LIVE_BETS_SECTION = "manual_live_bets_section"
@@ -1241,11 +1255,13 @@ _TAG_LIVE_BETS_LIST = "manual_live_bets_list"
 ```
 
 **2b. Subscribe event:**
+
 ```python
 bus.subscribe("MANUAL_SIGNAL_LIVE_SCAN_RESULT", self._on_live_scan_result)
 ```
 
 **2c. Thêm UI** (trên input box trong `_build_ui`):
+
 ```python
 # Live Bets Section — trước input box
 with dpg.group():
@@ -1263,6 +1279,7 @@ with dpg.group():
 ```
 
 **2d. Thêm handlers:**
+
 ```python
 def _on_find_live_bets(self) -> None:
     """Trigger live scan trong background thread."""
@@ -1323,6 +1340,7 @@ def __init__(self, bus, runner, proxy, scanner=None):
 ```
 
 Và trong `src/gui/__main__.py`, khởi tạo scanner và truyền vào panel:
+
 ```python
 from src.manual_signal.live_scanner import LiveBetScanner
 
@@ -1365,6 +1383,7 @@ git commit -m "feat(gui): add Find Live Bets button + live bet list
 ### Task 8: Tích hợp `PolymarketMarketLookup` vào `__main__.py`
 
 **Files:**
+
 - Modify: `src/gui/__main__.py`
 
 ---
@@ -1460,4 +1479,3 @@ Phase 5 — Integration
 
 **`asyncio.run()` trong thread gây conflict với existing event loop:**
 → Thay bằng `loop = asyncio.new_event_loop(); loop.run_until_complete(...)` trong `_run_live_scan`.
-

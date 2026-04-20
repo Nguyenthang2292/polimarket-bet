@@ -1,11 +1,17 @@
 from __future__ import annotations
 
 import os
+import logging
 from dataclasses import dataclass, field
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 
 from src.config import settings
+
+LOGGER = logging.getLogger(__name__)
+
+WalletCopyMode = Literal["balanced", "aggressive"]
 
 
 def utc_now() -> datetime:
@@ -60,6 +66,18 @@ def _resolve_env_placeholder(value: Any, *, fallback: str = "") -> str:
                 return resolved
         return str(fallback or "").strip()
     return raw
+
+
+def _coerce_mode(value: Any, default: WalletCopyMode = "balanced") -> WalletCopyMode:
+    raw = str(value or "").strip().lower()
+    if raw in {"balanced", "aggressive"}:
+        return raw  # type: ignore[return-value]
+    if raw:
+        LOGGER.warning(
+            "wallet_copy_mode_invalid_fallback",
+            extra={"provided_mode": raw, "fallback_mode": default},
+        )
+    return default
 
 
 @dataclass(slots=True)
@@ -198,6 +216,7 @@ class BtcaLikeConfig:
 @dataclass(slots=True)
 class WalletCopyConfig:
     enabled: bool = False
+    mode: WalletCopyMode = "balanced"
     bankroll_usdc: float = 300.0
     polygon_rpc_url: str = "https://polygon-rpc.com"
     dynamodb_table_prefix: str = "copy-trade"
@@ -236,6 +255,7 @@ class WalletCopyConfig:
 
         config = cls(
             enabled=_coerce_bool(payload.get("enabled"), False),
+            mode=_coerce_mode(payload.get("mode"), "balanced"),
             bankroll_usdc=_coerce_float(payload.get("bankroll_usdc"), 300.0, 1.0),
             polygon_rpc_url=(
                 str(
@@ -313,3 +333,27 @@ class WalletCopyConfig:
     def next_daily_rescan_at(self, *, now: datetime | None = None) -> datetime:
         current = now or utc_now()
         return current + timedelta(hours=float(self.scanner.rescan_interval_hours))
+
+
+def apply_aggressive_preset(config: WalletCopyConfig) -> WalletCopyConfig:
+    """Apply aggressive gate preset while preserving sizing/exit/dune settings."""
+    return replace(
+        config,
+        mode="aggressive",
+        scanner=replace(
+            config.scanner,
+            min_score_to_track=55.0,
+            track_top_n=100,
+        ),
+        monitor=replace(
+            config.monitor,
+            min_source_position_usdc=200.0,
+        ),
+        signal=replace(
+            config.signal,
+            min_liquidity_usdc=2000.0,
+            min_hours_to_resolution=2.0,
+            max_price_drift_pct=10.0,
+            dedup_window_minutes=30,
+        ),
+    )

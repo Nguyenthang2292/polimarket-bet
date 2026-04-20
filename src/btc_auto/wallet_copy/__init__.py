@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from .balance_fetcher import BalanceFetcher
+from .control_repository import ControlStateRepository, WcopyControlState
 from .decision import CopyTradeDecisionEngine, compute_copy_stake
 from .models import (
     BtcaLikeConfig,
@@ -12,8 +13,10 @@ from .models import (
     WalletCopyScannerConfig,
     WalletCopySignalConfig,
     WalletCopySizingConfig,
+    WalletCopyMode,
     WalletProfile,
     WalletTrade,
+    apply_aggressive_preset,
 )
 from .monitor import WalletActivityMonitor
 from .repository import WalletCopyRepository
@@ -25,6 +28,7 @@ from .signal_generator import CopySignalGenerator
 __all__ = [
     "BtcaLikeConfig",
     "BalanceFetcher",
+    "ControlStateRepository",
     "CopyPosition",
     "CopySignalGenerator",
     "CopyTradeDecisionEngine",
@@ -39,9 +43,12 @@ __all__ = [
     "WalletCopyScannerConfig",
     "WalletCopySignalConfig",
     "WalletCopySizingConfig",
+    "WalletCopyMode",
     "WalletPerformanceScorer",
     "WalletProfile",
     "WalletTrade",
+    "WcopyControlState",
+    "apply_aggressive_preset",
     "check_disqualified",
     "compute_copy_stake",
     "score_wallet",

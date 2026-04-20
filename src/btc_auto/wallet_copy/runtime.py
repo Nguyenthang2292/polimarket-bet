@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import logging
+from copy import deepcopy
 from collections import defaultdict, deque
 from datetime import datetime, timedelta, timezone
 from queue import Empty, Queue
-from typing import Any, Callable, Protocol
+from typing import Any, Awaitable, Callable, Protocol
 
 from src.btc_auto.executor import BTCExecutor, Position
 from src.btc_auto.session_manager import BTCSessionManager, SessionState
@@ -13,8 +15,9 @@ from src.config import settings
 from src.db.engine import ensure_tables_exist
 
 from .balance_fetcher import BalanceFetcher
+from .control_repository import ControlStateRepository, WcopyControlState
 from .decision import CopyTradeDecisionEngine, build_btca_config
-from .models import WalletCopyConfig
+from .models import WalletCopyConfig, WalletCopyMode, apply_aggressive_preset
 from .monitor import WalletActivityMonitor
 from .repository import WalletCopyRepository
 from .query_models import TableQuery
@@ -22,6 +25,7 @@ from .scanner import DuneWalletScanner
 from .scorer import WalletPerformanceScorer
 from .signal_generator import CopySignalGenerator, PolymarketMarketSnapshotProvider
 from src.notifications import TelegramNotifier
+from src.notifications.telegram_command_listener import TelegramCommandListener
 
 LOGGER = logging.getLogger(__name__)
 
@@ -43,6 +47,7 @@ class WalletCopyRuntime:
         *,
         config: WalletCopyConfig,
         repo: WalletCopyRepository | None = None,
+        control_repo: ControlStateRepository | None = None,
         scanner: DuneWalletScanner | None = None,
         scorer: WalletPerformanceScorer | None = None,
         monitor: WalletActivityMonitor | None = None,
@@ -53,50 +58,58 @@ class WalletCopyRuntime:
         event_bus: _EventBusLike | None = None,
         event_publisher: Callable[[str, Any], None] | None = None,
         telegram_notifier: TelegramNotifier | None = None,
+        telegram_bot_token: str | None = None,
+        telegram_authorized_chat_id: int | None = None,
         telegram_summary_interval_sec: float = 3600.0,
+        listener_confirm_window_sec: int = 30,
+        listener_restart_delay_sec: float = 5.0,
     ) -> None:
-        self._config = config
+        self._base_config = deepcopy(config)
+        self._config = self._build_mode_config(self._base_config, self._base_config.mode)
         self._signal_queue: asyncio.Queue = asyncio.Queue()
         self._runtime_started_at = datetime.now(timezone.utc)
 
-        self._repo = repo or WalletCopyRepository(prefix=config.dynamodb_table_prefix)
+        self._repo = repo or WalletCopyRepository(prefix=self._config.dynamodb_table_prefix)
+        self._control_repo = control_repo
         self._scorer = scorer or WalletPerformanceScorer()
 
-        btca_config = build_btca_config(config.to_btca_like_config())
-        self._session_manager = session_manager or BTCSessionManager(table_prefix=config.dynamodb_table_prefix)
+        btca_config = build_btca_config(self._config.to_btca_like_config())
+        self._session_manager = session_manager or BTCSessionManager(
+            table_prefix=self._config.dynamodb_table_prefix
+        )
         self._executor = executor or BTCExecutor(
             config=btca_config,
-            table_prefix=config.dynamodb_table_prefix,
+            table_prefix=self._config.dynamodb_table_prefix,
         )
 
         self._scanner = scanner or DuneWalletScanner(
-            dune_api_key=config.dune_api_key,
+            dune_api_key=self._config.dune_api_key,
             repo=self._repo,
-            top_traders_query_id=config.dune_query_id_top_traders,
-            wallet_trades_query_id=config.dune_query_id_wallet_trades,
+            top_traders_query_id=self._config.dune_query_id_top_traders,
+            wallet_trades_query_id=self._config.dune_query_id_wallet_trades,
         )
 
         self._monitor = monitor or WalletActivityMonitor(
             repo=self._repo,
             signal_queue=self._signal_queue,
-            monitor_config=config.monitor,
+            monitor_config=self._config.monitor,
         )
 
         self._signal_gen = signal_generator or CopySignalGenerator(
             repo=self._repo,
             market_client=PolymarketMarketSnapshotProvider(),
             signal_queue=self._signal_queue,
-            config=config.signal,
+            config=self._config.signal,
         )
 
         self._our_funder_address: str = str(
             getattr(settings, "polymarket_funder_address", "") or ""
         ).strip()
-        self._balance_fetcher = BalanceFetcher(polygon_rpc_url=config.polygon_rpc_url)
+        self._balance_fetcher = BalanceFetcher(polygon_rpc_url=self._config.polygon_rpc_url)
 
         self._decision = decision_engine or CopyTradeDecisionEngine(
             executor=self._executor,
-            config=config,
+            config=self._config,
             balance_fetcher=self._balance_fetcher,
             our_funder_address=self._our_funder_address,
         )
@@ -109,22 +122,95 @@ class WalletCopyRuntime:
         )
 
         self._background_tasks: list[asyncio.Task[Any]] = []
+        self._listener_supervisor_task: asyncio.Task[Any] | None = None
         self._stopping = False
+        self._stop_event = asyncio.Event()
+        self._paused = False
+        self._command_lock = asyncio.Lock()
         self._tp_close_events: Queue[dict[str, Any]] = Queue()
         self._settled_order_ids: set[str] = set()
         self._telegram_notifier = telegram_notifier
+        self._telegram_bot_token = str(telegram_bot_token or "").strip()
+        self._telegram_authorized_chat_id = self._resolve_authorized_chat_id(
+            explicit_chat_id=telegram_authorized_chat_id,
+            notifier=telegram_notifier,
+        )
+        self._listener_confirm_window_sec = max(int(listener_confirm_window_sec), 1)
+        self._listener_restart_delay_sec = max(float(listener_restart_delay_sec), 1.0)
         self._telegram_summary_interval_sec = max(float(telegram_summary_interval_sec), 0.01)
         self._summary_window_seconds = 3600.0
         self._telegram_signal_events: deque[datetime] = deque()
         self._telegram_trade_events: deque[datetime] = deque()
         self._telegram_trade_pnl_events: deque[tuple[datetime, float]] = deque()
         self._telegram_error_events: deque[datetime] = deque()
+        self._command_listener: TelegramCommandListener | None = self._build_command_listener()
 
         self._metrics_signal_reject_total: dict[str, int] = defaultdict(int)
         self._metrics_tracked_count = 0
         self._metrics_open_positions = 0
         self._metrics_unresolved_count = 0
         self._metrics_daily_pnl_usdc = 0.0
+
+    @staticmethod
+    def _build_mode_config(base_config: WalletCopyConfig, mode: WalletCopyMode) -> WalletCopyConfig:
+        snapshot = deepcopy(base_config)
+        if str(mode).strip().lower() == "aggressive":
+            return apply_aggressive_preset(snapshot)
+        snapshot.mode = "balanced"
+        return snapshot
+
+    @staticmethod
+    def _resolve_authorized_chat_id(
+        *,
+        explicit_chat_id: int | None,
+        notifier: TelegramNotifier | None,
+    ) -> int | None:
+        if explicit_chat_id is not None:
+            try:
+                return int(explicit_chat_id)
+            except (TypeError, ValueError):
+                return None
+        if notifier is None:
+            return None
+        raw_chat_id = getattr(notifier, "_chat_id", "")
+        try:
+            return int(str(raw_chat_id).strip())
+        except (TypeError, ValueError):
+            return None
+
+    def _build_command_listener(self) -> TelegramCommandListener | None:
+        notifier = self._telegram_notifier
+        if notifier is None:
+            return None
+        if not bool(getattr(notifier, "enabled", False)):
+            return None
+        if not self._telegram_bot_token:
+            return None
+        if self._telegram_authorized_chat_id is None:
+            return None
+        return TelegramCommandListener(
+            bot_token=self._telegram_bot_token,
+            authorized_chat_id=int(self._telegram_authorized_chat_id),
+            notifier=notifier,
+            command_handlers={
+                "pause": self._handle_command_pause,
+                "resume": self._handle_command_resume,
+                "mode": self._handle_command_mode,
+                "status": self._handle_command_status,
+                "kill": self._handle_command_kill,
+                "restart": self._handle_command_restart,
+                "help": self._handle_command_help,
+            },
+            long_poll_timeout_sec=30,
+            confirm_window_sec=self._listener_confirm_window_sec,
+        )
+
+    def _get_control_repo(self) -> ControlStateRepository:
+        repo = self._control_repo
+        if repo is None:
+            repo = ControlStateRepository(prefix=self._config.dynamodb_table_prefix)
+            self._control_repo = repo
+        return repo
 
     def query_wallets_page(self, query_payload: dict[str, Any] | None = None) -> dict[str, Any]:
         query = TableQuery.from_mapping(query_payload or {})
@@ -142,6 +228,9 @@ class WalletCopyRuntime:
 
     async def run(self) -> None:
         ensure_tables_exist(prefix=self._config.dynamodb_table_prefix)
+        self._stop_event.clear()
+        self._stopping = False
+        self._load_control_state_on_startup()
         await self._ensure_session_started()
         self._runtime_started_at = datetime.now(timezone.utc)
 
@@ -157,9 +246,16 @@ class WalletCopyRuntime:
             self._background_tasks.append(
                 asyncio.create_task(self._telegram_summary_loop(), name="wallet-copy-telegram-summary")
             )
+        if self._command_listener is not None:
+            self._listener_supervisor_task = asyncio.create_task(
+                self._command_listener_supervisor_loop(),
+                name="wallet-copy-command-listener",
+            )
+            self._background_tasks.append(self._listener_supervisor_task)
+            LOGGER.info("wallet_copy_command_listener_started")
 
         try:
-            while not self._stopping:
+            while not self._stopping and not self._stop_event.is_set():
                 self._drain_tp_close_results()
                 await self._reconcile_unresolved_positions()
                 await self._process_entry_once()
@@ -169,15 +265,300 @@ class WalletCopyRuntime:
             self._publish_runtime_log(f"wallet copy runtime error: {exc}", level="error")
             raise
         finally:
+            self._stop_event.set()
             self._monitor.stop()
             for task in self._background_tasks:
                 task.cancel()
             await asyncio.gather(*self._background_tasks, return_exceptions=True)
             self._background_tasks = []
+            self._listener_supervisor_task = None
             self._shutdown_telegram_notifier()
 
     async def stop(self) -> None:
         self._stopping = True
+        self._stop_event.set()
+
+    async def _command_listener_supervisor_loop(self) -> None:
+        listener = self._command_listener
+        if listener is None:
+            return
+        while not self._stop_event.is_set():
+            try:
+                await listener.run(self._stop_event)
+                return
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                LOGGER.warning(
+                    "wallet_copy_command_listener_crashed",
+                    extra={"error": str(exc)},
+                    exc_info=True,
+                )
+                notifier = self._telegram_notifier
+                if notifier is not None:
+                    try:
+                        notifier.send_async("⚠️ Listener crashed, restarting.", level="warning")
+                    except Exception:
+                        LOGGER.warning("wallet_copy_listener_restart_notice_failed", exc_info=True)
+                await asyncio.sleep(self._listener_restart_delay_sec)
+
+    def _load_control_state_on_startup(self) -> None:
+        try:
+            control_repo = self._get_control_repo()
+            getter = getattr(control_repo, "get_or_none", None)
+            state = getter() if callable(getter) else control_repo.get()
+        except Exception as exc:
+            LOGGER.warning(
+                "wallet_copy_control_state_load_failed",
+                extra={"error": str(exc)},
+            )
+            self._paused = False
+            return
+
+        if state is None:
+            self._paused = False
+            LOGGER.info(
+                "wallet_copy_control_state_loaded",
+                extra={"mode": self._config.mode, "paused": self._paused, "source": "config_default"},
+            )
+            return
+
+        self._apply_mode_in_memory(state.mode)
+        self._paused = bool(state.paused)
+        LOGGER.info(
+            "wallet_copy_control_state_loaded",
+            extra={"mode": state.mode, "paused": state.paused, "updated_at": state.updated_at.isoformat()},
+        )
+
+    def _apply_mode_in_memory(self, mode: WalletCopyMode) -> None:
+        target_mode = "aggressive" if str(mode).strip().lower() == "aggressive" else "balanced"
+        self._config = self._build_mode_config(self._base_config, target_mode)
+
+        if hasattr(self._decision, "_config"):
+            setattr(self._decision, "_config", self._config)
+        if hasattr(self._signal_gen, "_config"):
+            setattr(self._signal_gen, "_config", self._config.signal)
+        if hasattr(self._monitor, "_min_position_size_usdc"):
+            setattr(self._monitor, "_min_position_size_usdc", float(self._config.monitor.min_source_position_usdc))
+        if hasattr(self._monitor, "_poll_interval_sec"):
+            setattr(self._monitor, "_poll_interval_sec", max(int(self._config.monitor.poll_interval_sec), 1))
+
+        updater = getattr(self._executor, "update_config", None)
+        if callable(updater):
+            try:
+                updater(build_btca_config(self._config.to_btca_like_config()))
+            except Exception:
+                LOGGER.warning("wallet_copy_executor_config_update_failed", exc_info=True)
+
+    def _persist_control_state(self, *, mode: WalletCopyMode | None = None, paused: bool | None = None) -> None:
+        target_mode = mode or self._config.mode
+        target_paused = self._paused if paused is None else bool(paused)
+        self._get_control_repo().set(
+            WcopyControlState(
+                mode=target_mode,
+                paused=target_paused,
+                updated_at=datetime.now(timezone.utc),
+            )
+        )
+
+    async def _handle_command_pause(self, _args: list[str]) -> str:
+        async with self._command_lock:
+            previous = self._paused
+            self._paused = True
+            try:
+                self._persist_control_state(paused=True)
+            except Exception as exc:
+                self._paused = previous
+                return f"❌ State persist failed: {exc}"
+            return "✅ Paused. Sẽ không mở lệnh mới."
+
+    async def _handle_command_resume(self, _args: list[str]) -> str:
+        async with self._command_lock:
+            previous = self._paused
+            self._paused = False
+            try:
+                self._persist_control_state(paused=False)
+            except Exception as exc:
+                self._paused = previous
+                return f"❌ State persist failed: {exc}"
+            return "✅ Resumed. Đang scan signals."
+
+    async def _handle_command_mode(self, args: list[str]) -> str:
+        if len(args) != 1:
+            return "❌ Mode phải là `balanced` hoặc `aggressive`."
+        raw_mode = str(args[0]).strip().lower()
+        if raw_mode not in {"balanced", "aggressive"}:
+            return "❌ Mode phải là `balanced` hoặc `aggressive`."
+        target_mode: WalletCopyMode = "aggressive" if raw_mode == "aggressive" else "balanced"
+
+        async with self._command_lock:
+            previous_mode = self._config.mode
+            self._apply_mode_in_memory(target_mode)
+            try:
+                self._persist_control_state(mode=target_mode)
+            except Exception as exc:
+                self._apply_mode_in_memory(previous_mode)
+                return f"❌ State persist failed: {exc}"
+
+            LOGGER.info("wallet_copy_mode_changed", extra={"mode": target_mode})
+            return f"✅ Mode → {target_mode}. Preset gates đã áp dụng."
+
+    async def _handle_command_status(self, _args: list[str]) -> str:
+        now = datetime.now(timezone.utc)
+        balance = await self._fetch_our_balance()
+        balance_str = f"${balance:,.2f} USDC" if balance is not None else "N/A"
+        lines = [
+            f"Mode: {self._config.mode}",
+            f"Paused: {self._paused}",
+            f"Balance: {balance_str}",
+            f"Tracked wallets: {self._count_tracked_wallets()}",
+            f"Open positions: {1 if self._has_active_position() else 0}",
+            f"Unresolved queue: {self._metrics_unresolved_count}",
+            f"Daily PnL: ${float(self._metrics_daily_pnl_usdc):+.2f}",
+            f"Uptime: {self._format_uptime(now)}",
+        ]
+        return "\n".join(lines)
+
+    async def _handle_command_help(self, _args: list[str]) -> str:
+        return "\n".join(
+            [
+                "Commands:",
+                "/pause",
+                "/resume",
+                "/mode balanced|aggressive",
+                "/status",
+                "/kill",
+                "/restart",
+                "/help",
+            ]
+        )
+
+    async def _handle_command_kill(self, _args: list[str]) -> str:
+        async with self._command_lock:
+            success_count, fail_count = await self._kill_open_positions()
+
+            previous = self._paused
+            self._paused = True
+            try:
+                self._persist_control_state(paused=True)
+            except Exception as exc:
+                self._paused = previous
+                return f"❌ State persist failed: {exc}"
+
+            if success_count == 0 and fail_count == 0:
+                return "ℹ️ Không có open position để kill. Đã pause."
+            return f"🚨 Killed {success_count} positions. Failed: {fail_count}. Paused."
+
+    async def _handle_command_restart(self, _args: list[str]) -> str | None:
+        notifier = self._telegram_notifier
+        if notifier is not None:
+            try:
+                notifier.send("🔄 Restarting…", level="warning")
+            except Exception:
+                LOGGER.warning("wallet_copy_restart_sync_notice_failed", exc_info=True)
+        asyncio.create_task(self._restart_process(), name="wallet-copy-restart")
+        return None
+
+    async def _restart_process(self) -> None:
+        await asyncio.sleep(0.5)
+        self._stopping = True
+        self._stop_event.set()
+        self._shutdown_telegram_notifier()
+        os._exit(0)
+
+    async def _kill_open_positions(self) -> tuple[int, int]:
+        try:
+            from src.execution.clob_client import CLOBClient
+            from src.execution.market_close_executor import MarketCloseExecutor
+            from src.execution.order_builder import SignedOrderBuilder
+            from src.execution.positions_api_provider import PositionsApiProvider
+        except Exception as exc:
+            LOGGER.warning("wallet_copy_kill_dependency_import_failed", extra={"error": str(exc)})
+            return (0, 1)
+
+        provider = PositionsApiProvider(
+            user_address=self._our_funder_address,
+            clob_host=settings.polymarket_host,
+            quote_stale_seconds=10.0,
+        )
+        positions = await asyncio.to_thread(provider.sync_positions)
+        if not positions:
+            self._clear_active_position_after_kill()
+            return (0, 0)
+
+        clob_client = CLOBClient(
+            host=settings.polymarket_host,
+            chain_id=settings.polymarket_chain_id,
+            private_key=settings.polymarket_private_key,
+            api_key=settings.polymarket_api_key,
+            api_secret=settings.polymarket_api_secret,
+            api_passphrase=settings.polymarket_api_passphrase,
+            funder_address=settings.polymarket_funder_address,
+            signature_type=settings.polymarket_signature_type,
+            dry_run=bool(self._config.dry_run),
+        )
+        order_builder = SignedOrderBuilder(
+            host=settings.polymarket_host,
+            chain_id=settings.polymarket_chain_id,
+            private_key=settings.polymarket_private_key,
+            api_key=settings.polymarket_api_key,
+            api_secret=settings.polymarket_api_secret,
+            api_passphrase=settings.polymarket_api_passphrase,
+            signature_type=settings.polymarket_signature_type,
+            funder_address=settings.polymarket_funder_address,
+        )
+        close_executor = MarketCloseExecutor(
+            clob_client=clob_client,
+            order_builder=order_builder,
+            event_bus=None,
+            slippage_pct=float(settings.tp_pos_slippage_pct),
+            max_retries=int(settings.tp_pos_retry_max),
+            retry_backoff_sec=float(settings.tp_pos_retry_backoff_sec),
+        )
+
+        success_count = 0
+        fail_count = 0
+        epoch = int(datetime.now(timezone.utc).timestamp())
+        for index, position in enumerate(positions, start=1):
+            try:
+                result = await close_executor.close_position(
+                    position,
+                    idempotency_key=f"wcopy-kill:{position.token_id}:{epoch}:{index}",
+                )
+            except Exception as exc:
+                LOGGER.warning(
+                    "wallet_copy_kill_close_failed",
+                    extra={"token_id": position.token_id, "error": str(exc)},
+                )
+                fail_count += 1
+                continue
+
+            if result.success:
+                success_count += 1
+            else:
+                fail_count += 1
+                LOGGER.warning(
+                    "wallet_copy_kill_close_not_success",
+                    extra={"token_id": position.token_id, "error": result.error or "unknown"},
+                )
+
+        self._clear_active_position_after_kill()
+        return success_count, fail_count
+
+    def _clear_active_position_after_kill(self) -> None:
+        state = self._session_manager.get_state()
+        active_payload = state.active_position
+        if isinstance(active_payload, dict):
+            order_id = str(active_payload.get("order_id") or "").strip()
+            if order_id:
+                try:
+                    self._repo.close_copy_position(order_id=order_id, pnl_usdc=0.0)
+                except Exception:
+                    LOGGER.warning("wallet_copy_kill_close_repo_update_failed", exc_info=True)
+                self._settled_order_ids.add(order_id)
+            self._session_manager.clear_active_position()
+        self._metrics_open_positions = 1 if self._has_active_position() else 0
+        self._publish_positions_snapshot()
 
     def enqueue_tp_close_result(self, payload: dict[str, Any]) -> None:
         """Nhánh C integration point — external push model.
@@ -225,6 +606,17 @@ class WalletCopyRuntime:
                         "count": self._metrics_signal_reject_total[reason],
                     },
                 )
+            return
+
+        if self._paused:
+            LOGGER.info(
+                "wallet_copy_signal_dropped_paused",
+                extra={
+                    "wallet": event.wallet_address,
+                    "market_id": event.market_id,
+                    "side": event.side,
+                },
+            )
             return
 
         wallet_short = str(event.wallet_address)[:10] + "..."

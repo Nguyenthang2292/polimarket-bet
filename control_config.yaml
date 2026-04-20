@@ -54,6 +54,7 @@ hedge:
     mc_cvar_sigmoid_k: 10.0
 wallet_copy:
   enabled: true
+  mode: balanced
   bankroll_usdc: 300
   dynamodb_table_prefix: copy-trade
   dune_api_key: ${DUNE_API_KEY}
@@ -82,3 +83,52 @@ wallet_copy:
     take_profit_pct: 130
     stop_loss_pct: 40
     unresolved_grace_sec: 3600
+
+multi_agent:
+  ensemble:
+    min_consensus: 3
+    size_multiplier: 2.0
+    ensemble_budget: 600
+    signal_window_strategy: per_agent_ttl
+    rolling_decay_factor: 0.5
+  agents:
+    news_reader:
+      enabled: true
+      interval_seconds: 300
+      budget_limit: 300
+      signal_ttl_seconds: 1800
+      reuse: enrichment
+    arbitrage:
+      enabled: true
+      interval_seconds: 120
+      budget_limit: 300
+      signal_ttl_seconds: 900
+      reuse: scoring
+    sniper:
+      enabled: true
+      interval_seconds: 30
+      budget_limit: 300
+      signal_ttl_seconds: 300
+      reuse: signal_engine
+    reader:
+      enabled: false
+      interval_seconds: 600
+      budget_limit: 300
+      signal_ttl_seconds: 3600
+      reuse: iching_rag
+    whale_hunter:
+      enabled: true
+      interval_seconds: 60
+      budget_limit: 300
+      signal_ttl_seconds: 600
+      reuse: execution_dune
+    copycat:
+      enabled: true
+      interval_seconds: 30
+      budget_limit: 300
+      signal_ttl_seconds: 300
+      reuse: wallet_copy
+  dynamodb:
+    table_name: multi_agent_signals
+    region: ap-southeast-1
+    signal_ttl_days: 30

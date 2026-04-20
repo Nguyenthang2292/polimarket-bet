@@ -82,6 +82,26 @@ class _FakeExecutor:
         return None
 
 
+class _MemoryControlRepo:
+    def __init__(self) -> None:
+        self.saved: list[Any] = []
+
+    def get_or_none(self) -> Any | None:
+        return None
+
+    def set(self, state: Any) -> None:
+        self.saved.append(state)
+
+
+class _FailingControlRepo:
+    def get_or_none(self) -> Any | None:
+        return None
+
+    def set(self, state: Any) -> None:
+        _ = state
+        raise RuntimeError("ddb unavailable")
+
+
 def _event() -> NewPositionEvent:
     return NewPositionEvent(
         wallet_address="0xwallet",
@@ -222,3 +242,122 @@ def test_process_entry_once_logs_skip_reason_from_decision_context() -> None:
     log_events = [payload for name, payload in published if name == "LOG_LINE"]
     warning_messages = [str(item.get("message") or "") for item in log_events if item.get("level") == "warning"]
     assert any("reason=insufficient_balance" in message for message in warning_messages)
+
+
+def test_process_entry_once_skips_when_paused() -> None:
+    seen_kwargs: dict[str, Any] = {}
+
+    class _DecisionRecorder:
+        async def decide_and_execute(self, **kwargs: Any) -> None:
+            seen_kwargs.update(kwargs)
+            return None
+
+    runtime = runtime_module.WalletCopyRuntime(
+        config=_config(),
+        repo=_FakeRepo(),
+        scanner=_FakeScanner(),
+        monitor=_FakeMonitor(),
+        signal_generator=_FakeSignalGenerator(_event()),
+        decision_engine=_DecisionRecorder(),
+        session_manager=_FakeSessionManager(),
+        executor=_FakeExecutor(),
+        control_repo=_MemoryControlRepo(),
+    )
+    runtime._paused = True
+
+    asyncio.run(runtime._process_entry_once())
+
+    assert seen_kwargs == {}
+
+
+def test_handle_mode_rolls_back_when_state_persist_fails() -> None:
+    runtime = runtime_module.WalletCopyRuntime(
+        config=_config(),
+        repo=_FakeRepo(),
+        scanner=_FakeScanner(),
+        monitor=_FakeMonitor(),
+        signal_generator=_FakeSignalGenerator(None),
+        session_manager=_FakeSessionManager(),
+        executor=_FakeExecutor(),
+        control_repo=_FailingControlRepo(),
+    )
+    assert runtime._config.mode == "balanced"
+
+    message = asyncio.run(runtime._handle_command_mode(["aggressive"]))
+
+    assert "State persist failed" in message
+    assert runtime._config.mode == "balanced"
+
+
+def test_handle_command_status_includes_balance_when_available() -> None:
+    runtime = runtime_module.WalletCopyRuntime(
+        config=_config(),
+        repo=_FakeRepo(),
+        scanner=_FakeScanner(),
+        monitor=_FakeMonitor(),
+        signal_generator=_FakeSignalGenerator(None),
+        session_manager=_FakeSessionManager(),
+        executor=_FakeExecutor(),
+        control_repo=_MemoryControlRepo(),
+    )
+
+    async def _fake_fetch_balance() -> float:
+        return 123.45
+
+    runtime._fetch_our_balance = _fake_fetch_balance  # type: ignore[method-assign]
+
+    result = asyncio.run(runtime._handle_command_status([]))
+
+    assert "Balance: $123.45 USDC" in result
+    assert "Mode:" in result
+    assert "Paused:" in result
+
+
+def test_handle_command_status_shows_na_when_balance_unavailable() -> None:
+    runtime = runtime_module.WalletCopyRuntime(
+        config=_config(),
+        repo=_FakeRepo(),
+        scanner=_FakeScanner(),
+        monitor=_FakeMonitor(),
+        signal_generator=_FakeSignalGenerator(None),
+        session_manager=_FakeSessionManager(),
+        executor=_FakeExecutor(),
+        control_repo=_MemoryControlRepo(),
+    )
+
+    async def _fake_fetch_balance() -> None:
+        return None
+
+    runtime._fetch_our_balance = _fake_fetch_balance  # type: ignore[method-assign]
+
+    result = asyncio.run(runtime._handle_command_status([]))
+
+    assert "Balance: N/A" in result
+
+
+def test_handle_command_status_balance_line_position() -> None:
+    """Balance appears between Paused and Tracked wallets."""
+    runtime = runtime_module.WalletCopyRuntime(
+        config=_config(),
+        repo=_FakeRepo(),
+        scanner=_FakeScanner(),
+        monitor=_FakeMonitor(),
+        signal_generator=_FakeSignalGenerator(None),
+        session_manager=_FakeSessionManager(),
+        executor=_FakeExecutor(),
+        control_repo=_MemoryControlRepo(),
+    )
+
+    async def _fake_fetch_balance() -> float:
+        return 50.0
+
+    runtime._fetch_our_balance = _fake_fetch_balance  # type: ignore[method-assign]
+
+    lines = asyncio.run(runtime._handle_command_status([])).splitlines()
+    keys = [line.split(":")[0] for line in lines]
+
+    assert "Balance" in keys
+    paused_idx = keys.index("Paused")
+    balance_idx = keys.index("Balance")
+    tracked_idx = keys.index("Tracked wallets")
+    assert paused_idx < balance_idx < tracked_idx

@@ -1,4 +1,5 @@
 # Wallet Copy-Trade Strategy — Detailed Design
+
 **Date:** 2026-04-14  
 **Status:** Design Complete — Ready for Phase 1 Implementation  
 **Priority:** HIGH — Validated approach (post: 70% win rate, 7/500 wallets)
@@ -20,6 +21,7 @@ copy-trade the top 7–10 wallets automatically.
 **Nền tảng dữ liệu: Dune Analytics**
 
 Dune API là nguồn dữ liệu chính và dứt khoát của chiến lược này. Lý do:
+
 - Truy vấn lịch sử on-chain toàn diện (Polygon), không giới hạn bởi CLOB pagination
 - SQL-based aggregation cho win_rate, ROI, Sharpe trên 90 ngày trực tiếp tại source
 - Không cần tự xây data pipeline phức tạp — Dune đã index toàn bộ Polymarket transactions
@@ -30,41 +32,41 @@ Dune API là nguồn dữ liệu chính và dứt khoát của chiến lược n
 ## 2. Architecture
 
 ```
-┌──────────────────────────────────────────────────────────────────┐
-│                       Copy-Trade Runtime                         │
-│                                                                  │
+┌─────────────────────────────────────────────────────────────────┐
+│                       Copy-Trade Runtime                        │
+│                                                                 │
 │  ┌─────────────────────────────────────────────────────────┐    │
 │  │  [BOOTSTRAP / DAILY] DuneWalletScanner                  │    │
 │  │  Dune API SQL → top 500 wallets (win_rate, ROI, Sharpe) │    │
-│  │  → seed / refresh wallet_profiles + wallet_trades        │    │
+│  │  → seed / refresh wallet_profiles + wallet_trades       │    │
 │  └───────────────────────────┬─────────────────────────────┘    │
-│                              │ scored wallet list                │
+│                              │ scored wallet list               │
 │  ┌───────────────────────────▼─────────────────────────────┐    │
-│  │  WalletPerformanceScorer                                 │    │
+│  │  WalletPerformanceScorer                                │    │
 │  │  composite score → top 7-10 → mark is_tracked = TRUE    │    │
 │  └───────────────────────────┬─────────────────────────────┘    │
-│                              │ tracked wallet addresses          │
+│                              │ tracked wallet addresses         │
 │  ┌───────────────────────────▼─────────────────────────────┐    │
-│  │  WalletActivityMonitor  (poll 30s — CLOB /trades)        │    │
-│  │  diff detection → NewPositionEvent                       │    │
-│  │       └─→ WalletTradeIngester → wallet_trades (DynamoDB) │    │
+│  │  WalletActivityMonitor  (poll 30s — CLOB /trades)       │    │
+│  │  diff detection → NewPositionEvent                      │    │
+│  │       └─→ WalletTradeIngester → wallet_trades (DynamoDB)│    │
 │  └───────────────────────────┬─────────────────────────────┘    │
-│                              │ NewPositionEvent                  │
+│                              │ NewPositionEvent                 │
 │  ┌───────────────────────────▼─────────────────────────────┐    │
-│  │  CopySignalGenerator                                     │    │
-│  │  validate: liquidity, dedup, anti-frontrun, TTR          │    │
+│  │  CopySignalGenerator                                    │    │
+│  │  validate: liquidity, dedup, anti-frontrun, TTR         │    │
 │  └───────────────────────────┬─────────────────────────────┘    │
-│                              │ validated signal                  │
+│                              │ validated signal                 │
 │  ┌───────────────────────────▼─────────────────────────────┐    │
-│  │  CopyTradeDecisionEngine                                 │    │
-│  │  copy_ratio sizing → BTCExecutor.place_order()           │    │
+│  │  CopyTradeDecisionEngine                                │    │
+│  │  copy_ratio sizing → BTCExecutor.place_order()          │    │
 │  └───────────────────────────┬─────────────────────────────┘    │
-│                              │ Position                          │
+│                              │ Position                         │
 │  ┌───────────────────────────▼─────────────────────────────┐    │
-│  │  BTCExecutor (reused) + BTCSessionManager                │    │
-│  │  CLOB limit order → settle / TP / unresolved queue       │    │
-│  └──────────────────────────────────────────────────────────┘    │
-└──────────────────────────────────────────────────────────────────┘
+│  │  BTCExecutor (reused) + BTCSessionManager               │    │
+│  │  CLOB limit order → settle / TP / unresolved queue      │    │
+│  └─────────────────────────────────────────────────────────┘    │
+└─────────────────────────────────────────────────────────────────┘
 ```
 
 **Reuse từ codebase hiện tại:**
@@ -186,6 +188,7 @@ class NewPositionEvent:
 **File:** `src/btc_auto/wallet_copy/scanner.py`
 
 **Nhiệm vụ:** Dùng Dune Analytics API để:
+
 1. **Bootstrap lần đầu:** Seed toàn bộ `wallet_profiles` + `wallet_trades` từ 90 ngày lịch sử
 2. **Daily rescan:** Refresh metrics mỗi 24h, cập nhật score, thêm wallet mới
 
@@ -351,6 +354,7 @@ def check_disqualified(profile: WalletProfile) -> tuple[bool, str | None]:
 **File:** `src/btc_auto/wallet_copy/monitor.py`
 
 **Nhiệm vụ kép:**
+
 1. **Monitor:** Poll CLOB `/trades` mỗi 30s cho tracked wallets, detect position mới (diff)
 2. **Ingester:** Ghi `WalletTrade` records vào DynamoDB để supplement Dune historical data
 
@@ -692,6 +696,7 @@ PositionTakeProfitService scan mỗi 5s
 ```
 
 **Quy tắc exit:**
+
 1. Wallet nguồn đóng lệnh = tín hiệu tham khảo, **không** bypass pipeline exit chuẩn
 2. `BTCSessionManager.on_trade_result()` luôn là bước cuối để hạch toán
 3. Unresolved queue là bắt buộc — tránh kẹt `active_position` vô thời hạn
@@ -890,6 +895,7 @@ DUNE_API_KEY=your_dune_api_key_here
 ```
 
 **Lưu ý quan trọng cho DynamoDB:**
+
 - Tất cả GSI partition/sort keys phải là `string (S)` — không dùng boolean, number cho key
 - `is_tracked`: lưu `"TRUE"` / `"FALSE"` (string), query bằng `KeyConditionExpression`
 - `score`: lưu dạng string Decimal (`Decimal("75.50")`), sort sẽ lexicographic — nếu cần sort số, pad về format `"075.50"`
@@ -918,12 +924,14 @@ src/btc_auto/wallet_copy/
 ## 9. Implementation Roadmap
 
 ### Phase 1A — Data Layer (ngày 1–2)
+
 - [ ] `models.py` — tất cả dataclasses + config models
 - [ ] `repository.py` — CRUD cho 3 tables: upsert, query, bulk_insert
 - [ ] Thêm TABLE_DEFINITIONS vào `src/db/models.py`
 - [ ] Chạy `ensure_tables_exist()` với prefix `copy-trade`
 
 ### Phase 1B — Scanner + Scorer (ngày 2–4)
+
 - [ ] `scanner.py` — DuneWalletScanner: bootstrap() + daily_rescan()
 - [ ] Viết và save Dune query `polymarket_top_traders_90d` trên dune.com
 - [ ] `scorer.py` — score_wallet() + check_disqualified() + _consistency_score()
@@ -931,16 +939,19 @@ src/btc_auto/wallet_copy/
 - [ ] Manual test bootstrap: chạy 1 lần, verify wallet_profiles table có data
 
 ### Phase 1C — Monitor + Signal (ngày 4–6)
+
 - [ ] `monitor.py` — WalletActivityMonitor: _check_wallet(), diff detection, WalletTradeIngester
 - [ ] `signal_generator.py` — VALIDATION_PIPELINE đầy đủ + next_signal()
 - [ ] Integration test: seed 1 fake tracked wallet, simulate new position, verify event flow
 
 ### Phase 1D — Decision + Execute (ngày 6–8)
+
 - [ ] `decision.py` — compute_copy_stake() + decide_and_execute() + BTCExecutor bridge
 - [ ] `runtime.py` — kết nối toàn bộ pipeline, tất cả 3 exit branches
 - [ ] Paper mode 1 tuần: `dry_run: true`, verify không có real orders
 
 ### Phase 2 — Live + Monitoring
+
 - [ ] Bật `wallet_copy.enabled: true`, `dry_run: false`
 - [ ] GUI panel: tracked wallets, copy positions, daily PnL
 - [ ] Telegram alert khi copy position mở/đóng

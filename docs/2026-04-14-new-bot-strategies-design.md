@@ -1,4 +1,5 @@
 # New Polymarket Bot Strategies Design
+
 **Date:** 2026-04-14  
 **Status:** Planning — Triển khai dần theo ưu tiên  
 **Source:** Inspired by multi-agent competitive trading posts
@@ -8,6 +9,7 @@
 ## Overview
 
 Thiết kế này tổng hợp các chiến lược bot mới cho Polymarket, chia thành 3 nhóm:
+
 - **A) Multi-Agent Framework** — Nhiều bot chạy song song, vote/cạnh tranh
 - **B) New Individual Strategies** — Chiến lược độc lập mới
 - **C) Copy-Trade Wallet Analysis** — Monitor top wallets, follow smart money
@@ -17,6 +19,7 @@ Thiết kế này tổng hợp các chiến lược bot mới cho Polymarket, ch
 ## A) Multi-Agent Competitive Framework
 
 ### Mục tiêu
+
 Chạy nhiều bot độc lập song song, mỗi bot có system prompt riêng, logic quyết định riêng, risk management riêng. Có một **Copycat/Ensemble bot** tổng hợp tín hiệu.
 
 ### Kiến trúc
@@ -43,6 +46,7 @@ Chạy nhiều bot độc lập song song, mỗi bot có system prompt riêng, l
 | Copycat/Ensemble | `btc_auto/ml/` | Vote aggregator |
 
 ### Copycat/Ensemble Logic
+
 ```python
 # Chờ khi >= 3 agents đồng thuận cùng chiều
 # Vào với 2x size của agent bình thường
@@ -58,6 +62,7 @@ class EnsembleVoter:
 ```
 
 ### Phân bổ vốn (ví dụ $3000 tổng)
+
 | Agent | Vốn ban đầu | Risk Profile |
 |-------|------------|-------------|
 | Newsreader | $300 | BALANCED |
@@ -80,6 +85,7 @@ class EnsembleVoter:
 **Ý tưởng:** Tìm chênh lệch xác suất giữa Polymarket và các prediction market khác (Kalshi, Manifold).
 
 **Logic:**
+
 ```
 Nếu Polymarket: "Trump wins" = 40%
 Và  Kalshi:     "Trump wins" = 60%
@@ -88,6 +94,7 @@ Và  Kalshi:     "Trump wins" = 60%
 ```
 
 **Implementation:**
+
 - Crawl odds từ Kalshi API + Manifold API mỗi 5 phút
 - So sánh với Polymarket CLOB mid-price cùng event
 - Vào khi spread > 10% (sau khi tính phí giao dịch)
@@ -102,6 +109,7 @@ Và  Kalshi:     "Trump wins" = 60%
 **Ý tưởng:** Prediction market càng gần ngày resolve → xác suất converge về 0% hoặc 100%. Bot tính tốc độ decay kỳ vọng vs thực tế.
 
 **Logic:**
+
 ```
 Expected decay rate = f(days_to_resolution, current_probability)
 Actual decay rate   = observe từ lịch sử price
@@ -109,6 +117,7 @@ Nếu actual << expected → market "chậm" → có edge
 ```
 
 **Key formula:**
+
 ```python
 def calculate_decay_edge(current_prob: float, days_left: int, historical_rate: float) -> float:
     expected_rate = current_prob * (1 - current_prob) / days_left
@@ -125,6 +134,7 @@ def calculate_decay_edge(current_prob: float, days_left: int, historical_rate: f
 **Ý tưởng:** Khi search volume tăng đột biến >300% trong 24h nhưng Polymarket odds chưa phản ánh.
 
 **Logic:**
+
 ```
 pytrends.get_historical_interest(topic, last_24h)
 → Nếu breakout > threshold AND Polymarket price flat
@@ -132,6 +142,7 @@ pytrends.get_historical_interest(topic, last_24h)
 ```
 
 **Tái dụng:** `src/pytrends/` đã có — cần thêm:
+
 - Correlation mapping: keyword → Polymarket market
 - Breakout detection: Z-score > 3 trong rolling 7-day window
 - Alert → execution pipeline
@@ -146,6 +157,7 @@ pytrends.get_historical_interest(topic, last_24h)
 **Ý tưởng:** Khi bid-ask spread > 5% trên market có volume lớn → đặt limit orders ở midpoint để thu spread. Không cần view về kết quả.
 
 **Logic:**
+
 ```
 Scan CLOB orderbook → tìm market có:
   - Volume > $10,000
@@ -168,6 +180,7 @@ Scan CLOB orderbook → tìm market có:
 **Ý tưởng:** Xây knowledge graph các market liên quan. Khi một market move mà các market liên quan chưa update → có arbitrage.
 
 **Ví dụ graph:**
+
 ```
 "Trump wins 2024" ←→ "Republicans win Senate"
                   ←→ "Trump signs tariff bill"
@@ -175,6 +188,7 @@ Scan CLOB orderbook → tìm market có:
 ```
 
 **Logic:**
+
 ```python
 correlation_matrix = build_market_graph(markets)
 for market in moved_markets:
@@ -192,6 +206,7 @@ for market in moved_markets:
 **Ý tưởng:** Dùng lịch sử để tính xác suất thực. Nếu Polymarket pricing lệch >15% so với base rate lịch sử → có edge.
 
 **Ví dụ:**
+
 ```
 "Fed tăng lãi suất khi inflation > 4%": 78% historically
 Polymarket pricing: 55%
@@ -199,6 +214,7 @@ Polymarket pricing: 55%
 ```
 
 **Data sources:**
+
 - FED historical decisions (FRED API)
 - Election results (Wikipedia / Ballotpedia)
 - Court ruling patterns (CourtListener API)
@@ -211,6 +227,7 @@ Polymarket pricing: 55%
 ## C) Copy-Trade Wallet Analysis
 
 ### Mục tiêu
+
 Monitor 500+ wallets trên Polymarket, xác định top performers (win rate > 65%, volume > $10k), copy-trade tự động.
 
 ### Kiến trúc
@@ -235,6 +252,7 @@ Copy-Trade Executor
 ```
 
 ### Wallet Scoring Formula
+
 ```python
 def score_wallet(wallet: WalletStats) -> float:
     win_rate_score = wallet.win_rate * 40       # 40% weight
@@ -245,6 +263,7 @@ def score_wallet(wallet: WalletStats) -> float:
 ```
 
 ### Data Sources
+
 | Source | Dùng cho | API |
 |--------|---------|-----|
 | Dune Analytics | Wallet history query | Dune API (đã đề cập trong post) |
@@ -252,6 +271,7 @@ def score_wallet(wallet: WalletStats) -> float:
 | Polymarket CLOB | Verify position, current odds | `py-clob-client` (đã có) |
 
 ### Anti-patterns cần tránh
+
 - Không copy wallet mới (<30 ngày history)
 - Không copy khi market có ít hơn $5k liquidity
 - Stop following wallet nếu win rate giảm dưới 50% trong 2 tuần
@@ -264,18 +284,21 @@ def score_wallet(wallet: WalletStats) -> float:
 ## Prioritized Implementation Roadmap
 
 ### Phase 1 — Quick Wins (1-2 tuần)
+
 1. **B4 Liquidity Sniper** — Tái dụng CLOB API, build nhanh, risk thấp
 2. **C) Wallet Copy-Trade** — High conviction từ post thực tế, Dune API
 3. **B3 Google Trends Bot** — `pytrends/` đã có
 
 ### Phase 2 — Core Strategies (2-4 tuần)
-4. **B1 Meta-Arbitrage** — Cần Kalshi API integration
-5. **B5 Correlation Engine** — Cần market graph labeling
-6. **B6 Base Rate Bot** — Cần FRED/historical data pipeline
+
+1. **B1 Meta-Arbitrage** — Cần Kalshi API integration
+2. **B5 Correlation Engine** — Cần market graph labeling
+3. **B6 Base Rate Bot** — Cần FRED/historical data pipeline
 
 ### Phase 3 — Full Multi-Agent (4-8 tuần)
-7. **A) Ensemble Framework** — Cần tất cả agents trên chạy ổn định
-8. **B2 Decay Bot** — Cần backtest framework (đã có `ml/backtester.py`)
+
+1. **A) Ensemble Framework** — Cần tất cả agents trên chạy ổn định
+2. **B2 Decay Bot** — Cần backtest framework (đã có `ml/backtester.py`)
 
 ---
 

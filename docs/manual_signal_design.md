@@ -1,4 +1,5 @@
 # Manual Signal Design
+>
 > Thiết kế chế độ **Manual Signal** — tab GUI mới cho phép người dùng nhập tên trận đấu và nhận đề xuất đặt cược toàn diện từ AI.
 
 > **Revision:** 2026-04-05 — Fixed: DearPyGUI (không phải tkinter), app.py integration đầy đủ, IChingFilter asyncio.Future pattern, GrokClient model resolution, client extraction strategy, MartingaleEventType correction.
@@ -62,11 +63,13 @@ ManualSignalRunner (async, background daemon thread + asyncio.run())
 **Mô tả:** Tạo module mới `src/manual_signal/` độc lập, chứa toàn bộ logic. GUI tab chỉ gọi `ManualSignalRunner.run()` và lắng nghe events.
 
 **Ưu điểm:**
+
 - Tách biệt hoàn toàn với live/paper trading — không ảnh hưởng code hiện có
 - Dễ test độc lập
 - Dễ thêm chiến lược/nguồn mới về sau
 
 **Nhược điểm:**
+
 - Tạo thêm module mới (~6 file)
 
 ---
@@ -74,6 +77,7 @@ ManualSignalRunner (async, background daemon thread + asyncio.run())
 ### Phương án B — Tái dụng EnrichmentService
 
 **Nhược điểm:**
+
 - `DataGatherer` hiện dùng **fallback chain**, không phải parallel — phải refactor
 - `EnrichedSignalEvent` gắn chặt với `market_id` schema của Polymarket
 
@@ -714,6 +718,7 @@ def _error_result(exc: BaseException) -> SourceResult:
 ```
 
 **Parse MatchInput ví dụ:**
+
 ```
 "Zhejiang Zhiye FC vs Chongqing Tonglianglong / CSL"
  → home = "Zhejiang Zhiye FC"

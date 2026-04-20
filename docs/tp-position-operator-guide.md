@@ -204,3 +204,56 @@ One-shot verification after deploy (or after sizing logic changes):
    - source whale balance > 0
    - zero address = 0.0
    - funder address parseable as float
+
+## 13) WCOPY Telegram Remote Commands
+
+When `wallet_copy.enabled=true` and env has valid Telegram credentials:
+
+- `TELEGRAM_BOT_TOKEN`
+- `TELEGRAM_CHAT_ID`
+
+The runtime starts a long-poll command listener. Only `TELEGRAM_CHAT_ID` is authorized.
+
+Supported commands:
+
+1. `/pause` — stop opening new copy orders.
+2. `/resume` — resume scanning and entry.
+3. `/mode balanced|aggressive` — switch runtime gates preset.
+4. `/status` — show runtime snapshot (mode, paused, tracked, open, unresolved, uptime).
+5. `/kill` — emergency close all open wallet positions, then pause.
+6. `/restart` — restart process (Docker policy brings container back).
+7. `/help` — print command list.
+
+Destructive command safety:
+
+- `/kill` and `/restart` require confirmation:
+  - send `/kill` or `/restart`
+  - then send `/kill confirm` or `/restart confirm` within 30s.
+
+## 14) Listener Crash Loop Rollback Runbook
+
+Use this runbook when logs show repeated `wallet_copy_command_listener_crashed` and command replies stop.
+
+1. Confirm runtime health first:
+   - `docker ps --filter name=wcopy --format '{{.Names}} {{.Status}}'`
+   - `docker logs --tail 300 wcopy`
+2. If trade/monitor loops are still running, contain impact:
+   - treat Telegram remote control as degraded
+   - use SSH + container logs as primary control channel
+3. If crash loop persists beyond 10 minutes, rollback to known-good image:
+   - `docker stop wcopy && docker rm wcopy`
+   - `WCOPY_IMAGE_TAG=wcopy:<previous_sha> ~/wcopy/deploy_wcopy.sh ~/wcopy/wcopy.tar.gz`
+4. Verify after rollback:
+   - `docker ps --filter name=wcopy`
+   - `docker logs --tail 200 wcopy` contains `wallet_copy_command_listener_started`
+   - Telegram `/help` receives reply
+5. Keep the failed image tag and crash logs for postmortem before next deploy.
+
+## 15) Known Limitations (Telegram Control)
+
+1. Confirm state is in-memory only:
+   - pending `/kill` or `/restart` confirmation is lost after process restart.
+2. Single-admin chat only:
+   - only `TELEGRAM_CHAT_ID` is authorized; other chats are ignored.
+3. Long-poll transport only:
+   - current implementation uses `getUpdates` long-polling, not webhook mode.
