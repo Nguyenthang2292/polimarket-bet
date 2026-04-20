@@ -55,7 +55,6 @@ hedge:
 wallet_copy:
   enabled: true
   bankroll_usdc: 300
-  polygon_rpc_url: "https://polygon-rpc.com"
   dynamodb_table_prefix: copy-trade
   dune_api_key: ${DUNE_API_KEY}
   dune_query_id_top_traders: 0
