@@ -89,13 +89,16 @@ class WalletCopyRuntime:
             config=config.signal,
         )
 
+        self._our_funder_address: str = str(
+            getattr(settings, "polymarket_funder_address", "") or ""
+        ).strip()
         self._balance_fetcher = BalanceFetcher(polygon_rpc_url=config.polygon_rpc_url)
 
         self._decision = decision_engine or CopyTradeDecisionEngine(
             executor=self._executor,
             config=config,
             balance_fetcher=self._balance_fetcher,
-            our_funder_address=str(getattr(settings, "polymarket_funder_address", "") or "").strip(),
+            our_funder_address=self._our_funder_address,
         )
 
         # Resolve event publishing dependency via explicit constructor injection.
@@ -506,16 +509,20 @@ class WalletCopyRuntime:
             if self._stopping:
                 break
             try:
-                self._publish_periodic_summary()
+                await self._publish_periodic_summary()
             except Exception:
                 LOGGER.warning("wallet_copy_periodic_summary_failed", exc_info=True)
 
-    def _publish_periodic_summary(self) -> None:
+    async def _publish_periodic_summary(self) -> None:
         notifier = self._telegram_notifier
         if notifier is None:
             return
         now = datetime.now(timezone.utc)
         self._trim_summary_windows(now)
+
+        our_balance = await self._fetch_our_balance()
+        top_wallets = self._get_top_tracked_wallets(n=3, now=now)
+
         message = TelegramNotifier.format_periodic_summary(
             tracked_wallets=self._count_tracked_wallets(),
             signals_1h=len(self._telegram_signal_events),
@@ -525,8 +532,52 @@ class WalletCopyRuntime:
             errors_1h=len(self._telegram_error_events),
             uptime=self._format_uptime(now),
             generated_at=now,
+            our_balance_usdc=our_balance,
+            top_wallets=top_wallets,
         )
         notifier.send_async(message, level="info")
+
+    async def _fetch_our_balance(self) -> float | None:
+        if not self._our_funder_address:
+            return None
+        try:
+            return await self._balance_fetcher.get_usdc_balance(self._our_funder_address)
+        except Exception:
+            LOGGER.warning("wallet_copy_summary_balance_fetch_failed", exc_info=True)
+            return None
+
+    def _get_top_tracked_wallets(self, *, n: int = 3, now: datetime) -> list[dict]:
+        try:
+            profiles = self._repo.list_all_wallet_profiles()
+        except Exception:
+            return []
+        tracked = [p for p in profiles if str(getattr(p, "is_tracked", "")).upper() == "TRUE"]
+        tracked.sort(key=lambda p: float(getattr(p, "score", 0.0) or 0.0), reverse=True)
+        result = []
+        for profile in tracked[:n]:
+            last_active = getattr(profile, "last_active_at", None)
+            result.append({
+                "address": str(getattr(profile, "address", "")),
+                "score": float(getattr(profile, "score", 0.0) or 0.0),
+                "win_rate": float(getattr(profile, "win_rate", 0.0) or 0.0),
+                "roi_30d": float(getattr(profile, "roi_30d", 0.0) or 0.0),
+                "total_trades": int(getattr(profile, "total_trades", 0) or 0),
+                "last_active_str": self._format_relative_time(last_active, now) if last_active else "unknown",
+            })
+        return result
+
+    @staticmethod
+    def _format_relative_time(dt: datetime, now: datetime) -> str:
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        elapsed_sec = max((now - dt).total_seconds(), 0)
+        if elapsed_sec < 60:
+            return "just now"
+        if elapsed_sec < 3600:
+            return f"{int(elapsed_sec // 60)}m ago"
+        if elapsed_sec < 86400:
+            return f"{int(elapsed_sec // 3600)}h ago"
+        return f"{int(elapsed_sec // 86400)}d ago"
 
     def _count_tracked_wallets(self) -> int:
         try:

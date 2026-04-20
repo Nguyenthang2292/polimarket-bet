@@ -271,23 +271,41 @@ class TelegramNotifier:
         errors_1h: int,
         uptime: str,
         generated_at: datetime | None = None,
+        our_balance_usdc: float | None = None,
+        top_wallets: list | None = None,
     ) -> str:
         timestamp = (generated_at or _utc_now()).astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-        return cls._truncate(
-            "\n".join(
-                [
-                    f"WCOPY Summary - {timestamp}",
-                    "",
-                    f"Tracked wallets: {int(tracked_wallets)}",
-                    f"Signals (1h): {int(signals_1h)}",
-                    f"Trades (1h): {int(trades_1h)} | PnL: ${float(pnl_1h):+.2f}",
-                    f"Open positions: {int(open_positions)}",
-                    f"Errors (1h): {int(errors_1h)}",
-                    "",
-                    f"Uptime: {uptime}",
-                ]
-            )
-        )
+        balance_str = f"${float(our_balance_usdc):,.2f} USDC" if our_balance_usdc is not None else "N/A"
+
+        lines: list[str] = [
+            f"WCOPY Summary - {timestamp}",
+            "",
+            f"Tracked wallets: {int(tracked_wallets)}",
+            f"Signals (1h): {int(signals_1h)}",
+            f"Trades (1h): {int(trades_1h)} | PnL: ${float(pnl_1h):+.2f}",
+            f"Open positions: {int(open_positions)}",
+            f"Errors (1h): {int(errors_1h)}",
+            "",
+            f"Uptime: {uptime}",
+            "",
+            f"💰 Balance: {balance_str}",
+        ]
+
+        if top_wallets:
+            lines.append("")
+            lines.append("🏆 Top tracked wallets:")
+            for i, w in enumerate(top_wallets, start=1):
+                addr = str(w.get("address", ""))
+                short = f"{addr[:6]}...{addr[-4:]}" if len(addr) > 10 else addr
+                score = float(w.get("score", 0.0))
+                win = float(w.get("win_rate", 0.0))
+                roi = float(w.get("roi_30d", 0.0))
+                trades = int(w.get("total_trades", 0))
+                last = str(w.get("last_active_str", "unknown"))
+                lines.append(f"{i}. {short}  score={score:.1f}  win={win:.0f}%  roi30d={roi:+.1f}%")
+                lines.append(f"   Trades: {trades} | Last: {last}")
+
+        return cls._truncate("\n".join(lines))
 
     def __enter__(self) -> "TelegramNotifier":
         return self
