@@ -9,8 +9,10 @@ from typing import Any, Callable, Protocol
 
 from src.btc_auto.executor import BTCExecutor, Position
 from src.btc_auto.session_manager import BTCSessionManager, SessionState
+from src.config import settings
 from src.db.engine import ensure_tables_exist
 
+from .balance_fetcher import BalanceFetcher
 from .decision import CopyTradeDecisionEngine, build_btca_config
 from .models import WalletCopyConfig
 from .monitor import WalletActivityMonitor
@@ -87,9 +89,13 @@ class WalletCopyRuntime:
             config=config.signal,
         )
 
+        self._balance_fetcher = BalanceFetcher(polygon_rpc_url=config.polygon_rpc_url)
+
         self._decision = decision_engine or CopyTradeDecisionEngine(
             executor=self._executor,
             config=config,
+            balance_fetcher=self._balance_fetcher,
+            our_funder_address=str(getattr(settings, "polymarket_funder_address", "") or "").strip(),
         )
 
         # Resolve event publishing dependency via explicit constructor injection.
@@ -225,22 +231,36 @@ class WalletCopyRuntime:
             level="signal",
         )
 
-        bankroll = float(self._session_manager.get_state().capital_current)
         position = await self._decision.decide_and_execute(
             event=event,
             session=state,
-            bankroll=bankroll,
         )
         if position is None:
+            decision_skip_context: dict[str, Any] | None = None
+            consume_skip_context = getattr(self._decision, "consume_last_skip_context", None)
+            if callable(consume_skip_context):
+                try:
+                    raw_context = consume_skip_context()
+                except Exception:
+                    raw_context = None
+                if isinstance(raw_context, dict):
+                    decision_skip_context = {str(k): v for k, v in raw_context.items()}
+            skip_reason = str((decision_skip_context or {}).get("reason") or "")
             skip_info = getattr(self._executor, "get_last_skip_info", lambda: None)()
             LOGGER.info(
                 "wallet_copy_order_skipped",
                 extra={
                     "wallet": event.wallet_address,
                     "market_id": event.market_id,
-                    "reason": str(skip_info) if skip_info is not None else "decision_none",
+                    "reason": skip_reason or (str(skip_info) if skip_info is not None else "decision_none"),
+                    "details": decision_skip_context or {},
                 },
             )
+            if skip_reason:
+                self._publish_runtime_log(
+                    f"order skipped: reason={skip_reason} wallet={wallet_short} market={event.market_id[:14]}...",
+                    level="warning",
+                )
             return
 
         position_payload = self._position_to_dict(position)

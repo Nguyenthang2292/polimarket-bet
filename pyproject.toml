@@ -82,6 +82,9 @@ polimarket-gui = "src.gui.__main__:main"
 asyncio_mode = "auto"
 testpaths = ["tests"]
 addopts = "--import-mode=importlib"
+markers = [
+    "integration: tests that hit external services or require network access",
+]
 
 [tool.mypy]
 mypy_path = "$MYPY_CONFIG_FILE_DIR/typings"

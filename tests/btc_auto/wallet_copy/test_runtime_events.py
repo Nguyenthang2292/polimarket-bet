@@ -183,7 +183,8 @@ class _FakeDecision:
     def __init__(self, position: Position | None) -> None:
         self._position = position
 
-    async def decide_and_execute(self, *, event: Any, session: Any, bankroll: float) -> Position | None:
+    async def decide_and_execute(self, *, event: Any, session: Any) -> Position | None:
+        _ = (event, session)
         return self._position
 
 

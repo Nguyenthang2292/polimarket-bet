@@ -31,3 +31,14 @@ def test_wallet_copy_config_parses_dune_query_ids_from_mapping() -> None:
     )
     assert cfg.dune_query_id_top_traders == 7339503
     assert cfg.dune_query_id_wallet_trades == 7314427
+
+
+def test_wallet_copy_config_uses_polygon_rpc_url_from_mapping() -> None:
+    cfg = WalletCopyConfig.from_mapping({"polygon_rpc_url": "https://polygon-rpc.com"})
+    assert cfg.polygon_rpc_url == "https://polygon-rpc.com"
+
+
+def test_wallet_copy_config_falls_back_polygon_rpc_url_default_when_empty(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "polygon_rpc_url", "")
+    cfg = WalletCopyConfig.from_mapping({"polygon_rpc_url": "   "})
+    assert cfg.polygon_rpc_url == "https://polygon-rpc.com"

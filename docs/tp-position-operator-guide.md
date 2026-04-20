@@ -151,3 +151,56 @@ Rollback to previous known-good image tag:
    - `docker ps --filter name=wcopy`
    - `docker logs --tail 200 wcopy`
    - Telegram receives signal/summary again.
+
+## 11) Phase-7 One-Time EC2 Setup Baseline
+
+Production baseline checklist:
+
+1. EC2 is `t4g.nano` (Amazon Linux 2023, ARM64).
+2. Docker installed and enabled at boot:
+   - `sudo systemctl is-enabled docker` must return `enabled`.
+3. Runtime folder and env:
+   - `~/wcopy/.env` exists
+   - permission is `600`
+4. Container restart policy:
+   - `docker inspect -f '{{.HostConfig.RestartPolicy.Name}}' wcopy`
+   - expected: `unless-stopped`
+5. GitHub Actions deploy path:
+   - workflow `Deploy WCOPY` must pass `Prepare SSH`, `Upload artifact and deploy script`, and `Remote deploy and verify`.
+
+Security group note:
+
+- GitHub-hosted runners use dynamic public IP pools, so strict static allowlist is not stable.
+- Current production SG keeps SSH key-only auth and allows GitHub-hosted runner reachability.
+- If you need strict source-IP control, move to self-hosted runner with fixed egress IP.
+
+Minimal monitoring (must-have):
+
+1. Runtime liveness:
+   - `docker ps --filter name=wcopy --format '{{.Names}} {{.Status}}'`
+2. Startup/error logs:
+   - `docker logs --tail 200 wcopy`
+3. Telegram heartbeat:
+   - check periodic summary message every `TELEGRAM_SUMMARY_INTERVAL_SEC` (default 3600).
+4. Quick incident check:
+   - if no Telegram summary beyond one interval, SSH and inspect `docker ps` + `docker logs`.
+
+## 12) WCOPY Proportional Sizing Acceptance Check
+
+One-shot verification after deploy (or after sizing logic changes):
+
+1. Copy and run acceptance script in container:
+   - `docker cp /path/to/wcopy_phase7_acceptance.py wcopy:/app/wcopy_phase7_acceptance.py`
+   - `docker exec wcopy python /app/wcopy_phase7_acceptance.py`
+2. Expected output:
+   - `synthetic_signal_proportional_stake` = PASS
+   - `synthetic_signal_insufficient_balance_skip` = PASS
+   - `telegram_signal_trade_error_flow` = PASS
+   - final line `PHASE7_ACCEPTANCE_OK`
+3. Balance sanity smoke:
+   - `docker cp /path/to/smoke_balance_fetcher.py wcopy:/app/smoke_balance_fetcher.py`
+   - `docker exec wcopy python /app/smoke_balance_fetcher.py`
+4. Expected smoke result:
+   - source whale balance > 0
+   - zero address = 0.0
+   - funder address parseable as float

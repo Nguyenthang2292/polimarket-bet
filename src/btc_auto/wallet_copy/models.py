@@ -199,6 +199,7 @@ class BtcaLikeConfig:
 class WalletCopyConfig:
     enabled: bool = False
     bankroll_usdc: float = 300.0
+    polygon_rpc_url: str = "https://polygon-rpc.com"
     dynamodb_table_prefix: str = "copy-trade"
 
     dune_api_key: str = ""
@@ -236,6 +237,15 @@ class WalletCopyConfig:
         config = cls(
             enabled=_coerce_bool(payload.get("enabled"), False),
             bankroll_usdc=_coerce_float(payload.get("bankroll_usdc"), 300.0, 1.0),
+            polygon_rpc_url=(
+                str(
+                    payload.get(
+                        "polygon_rpc_url",
+                        getattr(settings, "polygon_rpc_url", "https://polygon-rpc.com"),
+                    )
+                ).strip()
+                or "https://polygon-rpc.com"
+            ),
             dynamodb_table_prefix=str(payload.get("dynamodb_table_prefix", "copy-trade")).strip()
             or "copy-trade",
             dune_api_key=_resolve_env_placeholder(

@@ -11,6 +11,7 @@ LOGGER = logging.getLogger(__name__)
 from src.btc_auto import BTCAutoConfig, SignalResult
 from src.btc_auto.executor import BTCExecutor, Position
 
+from .balance_fetcher import BalanceFetcher
 from .models import BtcaLikeConfig, NewPositionEvent, WalletCopyConfig
 
 
@@ -29,26 +30,61 @@ def build_btca_config(btca_like: BtcaLikeConfig) -> BTCAutoConfig:
 def compute_copy_stake(
     *,
     source_stake: float,
+    source_bankroll: float,
     our_bankroll: float,
     wallet_score: float,
     config: WalletCopyConfig,
 ) -> float:
-    base = float(config.sizing.base_copy_ratio)
-    max_ratio = float(config.sizing.max_copy_ratio)
+    safe_source_stake = max(float(source_stake), 0.0)
+    safe_source_bankroll = max(float(source_bankroll), 0.0)
+    safe_our_bankroll = max(float(our_bankroll), 0.0)
+    min_bet_usdc = float(config.sizing.min_bet_usdc)
 
-    normalized = min(max((float(wallet_score) - 70.0) / 30.0, 0.0), 1.0)
-    copy_ratio = base + normalized * (max_ratio - base)
+    if safe_source_bankroll > 0.0:
+        source_position_pct = safe_source_stake / safe_source_bankroll
+        position_pct = min(source_position_pct, 1.0)
+        source_position_pct_capped = source_position_pct > 1.0
+        if source_position_pct_capped:
+            LOGGER.warning(
+                "wallet_copy_source_position_pct_capped",
+                extra={
+                    "source_stake_usdc": round(safe_source_stake, 2),
+                    "source_bankroll_usdc": round(safe_source_bankroll, 2),
+                    "source_position_pct_pct_raw": round(source_position_pct * 100.0, 2),
+                    "source_position_pct_pct_capped": 100.0,
+                },
+            )
+    else:
+        position_pct = 0.0
+        source_position_pct_capped = False
 
-    raw_stake = float(source_stake) * copy_ratio
-    capped = min(raw_stake, float(config.sizing.max_single_bet_usdc), float(our_bankroll))
-    final = max(float(config.sizing.min_bet_usdc), capped)
+    raw_stake = position_pct * safe_our_bankroll
+    capped = min(raw_stake, float(config.sizing.max_single_bet_usdc), safe_our_bankroll)
+    final = max(min_bet_usdc, capped)
+    min_bet_override_applied = capped < min_bet_usdc
+    if min_bet_override_applied:
+        LOGGER.info(
+            "wallet_copy_min_bet_override_applied",
+            extra={
+                "raw_stake_usdc": round(raw_stake, 6),
+                "capped_stake_usdc": round(capped, 6),
+                "min_bet_usdc": round(min_bet_usdc, 6),
+                "final_stake_usdc": round(final, 6),
+                "position_pct_pct": round(position_pct * 100.0, 4),
+            },
+        )
     LOGGER.info(
         "wallet_copy_stake_computed",
         extra={
-            "source_stake_usdc": round(source_stake, 2),
+            "source_stake_usdc": round(safe_source_stake, 2),
+            "source_bankroll_usdc": round(safe_source_bankroll, 2),
+            "position_pct_pct": round(position_pct * 100.0, 2),
+            "our_bankroll_usdc": round(safe_our_bankroll, 2),
+            "raw_stake_usdc": round(raw_stake, 2),
+            "final_stake_usdc": round(final, 2),
             "wallet_score": round(wallet_score, 1),
-            "copy_ratio": round(copy_ratio, 3),
-            "stake_usdc": round(final, 2),
+            "source_position_pct_capped": source_position_pct_capped,
+            "min_bet_override_applied": min_bet_override_applied,
         },
     )
     return final
@@ -70,23 +106,80 @@ class CopyTradeDecisionEngine:
         *,
         executor: BTCExecutor,
         config: WalletCopyConfig,
+        balance_fetcher: BalanceFetcher,
+        our_funder_address: str,
     ) -> None:
         self._executor = executor
         self._config = config
+        self._balance_fetcher = balance_fetcher
+        self._our_funder_address = str(our_funder_address or "").strip()
+        self._last_skip_context: dict[str, Any] | None = None
 
     async def decide_and_execute(
         self,
         *,
         event: NewPositionEvent,
         session: Any,
-        bankroll: float,
     ) -> Position | None:
+        self._last_skip_context = None
+        source_bankroll = await self._safe_get_balance(event.wallet_address)
+        if source_bankroll is None:
+            LOGGER.warning(
+                "wallet_copy_source_balance_fetch_failed",
+                extra={"wallet": str(event.wallet_address), "market_id": str(event.market_id)},
+            )
+            self._last_skip_context = {
+                "reason": "source_balance_fetch_failed",
+                "wallet": str(event.wallet_address),
+                "market_id": str(event.market_id),
+            }
+            return None
+
+        if not self._our_funder_address:
+            LOGGER.warning("wallet_copy_our_funder_address_missing")
+            self._last_skip_context = {
+                "reason": "our_funder_address_missing",
+                "market_id": str(event.market_id),
+            }
+            return None
+
+        our_bankroll = await self._safe_get_balance(self._our_funder_address)
+        if our_bankroll is None:
+            LOGGER.warning(
+                "wallet_copy_our_balance_fetch_failed",
+                extra={"wallet": self._our_funder_address, "market_id": str(event.market_id)},
+            )
+            self._last_skip_context = {
+                "reason": "our_balance_fetch_failed",
+                "wallet": self._our_funder_address,
+                "market_id": str(event.market_id),
+            }
+            return None
+
         stake = compute_copy_stake(
             source_stake=event.size_usdc,
-            our_bankroll=bankroll,
+            source_bankroll=source_bankroll,
+            our_bankroll=our_bankroll,
             wallet_score=event.wallet_score,
             config=self._config,
         )
+
+        if our_bankroll < stake:
+            LOGGER.warning(
+                "wallet_copy_insufficient_balance_skip",
+                extra={
+                    "our_balance_usdc": round(our_bankroll, 2),
+                    "required_stake_usdc": round(stake, 2),
+                    "shortfall_usdc": round(stake - our_bankroll, 2),
+                },
+            )
+            self._last_skip_context = {
+                "reason": "insufficient_balance",
+                "our_balance_usdc": round(our_bankroll, 2),
+                "required_stake_usdc": round(stake, 2),
+                "shortfall_usdc": round(stake - our_bankroll, 2),
+            }
+            return None
 
         market = self._event_to_market_candidate(event)
         signal = self._make_copy_signal(event)
@@ -103,10 +196,22 @@ class CopyTradeDecisionEngine:
         finally:
             self._restore_executor_config(original_config)
 
-        if position is None:
-            skip_info = self._executor.get_last_skip_info()
-            return None if skip_info is not None else None
         return position
+
+    def consume_last_skip_context(self) -> dict[str, Any] | None:
+        current = self._last_skip_context
+        self._last_skip_context = None
+        return current
+
+    async def _safe_get_balance(self, wallet_address: str) -> float | None:
+        try:
+            return await self._balance_fetcher.get_usdc_balance(wallet_address)
+        except Exception as exc:
+            LOGGER.warning(
+                "wallet_copy_balance_fetch_unexpected_error",
+                extra={"wallet": str(wallet_address), "error": str(exc)},
+            )
+            return None
 
     def _event_to_market_candidate(self, event: NewPositionEvent) -> _SyntheticMarket:
         yes_price = float(event.entry_price if event.side == "YES" else 1.0 - event.entry_price)
@@ -163,4 +268,3 @@ class CopyTradeDecisionEngine:
         updater = getattr(self._executor, "update_config", None)
         if callable(updater):
             updater(config)
-

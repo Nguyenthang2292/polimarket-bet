@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from .balance_fetcher import BalanceFetcher
 from .decision import CopyTradeDecisionEngine, compute_copy_stake
 from .models import (
     BtcaLikeConfig,
@@ -23,6 +24,7 @@ from .signal_generator import CopySignalGenerator
 
 __all__ = [
     "BtcaLikeConfig",
+    "BalanceFetcher",
     "CopyPosition",
     "CopySignalGenerator",
     "CopyTradeDecisionEngine",

@@ -52,8 +52,8 @@ class _FakeSignalGenerator:
 
 
 class _FakeDecision:
-    async def decide_and_execute(self, *, event: Any, session: Any, bankroll: float) -> Any:
-        _ = (event, session, bankroll)
+    async def decide_and_execute(self, *, event: Any, session: Any) -> Any:
+        _ = (event, session)
         return None
 
 
