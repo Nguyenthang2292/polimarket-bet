@@ -19,6 +19,13 @@ def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def _normalize_win_rate_percent(value: float) -> float:
+    win = float(value)
+    if 0.0 <= win <= 1.0:
+        return win * 100.0
+    return win
+
+
 class TelegramNotifier:
     """Best-effort Telegram notifier with queue, retry, and throttle guards."""
 
@@ -298,7 +305,7 @@ class TelegramNotifier:
                 addr = str(w.get("address", ""))
                 short = f"{addr[:6]}...{addr[-4:]}" if len(addr) > 10 else addr
                 score = float(w.get("score", 0.0))
-                win = float(w.get("win_rate", 0.0))
+                win = _normalize_win_rate_percent(float(w.get("win_rate", 0.0)))
                 roi = float(w.get("roi_30d", 0.0))
                 trades = int(w.get("total_trades", 0))
                 last = str(w.get("last_active_str", "unknown"))

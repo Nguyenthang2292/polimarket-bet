@@ -120,3 +120,49 @@ def test_missing_credentials_disables_notifier_safely() -> None:
     assert notifier.send_async("hello", level="info") is False
 
     notifier.close()
+
+
+def test_format_periodic_summary_win_rate_ratio_is_rendered_as_percent() -> None:
+    text = TelegramNotifier.format_periodic_summary(
+        tracked_wallets=1,
+        signals_1h=0,
+        trades_1h=0,
+        pnl_1h=0.0,
+        open_positions=0,
+        errors_1h=0,
+        uptime="1h00m",
+        top_wallets=[
+            {
+                "address": "0xa617000000000000000000000000000000005129",
+                "score": 79.3,
+                "win_rate": 0.793,
+                "roi_30d": 4.6,
+                "total_trades": 1502,
+                "last_active_str": "16h ago",
+            }
+        ],
+    )
+    assert "win=79%  roi30d=+4.6%" in text
+
+
+def test_format_periodic_summary_win_rate_percent_stays_percent() -> None:
+    text = TelegramNotifier.format_periodic_summary(
+        tracked_wallets=1,
+        signals_1h=0,
+        trades_1h=0,
+        pnl_1h=0.0,
+        open_positions=0,
+        errors_1h=0,
+        uptime="1h00m",
+        top_wallets=[
+            {
+                "address": "0xa617000000000000000000000000000000005129",
+                "score": 79.3,
+                "win_rate": 79.3,
+                "roi_30d": 4.6,
+                "total_trades": 1502,
+                "last_active_str": "16h ago",
+            }
+        ],
+    )
+    assert "win=79%  roi30d=+4.6%" in text
