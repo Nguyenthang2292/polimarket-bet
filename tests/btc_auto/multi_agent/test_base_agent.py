@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import suppress
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 
 import pytest
@@ -57,7 +57,7 @@ def _signal(direction: SignalDirection = SignalDirection.YES) -> AgentSignal:
         direction=direction,
         confidence=0.7,
         size=10.0,
-        timestamp=datetime.utcnow(),
+        timestamp=datetime.now(timezone.utc),
         ttl_seconds=60,
     )
 

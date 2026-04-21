@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 
 import pytest
 
@@ -16,7 +16,7 @@ def _event(agent_name: str = "agent_a", direction: SignalDirection = SignalDirec
             direction=direction,
             confidence=0.5,
             size=12.0,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             ttl_seconds=120,
         ),
     )

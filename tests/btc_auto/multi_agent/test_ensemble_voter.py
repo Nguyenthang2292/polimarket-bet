@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -46,7 +46,7 @@ def _signal_event(agent_name: str, direction: SignalDirection, *, market_id: str
             direction=direction,
             confidence=0.8,
             size=10.0,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             ttl_seconds=300,
         ),
     )

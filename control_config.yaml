@@ -85,6 +85,14 @@ wallet_copy:
     unresolved_grace_sec: 3600
 
 multi_agent:
+  gemini:
+    model: gemini-pro-3.1
+    api_keys_env: GEMINI_API_KEYS
+    enable_search: true
+    search_cascade:
+      - function_calling
+      - grounding
+      - serp_api
   ensemble:
     min_consensus: 3
     size_multiplier: 2.0
@@ -97,36 +105,48 @@ multi_agent:
       interval_seconds: 300
       budget_limit: 300
       signal_ttl_seconds: 1800
+      gemini_filter: false
+      enable_search: true
       reuse: enrichment
     arbitrage:
       enabled: true
       interval_seconds: 120
       budget_limit: 300
       signal_ttl_seconds: 900
+      gemini_filter: true
+      enable_search: false
       reuse: scoring
     sniper:
       enabled: true
       interval_seconds: 30
       budget_limit: 300
       signal_ttl_seconds: 300
+      gemini_filter: true
+      enable_search: false
       reuse: signal_engine
     reader:
       enabled: false
       interval_seconds: 600
       budget_limit: 300
       signal_ttl_seconds: 3600
+      gemini_filter: false
+      enable_search: false
       reuse: iching_rag
     whale_hunter:
       enabled: true
       interval_seconds: 60
       budget_limit: 300
       signal_ttl_seconds: 600
+      gemini_filter: false
+      enable_search: true
       reuse: execution_dune
     copycat:
       enabled: true
       interval_seconds: 30
       budget_limit: 300
       signal_ttl_seconds: 300
+      gemini_filter: true
+      enable_search: false
       reuse: wallet_copy
   dynamodb:
     table_name: multi_agent_signals

@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from abc import ABC, abstractmethod
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
 from .models import AgentRuntimeConfig, AgentSignal, AgentStatus, SignalEvent
@@ -45,7 +45,7 @@ class BaseAgent(ABC):
                 return
             try:
                 signal = await self.evaluate()
-                self._last_evaluated = datetime.utcnow()
+                self._last_evaluated = datetime.now(timezone.utc)
                 self._consecutive_errors = 0
                 self._update_status(AgentStatus.HEALTHY)
                 if signal is not None:

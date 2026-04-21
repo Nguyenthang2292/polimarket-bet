@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 
 import pytest
@@ -77,7 +77,7 @@ def _agent_factory(name: str, cfg: AgentRuntimeConfig) -> BaseAgent:
             direction=SignalDirection.YES,
             confidence=0.9,
             size=10.0,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             ttl_seconds=cfg.signal_ttl_seconds,
             metadata={"agent": name},
         ),

@@ -1503,6 +1503,26 @@ MULTI_AGENT_CONFIG_PATH=/app/control_config.yaml
 
 ---
 
+### Part 2 Implementation Status (2026-04-20)
+
+- [x] Task 11 - Implemented `GeminiAgentClient` (shared client + key rotation + search cascade + SERP fallback).
+- [x] Task 12 - Implemented 6 agents under `multi_agent/agents` with language-agent and optional-filter patterns.
+- [x] Task 13 - Implemented `multi_agent/headless.py` (env validation, config load, signal handling, graceful stop).
+- [x] Task 14 - Implemented unified `src/entrypoint.py` (`RUN_MODE=wcopy|multi_agent|all`).
+- [x] Task 15 - Updated config schema (`multi_agent.gemini`, `agents.*.gemini_filter`, `agents.*.enable_search`).
+- [x] Task 16 - Updated file structure/exports for `agents` package and multi-agent module surface.
+- [x] Task 17 - Updated `.env.example` for multi-agent env contract (`GEMINI_API_KEYS`, `RUN_MODE`, `MULTI_AGENT_CONFIG_PATH`).
+- [x] Task 18 - Decision log synchronized with implemented Part 2 scope.
+
+Short changelog (Part 2):
+
+- Added shared Gemini integration layer for sub-agents.
+- Added 6 concrete agent implementations and orchestrator wiring for Gemini injection.
+- Added headless runtime + unified process entrypoint for deployment modes.
+- Updated runtime config/env contracts for reproducible server startup.
+
+---
+
 ## Part 3 — Telegram Control & Monitoring Module
 
 *Session 3 — 2026-04-20*

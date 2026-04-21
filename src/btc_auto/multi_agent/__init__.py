@@ -1,7 +1,9 @@
+from .agents import ArbitrageAgent, CopycatAgent, NewsAgent, ReaderAgent, SniperAgent, WhaleAgent
 from .base_agent import BaseAgent
 from .capital_tracker import CapitalLimitExceeded, CapitalTracker
 from .ensemble_voter import EnsembleVoter
 from .event_bus import EventBus
+from .gemini_client import GeminiAgentClient
 from .health_monitor import HealthMonitor
 from .models import (
     AgentRuntimeConfig,
@@ -11,6 +13,7 @@ from .models import (
     ConsensusDecision,
     DynamoDBConfig,
     EnsembleConfig,
+    GeminiConfig,
     MultiAgentConfig,
     SignalDirection,
     SignalEvent,
@@ -22,6 +25,7 @@ from .telegram_controller import MultiAgentTelegramController
 
 __all__ = [
     "AgentOrchestrator",
+    "ArbitrageAgent",
     "AgentRuntimeConfig",
     "AgentSignal",
     "AgentStatus",
@@ -29,17 +33,24 @@ __all__ = [
     "CapitalLimitExceeded",
     "CapitalStatus",
     "CapitalTracker",
+    "CopycatAgent",
     "ConsensusDecision",
     "DynamoDBConfig",
     "EnsembleConfig",
     "EnsembleVoter",
     "EventBus",
+    "GeminiAgentClient",
+    "GeminiConfig",
     "HealthMonitor",
+    "NewsAgent",
     "MultiAgentConfig",
+    "ReaderAgent",
     "SignalDirection",
     "SignalEvent",
     "SignalHistoryRepository",
     "SignalStore",
+    "SniperAgent",
     "MultiAgentTelegramController",
     "StoredSignal",
+    "WhaleAgent",
 ]

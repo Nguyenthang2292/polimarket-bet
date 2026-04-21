@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 
 from .capital_tracker import CapitalLimitExceeded, CapitalTracker
 from .event_bus import EventBus
@@ -72,7 +72,7 @@ class EnsembleVoter:
                 contributing_agents=[item.agent_name for item in group],
                 avg_confidence=avg_confidence,
                 ensemble_size=avg_size * self._config.size_multiplier,
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
             )
         return None
 

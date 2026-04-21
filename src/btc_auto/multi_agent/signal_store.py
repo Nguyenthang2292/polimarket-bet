@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Callable
 
 from .models import AgentSignal
@@ -16,11 +16,11 @@ class StoredSignal:
     expires_at: datetime
 
     def age_seconds(self, *, now: datetime | None = None) -> float:
-        reference = now or datetime.utcnow()
+        reference = now or datetime.now(timezone.utc)
         return max((reference - self.received_at).total_seconds(), 0.0)
 
     def is_valid_ttl(self, *, now: datetime | None = None) -> bool:
-        reference = now or datetime.utcnow()
+        reference = now or datetime.now(timezone.utc)
         return reference < self.expires_at
 
     def decay_weight(
@@ -44,7 +44,7 @@ class SignalStore:
         self._store: dict[str, dict[str, StoredSignal]] = {}
         self._strategy = str(strategy or "per_agent_ttl").strip() or "per_agent_ttl"
         self._decay_factor = max(float(decay_factor), 0.0)
-        self._now = now_provider or datetime.utcnow
+        self._now = now_provider or (lambda: datetime.now(timezone.utc))
 
     def upsert(self, agent_name: str, signal: AgentSignal) -> None:
         market_id = signal.market_id

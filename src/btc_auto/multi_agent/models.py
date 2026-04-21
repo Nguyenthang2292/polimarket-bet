@@ -71,6 +71,17 @@ class AgentRuntimeConfig:
     signal_ttl_seconds: int = 300
     reuse: str = ""
     gemini_filter: bool = False
+    enable_search: bool = False
+
+
+@dataclass(slots=True)
+class GeminiConfig:
+    model: str = "gemini-pro-3.1"
+    api_keys_env: str = "GEMINI_API_KEYS"
+    enable_search: bool = True
+    search_cascade: list[str] = field(
+        default_factory=lambda: ["function_calling", "grounding", "serp_api"]
+    )
 
 
 @dataclass(slots=True)
@@ -87,6 +98,7 @@ _DEFAULT_AGENT_CONFIGS: dict[str, AgentRuntimeConfig] = {
         budget_limit=300.0,
         signal_ttl_seconds=1800,
         reuse="enrichment",
+        enable_search=True,
     ),
     "arbitrage": AgentRuntimeConfig(
         enabled=True,
@@ -94,6 +106,8 @@ _DEFAULT_AGENT_CONFIGS: dict[str, AgentRuntimeConfig] = {
         budget_limit=300.0,
         signal_ttl_seconds=900,
         reuse="scoring",
+        gemini_filter=True,
+        enable_search=False,
     ),
     "sniper": AgentRuntimeConfig(
         enabled=True,
@@ -101,6 +115,8 @@ _DEFAULT_AGENT_CONFIGS: dict[str, AgentRuntimeConfig] = {
         budget_limit=300.0,
         signal_ttl_seconds=300,
         reuse="signal_engine",
+        gemini_filter=True,
+        enable_search=False,
     ),
     "reader": AgentRuntimeConfig(
         enabled=False,
@@ -108,6 +124,7 @@ _DEFAULT_AGENT_CONFIGS: dict[str, AgentRuntimeConfig] = {
         budget_limit=300.0,
         signal_ttl_seconds=3600,
         reuse="iching_rag",
+        enable_search=False,
     ),
     "whale_hunter": AgentRuntimeConfig(
         enabled=True,
@@ -115,6 +132,7 @@ _DEFAULT_AGENT_CONFIGS: dict[str, AgentRuntimeConfig] = {
         budget_limit=300.0,
         signal_ttl_seconds=600,
         reuse="execution_dune",
+        enable_search=True,
     ),
     "copycat": AgentRuntimeConfig(
         enabled=True,
@@ -122,6 +140,8 @@ _DEFAULT_AGENT_CONFIGS: dict[str, AgentRuntimeConfig] = {
         budget_limit=300.0,
         signal_ttl_seconds=300,
         reuse="wallet_copy",
+        gemini_filter=True,
+        enable_search=False,
     ),
 }
 
@@ -160,20 +180,56 @@ def _as_int(value: Any, default: int) -> int:
         return int(default)
 
 
+def _as_list_of_str(value: Any, default: list[str]) -> list[str]:
+    if isinstance(value, list):
+        parsed = [str(item).strip() for item in value if str(item).strip()]
+        if parsed:
+            return parsed
+    if isinstance(value, str):
+        parsed = [item.strip() for item in value.split(",") if item.strip()]
+        if parsed:
+            return parsed
+    return list(default)
+
+
 @dataclass(slots=True)
 class MultiAgentConfig:
+    gemini: GeminiConfig = field(default_factory=GeminiConfig)
     ensemble: EnsembleConfig = field(default_factory=EnsembleConfig)
     agents: dict[str, AgentRuntimeConfig] = field(
-        default_factory=lambda: dict(_DEFAULT_AGENT_CONFIGS)
+        default_factory=lambda: {
+            name: AgentRuntimeConfig(
+                enabled=cfg.enabled,
+                interval_seconds=cfg.interval_seconds,
+                budget_limit=cfg.budget_limit,
+                signal_ttl_seconds=cfg.signal_ttl_seconds,
+                reuse=cfg.reuse,
+                gemini_filter=cfg.gemini_filter,
+                enable_search=cfg.enable_search,
+            )
+            for name, cfg in _DEFAULT_AGENT_CONFIGS.items()
+        }
     )
     dynamodb: DynamoDBConfig = field(default_factory=DynamoDBConfig)
 
     @classmethod
     def from_mapping(cls, raw: dict[str, Any] | None) -> "MultiAgentConfig":
         payload = raw or {}
+        gemini_raw = _as_mapping(payload.get("gemini"))
         ensemble_raw = _as_mapping(payload.get("ensemble"))
         agents_raw = _as_mapping(payload.get("agents"))
         dynamodb_raw = _as_mapping(payload.get("dynamodb"))
+
+        gemini = GeminiConfig(
+            model=str(gemini_raw.get("model", "gemini-pro-3.1")).strip() or "gemini-pro-3.1",
+            api_keys_env=str(gemini_raw.get("api_keys_env", "GEMINI_API_KEYS")).strip()
+            or "GEMINI_API_KEYS",
+            enable_search=_as_bool(gemini_raw.get("enable_search"), True),
+            search_cascade=_as_list_of_str(
+                gemini_raw.get("search_cascade"),
+                ["function_calling", "grounding", "serp_api"],
+            ),
+        )
 
         ensemble = EnsembleConfig(
             min_consensus=max(1, _as_int(ensemble_raw.get("min_consensus"), 3)),
@@ -204,6 +260,7 @@ class MultiAgentConfig:
                 ),
                 reuse=str(item.get("reuse", defaults.reuse)).strip() or defaults.reuse,
                 gemini_filter=_as_bool(item.get("gemini_filter"), defaults.gemini_filter),
+                enable_search=_as_bool(item.get("enable_search"), defaults.enable_search),
             )
 
         dynamodb = DynamoDBConfig(
@@ -213,5 +270,5 @@ class MultiAgentConfig:
             signal_ttl_days=max(1, _as_int(dynamodb_raw.get("signal_ttl_days"), 30)),
         )
 
-        return cls(ensemble=ensemble, agents=agents, dynamodb=dynamodb)
+        return cls(gemini=gemini, ensemble=ensemble, agents=agents, dynamodb=dynamodb)
 

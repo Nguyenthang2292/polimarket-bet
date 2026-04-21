@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from src.btc_auto.multi_agent.models import AgentSignal, SignalDirection
 from src.btc_auto.multi_agent.signal_store import SignalStore
@@ -19,7 +19,7 @@ def _signal(
         direction=direction,
         confidence=confidence,
         size=size,
-        timestamp=datetime.utcnow(),
+        timestamp=datetime.now(timezone.utc),
         ttl_seconds=ttl_seconds,
     )
 

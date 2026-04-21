@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any, Callable
 
@@ -31,7 +31,7 @@ class SignalHistoryRepository:
         now_provider: Callable[[], datetime] | None = None,
     ) -> None:
         self._ttl_days = max(int(signal_ttl_days), 1)
-        self._now = now_provider or datetime.utcnow
+        self._now = now_provider or (lambda: datetime.now(timezone.utc))
         self._table = table or boto3.resource("dynamodb", region_name=region).Table(table_name)
 
     def _ttl_epoch(self) -> int:

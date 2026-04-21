@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 
 from src.btc_auto.multi_agent.models import (
     AgentSignal,
@@ -24,7 +24,7 @@ def test_agentsignal_metadata_default_is_not_shared() -> None:
         direction=SignalDirection.YES,
         confidence=0.8,
         size=10.0,
-        timestamp=datetime.utcnow(),
+        timestamp=datetime.now(timezone.utc),
         ttl_seconds=60,
     )
     second = AgentSignal(
@@ -32,7 +32,7 @@ def test_agentsignal_metadata_default_is_not_shared() -> None:
         direction=SignalDirection.NO,
         confidence=0.2,
         size=9.0,
-        timestamp=datetime.utcnow(),
+        timestamp=datetime.now(timezone.utc),
         ttl_seconds=60,
     )
     first.metadata["key"] = "value"
@@ -68,8 +68,33 @@ def test_multi_agent_config_from_mapping_has_defaults_for_optional_fields() -> N
             }
         }
     )
+    assert cfg.gemini.model == "gemini-pro-3.1"
+    assert cfg.gemini.api_keys_env == "GEMINI_API_KEYS"
     assert cfg.ensemble.min_consensus == 3
     assert cfg.dynamodb.table_name == "multi_agent_signals"
     assert cfg.agents["news_reader"].interval_seconds == 300.0
     assert cfg.agents["news_reader"].signal_ttl_seconds == 1800
+    assert cfg.agents["news_reader"].enable_search is True
+
+
+def test_multi_agent_config_maps_new_schema_fields() -> None:
+    cfg = MultiAgentConfig.from_mapping(
+        {
+            "gemini": {
+                "model": "gemini-custom",
+                "api_keys_env": "CUSTOM_KEYS",
+                "enable_search": False,
+                "search_cascade": ["grounding", "serp_api"],
+            },
+            "agents": {
+                "sniper": {"gemini_filter": True, "enable_search": False},
+            },
+        }
+    )
+    assert cfg.gemini.model == "gemini-custom"
+    assert cfg.gemini.api_keys_env == "CUSTOM_KEYS"
+    assert cfg.gemini.enable_search is False
+    assert cfg.gemini.search_cascade == ["grounding", "serp_api"]
+    assert cfg.agents["sniper"].gemini_filter is True
+    assert cfg.agents["sniper"].enable_search is False
 
