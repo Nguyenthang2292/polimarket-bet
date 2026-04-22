@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from src.btc_auto.wallet_copy.models import WalletProfile, utc_now
-from src.btc_auto.wallet_copy.scorer import WalletPerformanceScorer, check_disqualified, score_wallet
+from src.wallet_copy.models import WalletProfile, utc_now
+from src.wallet_copy.scorer import WalletPerformanceScorer, check_disqualified, score_wallet
 
 
 def _profile(**overrides):

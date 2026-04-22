@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from src.btc_auto.wallet_copy.repository import (
+from src.wallet_copy.repository import (
     _format_copy_pos,
     _format_time_left,
     _format_wallet_pos,

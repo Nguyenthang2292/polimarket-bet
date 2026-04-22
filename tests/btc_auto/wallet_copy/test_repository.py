@@ -5,13 +5,13 @@
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any
 
-from src.btc_auto.wallet_copy.models import NewPositionEvent, WalletProfile, utc_now
-from src.btc_auto.wallet_copy.query_models import TableFilter, TableQuery
-from src.btc_auto.wallet_copy.repository import WalletCopyRepository
+from src.wallet_copy.models import NewPositionEvent, WalletProfile, WalletTrade, utc_now
+from src.wallet_copy.query_models import TableFilter, TableQuery
+from src.wallet_copy.repository import WalletCopyRepository
 
 
 # ---------------------------------------------------------------------------
@@ -374,3 +374,66 @@ def test_query_wallets_page_includes_roi_30d_and_roi_7d_in_rows() -> None:
     row = snapshot.items[0]
     assert row["roi_30d"] == 0.4
     assert row["roi_7d"] == 0.1
+
+
+def test_get_recent_trades_for_wallet_filters_by_opened_at() -> None:
+    resource = _FakeResource()
+    repo = _repo(resource)
+    now = utc_now()
+
+    recent_trade = WalletTrade(
+        id="t-recent",
+        wallet_address="0xabc",
+        market_id="m-recent",
+        side="YES",
+        entry_price=0.6,
+        exit_price=None,
+        size=10.0,
+        stake_usdc=25.0,
+        outcome="OPEN",
+        pnl_usdc=None,
+        opened_at=now,
+        closed_at=None,
+        data_source="dune",
+    )
+    old_trade = WalletTrade(
+        id="t-old",
+        wallet_address="0xabc",
+        market_id="m-old",
+        side="NO",
+        entry_price=0.4,
+        exit_price=0.5,
+        size=10.0,
+        stake_usdc=20.0,
+        outcome="LOSS",
+        pnl_usdc=-2.0,
+        opened_at=now - timedelta(minutes=30),
+        closed_at=now,
+        data_source="dune",
+    )
+    repo.upsert_wallet_trade(recent_trade)
+    repo.upsert_wallet_trade(old_trade)
+
+    recent = repo.get_recent_trades_for_wallet("0xabc", within_minutes=15)
+
+    assert [trade.id for trade in recent] == ["t-recent"]
+    assert isinstance(recent[0], WalletTrade)
+
+
+def test_get_recent_trades_for_wallet_skips_unparseable_rows() -> None:
+    resource = _FakeResource()
+    repo = _repo(resource)
+
+    table = resource.Table("copy-trade-wallet-trades")
+    table._items.append(
+        {
+            "id": "bad",
+            "wallet_address": "0xabc",
+            "market_id": "m1",
+            "side": "YES",
+            "outcome": "OPEN",
+            "opened_at": "not-a-date",
+        }
+    )
+
+    assert repo.get_recent_trades_for_wallet("0xabc", within_minutes=15) == []

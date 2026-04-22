@@ -6,9 +6,9 @@ from datetime import timedelta, datetime, timezone
 from types import SimpleNamespace
 from typing import Any
 
-from src.btc_auto.wallet_copy.models import NewPositionEvent, WalletCopyConfig, utc_now
-from src.btc_auto.wallet_copy.runtime import WalletCopyRuntime
-from src.btc_auto.wallet_copy.control_repository import WcopyControlState
+from src.wallet_copy.models import NewPositionEvent, WalletCopyConfig, utc_now
+from src.wallet_copy.runtime import WalletCopyRuntime
+from src.wallet_copy.control_repository import WcopyControlState
 
 
 class _FakeRepo:

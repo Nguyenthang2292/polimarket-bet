@@ -4,8 +4,8 @@ import asyncio
 from dataclasses import dataclass
 from datetime import timedelta
 
-from src.btc_auto.wallet_copy.models import NewPositionEvent, WalletCopySignalConfig, utc_now
-from src.btc_auto.wallet_copy.signal_generator import CopySignalGenerator, MarketSnapshot
+from src.wallet_copy.models import NewPositionEvent, WalletCopySignalConfig, utc_now
+from src.wallet_copy.signal_generator import CopySignalGenerator, MarketSnapshot
 
 
 @dataclass

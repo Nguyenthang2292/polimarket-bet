@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from src.btc_auto.wallet_copy.pagination import build_positions_page, build_wallets_page
-from src.btc_auto.wallet_copy.query_models import SortDescriptor, TableFilter, TableQuery
+from src.wallet_copy.pagination import build_positions_page, build_wallets_page
+from src.wallet_copy.query_models import SortDescriptor, TableFilter, TableQuery
 
 
 def test_build_wallets_page_applies_search_preset_and_sort_stably() -> None:

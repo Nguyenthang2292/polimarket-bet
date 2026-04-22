@@ -1,0 +1,214 @@
+from __future__ import annotations
+
+import json
+import inspect
+import re
+from datetime import datetime, timezone
+from typing import Any, Awaitable, Callable
+
+from src.multi_agent.base_agent import BaseAgent
+from src.multi_agent.gemini_client import GeminiAgentClient
+from src.multi_agent.models import AgentRuntimeConfig, AgentSignal, SignalDirection
+
+RawSignalProvider = Callable[[], Awaitable[Any] | Any]
+
+
+class ArbitrageAgent(BaseAgent):
+    GEMINI_FILTER_PROMPT = """
+You are an arbitrage opportunity validator for Polymarket.
+Given a price discrepancy between Polymarket and another prediction market,
+assess if this is a genuine arbitrage or likely to close before execution.
+
+Respond in valid JSON:
+{
+  "valid": true | false,
+  "urgency": "low" | "medium" | "high",
+  "confidence_adjustment": -0.2 to +0.2,
+  "reasoning": "<1 sentence>"
+}
+"""
+
+    def __init__(
+        self,
+        *,
+        interval: float,
+        config: AgentRuntimeConfig,
+        gemini_client: GeminiAgentClient | None,
+        raw_signal_provider: RawSignalProvider | None = None,
+        name: str = "arbitrage",
+    ) -> None:
+        super().__init__(name=name, interval=interval, config=config)
+        self._gemini = gemini_client
+        self._raw_signal_provider = raw_signal_provider
+
+    async def evaluate(self) -> AgentSignal | None:
+        raw_signal = await self._get_raw_signal()
+        if raw_signal is None:
+            return None
+        return await self._build_signal_from_raw(raw_signal)
+
+    async def evaluate_market(
+        self,
+        market_id: str,
+        *,
+        context: dict[str, Any],
+    ) -> AgentSignal | None:
+        _ = context
+        raw_signal = await self._get_raw_signal_for_market(market_id)
+        if raw_signal is None:
+            return None
+        return await self._build_signal_from_raw(raw_signal)
+
+    async def _build_signal_from_raw(self, raw_signal: Any) -> AgentSignal | None:
+        market_id = str(_read(raw_signal, "market_id", "")).strip()
+        direction = _to_direction(_read(raw_signal, "direction"))
+        if not market_id or direction is None:
+            return None
+
+        confidence = _clamp(_to_float(_read(raw_signal, "confidence"), 0.0), 0.0, 1.0)
+        size = max(_to_float(_read(raw_signal, "size", _read(raw_signal, "size_usd", 0.0)), 0.0), 0.0)
+        metadata: dict[str, Any] = {
+            "spread_pct": _to_float(_read(raw_signal, "spread_pct", 0.0), 0.0),
+        }
+
+        if bool(self.config.gemini_filter) and self._gemini is not None:
+            response = await self._gemini.chat(
+                self.GEMINI_FILTER_PROMPT,
+                json.dumps(_as_dict(raw_signal), ensure_ascii=True),
+                enable_search=False,
+            )
+            verdict = _parse_filter_response(response)
+            if verdict is None or not verdict["valid"]:
+                return None
+            confidence = _clamp(confidence + verdict["confidence_adjustment"], 0.0, 1.0)
+            metadata["urgency"] = verdict["urgency"]
+            metadata["filter_reasoning"] = verdict["reasoning"]
+
+        return AgentSignal(
+            market_id=market_id,
+            direction=direction,
+            confidence=confidence,
+            size=size,
+            timestamp=datetime.now(timezone.utc),
+            ttl_seconds=self.config.signal_ttl_seconds,
+            metadata=metadata,
+        )
+
+    async def _get_raw_signal(self) -> Any | None:
+        if self._raw_signal_provider is None:
+            return None
+        value = self._raw_signal_provider()
+        if inspect.isawaitable(value):
+            return await value
+        return value
+
+    async def _get_raw_signal_for_market(self, market_id: str) -> Any | None:
+        if self._raw_signal_provider is None:
+            return None
+        target = str(market_id).strip()
+        if not target:
+            return None
+
+        get_candidates = getattr(self._raw_signal_provider, "get_candidates", None)
+        if callable(get_candidates):
+            value = get_candidates()
+            candidates = await value if inspect.isawaitable(value) else value
+            for candidate in candidates:
+                candidate_id = str(_read(candidate, "market_id", "")).strip()
+                if candidate_id != target:
+                    continue
+                metadata = _read(candidate, "metadata", {})
+                return {
+                    "market_id": candidate_id,
+                    "direction": _read(metadata, "direction"),
+                    "confidence": _read(metadata, "confidence", _read(candidate, "base_score", 0.0)),
+                    "size": _read(metadata, "size", 0.0),
+                    "spread_pct": _read(metadata, "spread_pct", _read(candidate, "base_score", 0.0)),
+                }
+            return None
+
+        raw = await self._get_raw_signal()
+        for item in _coerce_signal_list(raw):
+            if str(_read(item, "market_id", "")).strip() == target:
+                return item
+        return None
+
+
+def _parse_filter_response(raw: str) -> dict[str, Any] | None:
+    parsed = _parse_json(raw)
+    if parsed is None:
+        return None
+    urgency = str(parsed.get("urgency", "low")).strip().lower()
+    if urgency not in {"low", "medium", "high"}:
+        urgency = "low"
+    return {
+        "valid": bool(parsed.get("valid", False)),
+        "urgency": urgency,
+        "confidence_adjustment": _clamp(
+            _to_float(parsed.get("confidence_adjustment"), 0.0), -0.2, 0.2
+        ),
+        "reasoning": str(parsed.get("reasoning", "")).strip(),
+    }
+
+
+def _as_dict(value: Any) -> dict[str, Any]:
+    if isinstance(value, dict):
+        return value
+    if hasattr(value, "__dict__"):
+        return dict(value.__dict__)
+    keys = ("market_id", "direction", "confidence", "size", "size_usd", "spread_pct")
+    return {key: _read(value, key) for key in keys}
+
+
+def _coerce_signal_list(raw_signal: Any) -> list[Any]:
+    if raw_signal is None:
+        return []
+    if isinstance(raw_signal, (list, tuple)):
+        return list(raw_signal)
+    return [raw_signal]
+
+
+def _parse_json(raw: str) -> dict[str, Any] | None:
+    text = str(raw or "").strip()
+    if not text:
+        return None
+    try:
+        obj = json.loads(text)
+        return obj if isinstance(obj, dict) else None
+    except json.JSONDecodeError:
+        match = re.search(r"\{.*\}", text, flags=re.DOTALL)
+        if not match:
+            return None
+        try:
+            obj = json.loads(match.group(0))
+        except json.JSONDecodeError:
+            return None
+        return obj if isinstance(obj, dict) else None
+
+
+def _read(payload: Any, key: str, default: Any = None) -> Any:
+    if isinstance(payload, dict):
+        return payload.get(key, default)
+    return getattr(payload, key, default)
+
+
+def _to_float(value: Any, default: float) -> float:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return float(default)
+
+
+def _clamp(value: float, low: float, high: float) -> float:
+    return max(low, min(high, value))
+
+
+def _to_direction(value: Any) -> SignalDirection | None:
+    if isinstance(value, SignalDirection):
+        return value
+    text = str(value or "").strip().upper()
+    if text == "YES":
+        return SignalDirection.YES
+    if text == "NO":
+        return SignalDirection.NO
+    return None

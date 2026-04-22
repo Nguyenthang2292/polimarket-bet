@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from src.btc_auto.wallet_copy.models import WalletCopyConfig, apply_aggressive_preset
+from src.wallet_copy.models import WalletCopyConfig, apply_aggressive_preset
 
 
 def _base_config() -> WalletCopyConfig:

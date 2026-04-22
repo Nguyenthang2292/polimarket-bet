@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from src.btc_auto.wallet_copy.query_models import ALLOWED_PAGE_SIZES
+from src.wallet_copy.query_models import ALLOWED_PAGE_SIZES
 
 from .wallet_copy_table_models import WalletCopyTableState
 

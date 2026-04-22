@@ -5,6 +5,7 @@ import asyncio
 import pytest
 
 from src.btc_auto.multi_agent import headless
+from src.btc_auto.multi_agent.models import MultiAgentConfig
 
 
 def test_validate_env_missing_keys_raises_runtime_error(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -24,6 +25,20 @@ def test_build_telegram_notifier_optional(monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.delenv("TELEGRAM_BOT_TOKEN", raising=False)
     monkeypatch.delenv("TELEGRAM_CHAT_ID", raising=False)
     assert headless._build_telegram_notifier() is None
+
+
+def test_build_execution_gateway_returns_none_when_disabled() -> None:
+    config = MultiAgentConfig.from_mapping({"ensemble": {"execution_enabled": False}})
+    assert headless._build_execution_gateway(config) is None
+
+
+def test_build_execution_gateway_returns_none_when_missing_credentials(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for key in headless._REQUIRED_EXECUTION_ENV_KEYS:
+        monkeypatch.delenv(key, raising=False)
+    config = MultiAgentConfig.from_mapping({"ensemble": {"execution_enabled": True}})
+    assert headless._build_execution_gateway(config) is None
 
 
 @pytest.mark.asyncio

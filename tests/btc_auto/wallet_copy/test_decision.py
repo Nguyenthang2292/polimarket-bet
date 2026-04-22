@@ -6,8 +6,8 @@ from datetime import timedelta
 from types import SimpleNamespace
 
 from src.btc_auto.executor import Position
-from src.btc_auto.wallet_copy.decision import CopyTradeDecisionEngine, compute_copy_stake
-from src.btc_auto.wallet_copy.models import WalletCopyConfig, NewPositionEvent, utc_now
+from src.wallet_copy.decision import CopyTradeDecisionEngine, compute_copy_stake
+from src.wallet_copy.models import WalletCopyConfig, NewPositionEvent, utc_now
 
 
 class _FakeExecutor:

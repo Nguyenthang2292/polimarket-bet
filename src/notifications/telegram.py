@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import logging
+import json
 import threading
 import time
 from collections import deque
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from queue import Empty, Full, Queue
 from typing import Any
@@ -13,6 +15,14 @@ import httpx
 LOGGER = logging.getLogger(__name__)
 
 _TELEGRAM_MAX_TEXT_LEN = 4096
+
+
+@dataclass(slots=True)
+class _OutboundMessage:
+    text: str
+    level: str
+    reply_markup: dict[str, Any] | None = None
+    parse_mode: str | None = None
 
 
 def _utc_now() -> datetime:
@@ -61,7 +71,7 @@ class TelegramNotifier:
         self._max_messages_per_minute = max(int(max_messages_per_minute), 0)
 
         self._enabled = bool(self._bot_token and self._chat_id)
-        self._queue: Queue[tuple[str, str]] = Queue(maxsize=max(int(max_queue_size), 1))
+        self._queue: Queue[_OutboundMessage] = Queue(maxsize=max(int(max_queue_size), 1))
         self._stop_event = threading.Event()
         self._throttle_timestamps: deque[float] = deque()
 
@@ -75,49 +85,49 @@ class TelegramNotifier:
     def enabled(self) -> bool:
         return self._enabled
 
-    def send(self, text: str, *, level: str = "info") -> bool:
+    def send(
+        self,
+        text: str,
+        *,
+        level: str = "info",
+        reply_markup: dict[str, Any] | None = None,
+        parse_mode: str | None = None,
+    ) -> bool:
         """Send one message synchronously with retries."""
         if not self._enabled:
             return False
 
-        message = self._format_level_message(text, level=level)
-        url = f"https://api.telegram.org/bot{self._bot_token}/sendMessage"
-        payload = {
-            "chat_id": self._chat_id,
-            "text": message,
-            "disable_web_page_preview": True,
-        }
+        formatted = self._format_level_message(text, level=level)
+        chunks = self._split_message_chunks(formatted)
+        for idx, chunk in enumerate(chunks):
+            chunk_markup = reply_markup if idx == 0 else None
+            if not self._send_chunk(
+                chunk,
+                level=level,
+                reply_markup=chunk_markup,
+                parse_mode=parse_mode,
+            ):
+                return False
+        return True
 
-        last_error: str | None = None
-        for attempt in range(1, self._max_retries + 1):
-            try:
-                self._enforce_throttle()
-                with httpx.Client(timeout=self._timeout_sec) as client:
-                    response = client.post(url, data=payload)
-                if response.status_code >= 400:
-                    last_error = f"status={response.status_code} body={response.text[:200]}"
-                    raise RuntimeError(last_error)
-                body = response.json()
-                if not isinstance(body, dict) or not bool(body.get("ok")):
-                    last_error = str(body)[:300]
-                    raise RuntimeError(f"telegram_api_not_ok: {last_error}")
-                return True
-            except Exception as exc:
-                last_error = str(exc)
-                if attempt >= self._max_retries:
-                    break
-                backoff_sec = float(attempt)
-                time.sleep(backoff_sec)
-
-        LOGGER.warning("telegram_send_failed", extra={"error": last_error or "unknown"})
-        return False
-
-    def send_async(self, text: str, *, level: str = "info") -> bool:
+    def send_async(
+        self,
+        text: str,
+        *,
+        level: str = "info",
+        reply_markup: dict[str, Any] | None = None,
+        parse_mode: str | None = None,
+    ) -> bool:
         """Queue one message without blocking the caller."""
         if not self._enabled:
             return False
 
-        item = (str(text), str(level or "info"))
+        item = _OutboundMessage(
+            text=str(text),
+            level=str(level or "info"),
+            reply_markup=reply_markup,
+            parse_mode=parse_mode,
+        )
         try:
             self._queue.put_nowait(item)
             return True
@@ -158,11 +168,20 @@ class TelegramNotifier:
             if self._stop_event.is_set() and self._queue.empty():
                 break
             try:
-                text, level = self._queue.get(timeout=0.2)
+                message = self._queue.get(timeout=0.2)
             except Empty:
                 continue
             try:
-                self.send(text, level=level)
+                try:
+                    self.send(
+                        message.text,
+                        level=message.level,
+                        reply_markup=message.reply_markup,
+                        parse_mode=message.parse_mode,
+                    )
+                except TypeError:
+                    # Backward-compatibility for tests monkeypatching send(text, level=...)
+                    self.send(message.text, level=message.level)
             except Exception:
                 LOGGER.exception("telegram_async_worker_error")
             finally:
@@ -184,6 +203,52 @@ class TelegramNotifier:
             else:
                 time.sleep(0.01)
 
+    def _send_chunk(
+        self,
+        text: str,
+        *,
+        level: str,
+        reply_markup: dict[str, Any] | None,
+        parse_mode: str | None,
+    ) -> bool:
+        url = f"https://api.telegram.org/bot{self._bot_token}/sendMessage"
+        payload: dict[str, Any] = {
+            "chat_id": self._chat_id,
+            "text": str(text),
+            "disable_web_page_preview": True,
+        }
+        if parse_mode:
+            payload["parse_mode"] = str(parse_mode)
+        if reply_markup:
+            payload["reply_markup"] = json.dumps(reply_markup)
+
+        last_error: str | None = None
+        for attempt in range(1, self._max_retries + 1):
+            try:
+                self._enforce_throttle()
+                with httpx.Client(timeout=self._timeout_sec) as client:
+                    response = client.post(url, data=payload)
+                if response.status_code >= 400:
+                    if reply_markup is not None:
+                        fallback_payload = dict(payload)
+                        fallback_payload.pop("reply_markup", None)
+                        response = client.post(url, data=fallback_payload)
+                    if response.status_code >= 400:
+                        last_error = f"status={response.status_code} body={response.text[:200]}"
+                        raise RuntimeError(last_error)
+                body = response.json()
+                if not isinstance(body, dict) or not bool(body.get("ok")):
+                    last_error = str(body)[:300]
+                    raise RuntimeError(f"telegram_api_not_ok: {last_error}")
+                return True
+            except Exception as exc:
+                last_error = str(exc)
+                if attempt >= self._max_retries:
+                    break
+                time.sleep(float(attempt))
+        LOGGER.warning("telegram_send_failed", extra={"error": last_error or "unknown", "level": level})
+        return False
+
     @classmethod
     def _emoji_prefix_for(cls, level: str) -> str:
         normalized = str(level or "info").strip().lower()
@@ -200,6 +265,37 @@ class TelegramNotifier:
         if len(raw) <= _TELEGRAM_MAX_TEXT_LEN:
             return raw
         return raw[: _TELEGRAM_MAX_TEXT_LEN - 3] + "..."
+
+    @staticmethod
+    def _split_message_chunks(text: str, *, max_len: int = _TELEGRAM_MAX_TEXT_LEN) -> list[str]:
+        raw = str(text or "")
+        if len(raw) <= max_len:
+            return [raw]
+
+        chunks: list[str] = []
+        current: list[str] = []
+        current_len = 0
+        for line in raw.splitlines(keepends=True):
+            if len(line) > max_len:
+                if current:
+                    chunks.append("".join(current).rstrip("\n"))
+                    current = []
+                    current_len = 0
+                start = 0
+                while start < len(line):
+                    chunks.append(line[start : start + max_len])
+                    start += max_len
+                continue
+            if current_len + len(line) > max_len and current:
+                chunks.append("".join(current).rstrip("\n"))
+                current = [line]
+                current_len = len(line)
+            else:
+                current.append(line)
+                current_len += len(line)
+        if current:
+            chunks.append("".join(current).rstrip("\n"))
+        return [chunk for chunk in chunks if chunk]
 
     @classmethod
     def _format_level_message(cls, text: str, *, level: str) -> str:

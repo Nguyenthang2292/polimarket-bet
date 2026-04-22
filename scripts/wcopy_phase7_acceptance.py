@@ -14,9 +14,9 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from src.btc_auto.executor import Position
-from src.btc_auto.wallet_copy.decision import CopyTradeDecisionEngine
-from src.btc_auto.wallet_copy.models import NewPositionEvent, WalletCopyConfig, utc_now
-from src.btc_auto.wallet_copy.runtime import WalletCopyRuntime
+from src.wallet_copy.decision import CopyTradeDecisionEngine
+from src.wallet_copy.models import NewPositionEvent, WalletCopyConfig, utc_now
+from src.wallet_copy.runtime import WalletCopyRuntime
 
 
 def _make_config() -> WalletCopyConfig:
@@ -229,7 +229,7 @@ async def _verify_insufficient_balance_warning() -> tuple[bool, str]:
         our_funder_address="0xfunder",
     )
     handler = _ListLogHandler()
-    logger = logging.getLogger("src.btc_auto.wallet_copy.decision")
+    logger = logging.getLogger("src.wallet_copy.decision")
     logger.addHandler(handler)
     previous_level = logger.level
     logger.setLevel(logging.INFO)

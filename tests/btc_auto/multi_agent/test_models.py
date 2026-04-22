@@ -71,6 +71,7 @@ def test_multi_agent_config_from_mapping_has_defaults_for_optional_fields() -> N
     assert cfg.gemini.model == "gemini-pro-3.1"
     assert cfg.gemini.api_keys_env == "GEMINI_API_KEYS"
     assert cfg.ensemble.min_consensus == 3
+    assert cfg.ensemble.execution_enabled is False
     assert cfg.dynamodb.table_name == "multi_agent_signals"
     assert cfg.agents["news_reader"].interval_seconds == 300.0
     assert cfg.agents["news_reader"].signal_ttl_seconds == 1800
@@ -97,4 +98,15 @@ def test_multi_agent_config_maps_new_schema_fields() -> None:
     assert cfg.gemini.search_cascade == ["grounding", "serp_api"]
     assert cfg.agents["sniper"].gemini_filter is True
     assert cfg.agents["sniper"].enable_search is False
+
+
+def test_multi_agent_config_parses_ensemble_execution_enabled_flag() -> None:
+    cfg = MultiAgentConfig.from_mapping(
+        {
+            "ensemble": {
+                "execution_enabled": "true",
+            }
+        }
+    )
+    assert cfg.ensemble.execution_enabled is True
 

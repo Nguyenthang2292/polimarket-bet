@@ -5,7 +5,7 @@ from typing import Any
 
 import pytest
 
-from src.btc_auto.wallet_copy.control_repository import (
+from src.wallet_copy.control_repository import (
     ControlStateRepository,
     WcopyControlState,
 )

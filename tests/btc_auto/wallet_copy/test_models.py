@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 
-from src.btc_auto.wallet_copy.models import WalletCopyConfig
+from src.wallet_copy.models import WalletCopyConfig
 from src.config import settings
 
 

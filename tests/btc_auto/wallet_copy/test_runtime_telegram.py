@@ -7,8 +7,8 @@ from typing import Any
 
 import pytest
 
-from src.btc_auto.wallet_copy.models import WalletCopyConfig, WalletProfile
-from src.btc_auto.wallet_copy.runtime import WalletCopyRuntime
+from src.wallet_copy.models import WalletCopyConfig, WalletProfile
+from src.wallet_copy.runtime import WalletCopyRuntime
 
 
 class _FakeRepo:

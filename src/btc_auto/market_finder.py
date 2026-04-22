@@ -10,6 +10,7 @@ from typing import Any, cast
 import httpx
 
 from src.btc_auto import BTCAutoConfig
+from src.ingestion.gamma_client import GammaAPIError, PolymarketGammaClient, RawMarket
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -67,10 +68,12 @@ class BTCMarketFinder:
         config: BTCAutoConfig | None = None,
         gamma_base_url: str = "https://gamma-api.polymarket.com",
         timeout: float = 10.0,
+        gamma_client: PolymarketGammaClient | None = None,
     ) -> None:
         self._config = config or BTCAutoConfig()
         self._base = gamma_base_url.rstrip("/")
         self._timeout = timeout
+        self._gamma = gamma_client or PolymarketGammaClient(timeout=timeout)
         self.last_skip_reason: str = ""
         self.last_cycle_stats: dict[str, Any] = {
             "gamma_markets": 0,
@@ -80,7 +83,8 @@ class BTCMarketFinder:
         }
 
     async def find_active_markets(self) -> list[Market]:
-        markets = await self._fetch_active_markets()
+        raw_markets = await self._fetch_raw_markets()
+        markets = [self._raw_to_payload(item) for item in raw_markets]
         now = _utc_now()
         parsed: list[Market] = []
 
@@ -191,26 +195,32 @@ class BTCMarketFinder:
             return cast(dict[str, Any], payload)
         return None
 
-    async def _fetch_active_markets(self) -> list[dict[str, Any]]:
-        # Ask Gamma for the nearest upcoming markets first. Without these
-        # query params, page-1 is dominated by long-dated unrelated markets.
-        end_date_min = _utc_now().replace(microsecond=0).isoformat().replace("+00:00", "Z")
-        params = {
-            "active": "true",
-            "closed": "false",
-            "limit": "500",
-            "order": "endDate",
-            "end_date_min": end_date_min,
+    async def _fetch_raw_markets(self) -> list[RawMarket]:
+        try:
+            return await self._gamma.fetch_markets(
+                active_only=True,
+                order="endDate",
+                end_date_min=_utc_now(),
+            )
+        except GammaAPIError as exc:
+            raise RuntimeError(str(exc)) from exc
+
+    @staticmethod
+    def _raw_to_payload(market: RawMarket | dict[str, Any]) -> dict[str, Any]:
+        if isinstance(market, dict):
+            return market
+
+        yes_price = min(max(float(market.yes_price), 0.0), 1.0)
+        no_price = min(max(1.0 - yes_price, 0.0), 1.0)
+        return {
+            "id": market.market_id,
+            "question": market.question,
+            "endDate": market.closes_at.isoformat(),
+            "liquidity": market.liquidity,
+            "outcomes": json.dumps(["Yes", "No"]),
+            "outcomePrices": json.dumps([yes_price, no_price]),
+            "clobTokenIds": json.dumps([market.token_yes, market.token_no]),
         }
-        async with httpx.AsyncClient(timeout=self._timeout) as client:
-            response = await client.get(f"{self._base}/markets", params=params)
-        if response.status_code != 200:
-            raise RuntimeError(f"Gamma /markets returned {response.status_code}")
-        payload = response.json()
-        if not isinstance(payload, list):
-            return []
-        payload_list = cast(list[Any], payload)
-        return [cast(dict[str, Any], item) for item in payload_list if isinstance(item, dict)]
 
     def _parse_market(self, payload: dict[str, Any], now: datetime) -> Market | None:
         question = str(payload.get("question") or payload.get("title") or "").strip()

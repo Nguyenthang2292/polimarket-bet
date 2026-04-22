@@ -36,10 +36,17 @@ class FakeDPG:
 
 
 def _install_stubs() -> None:
-    src_mod = types.ModuleType("src")
+    src_mod = sys.modules.get("src")
+    if src_mod is None:
+        src_mod = types.ModuleType("src")
+        setattr(src_mod, "__path__", [])
+        sys.modules["src"] = src_mod
     iching_mod = types.ModuleType("src.iching")
     core_mod = types.ModuleType("src.iching.core")
     rag_mod = types.ModuleType("src.iching.rag")
+    setattr(iching_mod, "__path__", [])
+    setattr(core_mod, "__path__", [])
+    setattr(rag_mod, "__path__", [])
 
     config_mod = types.ModuleType("src.iching._config")
     setattr(config_mod, "KNOWLEDGE_DIR", Path("."))
@@ -61,6 +68,14 @@ def _install_stubs() -> None:
             return None
 
     setattr(result_extractor_mod, "IChingResultExtractor", IChingResultExtractor)
+
+    tables_mod = types.ModuleType("src.iching.core.tables")
+    can_order = tuple(["Giáp", "Ất", "Bính", "Đinh", "Mậu", "Kỷ", "Canh", "Tân", "Nhâm", "Quý"])
+    chi_order = tuple(["Tý", "Sửu", "Dần", "Mão", "Thìn", "Tỵ", "Ngọ", "Mùi", "Thân", "Dậu", "Tuất", "Hợi"])
+    setattr(tables_mod, "CAN_ORDER", can_order)
+    setattr(tables_mod, "CHI_ORDER", chi_order)
+    setattr(tables_mod, "CAN_DISPLAY", {item: item for item in can_order})
+    setattr(tables_mod, "CHI_DISPLAY", {item: item for item in chi_order})
 
     chain_mod = types.ModuleType("src.iching.rag.chain")
 
@@ -116,25 +131,47 @@ def _install_stubs() -> None:
     setattr(knowledge_mod, "ReasoningStep", ReasoningStep)
     setattr(knowledge_mod, "KnowledgeLoader", KnowledgeLoader)
 
-    sys.modules["src"] = src_mod
     sys.modules["src.iching"] = iching_mod
     sys.modules["src.iching.core"] = core_mod
     sys.modules["src.iching.rag"] = rag_mod
     sys.modules["src.iching._config"] = config_mod
     sys.modules["src.iching.core.data_models"] = data_models_mod
     sys.modules["src.iching.core.result_extractor"] = result_extractor_mod
+    sys.modules["src.iching.core.tables"] = tables_mod
     sys.modules["src.iching.rag.chain"] = chain_mod
     sys.modules["src.iching.rag.knowledge_loader"] = knowledge_mod
+    setattr(src_mod, "iching", iching_mod)
+    setattr(iching_mod, "core", core_mod)
+    setattr(iching_mod, "rag", rag_mod)
 
 
 def _load_script_module() -> Any:
+    patched_module_names = [
+        "src.iching",
+        "src.iching.core",
+        "src.iching.rag",
+        "src.iching._config",
+        "src.iching.core.data_models",
+        "src.iching.core.result_extractor",
+        "src.iching.core.tables",
+        "src.iching.rag.chain",
+        "src.iching.rag.knowledge_loader",
+    ]
+    original_modules = {name: sys.modules.get(name) for name in patched_module_names}
     _install_stubs()
     script_path = Path(__file__).resolve().parents[2] / "scripts" / "test_an_que.py"
     name = f"unified_iching_{uuid4().hex}"
     spec = importlib.util.spec_from_file_location(name, script_path)
     assert spec is not None and spec.loader is not None
     module: Any = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        for module_name, original in original_modules.items():
+            if original is None:
+                sys.modules.pop(module_name, None)
+                continue
+            sys.modules[module_name] = original
     return module
 
 

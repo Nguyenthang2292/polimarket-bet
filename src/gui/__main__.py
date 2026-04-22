@@ -16,7 +16,7 @@ from src.ingestion.polymarket_client import PolymarketClient
 from src.messaging.sqs import SQSPublisher
 from src.gui.poller import AWSReaderLike, BackgroundPoller, DynamoReaderLike
 from src.live_trading.runtime import LiveTradingRuntime
-from src.btc_auto.wallet_copy import WalletCopyConfig, WalletCopyRuntime
+from src.wallet_copy import WalletCopyConfig, WalletCopyRuntime
 from src.paper_trading.event_helpers import publish_paper_log_line as _publish_paper_log_line
 from src.paper_trading.event_helpers import publish_paper_status as _publish_paper_status
 

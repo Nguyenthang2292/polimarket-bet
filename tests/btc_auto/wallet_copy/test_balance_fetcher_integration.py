@@ -5,7 +5,7 @@ import time
 
 import pytest
 
-from src.btc_auto.wallet_copy.balance_fetcher import BalanceFetcher
+from src.wallet_copy.balance_fetcher import BalanceFetcher
 
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]

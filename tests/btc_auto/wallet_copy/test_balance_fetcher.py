@@ -5,7 +5,7 @@ from typing import Any
 import httpx
 import pytest
 
-from src.btc_auto.wallet_copy.balance_fetcher import BalanceFetchError, BalanceFetcher
+from src.wallet_copy.balance_fetcher import BalanceFetchError, BalanceFetcher
 
 
 def test_encode_balance_of_builds_expected_data() -> None:

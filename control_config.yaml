@@ -99,6 +99,19 @@ multi_agent:
     ensemble_budget: 600
     signal_window_strategy: per_agent_ttl
     rolling_decay_factor: 0.5
+    execution_enabled: true
+  overlap:
+    enabled: true
+    focus_refresh_seconds: 30
+    focus_size: 0
+    per_agent_focus_quota: 0
+    min_candidate_sources: 1
+    min_coverage_agents: 0
+    coverage_window_seconds: 180
+    require_overlap_for_consensus: true
+    fallback_allow_uncoordinated: false
+    source_weights: {}
+    domain_pools: {}
   agents:
     news_reader:
       enabled: true

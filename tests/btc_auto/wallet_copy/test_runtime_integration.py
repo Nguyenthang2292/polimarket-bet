@@ -5,8 +5,8 @@ from datetime import timedelta
 from types import SimpleNamespace
 
 from src.btc_auto.executor import Position
-from src.btc_auto.wallet_copy.models import NewPositionEvent, WalletCopyConfig, WalletProfile, utc_now
-from src.btc_auto.wallet_copy.runtime import WalletCopyRuntime
+from src.wallet_copy.models import NewPositionEvent, WalletCopyConfig, WalletProfile, utc_now
+from src.wallet_copy.runtime import WalletCopyRuntime
 
 
 class _FakeRepo:

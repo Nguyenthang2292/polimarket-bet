@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from src.btc_auto.wallet_copy.query_models import (
+from src.wallet_copy.query_models import (
     ALLOWED_PAGE_SIZES,
     PageSnapshot,
     SortDescriptor,

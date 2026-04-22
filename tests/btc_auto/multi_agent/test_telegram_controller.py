@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from src.btc_auto.multi_agent.models import MultiAgentConfig
-from src.btc_auto.multi_agent.orchestrator import AgentOrchestrator
-from src.btc_auto.multi_agent.telegram_controller import MultiAgentTelegramController
+from src.multi_agent.models import MultiAgentConfig
+from src.multi_agent.orchestrator import AgentOrchestrator
+from src.multi_agent.telegram_controller import MultiAgentTelegramController
 
 
 class _NoopSignalRepo:
@@ -22,4 +22,5 @@ def test_telegram_controller_exposes_agents_and_ensemble_handlers() -> None:
     handlers = controller.get_handlers()
     assert "agents" in handlers
     assert "ensemble" in handlers
-
+    callbacks = controller.get_callback_handlers()
+    assert "ma" in callbacks

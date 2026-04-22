@@ -43,7 +43,7 @@ def _config_with_enabled(enabled_names: set[str]) -> MultiAgentConfig:
             "signal_ttl_seconds": cfg.signal_ttl_seconds,
             "reuse": cfg.reuse,
         }
-    return MultiAgentConfig.from_mapping({"agents": raw_agents})
+    return MultiAgentConfig.from_mapping({"overlap": {"enabled": False}, "agents": raw_agents})
 
 
 @pytest.mark.asyncio

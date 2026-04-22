@@ -50,6 +50,7 @@ def _config() -> MultiAgentConfig:
                 "ensemble_budget": 500.0,
                 "signal_window_strategy": "per_agent_ttl",
             },
+            "overlap": {"enabled": False},
             "agents": {
                 "news_reader": {"enabled": True, "interval_seconds": 0.01},
                 "arbitrage": {"enabled": True, "interval_seconds": 0.01},

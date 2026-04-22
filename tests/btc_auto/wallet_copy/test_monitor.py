@@ -3,8 +3,8 @@ from __future__ import annotations
 import asyncio
 from datetime import timedelta
 
-from src.btc_auto.wallet_copy.models import WalletCopyMonitorConfig, WalletProfile, utc_now
-from src.btc_auto.wallet_copy.monitor import WalletActivityMonitor
+from src.wallet_copy.models import WalletCopyMonitorConfig, WalletProfile, utc_now
+from src.wallet_copy.monitor import WalletActivityMonitor
 
 
 class _FakeRepo:
@@ -43,6 +43,14 @@ class _MonitorStub(WalletActivityMonitor):
         if not self._responses:
             return {}
         return self._responses.pop(0)
+
+
+class _FakeEventBus:
+    def __init__(self) -> None:
+        self.events: list[object] = []
+
+    async def publish(self, event: object) -> None:
+        self.events.append(event)
 
 
 async def _drain(queue: asyncio.Queue):
@@ -162,3 +170,24 @@ def test_restart_snapshot_sync_no_duplicate_event() -> None:
     asyncio.run(monitor.run_once())
 
     assert asyncio.run(_drain(queue)) == []
+
+
+def test_monitor_fan_outs_event_to_event_bus() -> None:
+    repo = _FakeRepo()
+    queue: asyncio.Queue = asyncio.Queue()
+    bus = _FakeEventBus()
+    monitor = _MonitorStub(
+        repo=repo,
+        signal_queue=queue,
+        monitor_config=WalletCopyMonitorConfig(poll_interval_sec=30, min_source_position_usdc=100),
+        event_bus=bus,
+        responses=[
+            {},
+            {"m1": {"token_id": "t1", "side": "YES", "size": 10.0, "price": 60.0}},
+        ],
+    )
+
+    asyncio.run(monitor.run_once())
+    asyncio.run(monitor.run_once())
+
+    assert len(bus.events) == 1

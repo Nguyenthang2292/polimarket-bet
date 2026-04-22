@@ -39,7 +39,7 @@ def test_filter_keyword_btc_5min(monkeypatch) -> None:
             )
         ]
 
-    monkeypatch.setattr(finder, "_fetch_active_markets", _fake_fetch)
+    monkeypatch.setattr(finder, "_fetch_raw_markets", _fake_fetch)
     result = asyncio.run(finder.find_active_market())
     assert result is not None
     assert result.market_id == "m1"
@@ -57,7 +57,7 @@ def test_filter_keyword_eth_15min(monkeypatch) -> None:
             )
         ]
 
-    monkeypatch.setattr(finder, "_fetch_active_markets", _fake_fetch)
+    monkeypatch.setattr(finder, "_fetch_raw_markets", _fake_fetch)
     result = asyncio.run(finder.find_active_market())
     assert result is not None
     assert result.market_id == "m15"
@@ -75,7 +75,7 @@ def test_reject_market_when_closes_under_90s(monkeypatch) -> None:
             )
         ]
 
-    monkeypatch.setattr(finder, "_fetch_active_markets", _fake_fetch)
+    monkeypatch.setattr(finder, "_fetch_raw_markets", _fake_fetch)
     result = asyncio.run(finder.find_active_market())
     assert result is None
 
@@ -93,7 +93,7 @@ def test_reject_illiquid_market(monkeypatch) -> None:
             )
         ]
 
-    monkeypatch.setattr(finder, "_fetch_active_markets", _fake_fetch)
+    monkeypatch.setattr(finder, "_fetch_raw_markets", _fake_fetch)
     result = asyncio.run(finder.find_active_market())
     assert result is None
 
@@ -115,7 +115,7 @@ def test_pick_earliest_valid_market(monkeypatch) -> None:
             ),
         ]
 
-    monkeypatch.setattr(finder, "_fetch_active_markets", _fake_fetch)
+    monkeypatch.setattr(finder, "_fetch_raw_markets", _fake_fetch)
     result = asyncio.run(finder.find_active_market())
     assert result is not None
     assert result.market_id == "earlier"
@@ -133,7 +133,7 @@ def test_reject_ambiguous_asset_match(monkeypatch) -> None:
             )
         ]
 
-    monkeypatch.setattr(finder, "_fetch_active_markets", _fake_fetch)
+    monkeypatch.setattr(finder, "_fetch_raw_markets", _fake_fetch)
     result = asyncio.run(finder.find_active_markets())
     assert result == []
 
@@ -160,7 +160,7 @@ def test_parse_eth_sol_xrp_from_question(monkeypatch) -> None:
             ),
         ]
 
-    monkeypatch.setattr(finder, "_fetch_active_markets", _fake_fetch)
+    monkeypatch.setattr(finder, "_fetch_raw_markets", _fake_fetch)
     result = asyncio.run(finder.find_active_markets())
 
     symbols = sorted(str(item.ccxt_symbol) for item in result)
@@ -179,7 +179,7 @@ def test_accept_15minute_market(monkeypatch) -> None:
             )
         ]
 
-    monkeypatch.setattr(finder, "_fetch_active_markets", _fake_fetch)
+    monkeypatch.setattr(finder, "_fetch_raw_markets", _fake_fetch)
     result = asyncio.run(finder.find_active_markets())
 
     assert len(result) == 1
@@ -208,7 +208,7 @@ def test_find_active_markets_returns_pre_dedup(monkeypatch) -> None:
             ),
         ]
 
-    monkeypatch.setattr(finder, "_fetch_active_markets", _fake_fetch)
+    monkeypatch.setattr(finder, "_fetch_raw_markets", _fake_fetch)
     result = asyncio.run(finder.find_active_markets())
     assert len(result) == 3
     assert len([item for item in result if item.ccxt_symbol == "ETH/USDT"]) == 2
@@ -236,7 +236,7 @@ def test_find_symbol_candidates_returns_post_dedup(monkeypatch) -> None:
             ),
         ]
 
-    monkeypatch.setattr(finder, "_fetch_active_markets", _fake_fetch)
+    monkeypatch.setattr(finder, "_fetch_raw_markets", _fake_fetch)
     result = asyncio.run(finder.find_symbol_candidates())
     assert len(result) == 2
     symbols = sorted([str(item.ccxt_symbol) for item in result])
@@ -260,7 +260,7 @@ def test_find_symbol_candidates_supports_bnb_and_hype(monkeypatch) -> None:
             ),
         ]
 
-    monkeypatch.setattr(finder, "_fetch_active_markets", _fake_fetch)
+    monkeypatch.setattr(finder, "_fetch_raw_markets", _fake_fetch)
     result = asyncio.run(finder.find_symbol_candidates())
     assert len(result) == 2
     symbols = sorted([str(item.ccxt_symbol) for item in result])
@@ -298,7 +298,7 @@ def test_dedup_tiebreak_closes_at_then_liquidity_then_market_id(monkeypatch) -> 
             ),
         ]
 
-    monkeypatch.setattr(finder, "_fetch_active_markets", _fake_fetch)
+    monkeypatch.setattr(finder, "_fetch_raw_markets", _fake_fetch)
     result = asyncio.run(finder.find_symbol_candidates())
     assert len(result) == 1
     assert result[0].market_id == "eth_earlier"
@@ -330,7 +330,7 @@ def test_dedup_reads_close_window_min_from_config(monkeypatch) -> None:
             ),
         ]
 
-    monkeypatch.setattr(finder, "_fetch_active_markets", _fake_fetch)
+    monkeypatch.setattr(finder, "_fetch_raw_markets", _fake_fetch)
     result = asyncio.run(finder.find_symbol_candidates())
     assert len(result) == 1
     assert result[0].market_id == "eth_valid"
@@ -353,7 +353,7 @@ def test_find_active_market_falls_back_to_earliest_when_symbol_not_found(monkeyp
             ),
         ]
 
-    monkeypatch.setattr(finder, "_fetch_active_markets", _fake_fetch)
+    monkeypatch.setattr(finder, "_fetch_raw_markets", _fake_fetch)
     result = asyncio.run(finder.find_active_market())
     assert result is not None
     assert result.market_id == "eth_early"
@@ -361,7 +361,7 @@ def test_find_active_market_falls_back_to_earliest_when_symbol_not_found(monkeyp
 
 def test_find_symbol_candidates_sets_skip_reason_when_no_markets(monkeypatch) -> None:
     finder = BTCMarketFinder()
-    monkeypatch.setattr(finder, "_fetch_active_markets", lambda: asyncio.sleep(0, result=[]))
+    monkeypatch.setattr(finder, "_fetch_raw_markets", lambda: asyncio.sleep(0, result=[]))
     result = asyncio.run(finder.find_symbol_candidates())
     assert result == []
     assert finder.last_skip_reason == "no_valid_market"
@@ -445,40 +445,23 @@ def test_get_market_snapshot_handles_list_dict_and_non_200(monkeypatch) -> None:
     assert asyncio.run(finder.get_market_snapshot("m3")) is None
 
 
-def test_fetch_active_markets_handles_non_list_payload_and_http_error(monkeypatch) -> None:
-    class _Response:
-        def __init__(self, status_code: int, payload: object) -> None:
-            self.status_code = status_code
-            self._payload = payload
+def test_fetch_raw_markets_handles_gamma_error(monkeypatch) -> None:
+    from src.ingestion.gamma_client import GammaAPIError
 
-        def json(self) -> object:
-            return self._payload
-
-    class _AsyncClient:
-        responses: list[_Response] = []
-
-        def __init__(self, *args, **kwargs) -> None:  # noqa: ANN003
-            _ = (args, kwargs)
-
-        async def __aenter__(self):  # noqa: ANN204
-            return self
-
-        async def __aexit__(self, exc_type, exc, tb) -> None:  # noqa: ANN001
-            _ = (exc_type, exc, tb)
-
-        async def get(self, *args, **kwargs):  # noqa: ANN002, ANN003
-            _ = (args, kwargs)
-            return self.responses.pop(0)
-
-    monkeypatch.setattr("src.btc_auto.market_finder.httpx.AsyncClient", _AsyncClient)
     finder = BTCMarketFinder()
 
-    _AsyncClient.responses = [_Response(200, {"unexpected": "shape"})]
-    assert asyncio.run(finder._fetch_active_markets()) == []
+    async def _fake_ok(*_args, **_kwargs):
+        return []
 
-    _AsyncClient.responses = [_Response(500, {"error": "x"})]
+    async def _fake_err(*_args, **_kwargs):
+        raise GammaAPIError("Gamma /markets returned 500")
+
+    monkeypatch.setattr(finder._gamma, "fetch_markets", _fake_ok)
+    assert asyncio.run(finder._fetch_raw_markets()) == []
+
+    monkeypatch.setattr(finder._gamma, "fetch_markets", _fake_err)
     try:
-        asyncio.run(finder._fetch_active_markets())
+        asyncio.run(finder._fetch_raw_markets())
         assert False, "expected runtime error"
     except RuntimeError as exc:
         assert "returned 500" in str(exc)

@@ -12,9 +12,9 @@ from types import SimpleNamespace
 from typing import Any
 
 from src.btc_auto.executor import Position
-from src.btc_auto.wallet_copy.models import NewPositionEvent, WalletCopyConfig, WalletProfile, utc_now
-from src.btc_auto.wallet_copy.query_models import PageSnapshot, TableFilter
-from src.btc_auto.wallet_copy.runtime import (
+from src.wallet_copy.models import NewPositionEvent, WalletCopyConfig, WalletProfile, utc_now
+from src.wallet_copy.query_models import PageSnapshot, TableFilter
+from src.wallet_copy.runtime import (
     WalletCopyRuntime,
     _EVENT_POSITIONS_UPDATE,
     _EVENT_WALLETS_UPDATE,

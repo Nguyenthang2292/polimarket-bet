@@ -11,7 +11,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from src.btc_auto.wallet_copy.balance_fetcher import BalanceFetcher
+from src.wallet_copy.balance_fetcher import BalanceFetcher
 
 DEFAULT_RPC_URL = "https://polygon-bor-rpc.publicnode.com"
 DEFAULT_WHALE_ADDRESS = "0x6db8383d616f5a2bfd3d8f3e073fc33d7783b4c1"

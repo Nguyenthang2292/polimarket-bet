@@ -7,8 +7,8 @@ import pytest
 import respx
 import httpx
 
-from src.btc_auto.wallet_copy import scanner as scanner_module
-from src.btc_auto.wallet_copy.scanner import (
+from src.wallet_copy import scanner as scanner_module
+from src.wallet_copy.scanner import (
     DuneClient,
     DuneWalletScanner,
     PolymarketTokenSideResolver,
@@ -183,7 +183,7 @@ def test_bootstrap_logs_empty_when_no_rows(caplog: pytest.LogCaptureFixture) -> 
         dune_client=_FakeDuneClient([[]]),
     )
 
-    with caplog.at_level("WARNING", logger="src.btc_auto.wallet_copy.scanner"):
+    with caplog.at_level("WARNING", logger="src.wallet_copy.scanner"):
         seeded = asyncio.run(scanner.bootstrap(limit=10))
 
     assert seeded == 0

@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 from datetime import datetime, timedelta, timezone
-from typing import Awaitable, Callable
+from typing import Any, Awaitable, Callable, TypedDict
 
 import httpx
 
@@ -12,7 +13,17 @@ from .telegram import TelegramNotifier
 LOGGER = logging.getLogger(__name__)
 
 
-CommandHandler = Callable[[list[str]], str | None | Awaitable[str | None]]
+class TelegramReply(TypedDict, total=False):
+    text: str
+    level: str
+    reply_markup: dict[str, Any]
+    parse_mode: str
+
+
+CommandResult = str | TelegramReply | None
+CallbackResult = str | TelegramReply | None
+CommandHandler = Callable[[list[str]], CommandResult | Awaitable[CommandResult]]
+CallbackHandler = Callable[[str, dict], CallbackResult | Awaitable[CallbackResult]]
 
 
 class TelegramCommandListener:
@@ -27,6 +38,7 @@ class TelegramCommandListener:
         authorized_chat_id: int,
         notifier: TelegramNotifier,
         command_handlers: dict[str, CommandHandler],
+        callback_handlers: dict[str, CallbackHandler] | None = None,
         long_poll_timeout_sec: int = 30,
         confirm_window_sec: int = 30,
     ) -> None:
@@ -36,6 +48,11 @@ class TelegramCommandListener:
         self._command_handlers = {
             str(key or "").strip().lower().lstrip("/"): handler
             for key, handler in command_handlers.items()
+            if callable(handler)
+        }
+        self._callback_handlers: dict[str, CallbackHandler] = {
+            str(prefix or "").strip(): handler
+            for prefix, handler in (callback_handlers or {}).items()
             if callable(handler)
         }
         self._long_poll_timeout_sec = max(int(long_poll_timeout_sec), 1)
@@ -102,6 +119,16 @@ class TelegramCommandListener:
         return [item for item in result if isinstance(item, dict)]
 
     async def _handle_update(self, update: dict) -> None:
+        callback_query = update.get("callback_query")
+        if isinstance(callback_query, dict):
+            try:
+                await self._handle_callback_query(callback_query)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                LOGGER.warning("telegram_callback_handler_failed", exc_info=True)
+            return
+
         message = update.get("message")
         if not isinstance(message, dict):
             message = update.get("edited_message")
@@ -127,6 +154,43 @@ class TelegramCommandListener:
         if not command:
             return
         await self._route(command=command, args=args)
+
+    async def _handle_callback_query(self, callback_query: dict) -> None:
+        callback_id = str(callback_query.get("id") or "")
+        from_obj = callback_query.get("from")
+        if not isinstance(from_obj, dict):
+            return
+        from_id = int(from_obj.get("id") or 0)
+        if not self._is_authorized(from_id):
+            LOGGER.warning("telegram_callback_unauthorized_user", extra={"from_id": from_id})
+            return
+
+        await self._answer_callback(callback_id)
+
+        data = str(callback_query.get("data") or "").strip()
+        if not data:
+            return
+
+        prefix = data.split(":")[0]
+        handler = self._callback_handlers.get(prefix)
+        if handler is None:
+            LOGGER.debug("telegram_callback_unknown_prefix prefix=%s", prefix)
+            return
+
+        result = handler(data, callback_query)
+        if inspect.isawaitable(result):
+            result = await result
+        await self._reply_result(result)
+
+    async def _answer_callback(self, callback_id: str) -> None:
+        if not callback_id or not self._bot_token:
+            return
+        url = f"https://api.telegram.org/bot{self._bot_token}/answerCallbackQuery"
+        try:
+            async with httpx.AsyncClient(timeout=5.0) as client:
+                await client.post(url, json={"callback_query_id": callback_id})
+        except Exception:
+            LOGGER.debug("telegram_answer_callback_failed callback_id=%s", callback_id)
 
     def _is_authorized(self, chat_id: int) -> bool:
         return int(chat_id) == self._authorized_chat_id
@@ -158,7 +222,7 @@ class TelegramCommandListener:
 
         try:
             result = handler(args)
-            if asyncio.iscoroutine(result):
+            if inspect.isawaitable(result):
                 result = await result
         except Exception as exc:
             LOGGER.warning(
@@ -169,14 +233,67 @@ class TelegramCommandListener:
             await self._reply(f"❌ Command failed: {exc}")
             return
 
-        if result is not None and str(result).strip():
-            await self._reply(str(result))
+        await self._reply_result(result)
 
-    async def _reply(self, text: str) -> None:
+    async def _reply_result(self, result: CommandResult | CallbackResult) -> None:
+        payload = self._normalize_reply(result)
+        if payload is None:
+            return
+        await self._reply(
+            payload["text"],
+            level=payload.get("level", "info"),
+            reply_markup=payload.get("reply_markup"),
+            parse_mode=payload.get("parse_mode"),
+        )
+
+    async def _reply(
+        self,
+        text: str,
+        *,
+        level: str = "info",
+        reply_markup: dict[str, Any] | None = None,
+        parse_mode: str | None = "Markdown",
+    ) -> None:
         try:
-            self._notifier.send_async(str(text), level="info")
+            self._notifier.send_async(
+                str(text),
+                level=level,
+                reply_markup=reply_markup,
+                parse_mode=parse_mode,
+            )
+        except TypeError:
+            # Backward-compatibility with simple notifier test doubles.
+            self._notifier.send_async(str(text), level=level)
         except Exception:
             LOGGER.warning("telegram_command_reply_failed", exc_info=True)
+
+    @staticmethod
+    def _normalize_reply(
+        result: CommandResult | CallbackResult,
+    ) -> TelegramReply | None:
+        if result is None:
+            return None
+        if isinstance(result, str):
+            text = str(result).strip()
+            if not text:
+                return None
+            return {"text": text, "level": "info"}
+        if isinstance(result, dict):
+            text = str(result.get("text") or "").strip()
+            if not text:
+                return None
+            payload: TelegramReply = {
+                "text": text,
+                "level": str(result.get("level") or "info"),
+            }
+            reply_markup = result.get("reply_markup")
+            if isinstance(reply_markup, dict):
+                payload["reply_markup"] = reply_markup
+            parse_mode = result.get("parse_mode")
+            if isinstance(parse_mode, str) and parse_mode.strip():
+                payload["parse_mode"] = parse_mode.strip()
+            return payload
+        return {"text": str(result).strip(), "level": "info"}
 
     def _set_pending_confirm(self, command: str) -> None:
         self._pending_confirms[command] = datetime.now(timezone.utc) + timedelta(
