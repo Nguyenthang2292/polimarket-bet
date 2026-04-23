@@ -24,6 +24,15 @@ async def _run_all() -> None:
 
     root = Path(__file__).resolve().parents[1]
     load_dotenv(dotenv_path=root / ".env", override=False)
+
+    # Must configure logging before any further work so that INFO/WARNING from
+    # all sub-modules are visible (individual headless.main() calls do this for
+    # single-mode runs, but _run_all() is its own entry point).
+    logging.basicConfig(
+        level=os.getenv("LOG_LEVEL", "INFO").upper(),
+        format="%(asctime)s %(levelname)s %(name)s %(message)s",
+    )
+
     multi_headless._validate_runtime_env()
     wallet_headless._validate_runtime_env()
 
