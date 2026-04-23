@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from typing import Any
 
@@ -120,7 +121,12 @@ def _config() -> WalletCopyConfig:
     )
 
 
-def _runtime(*, notifier: _StubNotifier | None, summary_interval_sec: float = 3600.0) -> WalletCopyRuntime:
+def _runtime(
+    *,
+    notifier: _StubNotifier | None,
+    summary_interval_sec: float = 3600.0,
+    multi_agent_status_provider: Any | None = None,
+) -> WalletCopyRuntime:
     return WalletCopyRuntime(
         config=_config(),
         repo=_FakeRepo(),
@@ -132,6 +138,7 @@ def _runtime(*, notifier: _StubNotifier | None, summary_interval_sec: float = 36
         executor=_FakeExecutor(),
         telegram_notifier=notifier,
         telegram_summary_interval_sec=summary_interval_sec,
+        multi_agent_status_provider=multi_agent_status_provider,
     )
 
 
@@ -186,3 +193,43 @@ async def test_periodic_summary_loop_stops_when_runtime_stops() -> None:
     await asyncio.wait_for(task, timeout=1.0)
 
     assert task.done() is True
+
+
+@pytest.mark.asyncio
+async def test_periodic_summary_includes_multi_agent_block() -> None:
+    notifier = _StubNotifier()
+    now = datetime.now(timezone.utc)
+
+    def _status_provider() -> dict[str, Any]:
+        return {
+            "agents": {
+                "reader": {"status": "HEALTHY"},
+                "news_reader": {"status": "DEGRADED"},
+                "whale_hunter": {"status": "FAILED"},
+            },
+            "capital": {"ensemble": {"deployed": 25.0, "budget_limit": 300.0}},
+            "active_consensuses": ["market-1"],
+            "recent_consensus": [
+                {
+                    "market_id": "market-1",
+                    "direction": "yes",
+                    "timestamp": now - timedelta(minutes=6),
+                }
+            ],
+        }
+
+    runtime = _runtime(
+        notifier=notifier,
+        multi_agent_status_provider=_status_provider,
+    )
+
+    await runtime._publish_periodic_summary()
+
+    assert notifier.messages
+    text, level = notifier.messages[-1]
+    assert level == "info"
+    assert "🤖 Multi-agent:" in text
+    assert "healthy=1" in text
+    assert "degraded=1" in text
+    assert "failed=1" in text
+    assert "Active consensus: 1 | Ensemble cap: $25/$300" in text

@@ -166,3 +166,21 @@ def test_format_periodic_summary_win_rate_percent_stays_percent() -> None:
         ],
     )
     assert "win=79%  roi30d=+4.6%" in text
+
+
+def test_format_periodic_summary_includes_multi_agent_lines() -> None:
+    text = TelegramNotifier.format_periodic_summary(
+        tracked_wallets=2,
+        signals_1h=1,
+        trades_1h=1,
+        pnl_1h=3.5,
+        open_positions=1,
+        errors_1h=0,
+        uptime="2h30m",
+        multi_agent_lines=[
+            "🤖 Multi-agent: total=6 healthy=6 degraded=0 failed=0 unknown=0",
+            "   Active consensus: 1 | Ensemble cap: $10/$300",
+        ],
+    )
+    assert "🤖 Multi-agent: total=6 healthy=6 degraded=0 failed=0 unknown=0" in text
+    assert "Active consensus: 1 | Ensemble cap: $10/$300" in text

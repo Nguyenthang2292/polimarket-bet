@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import pytest
@@ -300,6 +300,42 @@ async def test_execute_consensus_exception_does_not_propagate() -> None:
 
     # không raise
     await voter._execute_consensus(_decision())
+
+
+# ---------------------------------------------------------------------------
+# gateway circuit breaker
+# ---------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_execute_consensus_circuit_breaker_opens_after_consecutive_failures() -> None:
+    gateway = _FakeGateway(success=False)
+    voter, _ = _build_voter(execution_enabled=True, gateway=gateway)
+
+    for index in range(voter.GATEWAY_CIRCUIT_OPEN_THRESHOLD):
+        await voter._execute_consensus(_decision(market_id=f"m{index}"))
+
+    calls_before = len(gateway.calls)
+    await voter._execute_consensus(_decision(market_id="m-breaker"))
+
+    assert len(gateway.calls) == calls_before
+    assert voter._gateway_consecutive_failures >= voter.GATEWAY_CIRCUIT_OPEN_THRESHOLD
+
+
+@pytest.mark.asyncio
+async def test_execute_consensus_circuit_breaker_resets_after_cooldown() -> None:
+    gateway = _FakeGateway(success=True)
+    voter, _ = _build_voter(execution_enabled=True, gateway=gateway)
+
+    voter._gateway_consecutive_failures = voter.GATEWAY_CIRCUIT_OPEN_THRESHOLD
+    voter._gateway_circuit_opened_at = datetime.now(timezone.utc) - timedelta(
+        seconds=voter.GATEWAY_CIRCUIT_RESET_AFTER_SEC + 1.0
+    )
+
+    await voter._execute_consensus(_decision(market_id="m-reset"))
+
+    assert len(gateway.calls) == 1
+    assert voter._gateway_consecutive_failures == 0
+    assert voter._gateway_circuit_opened_at is None
 
 
 # ---------------------------------------------------------------------------

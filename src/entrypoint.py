@@ -63,6 +63,12 @@ async def _run_all() -> None:
 
     # external_router=True disables the internal listener inside WalletCopyRuntime so
     # there is exactly one getUpdates long-poll in the process (the router below).
+    def _multi_agent_status_provider() -> dict[str, object]:
+        snapshot = orchestrator.get_status()
+        if not isinstance(snapshot, dict):
+            return {}
+        return snapshot
+
     wallet_runtime = WalletCopyRuntime(
         config=wallet_config,
         monitor_event_bus=orchestrator.event_bus,
@@ -70,6 +76,7 @@ async def _run_all() -> None:
         telegram_bot_token=wallet_bot_token,
         telegram_authorized_chat_id=wallet_chat_id,
         telegram_summary_interval_sec=float(wallet_summary_interval_sec),
+        multi_agent_status_provider=_multi_agent_status_provider,
         external_router=True,
     )
 

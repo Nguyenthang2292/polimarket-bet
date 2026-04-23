@@ -61,10 +61,18 @@ class SignalStore:
 
     def get_valid_signals(self, market_id: str) -> list[StoredSignal]:
         bucket = self._store.get(market_id, {})
-        if self._strategy == "rolling_decay":
-            return list(bucket.values())
-
         now = self._now()
+
+        if self._strategy == "rolling_decay":
+            threshold = 0.01
+            valid = [
+                item
+                for item in bucket.values()
+                if item.decay_weight(self._decay_factor, now=now) >= threshold
+            ]
+            self._store[market_id] = {item.agent_name: item for item in valid}
+            return valid
+
         valid = [item for item in bucket.values() if item.is_valid_ttl(now=now)]
         self._store[market_id] = {item.agent_name: item for item in valid}
         return valid

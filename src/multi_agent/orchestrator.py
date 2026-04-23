@@ -63,6 +63,18 @@ class AgentOrchestrator:
             AlertThrottler(telegram_notifier) if telegram_notifier is not None else None
         )
         self._alert_flusher_task: asyncio.Task[None] | None = None
+        self._agent_factory = agent_factory or self._default_agent_factory
+        self._tasks: list[asyncio.Task[None]] = []
+        self._agent_tasks: dict[str, asyncio.Task[None]] = {}
+        self._paused_agents: set[str] = set()
+        self._focus_context_provider: object = None  # stored at start() for resume
+        self._setup_providers()
+        self._setup_agents()
+        self._setup_voter(signal_repo=signal_repo, execution_gateway=execution_gateway)
+        self._setup_overlap()
+        self._setup_hooks()
+
+    def _setup_providers(self) -> None:
         self._gamma_client = PolymarketGammaClient(timeout=10.0)
         self._wcopy_repo = WalletCopyRepository()
         self._news_market_provider = NewsMarketProvider(gamma_client=self._gamma_client)
@@ -75,22 +87,27 @@ class AgentOrchestrator:
         self._sniper_provider = SniperSignalProvider(gamma_client=self._gamma_client)
         self._coverage_tracker = CoverageTracker(retention_seconds=7_200)
 
-        budgets = {name: cfg.budget_limit for name, cfg in config.agents.items()}
-        budgets["ensemble"] = config.ensemble.ensemble_budget
+    def _setup_agents(self) -> None:
+        budgets = {name: cfg.budget_limit for name, cfg in self._config.agents.items()}
+        budgets["ensemble"] = self._config.ensemble.ensemble_budget
         self._capital_tracker = CapitalTracker(budgets)
-
-        self._agent_factory = agent_factory or self._default_agent_factory
         self._agents = self._build_agents()
         self._health_monitor = HealthMonitor(self._agents)
 
+    def _setup_voter(
+        self,
+        *,
+        signal_repo: SignalHistoryRepository | None,
+        execution_gateway: ExecutionGateway | None,
+    ) -> None:
         signal_store = SignalStore(
-            strategy=config.ensemble.signal_window_strategy,
-            decay_factor=config.ensemble.rolling_decay_factor,
+            strategy=self._config.ensemble.signal_window_strategy,
+            decay_factor=self._config.ensemble.rolling_decay_factor,
         )
         self._signal_repo = signal_repo or SignalHistoryRepository(
-            table_name=config.dynamodb.table_name,
-            region=config.dynamodb.region,
-            signal_ttl_days=config.dynamodb.signal_ttl_days,
+            table_name=self._config.dynamodb.table_name,
+            region=self._config.dynamodb.region,
+            signal_ttl_days=self._config.dynamodb.signal_ttl_days,
         )
         self._ensemble = EnsembleVoter(
             event_bus=self._event_bus,
@@ -98,15 +115,16 @@ class AgentOrchestrator:
             health_monitor=self._health_monitor,
             signal_store=signal_store,
             signal_repo=self._signal_repo,
-            config=config.ensemble,
+            config=self._config.ensemble,
             coverage_tracker=self._coverage_tracker,
-            overlap_config=config.overlap,
+            overlap_config=self._config.overlap,
             execution_gateway=execution_gateway,
             decision_listener=self._record_consensus,
             alert_callback=self._submit_alert_event,
         )
         self._event_bus.subscribe("agent_signal", self._record_signal_event)
 
+    def _setup_overlap(self) -> None:
         provider_by_agent = {
             "news_reader": self._news_market_provider,
             "arbitrage": self._arbitrage_provider,
@@ -130,10 +148,8 @@ class AgentOrchestrator:
                 source_weights=self._config.overlap.source_weights,
                 domain_pools=self._config.overlap.domain_pools,
             )
-        self._tasks: list[asyncio.Task[None]] = []
-        self._agent_tasks: dict[str, asyncio.Task[None]] = {}
-        self._paused_agents: set[str] = set()
-        self._focus_context_provider: object = None  # stored at start() for resume
+
+    def _setup_hooks(self) -> None:
         if self._gemini_client is not None and hasattr(self._gemini_client, "set_event_hook"):
             try:
                 self._gemini_client.set_event_hook(self._on_gemini_event)

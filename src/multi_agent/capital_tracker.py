@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from collections import defaultdict
 from typing import Any
 
 from .models import CapitalStatus
@@ -22,26 +21,27 @@ class CapitalTracker:
         self._budgets: dict[str, float] = {
             str(name): max(float(limit), 0.0) for name, limit in budgets.items()
         }
-        self._deployed: dict[str, float] = defaultdict(float)
+        self._deployed: dict[str, float] = {}
 
     def can_deploy(self, agent_name: str, amount: float) -> bool:
         key = str(agent_name)
         requested = max(float(amount), 0.0)
         limit = self._budgets.get(key, 0.0)
-        return self._deployed[key] + requested <= limit
+        deployed = self._deployed.get(key, 0.0)
+        return deployed + requested <= limit
 
     def reserve(self, agent_name: str, amount: float) -> None:
         key = str(agent_name)
         requested = max(float(amount), 0.0)
         if not self.can_deploy(key, requested):
-            available = self._budgets.get(key, 0.0) - self._deployed[key]
+            available = self._budgets.get(key, 0.0) - self._deployed.get(key, 0.0)
             raise CapitalLimitExceeded(key, requested, max(available, 0.0))
-        self._deployed[key] += requested
+        self._deployed[key] = self._deployed.get(key, 0.0) + requested
 
     def release(self, agent_name: str, amount: float) -> None:
         key = str(agent_name)
         released = max(float(amount), 0.0)
-        self._deployed[key] = max(0.0, self._deployed[key] - released)
+        self._deployed[key] = max(0.0, self._deployed.get(key, 0.0) - released)
 
     def reset(self, agent_name: str | None = None) -> None:
         if agent_name is None:
@@ -56,7 +56,7 @@ class CapitalTracker:
     def get_status(self) -> dict[str, CapitalStatus]:
         result: dict[str, CapitalStatus] = {}
         for name, limit in self._budgets.items():
-            deployed = self._deployed[name]
+            deployed = self._deployed.get(name, 0.0)
             available = max(limit - deployed, 0.0)
             utilization_pct = (deployed / limit * 100.0) if limit > 0.0 else 0.0
             result[name] = CapitalStatus(

@@ -95,6 +95,8 @@ multi_agent:
       - serp_api
   ensemble:
     min_consensus: 3
+    min_weighted_vote: 0.0
+    min_avg_confidence: 0.0
     size_multiplier: 2.0
     ensemble_budget: 600
     signal_window_strategy: per_agent_ttl

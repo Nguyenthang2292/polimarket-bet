@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import asyncio
-import inspect
 import logging
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Callable
+
+from ._utils import call_maybe_async
 
 LOGGER = logging.getLogger(__name__)
 
@@ -156,9 +157,7 @@ class AlertThrottler:
 
     async def _send(self, text: str, *, level: str) -> None:
         try:
-            result = self._notifier.send_async(str(text), level=level)
-            if inspect.isawaitable(result):
-                await result
+            await call_maybe_async(self._notifier.send_async, str(text), level=level)
         except Exception:
             LOGGER.warning("alert_throttler_send_failed", exc_info=True)
 

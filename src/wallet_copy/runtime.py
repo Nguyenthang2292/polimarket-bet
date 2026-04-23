@@ -67,6 +67,7 @@ class WalletCopyRuntime:
         telegram_bot_token: str | None = None,
         telegram_authorized_chat_id: int | None = None,
         telegram_summary_interval_sec: float = 3600.0,
+        multi_agent_status_provider: Callable[[], dict[str, Any] | None] | None = None,
         listener_confirm_window_sec: int = 30,
         listener_restart_delay_sec: float = 5.0,
         external_router: bool = False,
@@ -151,6 +152,7 @@ class WalletCopyRuntime:
         self._telegram_trade_events: deque[datetime] = deque()
         self._telegram_trade_pnl_events: deque[tuple[datetime, float]] = deque()
         self._telegram_error_events: deque[datetime] = deque()
+        self._multi_agent_status_provider = multi_agent_status_provider
         self._external_router = bool(external_router)
         self._command_listener: TelegramCommandListener | None = (
             None if self._external_router else self._build_command_listener()
@@ -937,6 +939,7 @@ class WalletCopyRuntime:
 
         our_balance = await self._fetch_our_balance()
         top_wallets = self._get_top_tracked_wallets(n=3, now=now)
+        multi_agent_lines = self._build_multi_agent_summary_lines(now=now)
 
         message = TelegramNotifier.format_periodic_summary(
             tracked_wallets=self._count_tracked_wallets(),
@@ -949,6 +952,7 @@ class WalletCopyRuntime:
             generated_at=now,
             our_balance_usdc=our_balance,
             top_wallets=top_wallets,
+            multi_agent_lines=multi_agent_lines,
         )
         notifier.send_async(message, level="info")
 
@@ -980,6 +984,77 @@ class WalletCopyRuntime:
                 "last_active_str": self._format_relative_time(last_active, now) if last_active else "unknown",
             })
         return result
+
+    def _build_multi_agent_summary_lines(self, *, now: datetime) -> list[str] | None:
+        provider = self._multi_agent_status_provider
+        if provider is None:
+            return None
+        try:
+            status = provider()
+        except Exception:
+            LOGGER.warning("wallet_copy_multi_agent_status_provider_failed", exc_info=True)
+            return ["🤖 Multi-agent: unavailable (status provider error)"]
+        if not isinstance(status, dict):
+            return None
+
+        agents = status.get("agents", {})
+        capital = status.get("capital", {})
+        active = status.get("active_consensuses", [])
+        recent = status.get("recent_consensus", [])
+
+        healthy = degraded = failed = unknown = 0
+        total = 0
+        if isinstance(agents, dict):
+            for meta in agents.values():
+                total += 1
+                state = str((meta or {}).get("status", "UNKNOWN")).strip().upper()
+                if state == "HEALTHY":
+                    healthy += 1
+                elif state == "DEGRADED":
+                    degraded += 1
+                elif state == "FAILED":
+                    failed += 1
+                else:
+                    unknown += 1
+
+        ensemble_cap = capital.get("ensemble", {}) if isinstance(capital, dict) else {}
+        deployed = float(ensemble_cap.get("deployed", 0.0) or 0.0)
+        budget = float(ensemble_cap.get("budget_limit", 0.0) or 0.0)
+        active_count = len(active) if isinstance(active, list) else 0
+
+        last_consensus = "none"
+        if isinstance(recent, list) and recent:
+            latest = recent[0] if isinstance(recent[0], dict) else {}
+            direction = str(latest.get("direction", "")).strip().upper() or "?"
+            market = str(latest.get("market_id", "")).strip() or "unknown"
+            if len(market) > 18:
+                market = f"{market[:9]}...{market[-6:]}"
+            ts = self._coerce_datetime(latest.get("timestamp"))
+            if ts is not None:
+                last_consensus = f"{direction} {market} ({self._format_relative_time(ts, now)})"
+            else:
+                last_consensus = f"{direction} {market}"
+
+        lines = [
+            f"🤖 Multi-agent: total={total} healthy={healthy} degraded={degraded} failed={failed} unknown={unknown}",
+            f"   Active consensus: {active_count} | Ensemble cap: ${deployed:.0f}/${budget:.0f}",
+            f"   Last consensus: {last_consensus}",
+        ]
+        return lines
+
+    @staticmethod
+    def _coerce_datetime(value: Any) -> datetime | None:
+        if isinstance(value, datetime):
+            return value
+        if not isinstance(value, str):
+            return None
+        raw = value.strip()
+        if not raw:
+            return None
+        try:
+            return datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        except ValueError:
+            return None
 
     @staticmethod
     def _format_relative_time(dt: datetime, now: datetime) -> str:

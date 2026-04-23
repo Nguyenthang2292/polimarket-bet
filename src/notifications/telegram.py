@@ -376,6 +376,7 @@ class TelegramNotifier:
         generated_at: datetime | None = None,
         our_balance_usdc: float | None = None,
         top_wallets: list | None = None,
+        multi_agent_lines: list[str] | None = None,
     ) -> str:
         timestamp = (generated_at or _utc_now()).astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
         balance_str = f"${float(our_balance_usdc):,.2f} USDC" if our_balance_usdc is not None else "N/A"
@@ -407,6 +408,10 @@ class TelegramNotifier:
                 last = str(w.get("last_active_str", "unknown"))
                 lines.append(f"{i}. {short}  score={score:.1f}  win={win:.0f}%  roi30d={roi:+.1f}%")
                 lines.append(f"   Trades: {trades} | Last: {last}")
+
+        if multi_agent_lines:
+            lines.append("")
+            lines.extend(str(item) for item in multi_agent_lines if str(item).strip())
 
         return cls._truncate("\n".join(lines))
 

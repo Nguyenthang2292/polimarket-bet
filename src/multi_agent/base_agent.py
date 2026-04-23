@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import asyncio
-import inspect
 import logging
+import random
 from abc import ABC, abstractmethod
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Callable
 
+from ._utils import call_maybe_async
 from .models import AgentRuntimeConfig, AgentSignal, AgentStatus, SignalEvent
 
 if TYPE_CHECKING:
@@ -17,6 +18,7 @@ if TYPE_CHECKING:
 class BaseAgent(ABC):
     DEGRADED_THRESHOLD = 1
     FAILED_THRESHOLD = 3
+    MAX_SIGNALS_PER_CYCLE = 10
 
     def __init__(
         self,
@@ -32,6 +34,8 @@ class BaseAgent(ABC):
         self._last_evaluated: datetime | None = None
         self._logger = logging.getLogger(f"multi_agent.{name}")
         self._status_change_hook: Callable[[str, AgentStatus, AgentStatus], Any] | None = None
+        self._background_tasks: set[asyncio.Task[Any]] = set()
+        self._signals_this_cycle: int = 0
 
     @abstractmethod
     async def evaluate(self) -> AgentSignal | None:
@@ -57,6 +61,7 @@ class BaseAgent(ABC):
         fallback_allow_uncoordinated: bool = True,
     ) -> None:
         while True:
+            self._signals_this_cycle = 0
             if stop_event is not None and stop_event.is_set():
                 return
             try:
@@ -85,6 +90,14 @@ class BaseAgent(ABC):
                                 "SIGNAL" if focus_signal is not None else "SKIP",
                             )
                         if focus_signal is not None:
+                            if self._signals_this_cycle >= self.MAX_SIGNALS_PER_CYCLE:
+                                self._logger.warning(
+                                    "[%s] cycle signal limit reached (%s), dropping focus signal",
+                                    self.name,
+                                    self.MAX_SIGNALS_PER_CYCLE,
+                                )
+                                continue
+                            self._signals_this_cycle += 1
                             await event_bus.publish(SignalEvent(agent_name=self.name, signal=focus_signal))
                     except asyncio.CancelledError:
                         raise
@@ -104,7 +117,15 @@ class BaseAgent(ABC):
                 self._consecutive_errors = 0
                 self._update_status(AgentStatus.HEALTHY)
                 if signal is not None:
-                    await event_bus.publish(SignalEvent(agent_name=self.name, signal=signal))
+                    if self._signals_this_cycle >= self.MAX_SIGNALS_PER_CYCLE:
+                        self._logger.warning(
+                            "[%s] cycle signal limit reached (%s), dropping signal",
+                            self.name,
+                            self.MAX_SIGNALS_PER_CYCLE,
+                        )
+                    else:
+                        self._signals_this_cycle += 1
+                        await event_bus.publish(SignalEvent(agent_name=self.name, signal=signal))
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
@@ -124,7 +145,9 @@ class BaseAgent(ABC):
     def _compute_backoff(self) -> float:
         if self._consecutive_errors == 0:
             return self.interval
-        return min(self.interval * (2 ** self._consecutive_errors), 300.0)
+        base = min(self.interval * (2 ** self._consecutive_errors), 300.0)
+        jitter = random.uniform(0.0, min(base * 0.2, 30.0))
+        return base + jitter
 
     def set_status_change_hook(
         self,
@@ -141,12 +164,19 @@ class BaseAgent(ABC):
             if hook is None:
                 return
             try:
-                result = hook(self.name, old_status, new_status)
-                if inspect.isawaitable(result):
-                    try:
-                        loop = asyncio.get_running_loop()
-                    except RuntimeError:
-                        return
-                    loop.create_task(result)
-            except Exception:
-                self._logger.debug("status_change_hook_failed", exc_info=True)
+                loop = asyncio.get_running_loop()
+            except RuntimeError:
+                return
+
+            task = loop.create_task(call_maybe_async(hook, self.name, old_status, new_status))
+            self._background_tasks.add(task)
+            task.add_done_callback(self._background_tasks.discard)
+
+            def _log_task_error(completed: asyncio.Task[Any]) -> None:
+                if completed.cancelled():
+                    return
+                exc = completed.exception()
+                if exc is not None:
+                    self._logger.debug("status_change_hook_failed: %s", exc)
+
+            task.add_done_callback(_log_task_error)
