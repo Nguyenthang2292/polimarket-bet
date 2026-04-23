@@ -18,6 +18,6 @@ RUN uv pip install --system --no-cache -r requirements-wcopy.txt
 COPY src/ ./src/
 COPY control_config.yaml ./control_config.yaml
 
-ENV RUN_MODE=wcopy
+ENV RUN_MODE=all
 
 CMD ["python", "-m", "src.entrypoint"]

@@ -35,9 +35,15 @@ async def _run_all() -> None:
     multi_config = MultiAgentConfig.from_mapping(multi_payload)
     wallet_config = WalletCopyConfig.from_mapping(wallet_payload)
 
-    gemini_keys = parse_key_string(os.getenv("GEMINI_API_KEYS", ""))
+    for _gemini_var in ("GEMINI_API_KEYS", "GEMINI_TEXT_API_KEY"):
+        _raw = str(os.getenv(_gemini_var, "")).strip()
+        if _raw:
+            break
+    else:
+        _raw = ""
+    gemini_keys = parse_key_string(_raw)
     if not gemini_keys:
-        raise RuntimeError("GEMINI_API_KEYS is empty")
+        raise RuntimeError("No Gemini API keys found — set GEMINI_API_KEYS or GEMINI_TEXT_API_KEY")
     gemini_client = GeminiAgentClient(
         key_pool=KeyPool(gemini_keys),
         model=multi_config.gemini.model,
@@ -117,8 +123,18 @@ async def _run_all() -> None:
         stop_wait_task = asyncio.create_task(stop_event.wait(), name="run-all-stop-wait")
 
         watch_tasks: set[asyncio.Task] = {wallet_task, stop_wait_task}
+        if router_task is not None:
+            watch_tasks.add(router_task)
         done, pending = await asyncio.wait(watch_tasks, return_when=asyncio.FIRST_COMPLETED)
         if stop_wait_task in done:
+            await wallet_runtime.stop()
+            wallet_stop_requested = True
+            await wallet_task
+        elif router_task is not None and router_task in done:
+            # Router crashed — log and trigger full shutdown so Docker restarts cleanly
+            exc = router_task.exception() if not router_task.cancelled() else None
+            LOGGER.error("entrypoint_router_task_crashed", exc_info=exc)
+            stop_event.set()
             await wallet_runtime.stop()
             wallet_stop_requested = True
             await wallet_task

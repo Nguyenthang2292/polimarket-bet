@@ -18,16 +18,23 @@ from src.notifications import TelegramNotifier
 LOGGER = logging.getLogger(__name__)
 
 _REQUIRED_RUNTIME_ENV_KEYS: tuple[str, ...] = (
-    "GEMINI_API_KEYS",
+    # GEMINI_API_KEYS is resolved separately with fallback to GEMINI_TEXT_API_KEY
     "POLYMARKET_PRIVATE_KEY",
     "POLYMARKET_FUNDER_ADDRESS",
     "POLYMARKET_API_KEY",
     "POLYMARKET_API_SECRET",
     "POLYMARKET_API_PASSPHRASE",
 )
-_REQUIRED_EXECUTION_ENV_KEYS: tuple[str, ...] = tuple(
-    key for key in _REQUIRED_RUNTIME_ENV_KEYS if key != "GEMINI_API_KEYS"
-)
+_REQUIRED_EXECUTION_ENV_KEYS: tuple[str, ...] = _REQUIRED_RUNTIME_ENV_KEYS
+
+
+def _resolve_gemini_key_string() -> str:
+    """Try GEMINI_API_KEYS first, fall back to GEMINI_TEXT_API_KEY."""
+    for var in ("GEMINI_API_KEYS", "GEMINI_TEXT_API_KEY"):
+        value = str(os.getenv(var, "")).strip()
+        if value:
+            return value
+    return ""
 
 
 def _project_root() -> Path:
@@ -166,9 +173,9 @@ async def main() -> None:
     config_payload = _load_multi_agent_payload(config_path)
     config = MultiAgentConfig.from_mapping(config_payload)
 
-    gemini_keys = parse_key_string(os.getenv("GEMINI_API_KEYS", ""))
+    gemini_keys = parse_key_string(_resolve_gemini_key_string())
     if not gemini_keys:
-        raise RuntimeError("GEMINI_API_KEYS is empty")
+        raise RuntimeError("No Gemini API keys found — set GEMINI_API_KEYS or GEMINI_TEXT_API_KEY")
     gemini_client = GeminiAgentClient(
         key_pool=KeyPool(gemini_keys),
         model=config.gemini.model,
