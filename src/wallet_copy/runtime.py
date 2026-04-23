@@ -259,14 +259,7 @@ class WalletCopyRuntime:
         await self._ensure_session_started()
         self._runtime_started_at = datetime.now(timezone.utc)
 
-        LOGGER.info("wallet_copy_startup_sync_start")
-        startup_summary = await self._hydrate_wallet_profiles_on_startup()
-        LOGGER.info("wallet_copy_startup_sync_complete", extra=startup_summary)
-
-        self._background_tasks = [
-            asyncio.create_task(self._daily_rescan_loop(), name="wallet-copy-daily-rescan"),
-            asyncio.create_task(self._monitor.run(), name="wallet-copy-monitor"),
-        ]
+        self._background_tasks = []
         if self._telegram_notifier is not None:
             self._background_tasks.append(
                 asyncio.create_task(self._telegram_summary_loop(), name="wallet-copy-telegram-summary")
@@ -278,6 +271,17 @@ class WalletCopyRuntime:
             )
             self._background_tasks.append(self._listener_supervisor_task)
             LOGGER.info("wallet_copy_command_listener_started")
+
+        LOGGER.info("wallet_copy_startup_sync_start")
+        startup_summary = await self._hydrate_wallet_profiles_on_startup()
+        LOGGER.info("wallet_copy_startup_sync_complete", extra=startup_summary)
+
+        self._background_tasks.extend(
+            [
+                asyncio.create_task(self._daily_rescan_loop(), name="wallet-copy-daily-rescan"),
+                asyncio.create_task(self._monitor.run(), name="wallet-copy-monitor"),
+            ]
+        )
 
         try:
             while not self._stopping and not self._stop_event.is_set():
@@ -921,14 +925,16 @@ class WalletCopyRuntime:
         self._trim_summary_windows(now)
 
     async def _telegram_summary_loop(self) -> None:
+        next_sleep = min(self._telegram_summary_interval_sec, 60.0)
         while not self._stopping:
-            await asyncio.sleep(self._telegram_summary_interval_sec)
+            await asyncio.sleep(next_sleep)
             if self._stopping:
                 break
             try:
                 await self._publish_periodic_summary()
             except Exception:
                 LOGGER.warning("wallet_copy_periodic_summary_failed", exc_info=True)
+            next_sleep = self._telegram_summary_interval_sec
 
     async def _publish_periodic_summary(self) -> None:
         notifier = self._telegram_notifier

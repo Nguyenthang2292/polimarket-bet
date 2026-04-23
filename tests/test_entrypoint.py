@@ -154,6 +154,7 @@ async def test_run_all_wires_monitor_event_bus_from_orchestrator(monkeypatch: py
             telegram_bot_token: str,
             telegram_authorized_chat_id: int | None,
             telegram_summary_interval_sec: float,
+            multi_agent_status_provider: object | None = None,
             external_router: bool = False,
         ) -> None:
             captured["wallet_config"] = config
@@ -162,6 +163,7 @@ async def test_run_all_wires_monitor_event_bus_from_orchestrator(monkeypatch: py
             captured["wallet_bot_token"] = telegram_bot_token
             captured["wallet_chat_id"] = telegram_authorized_chat_id
             captured["wallet_summary_interval"] = telegram_summary_interval_sec
+            captured["multi_agent_status_provider"] = multi_agent_status_provider
             captured["wallet_external_router"] = external_router
             self._stop_calls = 0
 
@@ -218,6 +220,7 @@ async def test_run_all_initializes_single_router_for_wallet_and_multi_agent(
     import src.wallet_copy as wallet_copy_module
     import src.wallet_copy.headless as wallet_headless
 
+    router_started_event = py_asyncio.Event()
     captured: dict[str, object] = {"register_commands_calls": 0}
 
     class _FakeMultiAgentConfig:
@@ -259,12 +262,16 @@ async def test_run_all_initializes_single_router_for_wallet_and_multi_agent(
             _ = (config, gemini_client, telegram_notifier, execution_gateway)
             self._event_bus = object()
             self._stop_event = stop_event
+            captured["run_all_stop_event"] = stop_event
 
         @property
         def event_bus(self) -> object:
             return self._event_bus
 
         async def start(self) -> None:
+            captured["orchestrator_start_entered"] = True
+            await router_started_event.wait()
+            captured["orchestrator_start_completed_after_router"] = True
             return
 
         async def stop(self) -> None:
@@ -280,6 +287,7 @@ async def test_run_all_initializes_single_router_for_wallet_and_multi_agent(
             telegram_bot_token: str,
             telegram_authorized_chat_id: int | None,
             telegram_summary_interval_sec: float,
+            multi_agent_status_provider: object | None = None,
             external_router: bool = False,
         ) -> None:
             _ = (
@@ -289,10 +297,14 @@ async def test_run_all_initializes_single_router_for_wallet_and_multi_agent(
                 telegram_bot_token,
                 telegram_authorized_chat_id,
                 telegram_summary_interval_sec,
+                multi_agent_status_provider,
             )
             captured["wallet_external_router"] = external_router
 
         async def run(self) -> None:
+            stop_event = captured["run_all_stop_event"]
+            assert isinstance(stop_event, py_asyncio.Event)
+            await stop_event.wait()
             return
 
         async def stop(self) -> None:
@@ -326,7 +338,8 @@ async def test_run_all_initializes_single_router_for_wallet_and_multi_agent(
 
         async def run(self, stop_event: py_asyncio.Event) -> None:
             captured["router_run_calls"] = int(captured.get("router_run_calls", 0)) + 1
-            await stop_event.wait()
+            router_started_event.set()
+            stop_event.set()
 
     monkeypatch.setattr(multi_headless, "_validate_runtime_env", lambda: None)
     monkeypatch.setattr(wallet_headless, "_validate_runtime_env", lambda: None)
@@ -352,9 +365,11 @@ async def test_run_all_initializes_single_router_for_wallet_and_multi_agent(
     monkeypatch.setattr(telegram_router_module, "TelegramCommandRouter", _FakeRouter)
     monkeypatch.setenv("GEMINI_API_KEYS", "k1,k2")
 
-    await entrypoint._run_all()
+    await py_asyncio.wait_for(entrypoint._run_all(), timeout=2.0)
 
     assert captured["wallet_external_router"] is True
     assert captured["router_run_calls"] == 1
+    assert captured["orchestrator_start_entered"] is True
+    assert captured["orchestrator_start_completed_after_router"] is True
     assert captured["register_commands_calls"] == 2
     assert captured["callback_prefixes"] == {"ma"}

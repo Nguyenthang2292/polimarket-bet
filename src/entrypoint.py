@@ -1,16 +1,17 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
+from datetime import datetime, timezone
+from pathlib import Path
 
 
 LOGGER = logging.getLogger(__name__)
 
 
 async def _run_all() -> None:
-    from pathlib import Path
-
     from dotenv import load_dotenv
 
     from src.enrichment.provider_mesh.key_pool import KeyPool, parse_key_string
@@ -32,6 +33,7 @@ async def _run_all() -> None:
         level=os.getenv("LOG_LEVEL", "INFO").upper(),
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
     )
+    logging.getLogger("httpx").setLevel(os.getenv("HTTPX_LOG_LEVEL", "WARNING").upper())
 
     multi_headless._validate_runtime_env()
     wallet_headless._validate_runtime_env()
@@ -84,6 +86,34 @@ async def _run_all() -> None:
             return {}
         return snapshot
 
+    def _write_multi_agent_status_snapshot(path: Path) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "generated_at": datetime.now(timezone.utc).isoformat(),
+            "status": _multi_agent_status_provider(),
+        }
+        tmp_path = path.with_name(f"{path.name}.tmp")
+        tmp_path.write_text(json.dumps(payload, default=str, sort_keys=True), encoding="utf-8")
+        tmp_path.replace(path)
+
+    async def _multi_agent_status_snapshot_loop(stop: asyncio.Event) -> None:
+        raw_path = os.getenv("MULTI_AGENT_STATUS_SNAPSHOT_PATH", "").strip()
+        if not raw_path:
+            return
+        snapshot_path = Path(raw_path)
+        LOGGER.info("entrypoint_multi_agent_status_snapshot_enabled path=%s", snapshot_path)
+        while not stop.is_set():
+            try:
+                await asyncio.to_thread(_write_multi_agent_status_snapshot, snapshot_path)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                LOGGER.warning("entrypoint_multi_agent_status_snapshot_failed", exc_info=True)
+            try:
+                await asyncio.wait_for(stop.wait(), timeout=10.0)
+            except TimeoutError:
+                continue
+
     wallet_runtime = WalletCopyRuntime(
         config=wallet_config,
         monitor_event_bus=orchestrator.event_bus,
@@ -95,8 +125,14 @@ async def _run_all() -> None:
         external_router=True,
     )
 
+    router_enabled = os.getenv("TELEGRAM_COMMAND_ROUTER_ENABLED", "true").strip().lower() not in {
+        "0",
+        "false",
+        "no",
+        "off",
+    }
     router: TelegramCommandRouter | None = None
-    if wallet_bot_token and wallet_chat_id and wallet_notifier is not None:
+    if router_enabled and wallet_bot_token and wallet_chat_id and wallet_notifier is not None:
         router = TelegramCommandRouter(
             bot_token=wallet_bot_token,
             authorized_chat_id=int(wallet_chat_id),
@@ -120,22 +156,72 @@ async def _run_all() -> None:
         },
     )
 
+    orchestrator_start_task: asyncio.Task[None] | None = None
     wallet_task: asyncio.Task[None] | None = None
     router_task: asyncio.Task[None] | None = None
+    snapshot_task: asyncio.Task[None] | None = None
     stop_wait_task: asyncio.Task[bool] | None = None
     wallet_stop_requested = False
+    start_failed = False
     try:
-        await orchestrator.start()
-        wallet_task = asyncio.create_task(wallet_runtime.run(), name="wallet-copy-runtime")
+        # Start command handling immediately; multi-agent startup can perform
+        # expensive async discovery, and must not block Telegram control.
         if router is not None:
             router_task = asyncio.create_task(router.run(stop_event), name="telegram-router")
+            await asyncio.sleep(0)
+        orchestrator_start_task = asyncio.create_task(
+            orchestrator.start(),
+            name="multi-agent-start",
+        )
+        wallet_task = asyncio.create_task(wallet_runtime.run(), name="wallet-copy-runtime")
+        snapshot_task = asyncio.create_task(
+            _multi_agent_status_snapshot_loop(stop_event),
+            name="multi-agent-status-snapshot",
+        )
         stop_wait_task = asyncio.create_task(stop_event.wait(), name="run-all-stop-wait")
 
-        watch_tasks: set[asyncio.Task] = {wallet_task, stop_wait_task}
+        watch_tasks: set[asyncio.Task] = {orchestrator_start_task, wallet_task, stop_wait_task}
         if router_task is not None:
             watch_tasks.add(router_task)
-        done, pending = await asyncio.wait(watch_tasks, return_when=asyncio.FIRST_COMPLETED)
-        if stop_wait_task in done:
+        if snapshot_task is not None:
+            watch_tasks.add(snapshot_task)
+        while True:
+            done, pending = await asyncio.wait(watch_tasks, return_when=asyncio.FIRST_COMPLETED)
+            if orchestrator_start_task in done:
+                exc = orchestrator_start_task.exception()
+                if exc is not None:
+                    LOGGER.error("entrypoint_multi_agent_start_failed", exc_info=exc)
+                    stop_event.set()
+                    await wallet_runtime.stop()
+                    wallet_stop_requested = True
+                    await wallet_task
+                    start_failed = True
+                    break
+                watch_tasks.remove(orchestrator_start_task)
+                orchestrator_start_task = None
+                if not watch_tasks:
+                    break
+                continue
+            if snapshot_task is not None and snapshot_task in done:
+                exc = snapshot_task.exception()
+                if exc is not None:
+                    LOGGER.error("entrypoint_multi_agent_status_snapshot_crashed", exc_info=exc)
+                    stop_event.set()
+                    await wallet_runtime.stop()
+                    wallet_stop_requested = True
+                    await wallet_task
+                    start_failed = True
+                    break
+                watch_tasks.remove(snapshot_task)
+                snapshot_task = None
+                if not watch_tasks:
+                    break
+                continue
+            break
+
+        if start_failed:
+            pass
+        elif stop_wait_task in done:
             await wallet_runtime.stop()
             wallet_stop_requested = True
             await wallet_task
@@ -165,6 +251,12 @@ async def _run_all() -> None:
         if router_task is not None and not router_task.done():
             router_task.cancel()
             await asyncio.gather(router_task, return_exceptions=True)
+        if snapshot_task is not None and not snapshot_task.done():
+            snapshot_task.cancel()
+            await asyncio.gather(snapshot_task, return_exceptions=True)
+        if orchestrator_start_task is not None and not orchestrator_start_task.done():
+            orchestrator_start_task.cancel()
+            await asyncio.gather(orchestrator_start_task, return_exceptions=True)
         if stop_wait_task is not None and not stop_wait_task.done():
             stop_wait_task.cancel()
             await asyncio.gather(stop_wait_task, return_exceptions=True)
@@ -187,7 +279,14 @@ def main() -> None:
     if mode == "all":
         asyncio.run(_run_all())
         return
-    raise ValueError(f"Unknown RUN_MODE: {mode!r}. Expected: wcopy | multi_agent | all")
+    if mode == "telegram_commands":
+        from src.notifications.telegram_command_sidecar import main as run
+
+        asyncio.run(run())
+        return
+    raise ValueError(
+        f"Unknown RUN_MODE: {mode!r}. Expected: wcopy | multi_agent | all | telegram_commands"
+    )
 
 
 if __name__ == "__main__":
