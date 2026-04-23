@@ -68,7 +68,13 @@ def test_multi_agent_config_from_mapping_has_defaults_for_optional_fields() -> N
             }
         }
     )
-    assert cfg.gemini.model == "gemini-pro-3.1"
+    assert cfg.gemini.model == "gemini-3.1-pro-preview-customtools"
+    assert cfg.gemini.fallback_models == [
+        "gemini-3.1-pro-preview",
+        "gemini-3-pro-preview",
+        "gemini-2.5-pro",
+        "gemini-2.5-flash",
+    ]
     assert cfg.gemini.api_keys_env == "GEMINI_API_KEYS"
     assert cfg.ensemble.min_consensus == 3
     assert cfg.ensemble.execution_enabled is False
@@ -83,6 +89,7 @@ def test_multi_agent_config_maps_new_schema_fields() -> None:
         {
             "gemini": {
                 "model": "gemini-custom",
+                "fallback_models": ["gemini-a", "gemini-b"],
                 "api_keys_env": "CUSTOM_KEYS",
                 "enable_search": False,
                 "search_cascade": ["grounding", "serp_api"],
@@ -93,6 +100,7 @@ def test_multi_agent_config_maps_new_schema_fields() -> None:
         }
     )
     assert cfg.gemini.model == "gemini-custom"
+    assert cfg.gemini.fallback_models == ["gemini-a", "gemini-b"]
     assert cfg.gemini.api_keys_env == "CUSTOM_KEYS"
     assert cfg.gemini.enable_search is False
     assert cfg.gemini.search_cascade == ["grounding", "serp_api"]

@@ -89,7 +89,10 @@ async def test_run_all_wires_monitor_event_bus_from_orchestrator(monkeypatch: py
 
     class _FakeMultiAgentConfig:
         def __init__(self) -> None:
-            self.gemini = types.SimpleNamespace(model="gemini-test")
+            self.gemini = types.SimpleNamespace(
+                model="gemini-test",
+                fallback_models=["gemini-fallback"],
+            )
 
         @classmethod
         def from_mapping(cls, payload: dict[str, object]) -> "_FakeMultiAgentConfig":
@@ -110,9 +113,16 @@ async def test_run_all_wires_monitor_event_bus_from_orchestrator(monkeypatch: py
             captured["gemini_keys"] = list(keys)
 
     class _FakeGeminiClient:
-        def __init__(self, *, key_pool: object, model: str) -> None:
+        def __init__(
+            self,
+            *,
+            key_pool: object,
+            model: str,
+            fallback_models: object | None = None,
+        ) -> None:
             captured["gemini_key_pool"] = key_pool
             captured["gemini_model"] = model
+            captured["gemini_fallback_models"] = fallback_models
 
     class _FakeOrchestrator:
         def __init__(
@@ -201,6 +211,7 @@ async def test_run_all_wires_monitor_event_bus_from_orchestrator(monkeypatch: py
     assert captured["orchestrator_started"] is True
     assert captured["monitor_event_bus"] is captured["orchestrator_event_bus"]
     assert captured["orchestrator_execution_gateway"] == "gateway"
+    assert captured["gemini_fallback_models"] == ["gemini-fallback"]
     assert captured["signal_stop_event"] is captured["orchestrator_stop_event"]
     assert captured["wallet_external_router"] is True
     assert captured["wallet_stop_calls"] == 1
@@ -225,7 +236,10 @@ async def test_run_all_initializes_single_router_for_wallet_and_multi_agent(
 
     class _FakeMultiAgentConfig:
         def __init__(self) -> None:
-            self.gemini = types.SimpleNamespace(model="gemini-test")
+            self.gemini = types.SimpleNamespace(
+                model="gemini-test",
+                fallback_models=["gemini-fallback"],
+            )
 
         @classmethod
         def from_mapping(cls, payload: dict[str, object]) -> "_FakeMultiAgentConfig":
@@ -246,8 +260,14 @@ async def test_run_all_initializes_single_router_for_wallet_and_multi_agent(
             _ = keys
 
     class _FakeGeminiClient:
-        def __init__(self, *, key_pool: object, model: str) -> None:
-            _ = (key_pool, model)
+        def __init__(
+            self,
+            *,
+            key_pool: object,
+            model: str,
+            fallback_models: object | None = None,
+        ) -> None:
+            _ = (key_pool, model, fallback_models)
 
     class _FakeOrchestrator:
         def __init__(
@@ -373,3 +393,182 @@ async def test_run_all_initializes_single_router_for_wallet_and_multi_agent(
     assert captured["orchestrator_start_completed_after_router"] is True
     assert captured["register_commands_calls"] == 2
     assert captured["callback_prefixes"] == {"ma"}
+
+
+@pytest.mark.asyncio
+async def test_run_all_registers_telegram_chat_commands_when_notifier_supports_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import src.enrichment.provider_mesh.key_pool as key_pool_module
+    import src.multi_agent as multi_agent_module
+    import src.multi_agent.gemini_client as gemini_module
+    import src.multi_agent.headless as multi_headless
+    import src.multi_agent.telegram_controller as telegram_controller_module
+    import src.notifications.telegram_router as telegram_router_module
+    import src.wallet_copy as wallet_copy_module
+    import src.wallet_copy.headless as wallet_headless
+
+    captured: dict[str, object] = {}
+
+    class _FakeNotifier:
+        def set_my_commands(
+            self,
+            commands: list[dict[str, str]],
+            *,
+            scope_chat_id: int | None = None,
+        ) -> bool:
+            captured["commands"] = list(commands)
+            captured["scope_chat_id"] = scope_chat_id
+            return True
+
+    class _FakeMultiAgentConfig:
+        def __init__(self) -> None:
+            self.gemini = types.SimpleNamespace(
+                model="gemini-test",
+                fallback_models=["gemini-fallback"],
+            )
+
+        @classmethod
+        def from_mapping(cls, payload: dict[str, object]) -> "_FakeMultiAgentConfig":
+            _ = payload
+            return cls()
+
+    class _FakeWalletCopyConfig:
+        def __init__(self) -> None:
+            self.enabled = True
+
+        @classmethod
+        def from_mapping(cls, payload: dict[str, object]) -> "_FakeWalletCopyConfig":
+            _ = payload
+            return cls()
+
+    class _FakeKeyPool:
+        def __init__(self, keys: list[str]) -> None:
+            _ = keys
+
+    class _FakeGeminiClient:
+        def __init__(
+            self,
+            *,
+            key_pool: object,
+            model: str,
+            fallback_models: object | None = None,
+        ) -> None:
+            _ = (key_pool, model, fallback_models)
+
+    class _FakeOrchestrator:
+        def __init__(
+            self,
+            *,
+            config: object,
+            gemini_client: object,
+            telegram_notifier: object | None,
+            stop_event: py_asyncio.Event,
+            execution_gateway: object | None = None,
+        ) -> None:
+            _ = (config, gemini_client, telegram_notifier, execution_gateway)
+            self._event_bus = object()
+            self._stop_event = stop_event
+
+        @property
+        def event_bus(self) -> object:
+            return self._event_bus
+
+        async def start(self) -> None:
+            self._stop_event.set()
+
+        async def stop(self) -> None:
+            return
+
+    class _FakeWalletRuntime:
+        def __init__(
+            self,
+            *,
+            config: object,
+            monitor_event_bus: object | None,
+            telegram_notifier: object | None,
+            telegram_bot_token: str,
+            telegram_authorized_chat_id: int | None,
+            telegram_summary_interval_sec: float,
+            multi_agent_status_provider: object | None = None,
+            external_router: bool = False,
+        ) -> None:
+            _ = (
+                config,
+                monitor_event_bus,
+                telegram_notifier,
+                telegram_bot_token,
+                telegram_authorized_chat_id,
+                telegram_summary_interval_sec,
+                multi_agent_status_provider,
+                external_router,
+            )
+
+        async def run(self) -> None:
+            return
+
+        async def stop(self) -> None:
+            return
+
+        def get_telegram_handlers(self) -> dict[str, object]:
+            return {"status": lambda args: "ok"}
+
+    class _FakeController:
+        def __init__(self, orchestrator: object, *, config_path: object | None = None) -> None:
+            _ = (orchestrator, config_path)
+
+        def get_telegram_handlers(self) -> dict[str, object]:
+            return {"agents": lambda args: "ok"}
+
+        def get_callback_handlers(self) -> dict[str, object]:
+            return {"ma": lambda data, query: None}
+
+    class _FakeRouter:
+        def __init__(self, *, bot_token: str, authorized_chat_id: int, notifier: object) -> None:
+            _ = (bot_token, authorized_chat_id, notifier)
+
+        def register_commands(self, handlers: dict[str, object]) -> None:
+            _ = handlers
+
+        def register_callbacks(self, handlers: dict[str, object]) -> None:
+            _ = handlers
+
+        async def run(self, stop_event: py_asyncio.Event) -> None:
+            stop_event.set()
+
+    monkeypatch.setattr(multi_headless, "_validate_runtime_env", lambda: None)
+    monkeypatch.setattr(wallet_headless, "_validate_runtime_env", lambda: None)
+    monkeypatch.setattr(multi_headless, "_load_multi_agent_payload", lambda _path: {"agents": {"copycat": {"enabled": True}}})
+    monkeypatch.setattr(wallet_headless, "_load_wallet_copy_payload", lambda _path: {"enabled": True})
+    monkeypatch.setattr(multi_headless, "_build_telegram_notifier", lambda: None)
+    monkeypatch.setattr(multi_headless, "_build_execution_gateway", lambda _config: "gateway")
+    monkeypatch.setattr(
+        wallet_headless,
+        "_build_telegram_notifier",
+        lambda: (_FakeNotifier(), "bot-token", 1950162091),
+    )
+    monkeypatch.setattr(wallet_headless, "_parse_summary_interval_sec", lambda _raw: 3600)
+    monkeypatch.setattr(multi_headless, "_install_signal_handlers", lambda stop_event: None)
+    monkeypatch.setattr(multi_agent_module, "MultiAgentConfig", _FakeMultiAgentConfig)
+    monkeypatch.setattr(multi_agent_module, "AgentOrchestrator", _FakeOrchestrator)
+    monkeypatch.setattr(wallet_copy_module, "WalletCopyConfig", _FakeWalletCopyConfig)
+    monkeypatch.setattr(wallet_copy_module, "WalletCopyRuntime", _FakeWalletRuntime)
+    monkeypatch.setattr(key_pool_module, "KeyPool", _FakeKeyPool)
+    monkeypatch.setattr(
+        key_pool_module,
+        "parse_key_string",
+        lambda raw: [segment for segment in str(raw).split(",") if segment],
+    )
+    monkeypatch.setattr(gemini_module, "GeminiAgentClient", _FakeGeminiClient)
+    monkeypatch.setattr(telegram_controller_module, "MultiAgentTelegramController", _FakeController)
+    monkeypatch.setattr(telegram_router_module, "TelegramCommandRouter", _FakeRouter)
+    monkeypatch.setenv("GEMINI_API_KEYS", "k1,k2")
+
+    await entrypoint._run_all()
+
+    commands = captured["commands"]
+    assert isinstance(commands, list)
+    assert any(item["command"] == "help" for item in commands)
+    assert any(item["command"] == "agents" for item in commands)
+    assert any(item["command"] == "ensemble" for item in commands)
+    assert captured["scope_chat_id"] == 1950162091

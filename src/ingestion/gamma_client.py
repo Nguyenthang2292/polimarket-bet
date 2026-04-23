@@ -61,9 +61,13 @@ class PolymarketGammaClient:
 
         async with httpx.AsyncClient(timeout=self._timeout) as client:
             while True:
+                remaining = None if limit is None else max(limit - len(markets), 0)
+                if remaining == 0:
+                    break
+                page_limit = PAGE_LIMIT if remaining is None else max(1, min(PAGE_LIMIT, remaining))
                 params = {
                     **base_params,
-                    "limit": str(PAGE_LIMIT),
+                    "limit": str(page_limit),
                     "offset": str(offset),
                 }
                 try:
@@ -92,9 +96,9 @@ class PolymarketGammaClient:
                     if limit is not None and len(markets) >= limit:
                         return markets[:limit]
 
-                if len(payload) < PAGE_LIMIT:
+                if len(payload) < page_limit:
                     break
-                offset += PAGE_LIMIT
+                offset += len(payload)
 
         if limit is not None:
             return markets[:limit]

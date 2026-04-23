@@ -26,12 +26,14 @@ class OverlapCoordinator:
         providers: Iterable[FocusAwareProvider],
         *,
         focus_size: int = 0,
+        provider_timeout_seconds: float = 15.0,
         min_candidate_sources: int = 1,
         source_weights: dict[str, float] | None = None,
         domain_pools: dict[str, DomainPoolConfig] | None = None,
     ) -> None:
         self._providers = list(providers)
         self._focus_size = max(int(focus_size), 0)
+        self._provider_timeout_seconds = max(float(provider_timeout_seconds), 1.0)
         self._min_candidate_sources = max(int(min_candidate_sources), 1)
         self._source_weights = {
             str(name).strip(): max(float(weight), 0.0)
@@ -71,15 +73,33 @@ class OverlapCoordinator:
     async def _collect_candidates(self) -> tuple[list[MarketCandidate], bool]:
         if not self._providers:
             return [], False
-        tasks = [provider.get_candidates() for provider in self._providers]
+        tasks = [
+            asyncio.wait_for(
+                provider.get_candidates(),
+                timeout=self._provider_timeout_seconds,
+            )
+            for provider in self._providers
+        ]
         raw_results = await asyncio.gather(*tasks, return_exceptions=True)
 
         out: list[MarketCandidate] = []
         had_failures = False
-        for result in raw_results:
+        for provider, result in zip(self._providers, raw_results):
+            provider_name = type(provider).__name__
             if isinstance(result, Exception):
                 had_failures = True
-                self._logger.warning("overlap_provider_candidate_fetch_failed: %s", result)
+                if isinstance(result, asyncio.TimeoutError):
+                    self._logger.warning(
+                        "overlap_provider_candidate_fetch_timeout provider=%s timeout=%.1fs",
+                        provider_name,
+                        self._provider_timeout_seconds,
+                    )
+                else:
+                    self._logger.warning(
+                        "overlap_provider_candidate_fetch_failed provider=%s error=%s",
+                        provider_name,
+                        result,
+                    )
                 continue
             for item in result:
                 market_id = str(item.market_id).strip()

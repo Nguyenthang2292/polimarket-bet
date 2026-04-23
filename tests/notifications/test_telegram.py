@@ -88,6 +88,38 @@ def test_send_async_enqueues_and_worker_drains(monkeypatch) -> None:
     assert ("b", "error") in sent
 
 
+def test_set_my_commands_posts_chat_scoped_payload(monkeypatch) -> None:
+    calls: list[dict[str, Any]] = []
+    urls: list[str] = []
+
+    class _Client(_FakeClient):
+        _calls = calls
+
+        def post(self, url: str, data: dict[str, Any]) -> _FakeResponse:
+            urls.append(url)
+            return super().post(url, data)
+
+    monkeypatch.setattr("src.notifications.telegram.httpx.Client", _Client)
+
+    notifier = TelegramNotifier("token", "chat", max_retries=1)
+    ok = notifier.set_my_commands(
+        [
+            {"command": "/help", "description": "Help"},
+            {"command": "agents", "description": "Multi-agent commands"},
+        ],
+        scope_chat_id=1950162091,
+    )
+    notifier.close()
+
+    assert ok is True
+    assert urls and urls[0].endswith("/setMyCommands")
+    assert calls
+    assert '"command": "help"' in str(calls[0]["commands"])
+    assert '"command": "agents"' in str(calls[0]["commands"])
+    assert '"type": "chat"' in str(calls[0]["scope"])
+    assert "1950162091" in str(calls[0]["scope"])
+
+
 def test_throttle_blocks_burst(monkeypatch) -> None:
     calls: list[dict[str, Any]] = []
     sleeps: list[float] = []

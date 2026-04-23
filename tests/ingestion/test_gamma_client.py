@@ -83,6 +83,29 @@ async def test_fetch_markets_falls_back_to_best_bid_ask() -> None:
 
 @respx.mock
 @pytest.mark.asyncio
+async def test_fetch_markets_uses_requested_limit_as_page_size_when_smaller_than_default() -> None:
+    sample = {
+        "id": "mkt-limit",
+        "conditionId": "cond-limit",
+        "question": "Will gamma respect smaller page size?",
+        "outcomePrices": "[0.55, 0.45]",
+        "liquidity": 2500,
+        "volume": 1200,
+        "endDate": "2026-05-05T00:00:00Z",
+        "clobTokenIds": "[\"yes-limit\", \"no-limit\"]",
+    }
+    route = respx.get(f"{GAMMA_BASE}/markets").mock(return_value=httpx.Response(200, json=[sample]))
+
+    client = PolymarketGammaClient()
+    markets = await client.fetch_markets(limit=50)
+
+    assert len(markets) == 1
+    request = cast(httpx.Request, route.calls[0].request)  # type: ignore[reportUnknownMemberType]
+    assert request.url.params.get("limit") == "50"
+
+
+@respx.mock
+@pytest.mark.asyncio
 async def test_fetch_markets_falls_back_no_price_when_second_outcome_missing() -> None:
     sample = {
         "id": "mkt-3",

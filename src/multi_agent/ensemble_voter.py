@@ -207,6 +207,22 @@ class EnsembleVoter:
                 self._gateway_consecutive_failures,
             )
 
+    async def _close_consensus_for_retry(
+        self,
+        decision: ConsensusDecision,
+        *,
+        log_message: str,
+        alert_title: str,
+    ) -> None:
+        self._active_consensuses.discard(decision.market_id)
+        self._capital_tracker.release("ensemble", decision.ensemble_size)
+        self._logger.warning(log_message, decision.market_id)
+        await self._emit_alert(
+            "consensus_closed",
+            alert_title,
+            f"market={decision.market_id}",
+        )
+
     async def _execute_consensus(self, decision: ConsensusDecision) -> None:
         if not self._capital_tracker.can_deploy("ensemble", decision.ensemble_size):
             self._logger.warning("ensemble capital limit reached for market=%s", decision.market_id)
@@ -239,15 +255,12 @@ class EnsembleVoter:
             )
             await self._signal_repo.save_consensus(decision)
         except Exception:
-            self._active_consensuses.discard(decision.market_id)
-            self._capital_tracker.release("ensemble", decision.ensemble_size)
             self._logger.exception("save_consensus failed for market=%s", decision.market_id)
             await self._emit_alert(
                 "consensus_closed",
-                "Consensus persistence failed",
+                "Consensus persistence failed (continuing)",
                 f"market={decision.market_id}",
             )
-            return
 
         try:
             await self._emit_decision(decision)
@@ -266,22 +279,23 @@ class EnsembleVoter:
             self._logger.info("execution disabled for market=%s (dry-run)", decision.market_id)
             return
         if self._execution_gateway is None:
-            self._logger.warning(
-                "execution gateway unavailable for market=%s while execution_enabled=true",
-                decision.market_id,
+            await self._close_consensus_for_retry(
+                decision,
+                log_message=(
+                    "execution gateway unavailable for market=%s while execution_enabled=true "
+                    "- capital released for retry"
+                ),
+                alert_title="Execution unavailable",
             )
             return
         if not self._is_gateway_available():
-            self._active_consensuses.discard(decision.market_id)
-            self._capital_tracker.release("ensemble", decision.ensemble_size)
-            self._logger.warning(
-                "execution skipped by gateway circuit breaker for market=%s — capital released for retry",
-                decision.market_id,
-            )
-            await self._emit_alert(
-                "consensus_closed",
-                "Execution skipped (circuit open)",
-                f"market={decision.market_id}",
+            await self._close_consensus_for_retry(
+                decision,
+                log_message=(
+                    "execution skipped by gateway circuit breaker for market=%s - "
+                    "capital released for retry"
+                ),
+                alert_title="Execution skipped (circuit open)",
             )
             return
 

@@ -12,6 +12,7 @@ from typing import Any
 import yaml
 
 from .telegram import TelegramNotifier
+from .telegram_commands import build_sidecar_bot_commands
 from .telegram_command_listener import CommandHandler, TelegramCommandListener
 
 
@@ -343,6 +344,13 @@ async def main() -> None:
         chat_id=chat_id,
         max_messages_per_minute=int(os.getenv("TELEGRAM_MAX_MESSAGES_PER_MINUTE", "30")),
     )
+    try:
+        notifier.set_my_commands(
+            build_sidecar_bot_commands(),
+            scope_chat_id=int(chat_id),
+        )
+    except Exception:
+        LOGGER.warning("telegram_sidecar_set_my_commands_failed", exc_info=True)
     stop_event = asyncio.Event()
     _install_signal_handlers(stop_event)
 

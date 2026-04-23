@@ -12,6 +12,7 @@ _logger = logging.getLogger(__name__)  # [Fix 2] module-level, consistent with w
 
 @dataclass
 class SniperSignalProviderConfig:
+    fetch_limit: int = 1000
     min_gap: float = 0.20          # raised from 0.15 — compensates for wider scope
     min_liquidity: float = 1_000.0
     min_volume: float = 5_000.0
@@ -31,7 +32,10 @@ class SniperSignalProvider:
         self._config = config or SniperSignalProviderConfig()
 
     async def get_candidates(self) -> list[MarketCandidate]:
-        markets = await self._gamma.fetch_markets(active_only=True)
+        markets = await self._gamma.fetch_markets(
+            active_only=True,
+            limit=max(int(self._config.fetch_limit), 1),
+        )
         all_candidates = [
             self._to_candidate(market)
             for market in markets

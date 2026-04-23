@@ -88,8 +88,13 @@ class AgentOrchestrator:
         self._coverage_tracker = CoverageTracker(retention_seconds=7_200)
 
     def _setup_agents(self) -> None:
-        budgets = {name: cfg.budget_limit for name, cfg in self._config.agents.items()}
-        budgets["ensemble"] = self._config.ensemble.ensemble_budget
+        total_capital = max(0.0, float(getattr(self._config, "total_capital", 0.0)))
+        if total_capital > 0.0:
+            budgets: dict[str, float] = {name: total_capital for name in self._config.agents}
+            budgets["ensemble"] = total_capital
+        else:
+            budgets = {name: cfg.budget_limit for name, cfg in self._config.agents.items()}
+            budgets["ensemble"] = self._config.ensemble.ensemble_budget
         self._capital_tracker = CapitalTracker(budgets)
         self._agents = self._build_agents()
         self._health_monitor = HealthMonitor(self._agents)
@@ -144,6 +149,7 @@ class AgentOrchestrator:
             self._overlap_coordinator = OverlapCoordinator(
                 providers=providers,
                 focus_size=self._config.overlap.focus_size,
+                provider_timeout_seconds=self._config.overlap.provider_timeout_seconds,
                 min_candidate_sources=self._config.overlap.min_candidate_sources,
                 source_weights=self._config.overlap.source_weights,
                 domain_pools=self._config.overlap.domain_pools,

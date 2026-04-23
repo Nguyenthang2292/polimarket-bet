@@ -163,6 +163,33 @@ class TelegramNotifier:
         self.flush(timeout_sec=timeout_sec)
         self._worker.join(timeout=max(float(timeout_sec), 0.1))
 
+    def set_my_commands(
+        self,
+        commands: list[dict[str, str]],
+        *,
+        scope_chat_id: int | None = None,
+    ) -> bool:
+        if not self._enabled:
+            return False
+
+        normalized_commands: list[dict[str, str]] = []
+        for item in commands:
+            if not isinstance(item, dict):
+                continue
+            command = str(item.get("command") or "").strip().lstrip("/")
+            description = str(item.get("description") or "").strip()
+            if not command or not description:
+                continue
+            normalized_commands.append({"command": command, "description": description})
+        if not normalized_commands:
+            return False
+
+        payload: dict[str, Any] = {"commands": json.dumps(normalized_commands)}
+        if scope_chat_id is not None:
+            payload["scope"] = json.dumps({"type": "chat", "chat_id": int(scope_chat_id)})
+
+        return self._post_api_form("setMyCommands", payload)
+
     def _worker_loop(self) -> None:
         while True:
             if self._stop_event.is_set() and self._queue.empty():
@@ -211,7 +238,6 @@ class TelegramNotifier:
         reply_markup: dict[str, Any] | None,
         parse_mode: str | None,
     ) -> bool:
-        url = f"https://api.telegram.org/bot{self._bot_token}/sendMessage"
         payload: dict[str, Any] = {
             "chat_id": self._chat_id,
             "text": str(text),
@@ -222,6 +248,23 @@ class TelegramNotifier:
         if reply_markup:
             payload["reply_markup"] = json.dumps(reply_markup)
 
+        return self._post_api_form(
+            "sendMessage",
+            payload,
+            level=level,
+            fallback_without_reply_markup=reply_markup is not None,
+        )
+
+    def _post_api_form(
+        self,
+        method: str,
+        payload: dict[str, Any],
+        *,
+        level: str = "info",
+        fallback_without_reply_markup: bool = False,
+    ) -> bool:
+        url = f"https://api.telegram.org/bot{self._bot_token}/{method}"
+
         last_error: str | None = None
         for attempt in range(1, self._max_retries + 1):
             try:
@@ -229,10 +272,11 @@ class TelegramNotifier:
                 with httpx.Client(timeout=self._timeout_sec) as client:
                     response = client.post(url, data=payload)
                 if response.status_code >= 400:
-                    if reply_markup is not None:
+                    if fallback_without_reply_markup and "reply_markup" in payload:
                         fallback_payload = dict(payload)
                         fallback_payload.pop("reply_markup", None)
-                        response = client.post(url, data=fallback_payload)
+                        with httpx.Client(timeout=self._timeout_sec) as client:
+                            response = client.post(url, data=fallback_payload)
                     if response.status_code >= 400:
                         last_error = f"status={response.status_code} body={response.text[:200]}"
                         raise RuntimeError(last_error)

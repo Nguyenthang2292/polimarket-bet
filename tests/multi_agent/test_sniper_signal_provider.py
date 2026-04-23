@@ -37,9 +37,11 @@ class _FakeGammaClient(PolymarketGammaClient):
         super().__init__()
         self._markets = markets
         self.fetch_calls = 0
+        self.last_kwargs: dict[str, object] = {}
 
     async def fetch_markets(self, **_kwargs) -> list[RawMarket]:
         self.fetch_calls += 1
+        self.last_kwargs = dict(_kwargs)
         return list(self._markets)
 
 
@@ -86,6 +88,21 @@ async def test_sniper_signal_provider_returns_empty_list_when_no_candidate_passe
     provider = SniperSignalProvider(gamma_client=gamma)
 
     assert await provider() == []
+
+
+@pytest.mark.asyncio
+async def test_sniper_get_candidates_uses_fetch_limit() -> None:
+    gamma = _FakeGammaClient(
+        [_market(market_id="m-a", question="BTC trend today?", yes_price=0.72)]
+    )
+    provider = SniperSignalProvider(
+        gamma_client=gamma,
+        config=SniperSignalProviderConfig(fetch_limit=222),
+    )
+
+    await provider.get_candidates()
+
+    assert gamma.last_kwargs["limit"] == 222
 
 
 @pytest.mark.asyncio

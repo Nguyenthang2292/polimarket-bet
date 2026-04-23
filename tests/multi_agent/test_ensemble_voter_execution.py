@@ -191,14 +191,14 @@ async def test_execute_consensus_gateway_none_logs_warning(
 
 
 @pytest.mark.asyncio
-async def test_execute_consensus_gateway_none_keeps_capital_and_active_market() -> None:
+async def test_execute_consensus_gateway_none_releases_capital_and_active_market() -> None:
     """Gateway không có nhưng execution_enabled=True: capital giữ, không crash."""
     voter, capital = _build_voter(execution_enabled=True, gateway=None)
 
     await voter._execute_consensus(_decision(size=50.0))
 
-    assert _deployed(capital) == pytest.approx(50.0)
-    assert "m1" in voter.active_markets
+    assert _deployed(capital) == pytest.approx(0.0)
+    assert "m1" not in voter.active_markets
 
 
 # ---------------------------------------------------------------------------
@@ -343,7 +343,7 @@ async def test_execute_consensus_circuit_breaker_resets_after_cooldown() -> None
 # ---------------------------------------------------------------------------
 
 @pytest.mark.asyncio
-async def test_execute_consensus_save_failure_aborts_before_execution() -> None:
+async def test_execute_consensus_save_failure_continues_to_execution() -> None:
     gateway = _FakeGateway(success=True)
     voter, capital = _build_voter(
         execution_enabled=True,
@@ -353,6 +353,6 @@ async def test_execute_consensus_save_failure_aborts_before_execution() -> None:
 
     await voter._execute_consensus(_decision(size=50.0))
 
-    assert gateway.calls == []
-    assert _deployed(capital) == pytest.approx(0.0)
-    assert "m1" not in voter.active_markets
+    assert len(gateway.calls) == 1
+    assert _deployed(capital) == pytest.approx(50.0)
+    assert "m1" in voter.active_markets

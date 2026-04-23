@@ -4,6 +4,7 @@ import asyncio
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+import httpx
 import pytest
 
 from src.notifications.telegram_command_listener import TelegramCommandListener
@@ -192,6 +193,108 @@ async def test_run_retries_after_poll_failure(monkeypatch: pytest.MonkeyPatch) -
 
     assert calls["count"] >= 2
     assert 5.0 in sleeps
+
+
+@pytest.mark.asyncio
+async def test_run_poll_backoff_grows_after_repeated_failures(monkeypatch: pytest.MonkeyPatch) -> None:
+    notifier = _StubNotifier()
+    listener = TelegramCommandListener(
+        bot_token="token",
+        authorized_chat_id=111,
+        notifier=notifier,  # type: ignore[arg-type]
+        command_handlers={},
+    )
+
+    stop_event = asyncio.Event()
+    calls = {"count": 0}
+    sleeps: list[float] = []
+
+    async def _fake_get_updates(*, offset: int) -> list[dict[str, Any]]:
+        _ = offset
+        calls["count"] += 1
+        if calls["count"] < 3:
+            raise RuntimeError("network error")
+        stop_event.set()
+        return []
+
+    async def _fake_sleep(seconds: float) -> None:
+        sleeps.append(float(seconds))
+
+    monkeypatch.setattr(listener, "_get_updates", _fake_get_updates)
+    monkeypatch.setattr("src.notifications.telegram_command_listener.asyncio.sleep", _fake_sleep)
+
+    await listener.run(stop_event)
+
+    assert sleeps[:2] == [5.0, 10.0]
+
+
+@pytest.mark.asyncio
+async def test_single_poll_timeout_does_not_notify_telegram(monkeypatch: pytest.MonkeyPatch) -> None:
+    notifier = _StubNotifier()
+    listener = TelegramCommandListener(
+        bot_token="token",
+        authorized_chat_id=111,
+        notifier=notifier,  # type: ignore[arg-type]
+        command_handlers={},
+    )
+
+    stop_event = asyncio.Event()
+    calls = {"count": 0}
+
+    async def _fake_get_updates(*, offset: int) -> list[dict[str, Any]]:
+        _ = offset
+        calls["count"] += 1
+        if calls["count"] == 1:
+            raise httpx.ConnectTimeout("boom")
+        stop_event.set()
+        return []
+
+    async def _fake_sleep(seconds: float) -> None:
+        _ = seconds
+
+    monkeypatch.setattr(listener, "_get_updates", _fake_get_updates)
+    monkeypatch.setattr("src.notifications.telegram_command_listener.asyncio.sleep", _fake_sleep)
+
+    await listener.run(stop_event)
+
+    assert notifier.messages == []
+
+
+@pytest.mark.asyncio
+async def test_poll_warning_is_sent_only_after_three_consecutive_failures(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    notifier = _StubNotifier()
+    listener = TelegramCommandListener(
+        bot_token="token",
+        authorized_chat_id=111,
+        notifier=notifier,  # type: ignore[arg-type]
+        command_handlers={},
+    )
+
+    stop_event = asyncio.Event()
+    calls = {"count": 0}
+
+    async def _fake_get_updates(*, offset: int) -> list[dict[str, Any]]:
+        _ = offset
+        calls["count"] += 1
+        if calls["count"] <= 3:
+            raise httpx.ConnectTimeout("boom")
+        stop_event.set()
+        return []
+
+    async def _fake_sleep(seconds: float) -> None:
+        _ = seconds
+
+    monkeypatch.setattr(listener, "_get_updates", _fake_get_updates)
+    monkeypatch.setattr("src.notifications.telegram_command_listener.asyncio.sleep", _fake_sleep)
+
+    await listener.run(stop_event)
+
+    assert len(notifier.messages) == 2
+    assert "Telegram polling issue" in notifier.messages[0][0]
+    assert "x3" in notifier.messages[0][0]
+    assert "recovered after 3 failures" in notifier.messages[1][0]
 
 
 # ---------------------------------------------------------------------------

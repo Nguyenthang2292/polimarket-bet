@@ -78,6 +78,7 @@ class OverlapConfig:
     focus_refresh_seconds: int = 30
     focus_size: int = 0
     per_agent_focus_quota: int = 0
+    provider_timeout_seconds: float = 15.0
     min_candidate_sources: int = 1
     min_coverage_agents: int = 0
     coverage_window_seconds: int = 180
@@ -100,7 +101,15 @@ class AgentRuntimeConfig:
 
 @dataclass(slots=True)
 class GeminiConfig:
-    model: str = "gemini-pro-3.1"
+    model: str = "gemini-3.1-pro-preview-customtools"
+    fallback_models: list[str] = field(
+        default_factory=lambda: [
+            "gemini-3.1-pro-preview",
+            "gemini-3-pro-preview",
+            "gemini-2.5-pro",
+            "gemini-2.5-flash",
+        ]
+    )
     api_keys_env: str = "GEMINI_API_KEYS"
     enable_search: bool = True
     search_cascade: list[str] = field(
@@ -241,7 +250,17 @@ def _as_domain_pools(value: Any) -> dict[str, DomainPoolConfig]:
 
 def _parse_gemini_config(raw: dict[str, Any]) -> GeminiConfig:
     return GeminiConfig(
-        model=str(raw.get("model", "gemini-pro-3.1")).strip() or "gemini-pro-3.1",
+        model=str(raw.get("model", "gemini-3.1-pro-preview-customtools")).strip()
+        or "gemini-3.1-pro-preview-customtools",
+        fallback_models=_as_list_of_str(
+            raw.get("fallback_models"),
+            [
+                "gemini-3.1-pro-preview",
+                "gemini-3-pro-preview",
+                "gemini-2.5-pro",
+                "gemini-2.5-flash",
+            ],
+        ),
         api_keys_env=str(raw.get("api_keys_env", "GEMINI_API_KEYS")).strip() or "GEMINI_API_KEYS",
         enable_search=_as_bool(raw.get("enable_search"), True),
         search_cascade=_as_list_of_str(
@@ -271,6 +290,7 @@ def _parse_overlap_config(raw: dict[str, Any]) -> OverlapConfig:
         focus_refresh_seconds=max(1, _as_int(raw.get("focus_refresh_seconds"), 30)),
         focus_size=max(0, _as_int(raw.get("focus_size"), 0)),
         per_agent_focus_quota=max(0, _as_int(raw.get("per_agent_focus_quota"), 0)),
+        provider_timeout_seconds=max(1.0, _as_float(raw.get("provider_timeout_seconds"), 15.0)),
         min_candidate_sources=max(1, _as_int(raw.get("min_candidate_sources"), 1)),
         min_coverage_agents=max(0, _as_int(raw.get("min_coverage_agents"), 0)),
         coverage_window_seconds=max(1, _as_int(raw.get("coverage_window_seconds"), 180)),
@@ -307,6 +327,7 @@ def _parse_dynamodb_config(raw: dict[str, Any]) -> DynamoDBConfig:
 
 @dataclass(slots=True)
 class MultiAgentConfig:
+    total_capital: float = 0.0
     gemini: GeminiConfig = field(default_factory=GeminiConfig)
     ensemble: EnsembleConfig = field(default_factory=EnsembleConfig)
     overlap: OverlapConfig = field(default_factory=OverlapConfig)
@@ -330,6 +351,7 @@ class MultiAgentConfig:
     def from_mapping(cls, raw: dict[str, Any] | None) -> "MultiAgentConfig":
         payload = raw or {}
         return cls(
+            total_capital=max(0.0, _as_float(payload.get("total_capital"), 0.0)),
             gemini=_parse_gemini_config(_as_mapping(payload.get("gemini"))),
             ensemble=_parse_ensemble_config(_as_mapping(payload.get("ensemble"))),
             overlap=_parse_overlap_config(_as_mapping(payload.get("overlap"))),

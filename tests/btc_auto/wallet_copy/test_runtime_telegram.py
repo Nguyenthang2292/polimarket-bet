@@ -127,7 +127,7 @@ def _runtime(
     summary_interval_sec: float = 3600.0,
     multi_agent_status_provider: Any | None = None,
 ) -> WalletCopyRuntime:
-    return WalletCopyRuntime(
+    runtime = WalletCopyRuntime(
         config=_config(),
         repo=_FakeRepo(),
         scanner=_FakeScanner(),
@@ -140,6 +140,8 @@ def _runtime(
         telegram_summary_interval_sec=summary_interval_sec,
         multi_agent_status_provider=multi_agent_status_provider,
     )
+    runtime._our_funder_address = ""
+    return runtime
 
 
 def test_publish_runtime_log_forwards_only_signal_trade_error() -> None:
@@ -233,3 +235,18 @@ async def test_periodic_summary_includes_multi_agent_block() -> None:
     assert "degraded=1" in text
     assert "failed=1" in text
     assert "Active consensus: 1 | Ensemble cap: $25/$300" in text
+
+
+@pytest.mark.asyncio
+async def test_help_command_returns_full_command_matrix() -> None:
+    runtime = _runtime(notifier=_StubNotifier())
+
+    result = await runtime._handle_command_help([])
+
+    assert isinstance(result, dict)
+    assert result["parse_mode"] == "Markdown"
+    text = str(result["text"])
+    assert "/pause" in text
+    assert "/agents pause <name|all>" in text
+    assert "/agents performance [24h|7d|30d]" in text
+    assert "/ensemble history [limit=20]" in text

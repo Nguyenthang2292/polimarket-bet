@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import inspect
 import logging
 from typing import Any, Awaitable, Callable
@@ -11,6 +12,14 @@ try:
     import google.generativeai as _legacy_genai  # type: ignore[import-not-found]
 except Exception:  # pragma: no cover - optional runtime dependency
     _legacy_genai = None
+
+_DEFAULT_PRIMARY_MODEL = "gemini-3.1-pro-preview-customtools"
+_DEFAULT_FALLBACK_MODELS: tuple[str, ...] = (
+    "gemini-3.1-pro-preview",
+    "gemini-3-pro-preview",
+    "gemini-2.5-pro",
+    "gemini-2.5-flash",
+)
 
 
 class GeminiAgentClient:
@@ -27,16 +36,27 @@ class GeminiAgentClient:
         self,
         key_pool: KeyPool,
         *,
-        model: str = "gemini-pro-3.1",
+        model: str = _DEFAULT_PRIMARY_MODEL,
+        fallback_models: list[str] | tuple[str, ...] | None = None,
         serp_client: Any | None = None,
         event_hook: Callable[[str, str], Awaitable[None] | None] | None = None,
     ) -> None:
         self._keys = key_pool
-        self._model = str(model).strip() or "gemini-pro-3.1"
+        self._model = str(model).strip() or _DEFAULT_PRIMARY_MODEL
+        self._fallback_models = self._normalize_model_candidates(
+            fallback_models or _DEFAULT_FALLBACK_MODELS
+        )
+        self._model_candidates = self._normalize_model_candidates(
+            [self._model, *self._fallback_models]
+        )
         self._serp = serp_client
         self._index = 0
         self._logger = logging.getLogger("multi_agent.gemini_client")
         self._event_hook = event_hook
+        self._model_override: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+            "gemini_model_override",
+            default=None,
+        )
 
     def set_event_hook(
         self,
@@ -59,10 +79,20 @@ class GeminiAgentClient:
         enable_search: bool = True,
     ) -> str:
         if not enable_search:
-            return await self._chat_plain(system_prompt, user_message)
+            return await self._run_model_fallback(
+                "plain",
+                self._chat_plain,
+                system_prompt,
+                user_message,
+            )
 
         try:
-            return await self._chat_with_function_calling(system_prompt, user_message)
+            return await self._run_model_fallback(
+                "function_calling",
+                self._chat_with_function_calling,
+                system_prompt,
+                user_message,
+            )
         except Exception as exc:
             self._logger.warning(
                 "gemini_function_calling_failed_fallback_grounding",
@@ -70,7 +100,12 @@ class GeminiAgentClient:
             )
 
         try:
-            return await self._chat_with_grounding(system_prompt, user_message)
+            return await self._run_model_fallback(
+                "grounding",
+                self._chat_with_grounding,
+                system_prompt,
+                user_message,
+            )
         except Exception as exc:
             self._logger.warning(
                 "gemini_grounding_failed_fallback_serp",
@@ -87,7 +122,7 @@ class GeminiAgentClient:
         genai = self._require_legacy_genai()
         genai.configure(api_key=self._next_key())
         model = genai.GenerativeModel(
-            model_name=self._model,
+            model_name=self._resolve_model_name(),
             system_instruction=system_prompt,
             tools=self._build_function_calling_tools(genai),
         )
@@ -114,7 +149,7 @@ class GeminiAgentClient:
         genai = self._require_legacy_genai()
         genai.configure(api_key=self._next_key())
         model = genai.GenerativeModel(
-            model_name=self._model,
+            model_name=self._resolve_model_name(),
             system_instruction=system_prompt,
             tools=self._build_grounding_tools(genai),
         )
@@ -125,7 +160,7 @@ class GeminiAgentClient:
         genai = self._require_legacy_genai()
         genai.configure(api_key=self._next_key())
         model = genai.GenerativeModel(
-            model_name=self._model,
+            model_name=self._resolve_model_name(),
             system_instruction=system_prompt,
         )
         response = await asyncio.to_thread(model.generate_content, user_message)
@@ -139,7 +174,69 @@ class GeminiAgentClient:
         )
         self._logger.warning("gemini_serp_fallback_path_used")
         await self._emit_event("gemini_fallback", "SERP fallback path used")
-        return await self._chat_plain(system_prompt, augmented_message)
+        return await self._run_model_fallback(
+            "serp_plain",
+            self._chat_plain,
+            system_prompt,
+            augmented_message,
+        )
+
+    async def _run_model_fallback(
+        self,
+        path_name: str,
+        runner: Callable[[str, str], Awaitable[str]],
+        system_prompt: str,
+        user_message: str,
+    ) -> str:
+        errors: list[str] = []
+        last_error: Exception | None = None
+        for index, model_name in enumerate(self._model_candidates):
+            try:
+                return await self._call_with_model_override(
+                    model_name,
+                    runner,
+                    system_prompt,
+                    user_message,
+                )
+            except Exception as exc:
+                last_error = exc
+                errors.append(f"{model_name}: {exc}")
+                next_model = self._model_candidates[index + 1] if index + 1 < len(self._model_candidates) else None
+                if next_model is not None:
+                    self._logger.warning(
+                        "gemini_model_attempt_failed_fallback path=%s model=%s fallback_to=%s error=%s",
+                        path_name,
+                        model_name,
+                        next_model,
+                        exc,
+                    )
+                    await self._emit_event(
+                        "gemini_model_fallback",
+                        f"path={path_name} model={model_name} fallback_to={next_model} error={exc}",
+                    )
+                else:
+                    self._logger.warning(
+                        "gemini_model_attempt_failed_exhausted path=%s model=%s error=%s",
+                        path_name,
+                        model_name,
+                        exc,
+                    )
+        raise RuntimeError(
+            f"Gemini {path_name} failed across models: {' | '.join(errors)}"
+        ) from last_error
+
+    async def _call_with_model_override(
+        self,
+        model_name: str,
+        runner: Callable[[str, str], Awaitable[str]],
+        system_prompt: str,
+        user_message: str,
+    ) -> str:
+        token = self._model_override.set(model_name)
+        try:
+            return await runner(system_prompt, user_message)
+        finally:
+            self._model_override.reset(token)
 
     async def _emit_event(self, event_type: str, detail: str) -> None:
         hook = self._event_hook
@@ -261,6 +358,21 @@ class GeminiAgentClient:
             return [genai.protos.Tool(google_search=genai.protos.GoogleSearch())]
         except Exception:
             return []
+
+    def _resolve_model_name(self) -> str:
+        return str(self._model_override.get() or self._model).strip() or _DEFAULT_PRIMARY_MODEL
+
+    @staticmethod
+    def _normalize_model_candidates(raw_models: list[str] | tuple[str, ...]) -> list[str]:
+        normalized: list[str] = []
+        seen: set[str] = set()
+        for item in raw_models:
+            model_name = str(item or "").strip()
+            if not model_name or model_name in seen:
+                continue
+            seen.add(model_name)
+            normalized.append(model_name)
+        return normalized or [_DEFAULT_PRIMARY_MODEL]
 
     @staticmethod
     def _require_legacy_genai() -> Any:

@@ -42,10 +42,16 @@ class _FakeGammaClient(PolymarketGammaClient):
         super().__init__()
         self._markets = markets
         self.fetch_calls = 0
+        self.last_kwargs: dict[str, object] = {}
 
     async def fetch_markets(self, **_kwargs) -> list[RawMarket]:
         self.fetch_calls += 1
+        self.last_kwargs = dict(_kwargs)
         return list(self._markets)
+
+
+def test_arbitrage_signal_provider_default_fetch_limit_is_reduced_for_overlap_refresh() -> None:
+    assert ArbitrageSignalProviderConfig().fetch_limit == 50
 
 
 @pytest.mark.asyncio
@@ -105,6 +111,21 @@ async def test_arbitrage_signal_provider_returns_none_when_below_threshold_or_li
     )
 
     assert await provider() is None
+
+
+@pytest.mark.asyncio
+async def test_arbitrage_get_candidates_uses_fetch_limit() -> None:
+    gamma = _FakeGammaClient(
+        [_market(market_id="m-top", yes_price=0.30, no_price=0.65, best_bid=0.25, best_ask=0.37)]
+    )
+    provider = ArbitrageSignalProvider(
+        gamma_client=gamma,
+        config=ArbitrageSignalProviderConfig(fetch_limit=321, min_spread_pct=0.01),
+    )
+
+    await provider.get_candidates()
+
+    assert gamma.last_kwargs["limit"] == 321
 
 
 @pytest.mark.asyncio

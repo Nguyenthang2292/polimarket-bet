@@ -86,7 +86,12 @@ wallet_copy:
 
 multi_agent:
   gemini:
-    model: gemini-pro-3.1
+    model: gemini-3.1-pro-preview-customtools
+    fallback_models:
+      - gemini-3.1-pro-preview
+      - gemini-3-pro-preview
+      - gemini-2.5-pro
+      - gemini-2.5-flash
     api_keys_env: GEMINI_API_KEYS
     enable_search: true
     search_cascade:
@@ -105,13 +110,14 @@ multi_agent:
   overlap:
     enabled: true
     focus_refresh_seconds: 30
-    focus_size: 0
-    per_agent_focus_quota: 0
+    focus_size: 3
+    per_agent_focus_quota: 1
+    provider_timeout_seconds: 10
     min_candidate_sources: 1
-    min_coverage_agents: 0
+    min_coverage_agents: 1
     coverage_window_seconds: 180
     require_overlap_for_consensus: true
-    fallback_allow_uncoordinated: false
+    fallback_allow_uncoordinated: true
     source_weights: {}
     domain_pools: {}
   agents:

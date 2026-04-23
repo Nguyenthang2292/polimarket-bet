@@ -16,6 +16,7 @@ class ArbitrageSignalProviderConfig:
     p2_weight: float = 0.4
     p1_norm: float = 0.05
     p2_norm: float = 0.10
+    fetch_limit: int = 50
     min_spread_pct: float = 0.02
     min_liquidity: float = 1_000.0
     top_n: int = 1
@@ -36,7 +37,10 @@ class ArbitrageSignalProvider:
             raise ValueError("ArbitrageSignalProvider requires at least one non-zero weight.")
 
     async def get_candidates(self) -> list[MarketCandidate]:
-        markets = await self._gamma.fetch_markets(active_only=True)
+        markets = await self._gamma.fetch_markets(
+            active_only=True,
+            limit=max(int(self._config.fetch_limit), 1),
+        )
         candidates: list[MarketCandidate] = []
 
         for market in markets:

@@ -143,6 +143,22 @@ def _build_execution_gateway(config: MultiAgentConfig):
     )
 
 
+async def _fetch_initial_capital() -> float:
+    """Fetch USDC balance from the funder wallet to use as total_capital."""
+    funder_address = str(os.getenv("POLYMARKET_FUNDER_ADDRESS", "")).strip()
+    if not funder_address:
+        return 0.0
+    rpc_url = str(os.getenv("POLYGON_RPC_URL", "")).strip()
+    try:
+        from src.wallet_copy.balance_fetcher import BalanceFetcher
+        kwargs = {"polygon_rpc_url": rpc_url} if rpc_url else {}
+        balance = await BalanceFetcher(**kwargs).get_usdc_balance(funder_address)
+        return float(balance) if balance is not None and balance > 0.0 else 0.0
+    except Exception:
+        LOGGER.warning("multi_agent_headless_initial_capital_fetch_failed", exc_info=True)
+        return 0.0
+
+
 def _install_signal_handlers(stop_event: asyncio.Event) -> None:
     loop = asyncio.get_running_loop()
 
@@ -172,6 +188,11 @@ async def main() -> None:
 
     config_path = Path(os.getenv("MULTI_AGENT_CONFIG_PATH", str(root / "control_config.yaml")))
     config_payload = _load_multi_agent_payload(config_path)
+    if not config_payload.get("total_capital"):
+        balance = await _fetch_initial_capital()
+        if balance > 0.0:
+            config_payload["total_capital"] = balance
+            LOGGER.info("multi_agent_headless_total_capital_from_balance capital=%.2f", balance)
     config = MultiAgentConfig.from_mapping(config_payload)
 
     gemini_keys = parse_key_string(_resolve_gemini_key_string())
@@ -180,6 +201,7 @@ async def main() -> None:
     gemini_client = GeminiAgentClient(
         key_pool=KeyPool(gemini_keys),
         model=config.gemini.model,
+        fallback_models=config.gemini.fallback_models,
     )
 
     notifier = _build_telegram_notifier()

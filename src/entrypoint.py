@@ -9,6 +9,7 @@ from pathlib import Path
 
 
 LOGGER = logging.getLogger(__name__)
+DEFAULT_MULTI_AGENT_STATUS_SNAPSHOT_PATH = "/runtime/multi_agent_status.json"
 
 
 async def _run_all() -> None:
@@ -19,6 +20,7 @@ async def _run_all() -> None:
     from src.multi_agent.gemini_client import GeminiAgentClient
     from src.multi_agent import headless as multi_headless
     from src.multi_agent.telegram_controller import MultiAgentTelegramController
+    from src.notifications.telegram_commands import build_runtime_bot_commands
     from src.notifications.telegram_router import TelegramCommandRouter
     from src.wallet_copy import WalletCopyConfig, WalletCopyRuntime
     from src.wallet_copy import headless as wallet_headless
@@ -43,6 +45,11 @@ async def _run_all() -> None:
     multi_payload = multi_headless._load_multi_agent_payload(multi_config_path)
     wallet_payload = wallet_headless._load_wallet_copy_payload(wallet_config_path)
 
+    if not multi_payload.get("total_capital"):
+        balance = await multi_headless._fetch_initial_capital()
+        if balance > 0.0:
+            multi_payload["total_capital"] = balance
+            LOGGER.info("entrypoint_total_capital_from_balance capital=%.2f", balance)
     multi_config = MultiAgentConfig.from_mapping(multi_payload)
     wallet_config = WalletCopyConfig.from_mapping(wallet_payload)
 
@@ -58,6 +65,7 @@ async def _run_all() -> None:
     gemini_client = GeminiAgentClient(
         key_pool=KeyPool(gemini_keys),
         model=multi_config.gemini.model,
+        fallback_models=multi_config.gemini.fallback_models,
     )
 
     multi_notifier = multi_headless._build_telegram_notifier()
@@ -86,6 +94,16 @@ async def _run_all() -> None:
             return {}
         return snapshot
 
+    snapshot_path = Path(
+        os.getenv(
+            "MULTI_AGENT_STATUS_SNAPSHOT_PATH",
+            DEFAULT_MULTI_AGENT_STATUS_SNAPSHOT_PATH,
+        ).strip()
+        or DEFAULT_MULTI_AGENT_STATUS_SNAPSHOT_PATH
+    )
+    snapshot_path.parent.mkdir(parents=True, exist_ok=True)
+    LOGGER.info("entrypoint_multi_agent_status_snapshot_path_ready path=%s", snapshot_path)
+
     def _write_multi_agent_status_snapshot(path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         payload = {
@@ -97,10 +115,6 @@ async def _run_all() -> None:
         tmp_path.replace(path)
 
     async def _multi_agent_status_snapshot_loop(stop: asyncio.Event) -> None:
-        raw_path = os.getenv("MULTI_AGENT_STATUS_SNAPSHOT_PATH", "").strip()
-        if not raw_path:
-            return
-        snapshot_path = Path(raw_path)
         LOGGER.info("entrypoint_multi_agent_status_snapshot_enabled path=%s", snapshot_path)
         while not stop.is_set():
             try:
@@ -145,6 +159,15 @@ async def _run_all() -> None:
         )
         router.register_commands(ma_controller.get_telegram_handlers())
         router.register_callbacks(ma_controller.get_callback_handlers())
+        set_my_commands = getattr(wallet_notifier, "set_my_commands", None)
+        if callable(set_my_commands):
+            try:
+                set_my_commands(
+                    build_runtime_bot_commands(),
+                    scope_chat_id=int(wallet_chat_id),
+                )
+            except Exception:
+                LOGGER.warning("entrypoint_set_my_commands_failed", exc_info=True)
 
     LOGGER.info(
         "entrypoint_run_all_starting",
@@ -164,6 +187,11 @@ async def _run_all() -> None:
     wallet_stop_requested = False
     start_failed = False
     try:
+        try:
+            await asyncio.to_thread(_write_multi_agent_status_snapshot, snapshot_path)
+            LOGGER.info("entrypoint_multi_agent_status_snapshot_seeded path=%s", snapshot_path)
+        except Exception:
+            LOGGER.warning("entrypoint_multi_agent_status_snapshot_seed_failed", exc_info=True)
         # Start command handling immediately; multi-agent startup can perform
         # expensive async discovery, and must not block Telegram control.
         if router is not None:

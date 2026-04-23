@@ -25,6 +25,7 @@ from .scanner import DuneWalletScanner
 from .scorer import WalletPerformanceScorer
 from .signal_generator import CopySignalGenerator, PolymarketMarketSnapshotProvider
 from src.notifications import TelegramNotifier
+from src.notifications.telegram_help import build_command_help_payload
 from src.notifications.telegram_command_listener import TelegramCommandListener
 
 LOGGER = logging.getLogger(__name__)
@@ -448,19 +449,8 @@ class WalletCopyRuntime:
         ]
         return "\n".join(lines)
 
-    async def _handle_command_help(self, _args: list[str]) -> str:
-        return "\n".join(
-            [
-                "Commands:",
-                "/pause",
-                "/resume",
-                "/mode balanced|aggressive",
-                "/status",
-                "/kill",
-                "/restart",
-                "/help",
-            ]
-        )
+    async def _handle_command_help(self, _args: list[str]) -> dict[str, Any]:
+        return build_command_help_payload()
 
     async def _handle_command_kill(self, _args: list[str]) -> str:
         async with self._command_lock:

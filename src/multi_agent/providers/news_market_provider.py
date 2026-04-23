@@ -15,6 +15,7 @@ _logger = logging.getLogger(__name__)
 @dataclass
 class NewsMarketProviderConfig:
     top_n: int = 10
+    fetch_limit: int = 50
     min_liquidity: float = 500.0
     liquidity_cap: float = 50_000.0
     horizon_cap_hours: float = 168.0
@@ -35,7 +36,11 @@ class NewsMarketProvider:
         self._config = config or NewsMarketProviderConfig()
 
     async def get_candidates(self) -> list[MarketCandidate]:
-        markets = await self._gamma.fetch_markets(active_only=True, order="endDate")
+        markets = await self._gamma.fetch_markets(
+            active_only=True,
+            order="endDate",
+            limit=max(int(self._config.fetch_limit), 1),
+        )
         # [Fix 1] single now reference shared across filter + score — avoids
         # time-skew when closes_at falls within the loop window
         now = datetime.now(timezone.utc)

@@ -14,8 +14,10 @@ class _FakeGammaClient(PolymarketGammaClient):
     def __init__(self, markets: list[RawMarket]) -> None:
         super().__init__()
         self._markets = markets
+        self.last_kwargs: dict[str, object] = {}
 
     async def fetch_markets(self, **_kwargs) -> list[RawMarket]:
+        self.last_kwargs = dict(_kwargs)
         return self._markets
 
 
@@ -39,6 +41,10 @@ def _market(
         token_yes=f"yes-{market_id}",
         token_no=f"no-{market_id}",
     )
+
+
+def test_news_market_provider_default_fetch_limit_is_reduced_for_overlap_refresh() -> None:
+    assert NewsMarketProviderConfig().fetch_limit == 50
 
 
 # ---------------------------------------------------------------------------
@@ -132,6 +138,28 @@ async def test_news_market_provider_top_n_limit() -> None:
 
     items = await provider()
     assert len(items) == 2
+
+
+@pytest.mark.asyncio
+async def test_news_market_provider_uses_fetch_limit_when_loading_candidates() -> None:
+    now = datetime.now(timezone.utc)
+    gamma = _FakeGammaClient(
+        [
+            _market(
+                market_id="m-1",
+                closes_at=now + timedelta(hours=1),
+            )
+        ]
+    )
+    provider = NewsMarketProvider(
+        gamma_client=gamma,
+        config=NewsMarketProviderConfig(fetch_limit=123),
+    )
+
+    await provider.get_candidates()
+
+    assert gamma.last_kwargs["limit"] == 123
+    assert gamma.last_kwargs["order"] == "endDate"
 
 
 @pytest.mark.asyncio

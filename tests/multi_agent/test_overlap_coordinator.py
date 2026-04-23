@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timezone
 
 import pytest
@@ -32,6 +33,15 @@ class _FlakyProvider:
         if self._fail:
             raise RuntimeError("boom")
         return list(self._candidates)
+
+    async def __call__(self) -> list[dict[str, object]]:
+        return []
+
+
+class _SlowProvider:
+    async def get_candidates(self) -> list[MarketCandidate]:
+        await asyncio.sleep(1.2)
+        return [_candidate("slow", "news_reader", 1.0)]
 
     async def __call__(self) -> list[dict[str, object]]:
         return []
@@ -118,9 +128,23 @@ async def test_overlap_coordinator_keeps_last_snapshot_on_refresh_failure() -> N
     coordinator = OverlapCoordinator([provider], focus_size=4)
     await coordinator.refresh()
     assert coordinator.focus_set == frozenset({"m1"})
-
     provider.fail_next()
     await coordinator.refresh()
+    assert coordinator.focus_set == frozenset({"m1"})
+
+
+@pytest.mark.asyncio
+async def test_overlap_coordinator_skips_timed_out_provider_and_keeps_fast_results() -> None:
+    fast = _StaticProvider([_candidate("m1", "news_reader", 1.0)])
+    slow = _SlowProvider()
+    coordinator = OverlapCoordinator(
+        [fast, slow],
+        focus_size=4,
+        provider_timeout_seconds=1.0,
+    )
+
+    await coordinator.refresh()
+
     assert coordinator.focus_set == frozenset({"m1"})
 
 

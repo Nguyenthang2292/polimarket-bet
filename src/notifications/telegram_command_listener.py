@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import logging
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Awaitable, Callable, TypedDict
 
@@ -59,40 +60,96 @@ class TelegramCommandListener:
         self._confirm_window_sec = max(int(confirm_window_sec), 1)
         self._pending_confirms: dict[str, datetime] = {}
         self._offset = 0
-        self._http_timeout_sec = max(float(self._long_poll_timeout_sec) + 5.0, 10.0)
+        self._http_timeout = httpx.Timeout(
+            connect=10.0,
+            read=max(float(self._long_poll_timeout_sec) + 10.0, 15.0),
+            write=10.0,
+            pool=5.0,
+        )
+        self._http_limits = httpx.Limits(
+            max_connections=4,
+            max_keepalive_connections=2,
+            keepalive_expiry=30.0,
+        )
+        self._client: httpx.AsyncClient | None = None
+        self._poll_backoff_base_sec = 5.0
+        self._poll_backoff_cap_sec = 30.0
+        self._poll_failure_streak = 0
+        self._poll_notify_after_failures = 3
+        self._poll_notice_cooldown_sec = 300.0
+        self._last_poll_notice_at = 0.0
 
     async def run(self, stop_event: asyncio.Event) -> None:
         if not self._bot_token:
             LOGGER.error("telegram_command_listener_disabled_missing_bot_token")
             return
-        while not stop_event.is_set():
-            self._prune_expired_confirms()
+        async with httpx.AsyncClient(timeout=self._http_timeout, limits=self._http_limits) as client:
+            self._client = client
             try:
-                updates = await self._get_updates(offset=self._offset)
-            except _TelegramRateLimit as exc:
-                await asyncio.sleep(max(float(exc.retry_after_sec), 1.0))
-                continue
-            except asyncio.CancelledError:
-                raise
-            except Exception:
-                LOGGER.warning("telegram_command_listener_poll_failed", exc_info=True)
-                await asyncio.sleep(5.0)
-                continue
+                while not stop_event.is_set():
+                    self._prune_expired_confirms()
+                    try:
+                        updates = await self._get_updates(offset=self._offset)
+                    except _TelegramRateLimit as exc:
+                        await self._handle_poll_failure(
+                            "rate_limited",
+                            detail=str(exc),
+                            retry_after_sec=max(float(exc.retry_after_sec), 1.0),
+                            notify=True,
+                        )
+                        continue
+                    except _TelegramConflict as exc:
+                        await self._handle_poll_failure(
+                            "conflict",
+                            detail=str(exc),
+                            retry_after_sec=max(float(exc.retry_after_sec), 5.0),
+                            notify=True,
+                        )
+                        continue
+                    except asyncio.CancelledError:
+                        raise
+                    except httpx.TimeoutException as exc:
+                        await self._handle_poll_failure(
+                            "timeout",
+                            detail=type(exc).__name__,
+                            retry_after_sec=self._next_poll_backoff_sec(),
+                            notify=True,
+                        )
+                        continue
+                    except httpx.TransportError as exc:
+                        await self._handle_poll_failure(
+                            "transport_error",
+                            detail=f"{type(exc).__name__}: {exc}",
+                            retry_after_sec=self._next_poll_backoff_sec(),
+                            notify=True,
+                        )
+                        continue
+                    except Exception as exc:
+                        await self._handle_poll_failure(
+                            "failed",
+                            detail=f"{type(exc).__name__}: {exc}",
+                            retry_after_sec=self._next_poll_backoff_sec(),
+                            notify=False,
+                        )
+                        continue
 
-            for update in updates:
-                if stop_event.is_set():
-                    break
-                if not isinstance(update, dict):
-                    continue
-                update_id = int(update.get("update_id") or 0)
-                if update_id >= self._offset:
-                    self._offset = update_id + 1
-                try:
-                    await self._handle_update(update)
-                except asyncio.CancelledError:
-                    raise
-                except Exception:
-                    LOGGER.warning("telegram_command_listener_handle_update_failed", exc_info=True)
+                    await self._handle_poll_recovery()
+                    for update in updates:
+                        if stop_event.is_set():
+                            break
+                        if not isinstance(update, dict):
+                            continue
+                        update_id = int(update.get("update_id") or 0)
+                        if update_id >= self._offset:
+                            self._offset = update_id + 1
+                        try:
+                            await self._handle_update(update)
+                        except asyncio.CancelledError:
+                            raise
+                        except Exception:
+                            LOGGER.warning("telegram_command_listener_handle_update_failed", exc_info=True)
+            finally:
+                self._client = None
 
     async def _get_updates(self, *, offset: int) -> list[dict]:
         params: dict[str, object] = {
@@ -101,12 +158,18 @@ class TelegramCommandListener:
         if offset > 0:
             params["offset"] = offset
         url = f"https://api.telegram.org/bot{self._bot_token}/getUpdates"
-        async with httpx.AsyncClient(timeout=self._http_timeout_sec) as client:
+        client = self._client
+        if client is None:
+            async with httpx.AsyncClient(timeout=self._http_timeout, limits=self._http_limits) as temp_client:
+                response = await temp_client.get(url, params=params)
+        else:
             response = await client.get(url, params=params)
 
         if response.status_code == 429:
             retry_after = self._extract_retry_after_seconds(response)
             raise _TelegramRateLimit(retry_after_sec=retry_after)
+        if response.status_code == 409:
+            raise _TelegramConflict(retry_after_sec=15, detail="telegram_get_updates_http_409")
         if response.status_code >= 400:
             raise RuntimeError(f"telegram_get_updates_http_{response.status_code}")
 
@@ -187,7 +250,11 @@ class TelegramCommandListener:
             return
         url = f"https://api.telegram.org/bot{self._bot_token}/answerCallbackQuery"
         try:
-            async with httpx.AsyncClient(timeout=5.0) as client:
+            client = self._client
+            if client is None:
+                async with httpx.AsyncClient(timeout=self._http_timeout, limits=self._http_limits) as temp_client:
+                    await temp_client.post(url, json={"callback_query_id": callback_id})
+            else:
                 await client.post(url, json={"callback_query_id": callback_id})
         except Exception:
             LOGGER.debug("telegram_answer_callback_failed callback_id=%s", callback_id)
@@ -334,8 +401,69 @@ class TelegramCommandListener:
         except (TypeError, ValueError):
             return 5
 
+    def _next_poll_backoff_sec(self) -> float:
+        exponent = max(self._poll_failure_streak, 0)
+        return min(self._poll_backoff_base_sec * (2**exponent), self._poll_backoff_cap_sec)
+
+    async def _handle_poll_failure(
+        self,
+        error_kind: str,
+        *,
+        detail: str,
+        retry_after_sec: float,
+        notify: bool,
+    ) -> None:
+        self._poll_failure_streak += 1
+        wait_for = max(float(retry_after_sec), 1.0)
+        LOGGER.warning(
+            "telegram_command_listener_poll_%s streak=%s retry_in=%.1fs detail=%s",
+            error_kind,
+            self._poll_failure_streak,
+            wait_for,
+            detail,
+        )
+        if (
+            notify
+            and self._poll_failure_streak >= self._poll_notify_after_failures
+            and self._should_notify_poll_issue()
+        ):
+            await self._reply(
+                f"Telegram polling issue: {error_kind} x{self._poll_failure_streak} ({detail}). retry={wait_for:.0f}s",
+                level="warning",
+                parse_mode=None,
+            )
+        await asyncio.sleep(wait_for)
+
+    async def _handle_poll_recovery(self) -> None:
+        if self._poll_failure_streak <= 0:
+            return
+        LOGGER.info(
+            "telegram_command_listener_poll_recovered failures=%s",
+            self._poll_failure_streak,
+        )
+        if self._poll_failure_streak >= 3:
+            await self._reply(
+                f"Telegram polling recovered after {self._poll_failure_streak} failures.",
+                level="info",
+                parse_mode=None,
+            )
+        self._poll_failure_streak = 0
+
+    def _should_notify_poll_issue(self) -> bool:
+        now = time.monotonic()
+        if (now - self._last_poll_notice_at) < self._poll_notice_cooldown_sec:
+            return False
+        self._last_poll_notice_at = now
+        return True
+
 
 class _TelegramRateLimit(Exception):
     def __init__(self, *, retry_after_sec: int) -> None:
         super().__init__(f"telegram_rate_limited_retry_after_{retry_after_sec}")
+        self.retry_after_sec = int(retry_after_sec)
+
+
+class _TelegramConflict(Exception):
+    def __init__(self, *, retry_after_sec: int, detail: str) -> None:
+        super().__init__(str(detail))
         self.retry_after_sec = int(retry_after_sec)
