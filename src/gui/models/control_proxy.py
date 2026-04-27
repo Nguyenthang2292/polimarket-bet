@@ -161,7 +161,7 @@ class ControlProxy:
         self._persist()
 
     def set_sports_max_horizon_hours(self, value: int) -> None:
-        settings.sports_max_horizon_hours = self._normalize_int(value, default=24, minimum=1, maximum=720)
+        settings.sports_max_horizon_hours = self._normalize_int(value, default=3, minimum=1, maximum=720)
         self._persist()
 
     def set_live_orders_refresh_sec(self, value: int) -> None:

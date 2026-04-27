@@ -50,7 +50,8 @@ class SignalExtractor:
 
         return ExtractedSignal(**parsed_signal)
 
-    def _parse_signal_payload(self, payload: str) -> dict[str, float]:
+    @staticmethod
+    def _parse_signal_payload(payload: str) -> dict[str, float]:
         cleaned = payload.strip()
         if cleaned.startswith("```"):
             cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)

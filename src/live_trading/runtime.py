@@ -283,7 +283,7 @@ class LiveTradingRuntime:
             self._publish_live_status(engine_state="RUNNING", scan_state="ERROR")
             return
 
-        horizon_hours = max(int(getattr(settings, "sports_max_horizon_hours", 24) or 24), 1)
+        horizon_hours = max(int(getattr(settings, "sports_max_horizon_hours", 3) or 3), 1)
         horizon_markets, horizon_filtered = filter_markets_by_horizon(
             markets,
             max_horizon_hours=horizon_hours,

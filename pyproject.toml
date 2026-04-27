@@ -78,6 +78,7 @@ pdf-unstructured = [
 
 [project.scripts]
 polimarket-gui = "src.gui.__main__:main"
+live-headless = "src.live_trading.headless:main_sync"
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

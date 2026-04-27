@@ -1,24 +1,26 @@
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timezone
 from typing import Any, Literal, cast
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, call, patch
 
 import pytest
 
 from src.enrichment.data_gatherer import GatheredData
+from src.enrichment.dual_signal_extractor import DualSignalExtractor
 from src.enrichment.enrichment_service import EnrichmentService
 from src.enrichment.exceptions import ExtractionFailedError
 from src.enrichment.pytrends_adapter import TrendContext
 from src.enrichment.serp_client import SerpResult
-from src.enrichment.signal_extractor import ExtractedSignal
+from src.enrichment.signal_extractor import ExtractedSignal, SignalExtractor
 from src.events.schemas import MarketCandidateEvent
 
 
-def make_event() -> MarketCandidateEvent:
+def make_event(market_id: str = "mkt-001") -> MarketCandidateEvent:
     return MarketCandidateEvent(
-        market_id="mkt-001",
-        condition_id="cond-001",
+        market_id=market_id,
+        condition_id=f"cond-{market_id}",
         token_yes="0xYES",
         token_no="0xNO",
         sport="soccer",
@@ -32,6 +34,11 @@ def make_event() -> MarketCandidateEvent:
 
 def make_gathered_data(
     source_used: Literal["serp", "grok", "gemini_search", "pytrends_only"] = "serp",
+    *,
+    degraded: bool = False,
+    fallback_used: bool = False,
+    penalty_applied: float = 0.0,
+    missing_sources: list[str] | None = None,
 ) -> GatheredData:
     return GatheredData(
         serp_results=[
@@ -52,6 +59,10 @@ def make_gathered_data(
             is_empty=False,
         ),
         source_used=source_used,
+        degraded=degraded,
+        missing_sources=list(missing_sources or []),
+        penalty_applied=penalty_applied,
+        fallback_used=fallback_used,
     )
 
 
@@ -176,6 +187,46 @@ async def test_process_publishes_data_gatherer_and_gemini_api_status_events() ->
 
 
 @pytest.mark.asyncio
+async def test_process_with_dual_extractor_is_event_bus_telemetry_compatible() -> None:
+    data_gatherer = MagicMock()
+    data_gatherer.gather = AsyncMock(return_value=make_gathered_data("serp"))
+
+    gemini_client = MagicMock()
+    gemini_client.complete = AsyncMock(
+        side_effect=[
+            "Narrative analysis",
+            '{"agreement_ratio": 0.66, "confidence_score": 0.72, "predicted_yes_probability": 0.64, "source_quality": 0.70}',
+        ]
+    )
+    gemini_extractor = SignalExtractor(gemini_client=gemini_client)
+
+    grok_client = MagicMock()
+    grok_client.get_latest_model = AsyncMock(side_effect=RuntimeError("grok unavailable"))
+
+    extractor = DualSignalExtractor(
+        gemini_extractor=gemini_extractor,
+        grok_client=grok_client,
+        grok_extract_timeout_sec=0.05,
+    )
+    bus = FakeEventBus()
+
+    service = EnrichmentService(
+        data_gatherer=data_gatherer,
+        extractor=cast(Any, extractor),
+        publisher=MagicMock(),
+        table=None,
+        event_bus=bus,
+    )
+    result = await service.process(make_event())
+
+    assert result.enrichment_status == "success"
+    assert result.enrichment_source == "serp"
+    api_events = [payload for event_type, payload in bus.events if event_type == "PAPER_API_STATUS"]
+    assert any(event["api"] == "gemini" and event["status"] == "RUNNING" for event in api_events)
+    assert any(event["api"] == "gemini" and event["status"] == "OK" for event in api_events)
+
+
+@pytest.mark.asyncio
 async def test_process_publishes_gemini_status_for_search_grounding_fallback() -> None:
     gemini_client = MagicMock()
     gemini_client.complete_with_search = AsyncMock(return_value="Grounded narrative")
@@ -250,3 +301,381 @@ async def test_process_pytrends_only_path() -> None:
     assert result.raw_payload_ref == trend_summary
     assert result.agreement_ratio == pytest.approx(0.50)
     publisher.publish.assert_called_once_with(result)
+
+
+def _make_success_signal() -> ExtractedSignal:
+    return ExtractedSignal(
+        agreement_ratio=0.61,
+        confidence_score=0.74,
+        predicted_yes_probability=0.69,
+        source_quality=0.58,
+    )
+
+
+@pytest.mark.asyncio
+async def test_enrich_only_cache_hit_skips_gather_and_extract() -> None:
+    data_gatherer = MagicMock()
+    data_gatherer.gather = AsyncMock(return_value=make_gathered_data("serp"))
+
+    extractor = MagicMock()
+    extractor.extract = AsyncMock(return_value=_make_success_signal())
+
+    table = MagicMock()
+    service = EnrichmentService(
+        data_gatherer=data_gatherer,
+        extractor=extractor,
+        publisher=MagicMock(),
+        table=table,
+        signal_cache_ttl_sec=300.0,
+    )
+
+    event = make_event("mkt-cache-hit")
+    first = await service.enrich_only(event)
+    second = await service.enrich_only(event)
+
+    assert first.enrichment_status == "success"
+    assert second.enrichment_status == "success"
+    assert second is not first
+    assert second.event_id == first.event_id
+    data_gatherer.gather.assert_awaited_once()
+    extractor.extract.assert_awaited_once()
+    table.put_item.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_enrich_only_first_call_populates_cache() -> None:
+    data_gatherer = MagicMock()
+    data_gatherer.gather = AsyncMock(return_value=make_gathered_data("serp"))
+
+    extractor = MagicMock()
+    extractor.extract = AsyncMock(return_value=_make_success_signal())
+
+    service = EnrichmentService(
+        data_gatherer=data_gatherer,
+        extractor=extractor,
+        publisher=MagicMock(),
+        table=None,
+        signal_cache_ttl_sec=300.0,
+    )
+
+    event = make_event("mkt-cache-store")
+    await service.enrich_only(event)
+
+    assert event.market_id in service._signal_cache
+
+
+@pytest.mark.asyncio
+async def test_enrich_only_cache_expires_after_ttl() -> None:
+    data_gatherer = MagicMock()
+    data_gatherer.gather = AsyncMock(return_value=make_gathered_data("serp"))
+
+    extractor = MagicMock()
+    extractor.extract = AsyncMock(return_value=_make_success_signal())
+
+    service = EnrichmentService(
+        data_gatherer=data_gatherer,
+        extractor=extractor,
+        publisher=MagicMock(),
+        table=None,
+        signal_cache_ttl_sec=0.01,
+    )
+
+    event = make_event("mkt-expire")
+    await service.enrich_only(event)
+    await asyncio.sleep(0.03)
+    await service.enrich_only(event)
+
+    assert data_gatherer.gather.await_count == 2
+    assert extractor.extract.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_enrich_only_cache_disabled_when_ttl_zero() -> None:
+    data_gatherer = MagicMock()
+    data_gatherer.gather = AsyncMock(return_value=make_gathered_data("serp"))
+
+    extractor = MagicMock()
+    extractor.extract = AsyncMock(return_value=_make_success_signal())
+
+    service = EnrichmentService(
+        data_gatherer=data_gatherer,
+        extractor=extractor,
+        publisher=MagicMock(),
+        table=None,
+        signal_cache_ttl_sec=0.0,
+    )
+
+    event = make_event("mkt-no-cache")
+    await service.enrich_only(event)
+    await service.enrich_only(event)
+
+    assert data_gatherer.gather.await_count == 2
+    assert extractor.extract.await_count == 2
+    assert service._signal_cache == {}
+
+
+@pytest.mark.asyncio
+async def test_enrich_only_does_not_cache_error_signal() -> None:
+    data_gatherer = MagicMock()
+    data_gatherer.gather = AsyncMock(return_value=make_gathered_data("serp"))
+
+    extractor = MagicMock()
+    extractor.extract = AsyncMock(side_effect=ExtractionFailedError("failed"))
+
+    service = EnrichmentService(
+        data_gatherer=data_gatherer,
+        extractor=extractor,
+        publisher=MagicMock(),
+        table=None,
+        signal_cache_ttl_sec=300.0,
+    )
+
+    event = make_event("mkt-error")
+    first = await service.enrich_only(event)
+    second = await service.enrich_only(event)
+
+    assert first.enrichment_status == "error"
+    assert second.enrichment_status == "error"
+    assert data_gatherer.gather.await_count == 2
+    assert extractor.extract.await_count == 2
+    assert event.market_id not in service._signal_cache
+
+
+@pytest.mark.asyncio
+async def test_enrich_only_does_not_cache_degraded_success() -> None:
+    data_gatherer = MagicMock()
+    data_gatherer.gather = AsyncMock(return_value=make_gathered_data("serp", degraded=True, missing_sources=["serp"]))
+
+    extractor = MagicMock()
+    extractor.extract = AsyncMock(return_value=_make_success_signal())
+
+    service = EnrichmentService(
+        data_gatherer=data_gatherer,
+        extractor=extractor,
+        publisher=MagicMock(),
+        table=None,
+        signal_cache_ttl_sec=300.0,
+    )
+
+    event = make_event("mkt-degraded")
+    await service.enrich_only(event)
+    await service.enrich_only(event)
+
+    assert data_gatherer.gather.await_count == 2
+    assert extractor.extract.await_count == 2
+    assert event.market_id not in service._signal_cache
+
+
+@pytest.mark.asyncio
+async def test_enrich_only_does_not_cache_fallback_success() -> None:
+    data_gatherer = MagicMock()
+    data_gatherer.gather = AsyncMock(return_value=make_gathered_data("grok", fallback_used=True))
+
+    extractor = MagicMock()
+    extractor.extract = AsyncMock(return_value=_make_success_signal())
+
+    service = EnrichmentService(
+        data_gatherer=data_gatherer,
+        extractor=extractor,
+        publisher=MagicMock(),
+        table=None,
+        signal_cache_ttl_sec=300.0,
+    )
+
+    event = make_event("mkt-fallback")
+    await service.enrich_only(event)
+    await service.enrich_only(event)
+
+    assert data_gatherer.gather.await_count == 2
+    assert extractor.extract.await_count == 2
+    assert event.market_id not in service._signal_cache
+
+
+@pytest.mark.asyncio
+async def test_enrich_only_does_not_cache_penalized_success() -> None:
+    data_gatherer = MagicMock()
+    data_gatherer.gather = AsyncMock(return_value=make_gathered_data("serp", penalty_applied=0.2))
+
+    extractor = MagicMock()
+    extractor.extract = AsyncMock(return_value=_make_success_signal())
+
+    service = EnrichmentService(
+        data_gatherer=data_gatherer,
+        extractor=extractor,
+        publisher=MagicMock(),
+        table=None,
+        signal_cache_ttl_sec=300.0,
+    )
+
+    event = make_event("mkt-penalty")
+    await service.enrich_only(event)
+    await service.enrich_only(event)
+
+    assert data_gatherer.gather.await_count == 2
+    assert extractor.extract.await_count == 2
+    assert event.market_id not in service._signal_cache
+
+
+@pytest.mark.asyncio
+async def test_enrich_only_cache_isolated_per_market_id() -> None:
+    data_gatherer = MagicMock()
+    data_gatherer.gather = AsyncMock(return_value=make_gathered_data("serp"))
+
+    extractor = MagicMock()
+    extractor.extract = AsyncMock(return_value=_make_success_signal())
+
+    service = EnrichmentService(
+        data_gatherer=data_gatherer,
+        extractor=extractor,
+        publisher=MagicMock(),
+        table=None,
+        signal_cache_ttl_sec=300.0,
+    )
+
+    event_a = make_event("mkt-a")
+    event_b = make_event("mkt-b")
+
+    await service.enrich_only(event_a)
+    await service.enrich_only(event_b)
+    await service.enrich_only(event_a)
+
+    assert data_gatherer.gather.await_count == 2
+    assert extractor.extract.await_count == 2
+    assert set(service._signal_cache) == {"mkt-a", "mkt-b"}
+
+
+@pytest.mark.asyncio
+async def test_enrich_only_returns_fresh_object_from_cache() -> None:
+    data_gatherer = MagicMock()
+    data_gatherer.gather = AsyncMock(return_value=make_gathered_data("serp"))
+
+    extractor = MagicMock()
+    extractor.extract = AsyncMock(return_value=_make_success_signal())
+
+    service = EnrichmentService(
+        data_gatherer=data_gatherer,
+        extractor=extractor,
+        publisher=MagicMock(),
+        table=None,
+        signal_cache_ttl_sec=300.0,
+    )
+
+    event = make_event("mkt-fresh")
+    first = await service.enrich_only(event)
+    second = await service.enrich_only(event)
+
+    second.missing_sources.append("mutated")
+    second.degraded = True
+
+    third = await service.enrich_only(event)
+
+    assert second is not first
+    assert third is not second
+    assert third.missing_sources == first.missing_sources
+    assert third.degraded is False
+    assert data_gatherer.gather.await_count == 1
+    assert extractor.extract.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_process_path_not_affected_by_cache() -> None:
+    data_gatherer = MagicMock()
+    data_gatherer.gather = AsyncMock(return_value=make_gathered_data("serp"))
+
+    extractor = MagicMock()
+    extractor.extract = AsyncMock(return_value=_make_success_signal())
+
+    publisher = MagicMock()
+    table = MagicMock()
+    service = EnrichmentService(
+        data_gatherer=data_gatherer,
+        extractor=extractor,
+        publisher=publisher,
+        table=table,
+        signal_cache_ttl_sec=300.0,
+    )
+
+    event = make_event("mkt-process")
+    await service.process(event)
+    await service.process(event)
+
+    assert data_gatherer.gather.await_count == 2
+    assert extractor.extract.await_count == 2
+    assert publisher.publish.call_count == 2
+    assert table.put_item.call_count == 2
+
+
+@pytest.mark.asyncio
+async def test_enrich_only_emits_cache_miss_store_and_hit_logs() -> None:
+    data_gatherer = MagicMock()
+    data_gatherer.gather = AsyncMock(return_value=make_gathered_data("serp"))
+
+    extractor = MagicMock()
+    extractor.extract = AsyncMock(return_value=_make_success_signal())
+
+    service = EnrichmentService(
+        data_gatherer=data_gatherer,
+        extractor=extractor,
+        publisher=MagicMock(),
+        table=None,
+        signal_cache_ttl_sec=300.0,
+    )
+
+    event = make_event("mkt-log-hit")
+    with patch("src.enrichment.enrichment_service.logger.info") as log_info:
+        await service.enrich_only(event)
+        await service.enrich_only(event)
+
+    assert call("enrich_only.cache_miss", market_id="mkt-log-hit", reason="not_found") in log_info.call_args_list
+    assert call("enrich_only.cache_store", market_id="mkt-log-hit", ttl_sec=300.0) in log_info.call_args_list
+    assert call("enrich_only.cache_hit", market_id="mkt-log-hit") in log_info.call_args_list
+
+
+@pytest.mark.asyncio
+async def test_enrich_only_emits_cache_expired_log() -> None:
+    data_gatherer = MagicMock()
+    data_gatherer.gather = AsyncMock(return_value=make_gathered_data("serp"))
+
+    extractor = MagicMock()
+    extractor.extract = AsyncMock(return_value=_make_success_signal())
+
+    service = EnrichmentService(
+        data_gatherer=data_gatherer,
+        extractor=extractor,
+        publisher=MagicMock(),
+        table=None,
+        signal_cache_ttl_sec=0.01,
+    )
+
+    event = make_event("mkt-log-expired")
+    with patch("src.enrichment.enrichment_service.logger.info") as log_info:
+        await service.enrich_only(event)
+        await asyncio.sleep(0.03)
+        await service.enrich_only(event)
+
+    assert call("enrich_only.cache_expired", market_id="mkt-log-expired") in log_info.call_args_list
+    assert call("enrich_only.cache_miss", market_id="mkt-log-expired", reason="expired") in log_info.call_args_list
+
+
+@pytest.mark.asyncio
+async def test_enrich_only_emits_cache_miss_disabled_log() -> None:
+    data_gatherer = MagicMock()
+    data_gatherer.gather = AsyncMock(return_value=make_gathered_data("serp"))
+
+    extractor = MagicMock()
+    extractor.extract = AsyncMock(return_value=_make_success_signal())
+
+    service = EnrichmentService(
+        data_gatherer=data_gatherer,
+        extractor=extractor,
+        publisher=MagicMock(),
+        table=None,
+        signal_cache_ttl_sec=0.0,
+    )
+
+    event = make_event("mkt-log-disabled")
+    with patch("src.enrichment.enrichment_service.logger.info") as log_info:
+        await service.enrich_only(event)
+
+    assert call("enrich_only.cache_miss", market_id="mkt-log-disabled", reason="disabled") in log_info.call_args_list
+    assert call("enrich_only.cache_store", market_id="mkt-log-disabled", ttl_sec=0.0) not in log_info.call_args_list

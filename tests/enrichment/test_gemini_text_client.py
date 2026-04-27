@@ -104,6 +104,20 @@ class _FakeAioModels404(_FakeAioModels):
         return _Response(text="fallback response")
 
 
+class ClientConnectorDNSError(Exception):
+    pass
+
+
+class _FakeAioModelsDnsError(_FakeAioModels):
+    async def generate_content(
+        self, *, model: str, contents: str, config: object | None = None
+    ) -> _Response:
+        raise ClientConnectorDNSError(
+            "Cannot connect to host generativelanguage.googleapis.com:443 "
+            "ssl:default [Could not contact DNS servers]"
+        )
+
+
 def test_build_client_sets_http_timeout() -> None:
     sentinel = object()
     fake_types_module = types.ModuleType("google.genai.types")
@@ -233,7 +247,7 @@ async def test_complete_auto_falls_back_when_no_generation_model_found() -> None
     output = await client.complete("prompt")
 
     assert output == "unused"
-    assert fake_client.models.called_with["model"] == "gemini-2.5-flash"
+    assert fake_client.models.called_with["model"] == "gemini-3.1-pro-preview"
 
 
 @pytest.mark.asyncio
@@ -247,8 +261,96 @@ async def test_generate_content_retries_fallback_on_404() -> None:
 
     assert output == "fallback response"
     assert aio_models._call_count == 2
-    assert aio_models.called_with["model"] == "gemini-2.5-flash"
-    assert client.model == "gemini-2.5-flash"
+    assert aio_models.called_with["model"] == "gemini-3.1-pro-preview"
+    assert client.model == "gemini-3.1-pro-preview"
+
+
+def test_search_auto_model_is_latest_preview() -> None:
+    from src.enrichment.gemini_text_client import _SEARCH_AUTO_MODEL
+
+    assert _SEARCH_AUTO_MODEL == "gemini-3.1-pro-preview"
+
+
+def test_fallback_models_starts_with_latest_preview() -> None:
+    from src.enrichment.gemini_text_client import _FALLBACK_MODELS
+
+    assert _FALLBACK_MODELS[0] == "gemini-3.1-pro-preview"
+
+
+def test_fallback_models_ordered_newest_to_oldest() -> None:
+    import re
+    from src.enrichment.gemini_text_client import _FALLBACK_MODELS
+
+    def major(name: str) -> int:
+        m = re.search(r"gemini-(\d+)", name)
+        return int(m.group(1)) if m else 0
+
+    majors = [major(m) for m in _FALLBACK_MODELS]
+    for i in range(len(majors) - 1):
+        assert majors[i] >= majors[i + 1], (
+            f"{_FALLBACK_MODELS[i]} (v{majors[i]}) phải đứng trước "
+            f"{_FALLBACK_MODELS[i + 1]} (v{majors[i + 1]})"
+        )
+
+
+@pytest.mark.asyncio
+async def test_complete_with_search_uses_search_auto_model_when_auto() -> None:
+    from src.enrichment.gemini_text_client import _SEARCH_AUTO_MODEL
+
+    fake_client = _FakeClient(_Response(text="search result"))
+    client = GeminiTextClient(api_key="k", model="auto", client=fake_client)
+
+    fake_config = MagicMock()
+    with patch.object(GeminiTextClient, "_build_google_search_config", return_value=fake_config):
+        await client.complete_with_search("prompt")
+
+    assert fake_client.models.called_with["model"] == _SEARCH_AUTO_MODEL
+
+
+@pytest.mark.asyncio
+async def test_fallback_exhausts_all_models_on_404() -> None:
+    from src.enrichment.gemini_text_client import _FALLBACK_MODELS
+
+    call_log: list[str] = []
+
+    class _All404(_FakeAioModels):
+        async def generate_content(self, *, model: str, contents: str, config=None) -> _Response:
+            call_log.append(model)
+            raise RuntimeError("404 NOT_FOUND")
+
+    aio_models = _All404(_Response(text="never"))
+    fake_client = MagicMock()
+    fake_client.aio.models = aio_models
+    # Dùng model đầu danh sách để remaining = len-1, tổng = len(_FALLBACK_MODELS).
+    client = GeminiTextClient(api_key="k", model=_FALLBACK_MODELS[0], client=fake_client)
+
+    with pytest.raises(RuntimeError, match="404"):
+        await client.complete("prompt")
+
+    assert len(call_log) == len(_FALLBACK_MODELS)
+
+
+@pytest.mark.asyncio
+async def test_fallback_stops_immediately_on_non_404_error() -> None:
+    call_log: list[str] = []
+
+    class _404ThenRateLimit(_FakeAioModels):
+        async def generate_content(self, *, model: str, contents: str, config=None) -> _Response:
+            call_log.append(model)
+            if len(call_log) == 1:
+                raise RuntimeError("404 NOT_FOUND")
+            raise RuntimeError("429 RESOURCE_EXHAUSTED rate limit")
+
+    aio_models = _404ThenRateLimit(_Response(text="never"))
+    fake_client = MagicMock()
+    fake_client.aio.models = aio_models
+    client = GeminiTextClient(api_key="k", model="gemini-3.1-pro-preview", client=fake_client)
+
+    with pytest.raises(RuntimeError, match="429"):
+        await client.complete("prompt")
+
+    # Call 1: primary (404) → call 2: first fallback (rate limit → stop ngay)
+    assert len(call_log) == 2
 
 
 @pytest.mark.asyncio
@@ -265,3 +367,40 @@ async def test_complete_can_be_cancelled_by_wait_for() -> None:
 
     with pytest.raises((asyncio.TimeoutError, TimeoutError)):
         await asyncio.wait_for(client.complete("prompt"), timeout=0.05)
+
+
+@pytest.mark.asyncio
+async def test_generate_content_rebuilds_with_httpx_async_fallback_on_dns_error() -> None:
+    primary_client = MagicMock()
+    primary_client.aio.models = _FakeAioModelsDnsError(_Response(text="never"))
+    fallback_client = _FakeClient(_Response(text="recovered"))
+
+    with patch.object(
+        GeminiTextClient,
+        "_build_client",
+        side_effect=[primary_client, fallback_client],
+    ) as build_client:
+        client = GeminiTextClient(api_key="k", model="gemini-3-flash-preview")
+
+        output = await client.complete("prompt")
+
+    assert output == "recovered"
+    assert build_client.call_count == 2
+    assert fallback_client.models.called_with == {
+        "model": "gemini-3-flash-preview",
+        "contents": "prompt",
+    }
+    assert client._async_transport_fallback_active is True
+
+
+@pytest.mark.asyncio
+async def test_generate_content_does_not_rebuild_custom_injected_client_on_dns_error() -> None:
+    fake_client = MagicMock()
+    fake_client.aio.models = _FakeAioModelsDnsError(_Response(text="never"))
+    client = GeminiTextClient(api_key="k", model="gemini-3-flash-preview", client=fake_client)
+
+    with patch.object(GeminiTextClient, "_build_client") as build_client:
+        with pytest.raises(ClientConnectorDNSError, match="Could not contact DNS servers"):
+            await client.complete("prompt")
+
+    build_client.assert_not_called()

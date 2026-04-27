@@ -15,7 +15,7 @@ DEFAULTS: dict[str, Any] = {
     "martingale_enabled": False,
     "paper_mode": False,
     "martingale_strategy": "CLASSIC",
-    "sports_max_horizon_hours": 24,
+    "sports_max_horizon_hours": 3,
     "live_orders_refresh_sec": 5,
     "maker_repost_timeout_sec": 60,
     "maker_reprice_ticks": 2,

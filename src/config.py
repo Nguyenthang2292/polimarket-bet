@@ -97,7 +97,7 @@ class Settings(BaseSettings):
     confidence_threshold: float = 0.60
     agreement_gate: float = 0.60
     edge_score_gate: float = 0.05
-    sports_max_horizon_hours: int = 24
+    sports_max_horizon_hours: int = 3
     live_orders_refresh_sec: int = 5
     maker_repost_timeout_sec: int = 60
     maker_reprice_ticks: int = 2
@@ -128,6 +128,7 @@ class Settings(BaseSettings):
     paper_starting_bankroll: float = 1000.0
     paper_scan_interval_sec: int = 30
     paper_scan_market_limit: int = 5
+    signal_cache_ttl_sec: float = 300.0
     paper_snapshot_interval_sec: int = 300
     paper_data_ttl_days: int = 90
     iching_filter_enabled: bool = True

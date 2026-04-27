@@ -3,7 +3,10 @@ from __future__ import annotations
 from contextvars import ContextVar
 from decimal import Decimal
 import json
+import time
 from typing import Any, Awaitable, Callable
+
+import structlog
 
 from src.enrichment.data_gatherer import DataGatherer, GatheredData
 from src.enrichment.exceptions import DataGatheringError, ExtractionFailedError
@@ -13,6 +16,7 @@ from src.messaging.sqs import SQSPublisher
 
 
 _paper_market_id: ContextVar[str | None] = ContextVar("paper_market_id", default=None)
+logger = structlog.get_logger()
 
 
 class _PaperApiTelemetryClient:
@@ -74,12 +78,15 @@ class EnrichmentService:
         publisher: Any,
         table: Any | None = None,
         event_bus: Any | None = None,
+        signal_cache_ttl_sec: float = 300.0,
     ):
         self.data_gatherer: Any = data_gatherer
         self.extractor = extractor
         self.publisher: Any = publisher
         self.table = table
         self._event_bus = event_bus
+        self._signal_cache_ttl = max(float(signal_cache_ttl_sec), 0.0)
+        self._signal_cache: dict[str, tuple[dict[str, Any], float]] = {}
 
         if self._event_bus is not None:
             gatherer_gemini = getattr(self.data_gatherer, "gemini_client", None)
@@ -95,12 +102,58 @@ class EnrichmentService:
     async def enrich_only(self, event: MarketCandidateEvent) -> EnrichedSignalEvent:
         token = _paper_market_id.set(event.market_id)
         try:
+            cached = self._get_cached_signal(event.market_id)
+            if cached is not None:
+                return cached
+
             gathered = await self.data_gatherer.gather(event)
             enriched = await self._build_enriched_event(event=event, gathered=gathered)
             self._persist(enriched)
+            self._maybe_store_cached_signal(enriched)
             return enriched
         finally:
             _paper_market_id.reset(token)
+
+    def _get_cached_signal(self, market_id: str) -> EnrichedSignalEvent | None:
+        if self._signal_cache_ttl <= 0:
+            logger.info("enrich_only.cache_miss", market_id=market_id, reason="disabled")
+            return None
+
+        cached = self._signal_cache.get(market_id)
+        if cached is None:
+            logger.info("enrich_only.cache_miss", market_id=market_id, reason="not_found")
+            return None
+
+        payload, expires_at = cached
+        if time.monotonic() >= expires_at:
+            self._signal_cache.pop(market_id, None)
+            logger.info("enrich_only.cache_expired", market_id=market_id)
+            logger.info("enrich_only.cache_miss", market_id=market_id, reason="expired")
+            return None
+
+        logger.info("enrich_only.cache_hit", market_id=market_id)
+        return EnrichedSignalEvent(**payload)
+
+    def _maybe_store_cached_signal(self, enriched: EnrichedSignalEvent) -> None:
+        if self._signal_cache_ttl <= 0:
+            return
+        if not self._is_cacheable_signal(enriched):
+            return
+
+        self._signal_cache[enriched.market_id] = (
+            enriched.model_dump(mode="python"),
+            time.monotonic() + self._signal_cache_ttl,
+        )
+        logger.info("enrich_only.cache_store", market_id=enriched.market_id, ttl_sec=self._signal_cache_ttl)
+
+    @staticmethod
+    def _is_cacheable_signal(enriched: EnrichedSignalEvent) -> bool:
+        return (
+            enriched.enrichment_status == "success"
+            and not enriched.degraded
+            and not enriched.fallback_used
+            and enriched.penalty_applied <= 0.0
+        )
 
     async def process(self, event: MarketCandidateEvent) -> EnrichedSignalEvent:
         token = _paper_market_id.set(event.market_id)

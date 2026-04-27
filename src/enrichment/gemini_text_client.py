@@ -9,13 +9,18 @@ _log = logging.getLogger(__name__)
 
 
 _AUTO_MODEL_VALUES = {"", "auto", "latest"}
-_SEARCH_AUTO_MODEL = "gemini-2.5-flash"
+_SEARCH_AUTO_MODEL = "gemini-3.1-pro-preview"
 
-# Fallback models dùng khi auto-discovery (models.list) thất bại (timeout, firewall, v.v.)
+# Fallback models thử lần lượt từ mới nhất → cũ nhất khi model hiện tại không khả dụng.
 _FALLBACK_MODELS = [
+    "gemini-3.1-pro-preview",
+    "gemini-3-pro-preview",
+    "gemini-3-flash-preview",
+    "gemini-2.5-pro",
     "gemini-2.5-flash",
-    "gemini-flash-latest",
     "gemini-2.5-flash-lite",
+    "gemini-2.0-flash",
+    "gemini-2.0-flash-lite",
 ]
 
 
@@ -31,6 +36,8 @@ class GeminiTextClient:
         self.api_key = api_key
         self._requested_model = model.strip()
         self.model = self._requested_model or "auto"
+        self._owns_transport_client = client is None
+        self._async_transport_fallback_active = False
         self._client = client or self._build_client(api_key)
         self._resolved_model: str | None = None
         self._resolved_search_model: str | None = None
@@ -59,7 +66,7 @@ class GeminiTextClient:
         return lock
 
     @staticmethod
-    def _build_client(api_key: str) -> Any:
+    def _build_client(api_key: str, *, force_httpx_async: bool = False) -> Any:
         try:
             from google import genai  # type: ignore[import-not-found]
         except ImportError as exc:
@@ -73,9 +80,19 @@ class GeminiTextClient:
                 "google-genai package is required for GeminiTextClient",
             ) from exc
 
+        http_options_kwargs: dict[str, Any] = {"timeout": 70_000}
+        if force_httpx_async:
+            try:
+                import httpx
+            except ImportError as exc:
+                raise ImportError(
+                    "httpx package is required for GeminiTextClient async transport fallback",
+                ) from exc
+            http_options_kwargs["httpxAsyncClient"] = httpx.AsyncClient(trust_env=True)
+
         return genai.Client(
             api_key=api_key,
-            http_options=types.HttpOptions(timeout=70_000),
+            http_options=types.HttpOptions(**http_options_kwargs),
         )
 
     async def complete(self, prompt: str) -> str:
@@ -108,14 +125,28 @@ class GeminiTextClient:
         try:
             return await self._client.aio.models.generate_content(**kwargs)
         except Exception as exc:
-            # Model đã được discover nhưng không khả dụng trên API version hiện tại (404 NOT_FOUND).
-            # Reset về fallback model và thử lại một lần.
-            if self._is_model_not_found_error(exc) and model != _FALLBACK_MODELS[0]:
-                fallback = _FALLBACK_MODELS[0]
+            if self._should_retry_with_async_transport_fallback(exc):
                 _log.warning(
-                    "Gemini model '%s' không khả dụng (%s). Retry với fallback: '%s'.",
-                    model,
-                    exc,
+                    "Gemini aiohttp DNS failure detected. Retrying with async httpx fallback."
+                )
+                previous_client = self._client
+                self._client = self._build_client(self.api_key, force_httpx_async=True)
+                self._async_transport_fallback_active = True
+                await self._close_client_quietly(previous_client)
+                try:
+                    return await self._client.aio.models.generate_content(**kwargs)
+                except Exception as retry_exc:
+                    exc = retry_exc
+            if not self._is_model_not_found_error(exc):
+                raise
+            # Thử lần lượt từ mới nhất → cũ nhất, bỏ qua model vừa fail.
+            remaining = [m for m in _FALLBACK_MODELS if m != model]
+            last_exc: Exception = exc
+            failed = model
+            for fallback in remaining:
+                _log.warning(
+                    "Gemini model '%s' không khả dụng. Thử fallback: '%s'.",
+                    failed,
                     fallback,
                 )
                 async with self._get_or_create_lock():
@@ -125,8 +156,14 @@ class GeminiTextClient:
                     elif self._requested_model.lower() in _AUTO_MODEL_VALUES:
                         self._resolved_search_model = fallback
                 kwargs["model"] = fallback
-                return await self._client.aio.models.generate_content(**kwargs)
-            raise
+                try:
+                    return await self._client.aio.models.generate_content(**kwargs)
+                except Exception as inner_exc:
+                    if not self._is_model_not_found_error(inner_exc):
+                        raise
+                    last_exc = inner_exc
+                    failed = fallback
+            raise last_exc
 
     async def _resolve_model_name(self) -> str:
         if self._resolved_model is not None:
@@ -205,6 +242,37 @@ class GeminiTextClient:
         models.list() trả về model chưa có trên API version đang dùng."""
         text = str(exc).upper()
         return "404" in text or "NOT_FOUND" in text
+
+    def _should_retry_with_async_transport_fallback(self, exc: Exception) -> bool:
+        if self._async_transport_fallback_active or not self._owns_transport_client:
+            return False
+        class_name = type(exc).__name__
+        if class_name == "ClientConnectorDNSError":
+            return True
+        text = str(exc)
+        dns_markers = (
+            "Could not contact DNS servers",
+            "Temporary failure in name resolution",
+            "Name or service not known",
+            "nodename nor servname provided",
+        )
+        return any(marker in text for marker in dns_markers)
+
+    @staticmethod
+    async def _close_client_quietly(client: Any) -> None:
+        aclose = getattr(client, "aclose", None)
+        if callable(aclose):
+            try:
+                await aclose()
+            except Exception:
+                _log.debug("Gemini client aclose() failed during transport fallback cleanup", exc_info=True)
+            return
+        close = getattr(client, "close", None)
+        if callable(close):
+            try:
+                close()
+            except Exception:
+                _log.debug("Gemini client close() failed during transport fallback cleanup", exc_info=True)
 
     @staticmethod
     def _build_google_search_config() -> Any:
