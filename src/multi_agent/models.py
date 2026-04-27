@@ -73,10 +73,24 @@ class DomainPoolConfig:
 
 
 @dataclass(slots=True)
+class SharedPoolConfig:
+    enabled: bool = True
+    fetch_limit: int = 2000
+    min_liquidity: float = 200.0
+    staleness_seconds: float = 25.0
+    order: str = "endDate"
+    timeout_seconds: float = 10.0
+
+
+@dataclass(slots=True)
 class OverlapConfig:
     enabled: bool = True
     focus_refresh_seconds: int = 30
     focus_size: int = 0
+    dynamic_focus_enabled: bool = False
+    focus_score_threshold: float = 0.55
+    max_focus_size: int = 10
+    min_focus_size: int = 1
     per_agent_focus_quota: int = 0
     provider_timeout_seconds: float = 15.0
     min_candidate_sources: int = 1
@@ -86,6 +100,7 @@ class OverlapConfig:
     fallback_allow_uncoordinated: bool = False
     source_weights: dict[str, float] = field(default_factory=dict)
     domain_pools: dict[str, DomainPoolConfig] = field(default_factory=dict)
+    shared_pool: SharedPoolConfig = field(default_factory=SharedPoolConfig)
 
 
 @dataclass(slots=True)
@@ -97,6 +112,8 @@ class AgentRuntimeConfig:
     reuse: str = ""
     gemini_filter: bool = False
     enable_search: bool = False
+    evaluate_cache_window_seconds: int = 600
+    evaluate_pull_timeout_seconds: float = 3.0
 
 
 @dataclass(slots=True)
@@ -248,6 +265,17 @@ def _as_domain_pools(value: Any) -> dict[str, DomainPoolConfig]:
     return pools
 
 
+def _parse_shared_pool_config(raw: dict[str, Any]) -> SharedPoolConfig:
+    return SharedPoolConfig(
+        enabled=_as_bool(raw.get("enabled"), True),
+        fetch_limit=max(1, _as_int(raw.get("fetch_limit"), 2000)),
+        min_liquidity=max(0.0, _as_float(raw.get("min_liquidity"), 200.0)),
+        staleness_seconds=max(1.0, _as_float(raw.get("staleness_seconds"), 25.0)),
+        order=str(raw.get("order", "endDate")).strip() or "endDate",
+        timeout_seconds=max(1.0, _as_float(raw.get("timeout_seconds"), 10.0)),
+    )
+
+
 def _parse_gemini_config(raw: dict[str, Any]) -> GeminiConfig:
     return GeminiConfig(
         model=str(raw.get("model", "gemini-3.1-pro-preview-customtools")).strip()
@@ -289,6 +317,10 @@ def _parse_overlap_config(raw: dict[str, Any]) -> OverlapConfig:
         enabled=_as_bool(raw.get("enabled"), True),
         focus_refresh_seconds=max(1, _as_int(raw.get("focus_refresh_seconds"), 30)),
         focus_size=max(0, _as_int(raw.get("focus_size"), 0)),
+        dynamic_focus_enabled=_as_bool(raw.get("dynamic_focus_enabled"), False),
+        focus_score_threshold=max(0.0, _as_float(raw.get("focus_score_threshold"), 0.55)),
+        max_focus_size=max(1, _as_int(raw.get("max_focus_size"), 10)),
+        min_focus_size=max(1, _as_int(raw.get("min_focus_size"), 1)),
         per_agent_focus_quota=max(0, _as_int(raw.get("per_agent_focus_quota"), 0)),
         provider_timeout_seconds=max(1.0, _as_float(raw.get("provider_timeout_seconds"), 15.0)),
         min_candidate_sources=max(1, _as_int(raw.get("min_candidate_sources"), 1)),
@@ -298,6 +330,7 @@ def _parse_overlap_config(raw: dict[str, Any]) -> OverlapConfig:
         fallback_allow_uncoordinated=_as_bool(raw.get("fallback_allow_uncoordinated"), False),
         source_weights=_as_float_mapping(raw.get("source_weights")),
         domain_pools=_as_domain_pools(raw.get("domain_pools")),
+        shared_pool=_parse_shared_pool_config(_as_mapping(raw.get("shared_pool"))),
     )
 
 
@@ -313,6 +346,20 @@ def _parse_agent_configs(raw: dict[str, Any]) -> dict[str, AgentRuntimeConfig]:
             reuse=str(item.get("reuse", defaults.reuse)).strip() or defaults.reuse,
             gemini_filter=_as_bool(item.get("gemini_filter"), defaults.gemini_filter),
             enable_search=_as_bool(item.get("enable_search"), defaults.enable_search),
+            evaluate_cache_window_seconds=max(
+                1,
+                _as_int(
+                    item.get("evaluate_cache_window_seconds"),
+                    defaults.evaluate_cache_window_seconds,
+                ),
+            ),
+            evaluate_pull_timeout_seconds=max(
+                0.1,
+                _as_float(
+                    item.get("evaluate_pull_timeout_seconds"),
+                    defaults.evaluate_pull_timeout_seconds,
+                ),
+            ),
         )
     return agents
 
@@ -341,6 +388,8 @@ class MultiAgentConfig:
                 reuse=cfg.reuse,
                 gemini_filter=cfg.gemini_filter,
                 enable_search=cfg.enable_search,
+                evaluate_cache_window_seconds=cfg.evaluate_cache_window_seconds,
+                evaluate_pull_timeout_seconds=cfg.evaluate_pull_timeout_seconds,
             )
             for name, cfg in _DEFAULT_AGENT_CONFIGS.items()
         }

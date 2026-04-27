@@ -15,10 +15,10 @@ DEFAULT_MULTI_AGENT_STATUS_SNAPSHOT_PATH = "/runtime/multi_agent_status.json"
 async def _run_all() -> None:
     from dotenv import load_dotenv
 
-    from src.enrichment.provider_mesh.key_pool import KeyPool, parse_key_string
+    from src.enrichment.provider_mesh.key_pool import KeyPool
     from src.multi_agent import AgentOrchestrator, MultiAgentConfig
     from src.multi_agent.gemini_client import GeminiAgentClient
-    from src.multi_agent import headless as multi_headless
+    from src.multi_agent import bootstrap as multi_bootstrap
     from src.multi_agent.telegram_controller import MultiAgentTelegramController
     from src.notifications.telegram_commands import build_runtime_bot_commands
     from src.notifications.telegram_router import TelegramCommandRouter
@@ -37,29 +37,23 @@ async def _run_all() -> None:
     )
     logging.getLogger("httpx").setLevel(os.getenv("HTTPX_LOG_LEVEL", "WARNING").upper())
 
-    multi_headless._validate_runtime_env()
+    multi_bootstrap.validate_runtime_env()
     wallet_headless._validate_runtime_env()
 
     multi_config_path = Path(os.getenv("MULTI_AGENT_CONFIG_PATH", str(root / "control_config.yaml")))
     wallet_config_path = Path(os.getenv("WCOPY_CONTROL_CONFIG_PATH", str(root / "control_config.yaml")))
-    multi_payload = multi_headless._load_multi_agent_payload(multi_config_path)
+    multi_payload = multi_bootstrap.load_multi_agent_payload(multi_config_path)
     wallet_payload = wallet_headless._load_wallet_copy_payload(wallet_config_path)
 
     if not multi_payload.get("total_capital"):
-        balance = await multi_headless._fetch_initial_capital()
+        balance = await multi_bootstrap.fetch_initial_capital()
         if balance > 0.0:
             multi_payload["total_capital"] = balance
             LOGGER.info("entrypoint_total_capital_from_balance capital=%.2f", balance)
     multi_config = MultiAgentConfig.from_mapping(multi_payload)
     wallet_config = WalletCopyConfig.from_mapping(wallet_payload)
 
-    for _gemini_var in ("GEMINI_API_KEYS", "GEMINI_TEXT_API_KEY"):
-        _raw = str(os.getenv(_gemini_var, "")).strip()
-        if _raw:
-            break
-    else:
-        _raw = ""
-    gemini_keys = parse_key_string(_raw)
+    gemini_keys = multi_bootstrap.parse_gemini_keys()
     if not gemini_keys:
         raise RuntimeError("No Gemini API keys found — set GEMINI_API_KEYS or GEMINI_TEXT_API_KEY")
     gemini_client = GeminiAgentClient(
@@ -68,15 +62,16 @@ async def _run_all() -> None:
         fallback_models=multi_config.gemini.fallback_models,
     )
 
-    multi_notifier = multi_headless._build_telegram_notifier()
-    execution_gateway = multi_headless._build_execution_gateway(multi_config)
+    multi_notifier = multi_bootstrap.build_telegram_notifier()
+    execution_gateway = multi_bootstrap.build_execution_gateway(multi_config)
+    open_positions_provider = multi_bootstrap.build_open_positions_provider(multi_config)
     wallet_notifier, wallet_bot_token, wallet_chat_id = wallet_headless._build_telegram_notifier()
     wallet_summary_interval_sec = wallet_headless._parse_summary_interval_sec(
         os.getenv("TELEGRAM_SUMMARY_INTERVAL_SEC")
     )
 
     stop_event = asyncio.Event()
-    multi_headless._install_signal_handlers(stop_event)
+    multi_bootstrap.install_signal_handlers(stop_event)
 
     orchestrator = AgentOrchestrator(
         config=multi_config,
@@ -84,6 +79,7 @@ async def _run_all() -> None:
         telegram_notifier=multi_notifier,
         stop_event=stop_event,
         execution_gateway=execution_gateway,
+        open_positions_provider=open_positions_provider,
     )
 
     # external_router=True disables the internal listener inside WalletCopyRuntime so

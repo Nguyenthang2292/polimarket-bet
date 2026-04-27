@@ -49,6 +49,7 @@ Respond in valid JSON:
 
     async def evaluate(self) -> AgentSignal | None:
         if self._gemini is None or self._whale_data_provider is None:
+            self._logger.info("raw_signal_skip agent=%s reason=no_provider", self.name)
             return None
 
         rows = await self._load_rows_map()
@@ -66,10 +67,36 @@ Respond in valid JSON:
     ) -> AgentSignal | None:
         _ = context
         if self._gemini is None or self._whale_data_provider is None:
+            self._logger.info("raw_signal_skip agent=%s reason=no_provider", self.name)
             return None
         target = str(market_id).strip()
         if not target:
             return None
+
+        get_market_snapshot = getattr(self._whale_data_provider, "get_market_snapshot", None)
+        if callable(get_market_snapshot):
+            snapshot_value = get_market_snapshot(
+                target,
+                cache_window_seconds=max(int(self.config.evaluate_cache_window_seconds), 1),
+                pull_timeout_seconds=max(float(self.config.evaluate_pull_timeout_seconds), 0.1),
+            )
+            snapshot = await snapshot_value if inspect.isawaitable(snapshot_value) else snapshot_value
+            if isinstance(snapshot, dict):
+                row = {
+                    "market_id": target,
+                    "question": str(_get_field(snapshot, "question", "")).strip(),
+                    "whale_count": int(_safe_float(_get_field(snapshot, "whale_count", 0), 0.0)),
+                    "yes_price": _safe_float(_get_field(snapshot, "yes_price", 0.0), 0.0),
+                }
+                return await self._evaluate_row(row)
+            # Snapshot unavailable — abstain rather than doing an unbounded full-market scan.
+            self._logger.info(
+                "raw_signal_skip agent=%s market=%s reason=snapshot_unavailable",
+                self.name,
+                target,
+            )
+            return None
+
         row = (await self._load_rows_map()).get(target)
         if row is None:
             return None
@@ -124,6 +151,7 @@ Respond in valid JSON:
     async def _evaluate_row(self, row: dict[str, Any]) -> AgentSignal | None:
         market_id = str(_get_field(row, "market_id", "")).strip()
         if not market_id:
+            self._logger.info("raw_signal_skip agent=%s reason=missing_market_id", self.name)
             return None
         question = str(_get_field(row, "question", "")).strip()
         whale_count = int(_safe_float(_get_field(row, "whale_count", 0), 0.0))
@@ -141,19 +169,42 @@ Respond in valid JSON:
         )
         parsed = _parse_json_response(raw)
         if parsed is None:
+            self._logger.info(
+                "raw_signal_skip agent=%s market=%s reason=invalid_response",
+                self.name,
+                market_id,
+            )
             return None
 
         direction_text = str(parsed.get("direction", "")).strip().upper()
         if direction_text == "SKIP":
+            self._logger.info(
+                "raw_signal_skip agent=%s market=%s reason=model_skip",
+                self.name,
+                market_id,
+            )
             return None
         direction = _to_signal_direction(direction_text)
         if direction is None:
+            self._logger.info(
+                "raw_signal_skip agent=%s market=%s reason=missing_direction",
+                self.name,
+                market_id,
+            )
             return None
 
         confidence = _clamp(_safe_float(parsed.get("confidence"), 0.0), 0.0, 1.0)
         size = max(_safe_float(parsed.get("size_usd"), 0.0), 0.0)
         parsed_whale_count = int(_safe_float(parsed.get("whale_count"), float(whale_count)))
         reasoning = str(parsed.get("reasoning", "")).strip()
+        self._logger.info(
+            "raw_signal agent=%s market=%s direction=%s confidence=%.4f size=%.4f",
+            self.name,
+            market_id,
+            direction.value,
+            confidence,
+            size,
+        )
         return AgentSignal(
             market_id=market_id,
             direction=direction,

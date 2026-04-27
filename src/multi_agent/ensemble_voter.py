@@ -4,7 +4,7 @@ import asyncio
 import logging
 import weakref
 from datetime import datetime, timezone
-from typing import Awaitable, Callable
+from typing import Any, Awaitable, Callable
 
 from src.events.schemas import TradeDecisionEvent
 
@@ -63,16 +63,25 @@ class EnsembleVoter:
         self._alert_callback = alert_callback
         self._logger = logging.getLogger("multi_agent.ensemble_voter")
         self._active_consensuses: set[str] = set()
+        self._reserved_by_market: dict[str, float] = {}
+        self._market_opened_at: dict[str, datetime] = {}
         self._market_locks: weakref.WeakValueDictionary[str, asyncio.Lock] = (
             weakref.WeakValueDictionary()
         )
         self._gateway_consecutive_failures: int = 0
         self._gateway_circuit_opened_at: datetime | None = None
         event_bus.subscribe("agent_signal", self.on_signal_event)
+        event_bus.subscribe("position_closed", self.on_position_closed_event)
 
     @property
     def active_markets(self) -> set[str]:
         return set(self._active_consensuses)
+
+    def market_opened_at(self, market_id: str) -> datetime | None:
+        key = str(market_id or "").strip()
+        if not key:
+            return None
+        return self._market_opened_at.get(key)
 
     def _get_market_lock(self, market_id: str) -> asyncio.Lock:
         key = str(market_id)
@@ -81,6 +90,50 @@ class EnsembleVoter:
             lock = asyncio.Lock()
             self._market_locks[key] = lock
         return lock
+
+    @staticmethod
+    def _read_event_field(event: Any, key: str, default: Any = None) -> Any:
+        if isinstance(event, dict):
+            return event.get(key, default)
+        return getattr(event, key, default)
+
+    def _release_market_state(self, market_id: str) -> float:
+        key = str(market_id or "").strip()
+        if not key:
+            return 0.0
+        released = max(float(self._reserved_by_market.pop(key, 0.0)), 0.0)
+        self._active_consensuses.discard(key)
+        self._market_opened_at.pop(key, None)
+        if released > 0.0:
+            self._capital_tracker.release("ensemble", released)
+        return released
+
+    async def on_position_closed_event(self, event: Any) -> None:
+        market_id = str(self._read_event_field(event, "market_id", "")).strip()
+        if not market_id:
+            return
+        profile = str(self._read_event_field(event, "profile", "")).strip().lower()
+        if profile and profile not in {"ensemble", "multi_agent"}:
+            return
+        source = str(self._read_event_field(event, "source", "position_closed")).strip() or "position_closed"
+        await self.close_market_position(market_id, source=source)
+
+    async def close_market_position(self, market_id: str, *, source: str = "external") -> bool:
+        key = str(market_id or "").strip()
+        if not key:
+            return False
+        market_lock = self._get_market_lock(key)
+        async with market_lock:
+            if key not in self._active_consensuses:
+                return False
+            released = self._release_market_state(key)
+        self._logger.info("consensus_closed market=%s source=%s released=%.4f", key, source, released)
+        await self._emit_alert(
+            "consensus_closed",
+            "Consensus closed (position exited)",
+            f"market={key} source={source} released={released:.4f}",
+        )
+        return True
 
     async def on_signal_event(self, event: SignalEvent) -> None:
         self._signal_store.upsert(event.agent_name, event.signal)
@@ -115,8 +168,30 @@ class EnsembleVoter:
             )
             < required_coverage_agents
         ):
-            self._logger.info("consensus blocked_by_overlap market=%s", market_id)
+            covered = self._coverage_tracker.covered_agents(
+                market_id,
+                within_seconds=self._overlap_config.coverage_window_seconds,
+            )
+            self._logger.info(
+                "threshold_check market=%s coverage=BLOCK coverage_count=%s required_coverage=%s",
+                market_id,
+                covered,
+                required_coverage_agents,
+            )
             return None
+        self._logger.info(
+            "threshold_check market=%s coverage=PASS coverage_count=%s required_coverage=%s",
+            market_id,
+            (
+                self._coverage_tracker.covered_agents(
+                    market_id,
+                    within_seconds=self._overlap_config.coverage_window_seconds,
+                )
+                if self._coverage_tracker is not None
+                else required_coverage_agents
+            ),
+            required_coverage_agents,
+        )
 
         healthy_count = self._health_monitor.healthy_count
         threshold = max(self._config.min_consensus, int(healthy_count * 0.5))
@@ -129,39 +204,73 @@ class EnsembleVoter:
             (SignalDirection.NO, no_group),
         ):
             if len(group) < threshold:
+                self._logger.info(
+                    "vote_check market=%s direction=%s votes=%s threshold=%s result=BLOCK",
+                    market_id,
+                    direction.value,
+                    len(group),
+                    threshold,
+                )
                 continue
+            self._logger.info(
+                "vote_check market=%s direction=%s votes=%s threshold=%s result=PASS",
+                market_id,
+                direction.value,
+                len(group),
+                threshold,
+            )
 
             total_weight = sum(item.signal.confidence for item in group)
             avg_confidence = total_weight / len(group)
 
             if self._config.min_weighted_vote > 0.0 and total_weight < self._config.min_weighted_vote:
-                self._logger.debug(
-                    "consensus blocked_by_weight market=%s direction=%s total_weight=%.3f required=%.3f",
+                self._logger.info(
+                    "weight_check market=%s direction=%s total_weight=%.3f required=%.3f result=BLOCK",
                     market_id,
                     direction.value,
                     total_weight,
                     self._config.min_weighted_vote,
                 )
                 continue
+            self._logger.info(
+                "weight_check market=%s direction=%s total_weight=%.3f required=%.3f result=PASS",
+                market_id,
+                direction.value,
+                total_weight,
+                self._config.min_weighted_vote,
+            )
 
             if (
                 self._config.min_avg_confidence > 0.0
                 and avg_confidence < self._config.min_avg_confidence
             ):
-                self._logger.debug(
-                    "consensus blocked_by_avg_confidence market=%s direction=%s avg_confidence=%.3f required=%.3f",
+                self._logger.info(
+                    "avg_conf_check market=%s direction=%s avg_conf=%.3f required=%.3f result=BLOCK",
                     market_id,
                     direction.value,
                     avg_confidence,
                     self._config.min_avg_confidence,
                 )
                 continue
+            self._logger.info(
+                "avg_conf_check market=%s direction=%s avg_conf=%.3f required=%.3f result=PASS",
+                market_id,
+                direction.value,
+                avg_confidence,
+                self._config.min_avg_confidence,
+            )
 
             if total_weight <= 0.0:
                 continue
 
             weighted_size = (
                 sum(item.signal.size * item.signal.confidence for item in group) / total_weight
+            )
+            self._logger.info(
+                "consensus_check market=%s direction=%s result=PASS contributors=%s",
+                market_id,
+                direction.value,
+                len(group),
             )
             return ConsensusDecision(
                 market_id=market_id,
@@ -171,6 +280,10 @@ class EnsembleVoter:
                 ensemble_size=weighted_size * self._config.size_multiplier,
                 timestamp=datetime.now(timezone.utc),
             )
+        self._logger.info(
+            "consensus_check market=%s direction=NONE result=BLOCK contributors=0",
+            market_id,
+        )
         return None
 
     def _is_gateway_available(self) -> bool:
@@ -206,6 +319,10 @@ class EnsembleVoter:
                 "gateway circuit opened after %s failures",
                 self._gateway_consecutive_failures,
             )
+            self._logger.warning(
+                "execution_circuit_open failures=%s",
+                self._gateway_consecutive_failures,
+            )
 
     async def _close_consensus_for_retry(
         self,
@@ -214,13 +331,17 @@ class EnsembleVoter:
         log_message: str,
         alert_title: str,
     ) -> None:
-        self._active_consensuses.discard(decision.market_id)
-        self._capital_tracker.release("ensemble", decision.ensemble_size)
+        released = self._release_market_state(decision.market_id)
         self._logger.warning(log_message, decision.market_id)
+        self._logger.info(
+            "consensus_closed market=%s source=execution_retry released=%.4f",
+            decision.market_id,
+            released,
+        )
         await self._emit_alert(
             "consensus_closed",
             alert_title,
-            f"market={decision.market_id}",
+            f"market={decision.market_id} released={released:.4f}",
         )
 
     async def _execute_consensus(self, decision: ConsensusDecision) -> None:
@@ -244,6 +365,15 @@ class EnsembleVoter:
             return
 
         self._active_consensuses.add(decision.market_id)
+        self._reserved_by_market[decision.market_id] = max(float(decision.ensemble_size), 0.0)
+        self._market_opened_at[decision.market_id] = datetime.now(timezone.utc)
+        self._logger.info(
+            "consensus_opened market=%s direction=%s size=%.4f avg_conf=%.4f",
+            decision.market_id,
+            decision.direction.value,
+            decision.ensemble_size,
+            decision.avg_confidence,
+        )
         try:
             self._logger.info(
                 "CONSENSUS %s on %s size=%.4f avg_conf=%.4f contributors=%s",
@@ -276,7 +406,12 @@ class EnsembleVoter:
             self._logger.exception("post_consensus_emit failed for market=%s", decision.market_id)
 
         if not self._config.execution_enabled:
-            self._logger.info("execution disabled for market=%s (dry-run)", decision.market_id)
+            self._logger.info(
+                "execution_dry_run market=%s side=%s stake=%.4f",
+                decision.market_id,
+                decision.direction.value,
+                decision.ensemble_size,
+            )
             return
         if self._execution_gateway is None:
             await self._close_consensus_for_retry(
@@ -300,24 +435,34 @@ class EnsembleVoter:
             return
 
         trade_decision = _to_trade_decision(decision)
+        self._logger.info(
+            "execution_attempt market=%s side=%s stake=%.4f mode=live",
+            decision.market_id,
+            decision.direction.value,
+            decision.ensemble_size,
+        )
         try:
             result = await self._execution_gateway.execute(trade_decision)
         except Exception:
             self._mark_gateway_failure()
-            self._active_consensuses.discard(decision.market_id)
-            self._capital_tracker.release("ensemble", decision.ensemble_size)
+            released = self._release_market_state(decision.market_id)
             self._logger.exception("execution gateway failed for market=%s", decision.market_id)
+            self._logger.warning(
+                "execution_failed market=%s error=exception released=%.4f",
+                decision.market_id,
+                released,
+            )
             await self._emit_alert(
                 "consensus_closed",
                 "Consensus execution exception",
-                f"market={decision.market_id}",
+                f"market={decision.market_id} released={released:.4f}",
             )
             return
 
         if result.success:
             self._mark_gateway_success()
             self._logger.info(
-                "execution success market=%s order_id=%s fill_price=%.4f fill_size=%.4f",
+                "execution_success market=%s order_id=%s fill_price=%.4f fill_size=%.4f",
                 decision.market_id,
                 result.order_id,
                 result.fill_price or 0.0,
@@ -326,17 +471,19 @@ class EnsembleVoter:
             return
 
         self._mark_gateway_failure()
-        self._active_consensuses.discard(decision.market_id)
-        self._capital_tracker.release("ensemble", decision.ensemble_size)
+        released = self._release_market_state(decision.market_id)
         self._logger.warning(
-            "execution failed market=%s error=%s",
+            "execution_failed market=%s error=%s",
             decision.market_id,
             result.error_message,
         )
         await self._emit_alert(
             "consensus_closed",
             "Consensus execution failed",
-            f"market={decision.market_id} error={result.error_message}",
+            (
+                f"market={decision.market_id} error={result.error_message} "
+                f"released={released:.4f}"
+            ),
         )
 
     async def _emit_decision(self, decision: ConsensusDecision) -> None:

@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import pytest
 
 from src.multi_agent import orchestrator as orchestrator_module
-from datetime import datetime, timezone
 
 from src.multi_agent.base_agent import BaseAgent
 from src.multi_agent.models import AgentRuntimeConfig, AgentSignal, MultiAgentConfig, SignalDirection
@@ -31,6 +31,15 @@ class _SleepyAgent(BaseAgent):
     async def evaluate(self) -> AgentSignal | None:
         await asyncio.sleep(3600)
         return None
+
+
+class _FakeOpenPositionsProvider:
+    def __init__(self, rows: list[Any], *, last_sync_error: str | None = None) -> None:
+        self._rows = rows
+        self.last_sync_error = last_sync_error
+
+    def sync_positions(self) -> list[Any]:
+        return list(self._rows)
 
 
 def _minimal_config(enabled_agent: str = "sniper") -> MultiAgentConfig:
@@ -229,3 +238,41 @@ async def test_force_evaluate_raises_timeout(monkeypatch) -> None:
 
     with pytest.raises(asyncio.TimeoutError):
         await orch.force_evaluate("sniper", timeout_sec=0.01)
+
+
+@pytest.mark.asyncio
+async def test_reconcile_active_positions_releases_market_after_missing_threshold(monkeypatch) -> None:
+    provider = _FakeOpenPositionsProvider(rows=[])
+    orch = _make_orchestrator(monkeypatch, "sniper")
+    orch._open_positions_provider = provider
+    orch.POSITION_MISSING_POLLS_THRESHOLD = 1
+    orch.POSITION_MIN_OPEN_SECONDS = 0.0
+
+    orch._capital_tracker.reserve("ensemble", 25.0)
+    orch._ensemble._active_consensuses.add("m-closed")
+    orch._ensemble._reserved_by_market["m-closed"] = 25.0
+    orch._ensemble._market_opened_at["m-closed"] = datetime.now(timezone.utc) - timedelta(minutes=10)
+
+    await orch._reconcile_active_positions_once()
+
+    assert "m-closed" not in orch._ensemble.active_markets
+    assert orch._capital_tracker.get_status()["ensemble"].deployed == pytest.approx(0.0)
+
+
+@pytest.mark.asyncio
+async def test_reconcile_active_positions_skips_release_when_provider_reports_error(monkeypatch) -> None:
+    provider = _FakeOpenPositionsProvider(rows=[], last_sync_error="timeout")
+    orch = _make_orchestrator(monkeypatch, "sniper")
+    orch._open_positions_provider = provider
+    orch.POSITION_MISSING_POLLS_THRESHOLD = 1
+    orch.POSITION_MIN_OPEN_SECONDS = 0.0
+
+    orch._capital_tracker.reserve("ensemble", 25.0)
+    orch._ensemble._active_consensuses.add("m-still-open")
+    orch._ensemble._reserved_by_market["m-still-open"] = 25.0
+    orch._ensemble._market_opened_at["m-still-open"] = datetime.now(timezone.utc) - timedelta(minutes=10)
+
+    await orch._reconcile_active_positions_once()
+
+    assert "m-still-open" in orch._ensemble.active_markets
+    assert orch._capital_tracker.get_status()["ensemble"].deployed == pytest.approx(25.0)

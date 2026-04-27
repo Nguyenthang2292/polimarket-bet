@@ -36,6 +36,7 @@ dependencies = [
     "pyarrow>=14.0",
     "xgboost>=2.0",
     "torch>=2.1",
+    "rich>=13.7",
 ]
 
 [project.optional-dependencies]

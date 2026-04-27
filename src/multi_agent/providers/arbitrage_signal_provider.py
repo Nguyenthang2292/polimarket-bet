@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
 import logging
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, Sequence
 
 from src.ingestion.gamma_client import PolymarketGammaClient, RawMarket
 from src.multi_agent.overlap_models import MarketCandidate
@@ -36,24 +36,51 @@ class ArbitrageSignalProvider:
         if (self._config.p1_weight + self._config.p2_weight) <= 0.0:
             raise ValueError("ArbitrageSignalProvider requires at least one non-zero weight.")
 
-    async def get_candidates(self) -> list[MarketCandidate]:
-        markets = await self._gamma.fetch_markets(
-            active_only=True,
-            limit=max(int(self._config.fetch_limit), 1),
-        )
+    async def get_candidates(self, pool: Sequence[RawMarket] | None = None) -> list[MarketCandidate]:
+        if pool is None:
+            fetch_limit = max(int(self._config.fetch_limit), 1)
+            _logger.info("market_scan_start agent=%s fetch_limit=%s", self.SOURCE_AGENT, fetch_limit)
+            markets = await self._gamma.fetch_markets(
+                active_only=True,
+                limit=fetch_limit,
+            )
+        else:
+            markets = list(pool)
+            _logger.info(
+                "market_scan_start agent=%s pool_size=%s mode=shared_pool",
+                self.SOURCE_AGENT,
+                len(markets),
+            )
         candidates: list[MarketCandidate] = []
-
         for market in markets:
             if market.liquidity < self._config.min_liquidity:
+                _logger.info(
+                    "market_candidate_skip agent=%s market=%s reason=low_liquidity",
+                    self.SOURCE_AGENT,
+                    market.market_id,
+                )
                 continue
             score = self._composite_score(market)
             if score < self._config.min_spread_pct:
+                _logger.info(
+                    "market_candidate_skip agent=%s market=%s reason=low_spread",
+                    self.SOURCE_AGENT,
+                    market.market_id,
+                )
                 continue
+            _logger.info(
+                "market_candidate agent=%s market=%s yes_price=%.4f liquidity=%.2f score=%.4f",
+                self.SOURCE_AGENT,
+                market.market_id,
+                market.yes_price,
+                market.liquidity,
+                score,
+            )
             candidates.append(
                 MarketCandidate(
                     market_id=market.market_id,
                     source_agent=self.SOURCE_AGENT,
-                    base_score=score,
+                    base_score=_clamp(score, 0.0, 1.0),
                     yes_price=market.yes_price,
                     tags=self._extract_tags(market),
                     metadata={
@@ -67,6 +94,7 @@ class ArbitrageSignalProvider:
             )
 
         candidates.sort(key=lambda item: item.base_score, reverse=True)
+        _logger.info("market_scan_done agent=%s candidate_count=%s", self.SOURCE_AGENT, len(candidates))
         return candidates
 
     async def __call__(self) -> dict[str, Any] | None:

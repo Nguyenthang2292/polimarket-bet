@@ -408,3 +408,27 @@ async def test_fresh_cache_entry_is_not_evicted() -> None:
 
     assert rows[0]["question"] == "fresh_question"
     assert gamma.calls.get("m1", 0) == 0
+
+
+# ---------------------------------------------------------------------------
+# Shared pool pool=None branch (provider called with no pool argument)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_get_candidates_accepts_none_pool() -> None:
+    """get_candidates(pool=None) must behave the same as get_candidates()."""
+    repo = _FakeRepository(
+        profiles=[_wallet("0xw1", 80.0)],
+        trades_by_wallet={"0xw1": [_trade("0xw1", "m1", "YES")]},
+    )
+    gamma = _FakeGammaClient({"m1": _market("m1", "Q1", 0.6)})
+    provider = WhaleDataProvider(
+        repository=cast(WalletCopyRepository, repo),
+        gamma_client=gamma,
+    )
+
+    candidates = await provider.get_candidates(pool=None)
+
+    assert len(candidates) == 1
+    assert candidates[0].market_id == "m1"

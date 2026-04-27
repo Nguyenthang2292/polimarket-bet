@@ -49,6 +49,7 @@ Return SKIP if no clear edge exists.
 
     async def evaluate(self) -> AgentSignal | None:
         if self._gemini is None or self._market_provider is None:
+            self._logger.info("raw_signal_skip agent=%s reason=no_provider", self.name)
             return None
 
         markets = await self._load_market_map()
@@ -66,6 +67,7 @@ Return SKIP if no clear edge exists.
     ) -> AgentSignal | None:
         _ = context
         if self._gemini is None or self._market_provider is None:
+            self._logger.info("raw_signal_skip agent=%s reason=no_provider", self.name)
             return None
         target = str(market_id).strip()
         if not target:
@@ -124,6 +126,7 @@ Return SKIP if no clear edge exists.
     async def _evaluate_market_payload(self, market: dict[str, Any]) -> AgentSignal | None:
         market_id = str(_get_field(market, "id", "")).strip()
         if not market_id:
+            self._logger.info("raw_signal_skip agent=%s reason=missing_market_id", self.name)
             return None
         question = str(_get_field(market, "question", "")).strip()
         yes_price = _safe_float(_get_field(market, "yes_price", 0.0), 0.0)
@@ -141,18 +144,41 @@ Return SKIP if no clear edge exists.
         )
         parsed = _parse_json_response(raw)
         if parsed is None:
+            self._logger.info(
+                "raw_signal_skip agent=%s market=%s reason=invalid_response",
+                self.name,
+                market_id,
+            )
             return None
 
         direction_text = str(parsed.get("direction", "")).strip().upper()
         if direction_text == "SKIP":
+            self._logger.info(
+                "raw_signal_skip agent=%s market=%s reason=model_skip",
+                self.name,
+                market_id,
+            )
             return None
         direction = _to_signal_direction(direction_text)
         if direction is None:
+            self._logger.info(
+                "raw_signal_skip agent=%s market=%s reason=missing_direction",
+                self.name,
+                market_id,
+            )
             return None
 
         confidence = _clamp(_safe_float(parsed.get("confidence"), 0.0), 0.0, 1.0)
         size = max(_safe_float(parsed.get("size_usd"), 0.0), 0.0)
         reasoning = str(parsed.get("reasoning", "")).strip()
+        self._logger.info(
+            "raw_signal agent=%s market=%s direction=%s confidence=%.4f size=%.4f",
+            self.name,
+            market_id,
+            direction.value,
+            confidence,
+            size,
+        )
         return AgentSignal(
             market_id=market_id,
             direction=direction,

@@ -160,7 +160,7 @@ async def test_execute_consensus_dry_run_logs_dry_run(
     with caplog.at_level(logging.INFO, logger="multi_agent.ensemble_voter"):
         await voter._execute_consensus(_decision())
 
-    assert any("dry-run" in r.message for r in caplog.records)
+    assert any("execution_dry_run" in r.message for r in caplog.records)
 
 
 @pytest.mark.asyncio
@@ -218,6 +218,28 @@ async def test_execute_consensus_success_keeps_capital_and_active_market() -> No
 
 
 @pytest.mark.asyncio
+async def test_close_market_position_releases_capital_and_unlocks_market() -> None:
+    gateway = _FakeGateway(success=True)
+    voter, capital = _build_voter(execution_enabled=True, gateway=gateway)
+
+    await voter._execute_consensus(_decision(size=50.0))
+    closed = await voter.close_market_position("m1", source="unit_test")
+
+    assert closed is True
+    assert _deployed(capital) == pytest.approx(0.0)
+    assert "m1" not in voter.active_markets
+
+
+@pytest.mark.asyncio
+async def test_close_market_position_returns_false_for_unknown_market() -> None:
+    voter, _ = _build_voter(execution_enabled=False)
+
+    closed = await voter.close_market_position("does-not-exist", source="unit_test")
+
+    assert closed is False
+
+
+@pytest.mark.asyncio
 async def test_execute_consensus_success_passes_correct_trade_decision() -> None:
     gateway = _FakeGateway(success=True)
     voter, _ = _build_voter(execution_enabled=True, gateway=gateway)
@@ -265,7 +287,7 @@ async def test_execute_consensus_failure_logs_warning(
     with caplog.at_level(logging.WARNING, logger="multi_agent.ensemble_voter"):
         await voter._execute_consensus(_decision())
 
-    assert any("execution failed" in r.message for r in caplog.records)
+    assert any("execution_failed" in r.message for r in caplog.records)
 
 
 # ---------------------------------------------------------------------------

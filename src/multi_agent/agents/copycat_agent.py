@@ -63,6 +63,11 @@ Respond in valid JSON:
         market_id = str(_read(raw_signal, "market_id", "")).strip()
         direction = _to_direction(_read(raw_signal, "direction"))
         if not market_id or direction is None:
+            self._logger.info(
+                "raw_signal_skip agent=%s market=%s reason=missing_fields",
+                self.name,
+                market_id or "?",
+            )
             return None
 
         confidence = _clamp(_to_float(_read(raw_signal, "confidence"), 0.0), 0.0, 1.0)
@@ -79,9 +84,29 @@ Respond in valid JSON:
             )
             verdict = _parse_filter_response(response)
             if verdict is None or not verdict["valid"]:
+                self._logger.info(
+                    "gemini_filter_result agent=%s market=%s result=BLOCK adjustment=0.0000",
+                    self.name,
+                    market_id,
+                )
                 return None
             confidence = _clamp(confidence + verdict["confidence_adjustment"], 0.0, 1.0)
             metadata["filter_reasoning"] = verdict["reasoning"]
+            self._logger.info(
+                "gemini_filter_result agent=%s market=%s result=PASS adjustment=%.4f",
+                self.name,
+                market_id,
+                verdict["confidence_adjustment"],
+            )
+
+        self._logger.info(
+            "raw_signal agent=%s market=%s direction=%s confidence=%.4f size=%.4f",
+            self.name,
+            market_id,
+            direction.value,
+            confidence,
+            size,
+        )
 
         return AgentSignal(
             market_id=market_id,
@@ -95,6 +120,7 @@ Respond in valid JSON:
 
     async def _get_raw_signal(self) -> Any | None:
         if self._raw_signal_provider is None:
+            self._logger.info("raw_signal_skip agent=%s reason=no_provider", self.name)
             return None
         value = self._raw_signal_provider()
         if inspect.isawaitable(value):
@@ -107,6 +133,17 @@ Respond in valid JSON:
         target = str(market_id).strip()
         if not target:
             return None
+
+        get_market_signal = getattr(self._raw_signal_provider, "get_market_signal", None)
+        if callable(get_market_signal):
+            value = get_market_signal(
+                target,
+                cache_window_seconds=max(int(self.config.evaluate_cache_window_seconds), 1),
+                pull_timeout_seconds=max(float(self.config.evaluate_pull_timeout_seconds), 0.1),
+            )
+            market_signal = await value if inspect.isawaitable(value) else value
+            if market_signal is not None:
+                return market_signal
 
         pop_signal = getattr(self._raw_signal_provider, "pop_signal_for_market", None)
         if callable(pop_signal):

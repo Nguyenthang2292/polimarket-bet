@@ -28,6 +28,7 @@ from .providers.copycat_signal_provider import CopycatSignalProvider
 from .providers.news_market_provider import NewsMarketProvider
 from .providers.sniper_signal_provider import SniperSignalProvider
 from .providers.whale_data_provider import WhaleDataProvider
+from .shared_market_pool import SharedMarketPool
 from .signal_history_repo import SignalHistoryRepository
 from .signal_store import SignalStore
 
@@ -40,6 +41,10 @@ class _PassiveAgent(BaseAgent):
 
 
 class AgentOrchestrator:
+    POSITION_RECONCILE_INTERVAL_SECONDS = 30.0
+    POSITION_MISSING_POLLS_THRESHOLD = 3
+    POSITION_MIN_OPEN_SECONDS = 120.0
+
     def __init__(
         self,
         config: MultiAgentConfig,
@@ -50,6 +55,7 @@ class AgentOrchestrator:
         telegram_notifier: object | None = None,
         stop_event: asyncio.Event | None = None,
         execution_gateway: ExecutionGateway | None = None,
+        open_positions_provider: object | None = None,
     ) -> None:
         self._config = config
         self._logger = logging.getLogger("multi_agent.orchestrator")
@@ -67,6 +73,8 @@ class AgentOrchestrator:
         self._tasks: list[asyncio.Task[None]] = []
         self._agent_tasks: dict[str, asyncio.Task[None]] = {}
         self._paused_agents: set[str] = set()
+        self._open_positions_provider = open_positions_provider
+        self._position_missing_polls: dict[str, int] = {}
         self._focus_context_provider: object = None  # stored at start() for resume
         self._setup_providers()
         self._setup_agents()
@@ -75,8 +83,13 @@ class AgentOrchestrator:
         self._setup_hooks()
 
     def _setup_providers(self) -> None:
-        self._gamma_client = PolymarketGammaClient(timeout=10.0)
+        gamma_timeout = max(float(self._config.overlap.shared_pool.timeout_seconds), 1.0)
+        self._gamma_client = PolymarketGammaClient(timeout=gamma_timeout)
         self._wcopy_repo = WalletCopyRepository()
+        self._shared_market_pool = SharedMarketPool(
+            gamma_client=self._gamma_client,
+            config=self._config.overlap.shared_pool,
+        )
         self._news_market_provider = NewsMarketProvider(gamma_client=self._gamma_client)
         self._copycat_provider = CopycatSignalProvider(event_bus=self._event_bus)
         self._arbitrage_provider = ArbitrageSignalProvider(gamma_client=self._gamma_client)
@@ -149,10 +162,15 @@ class AgentOrchestrator:
             self._overlap_coordinator = OverlapCoordinator(
                 providers=providers,
                 focus_size=self._config.overlap.focus_size,
+                dynamic_focus_enabled=self._config.overlap.dynamic_focus_enabled,
+                focus_score_threshold=self._config.overlap.focus_score_threshold,
+                max_focus_size=self._config.overlap.max_focus_size,
+                min_focus_size=self._config.overlap.min_focus_size,
                 provider_timeout_seconds=self._config.overlap.provider_timeout_seconds,
                 min_candidate_sources=self._config.overlap.min_candidate_sources,
                 source_weights=self._config.overlap.source_weights,
                 domain_pools=self._config.overlap.domain_pools,
+                shared_market_pool=self._shared_market_pool if self._config.overlap.shared_pool.enabled else None,
             )
 
     def _setup_hooks(self) -> None:
@@ -268,6 +286,13 @@ class AgentOrchestrator:
                     name="multi_agent.overlap_refresh",
                 )
             )
+        if self._open_positions_provider is not None:
+            self._tasks.append(
+                asyncio.create_task(
+                    self._run_open_positions_reconcile_loop(),
+                    name="multi_agent.position_reconcile",
+                )
+            )
         for agent in self._agents:
             task = self._create_agent_task(agent)
             self._tasks.append(task)
@@ -282,6 +307,7 @@ class AgentOrchestrator:
         await asyncio.gather(*self._tasks, return_exceptions=True)
         self._tasks.clear()
         self._agent_tasks.clear()
+        self._position_missing_polls.clear()
         self._alert_flusher_task = None
         self._logger.info("orchestrator stopped")
 
@@ -313,6 +339,12 @@ class AgentOrchestrator:
         self._tasks.append(task)
         self._logger.info("agent_resumed name=%s", target)
         return True
+
+    def get_paused_agents(self) -> frozenset[str]:
+        return frozenset(self._paused_agents)
+
+    def is_stopped(self) -> bool:
+        return self._stop_event.is_set()
 
     def pause_all(self) -> int:
         """Pause all running agents. Returns count paused."""
@@ -370,16 +402,31 @@ class AgentOrchestrator:
         Raises TimeoutError if the agent takes longer than timeout_sec.
         """
         target = str(name or "").strip().lower()
+        self._logger.info("force_evaluate_start agent=%s timeout_sec=%.1f", target, timeout_sec)
         agent = self.get_agent(target)
         if agent is None:
+            self._logger.info("force_evaluate_done agent=%s result=error reason=not_found", target)
             raise ValueError(f"Agent not found: {name!r}")
 
-        signal = await asyncio.wait_for(agent.evaluate(), timeout=timeout_sec)
+        try:
+            signal = await asyncio.wait_for(agent.evaluate(), timeout=timeout_sec)
+        except Exception:
+            self._logger.info("force_evaluate_done agent=%s result=error", target)
+            raise
         if signal is None:
+            self._logger.info("force_evaluate_done agent=%s result=none", target)
             return None
 
         await self._event_bus.publish(
             SignalEvent(agent_name=agent.name, signal=signal)
+        )
+        self._logger.info(
+            "force_evaluate_done agent=%s result=signal market=%s direction=%s confidence=%.4f size=%.4f",
+            target,
+            signal.market_id,
+            signal.direction.value,
+            signal.confidence,
+            signal.size,
         )
         return (
             f"market={signal.market_id} direction={signal.direction.value} "
@@ -564,6 +611,89 @@ class AgentOrchestrator:
                 await asyncio.wait_for(self._stop_event.wait(), timeout=float(interval))
             except asyncio.TimeoutError:
                 continue
+
+    async def _run_open_positions_reconcile_loop(self) -> None:
+        interval = max(float(self.POSITION_RECONCILE_INTERVAL_SECONDS), 1.0)
+        while not self._stop_event.is_set():
+            await self._reconcile_active_positions_once()
+            try:
+                await asyncio.wait_for(self._stop_event.wait(), timeout=interval)
+            except asyncio.TimeoutError:
+                continue
+
+    async def _reconcile_active_positions_once(self) -> None:
+        open_market_ids = await self._fetch_open_market_ids_once()
+        if open_market_ids is None:
+            return
+        active_market_ids = self._ensemble.active_markets
+        for market_id in list(self._position_missing_polls):
+            if market_id not in active_market_ids:
+                self._position_missing_polls.pop(market_id, None)
+
+        now = datetime.now(timezone.utc)
+        for market_id in sorted(active_market_ids):
+            if market_id in open_market_ids:
+                self._position_missing_polls.pop(market_id, None)
+                continue
+
+            opened_at = self._ensemble.market_opened_at(market_id)
+            if opened_at is not None:
+                open_age = max((now - opened_at).total_seconds(), 0.0)
+                if open_age < float(self.POSITION_MIN_OPEN_SECONDS):
+                    continue
+
+            misses = int(self._position_missing_polls.get(market_id, 0)) + 1
+            self._position_missing_polls[market_id] = misses
+            if misses < int(self.POSITION_MISSING_POLLS_THRESHOLD):
+                continue
+
+            released = await self._ensemble.close_market_position(
+                market_id,
+                source="positions_api_missing",
+            )
+            if released:
+                self._position_missing_polls.pop(market_id, None)
+
+    async def _fetch_open_market_ids_once(self) -> set[str] | None:
+        provider = self._open_positions_provider
+        if provider is None:
+            return set()
+        sync_positions = getattr(provider, "sync_positions", None)
+        if not callable(sync_positions):
+            self._logger.warning("open_positions_provider_missing_sync_positions")
+            return None
+        try:
+            positions = await asyncio.to_thread(sync_positions)
+        except Exception:
+            self._logger.warning("open_positions_provider_sync_failed", exc_info=True)
+            return None
+
+        last_sync_error = getattr(provider, "last_sync_error", None)
+        if isinstance(last_sync_error, str) and last_sync_error.strip():
+            self._logger.warning("open_positions_provider_last_error=%s", last_sync_error.strip())
+            return None
+
+        if not isinstance(positions, list):
+            self._logger.warning("open_positions_provider_invalid_payload")
+            return None
+
+        out: set[str] = set()
+        for row in positions:
+            market_id = self._extract_open_market_id(row)
+            if market_id:
+                out.add(market_id)
+        return out
+
+    @staticmethod
+    def _extract_open_market_id(payload: object) -> str:
+        market_id = ""
+        if isinstance(payload, dict):
+            market_id = str(payload.get("market_id") or payload.get("condition_id") or "").strip()
+        else:
+            market_id = str(
+                getattr(payload, "market_id", None) or getattr(payload, "condition_id", "") or ""
+            ).strip()
+        return market_id
 
     def _build_focus_context(self, agent_name: str) -> dict[str, object]:
         if self._overlap_coordinator is None:

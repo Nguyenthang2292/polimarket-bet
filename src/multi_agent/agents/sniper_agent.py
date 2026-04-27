@@ -78,9 +78,15 @@ Respond in valid JSON:
     async def _build_signal_from_raw(self, raw_signal: dict[str, Any]) -> AgentSignal | None:
         market_id = str(_read(raw_signal, "market_id", "")).strip()
         if not market_id:
+            self._logger.info("raw_signal_skip agent=%s reason=missing_market_id", self.name)
             return None
         direction = _to_direction(_read(raw_signal, "direction"))
         if direction is None:
+            self._logger.info(
+                "raw_signal_skip agent=%s market=%s reason=missing_direction",
+                self.name,
+                market_id,
+            )
             return None
 
         confidence = _clamp(_to_float(_read(raw_signal, "confidence"), 0.0), 0.0, 1.0)
@@ -108,9 +114,29 @@ Respond in valid JSON:
             )
             verdict = _parse_filter_response(response)
             if verdict is None or not verdict["valid"]:
+                self._logger.info(
+                    "gemini_filter_result agent=%s market=%s result=BLOCK adjustment=0.0000",
+                    self.name,
+                    market_id,
+                )
                 return None
             confidence = _clamp(confidence + verdict["confidence_adjustment"], 0.0, 1.0)
             metadata["filter_reasoning"] = verdict["reasoning"]
+            self._logger.info(
+                "gemini_filter_result agent=%s market=%s result=PASS adjustment=%.4f",
+                self.name,
+                market_id,
+                verdict["confidence_adjustment"],
+            )
+
+        self._logger.info(
+            "raw_signal agent=%s market=%s direction=%s confidence=%.4f size=%.4f",
+            self.name,
+            market_id,
+            direction.value,
+            confidence,
+            max(size, 0.0),
+        )
 
         return AgentSignal(
             market_id=market_id,
@@ -129,6 +155,8 @@ Respond in valid JSON:
 
         raw_signal = await self._get_raw_signal()
         parsed = _coerce_signal_list(raw_signal)
+        if not parsed:
+            self._logger.info("raw_signal_skip agent=%s reason=no_data", self.name)
         self._raw_cache = parsed
         self._raw_cache_expires_at = now + timedelta(seconds=self._RAW_CACHE_TTL_SECONDS)
         return list(parsed)

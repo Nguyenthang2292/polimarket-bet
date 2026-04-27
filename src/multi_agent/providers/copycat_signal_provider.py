@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+import logging
 from collections import deque
 from dataclasses import dataclass
 from datetime import datetime, timezone
-import logging
-from typing import Any
+from typing import Any, Sequence
 
+from src.ingestion.gamma_client import RawMarket
 from src.multi_agent.event_bus import EventBus
 from src.multi_agent.overlap_models import MarketCandidate
 from src.wallet_copy.models import NewPositionEvent
@@ -17,6 +18,7 @@ _logger = logging.getLogger(__name__)
 class CopycatSignalProviderConfig:
     min_wallet_score: float = 60.0
     max_buffer_size: int = 100
+    market_cache_ttl_seconds: int = 600
     event_type: str = "NewPositionEvent"
 
 
@@ -31,6 +33,7 @@ class CopycatSignalProvider:
     ) -> None:
         self._config = config or CopycatSignalProviderConfig()
         self._buffer: deque[NewPositionEvent] = deque()
+        self._recent_by_market: dict[str, tuple[NewPositionEvent, datetime]] = {}
         self._event_bus = event_bus
         self._event_bus.subscribe(self._config.event_type, self._handle_event)
 
@@ -41,31 +44,52 @@ class CopycatSignalProvider:
 
         events = list(self._buffer)
         self._buffer.clear()
+        now = datetime.now(timezone.utc)
+        for item in events:
+            self._record_recent(item, at=now)
+        _logger.info("market_scan_start agent=%s fetch_limit=%s", self.SOURCE_AGENT, len(events))
         _logger.info("copycat_provider_candidates_drained=%s", len(events))
         best = max(events, key=self._score_event)
+        signal = self._event_to_signal(best)
+        _logger.info(
+            "market_scan_done agent=%s candidate_count=%s",
+            self.SOURCE_AGENT,
+            len(events),
+        )
+        return signal
 
-        return {
-            **self._event_to_signal(best),
-        }
-
-    async def get_candidates(self) -> list[MarketCandidate]:
+    async def get_candidates(self, pool: Sequence[RawMarket] | None = None) -> list[MarketCandidate]:
+        _ = pool
         events = self._best_events_by_market(list(self._buffer))
-        candidates = [
-            MarketCandidate(
-                market_id=event.market_id,
-                source_agent=self.SOURCE_AGENT,
-                base_score=self._score_event(event),
-                yes_price=event.entry_price,
-                metadata={
-                    **self._event_to_signal(event),
-                    "token_id": event.token_id,
-                    "detected_at": event.detected_at.isoformat(),
-                    "wallet_score": float(event.wallet_score),
-                },
+        _logger.info("market_scan_start agent=%s fetch_limit=%s", self.SOURCE_AGENT, len(events))
+        candidates = []
+        for event in events:
+            score = self._score_event(event)
+            _logger.info(
+                "market_candidate agent=%s market=%s yes_price=%.4f liquidity=%.2f score=%.4f",
+                self.SOURCE_AGENT,
+                event.market_id,
+                event.entry_price,
+                float(event.size_usdc),
+                score,
             )
-            for event in events
-        ]
+            candidates.append(
+                MarketCandidate(
+                    market_id=event.market_id,
+                    source_agent=self.SOURCE_AGENT,
+                    base_score=self._normalized_score(event),
+                    yes_price=event.entry_price,
+                    metadata={
+                        **self._event_to_signal(event),
+                        "raw_score": score,
+                        "token_id": event.token_id,
+                        "detected_at": event.detected_at.isoformat(),
+                        "wallet_score": float(event.wallet_score),
+                    },
+                )
+            )
         candidates.sort(key=lambda item: item.base_score, reverse=True)
+        _logger.info("market_scan_done agent=%s candidate_count=%s", self.SOURCE_AGENT, len(candidates))
         return candidates
 
     async def pop_signal_for_market(self, market_id: str) -> dict[str, Any] | None:
@@ -77,15 +101,44 @@ class CopycatSignalProvider:
             return None
         best = max(matches, key=self._score_event)
         self._buffer = deque(event for event in self._buffer if event is not best)
+        self._record_recent(best, at=datetime.now(timezone.utc))
         return self._event_to_signal(best)
+
+    async def get_market_signal(
+        self,
+        market_id: str,
+        *,
+        cache_window_seconds: int = 600,
+        pull_timeout_seconds: float = 3.0,
+    ) -> dict[str, Any] | None:
+        # TODO(Phase 4): enforce pull_timeout_seconds — signal is in-memory only for now
+        target = str(market_id).strip()
+        if not target:
+            return None
+        now = datetime.now(timezone.utc)
+        self._evict_recent(now, cache_window_seconds=max(int(cache_window_seconds), 1))
+
+        matches = [event for event in self._buffer if event.market_id == target]
+        if matches:
+            best = max(matches, key=self._score_event)
+            self._record_recent(best, at=now)
+            return self._event_to_signal(best)
+
+        cached = self._recent_by_market.get(target)
+        if cached is None:
+            return None
+        event, _seen_at = cached
+        return self._event_to_signal(event)
 
     def _handle_event(self, event: Any) -> None:
         parsed = _coerce_new_position_event(event)
         if parsed is None:
             return
         if parsed.wallet_score < self._config.min_wallet_score:
-            _logger.debug(
-                "copycat_provider event_dropped_below_min_score wallet=%s score=%.1f min=%.1f",
+            _logger.info(
+                "event_dropped_below_min_score market_candidate_skip agent=%s market=%s reason=low_wallet_score wallet=%s score=%.1f min=%.1f",
+                self.SOURCE_AGENT,
+                parsed.market_id,
                 getattr(parsed, "wallet_address", "?"),
                 parsed.wallet_score,
                 self._config.min_wallet_score,
@@ -94,13 +147,26 @@ class CopycatSignalProvider:
 
         max_size = max(int(self._config.max_buffer_size), 1)
         if len(self._buffer) >= max_size:
-            _logger.debug("copycat_provider buffer_overflow max_size=%s dropping_oldest", max_size)
+            _logger.info(
+                "market_candidate_skip agent=%s market=%s reason=buffer_overflow",
+                self.SOURCE_AGENT,
+                parsed.market_id,
+            )
             self._buffer.popleft()
         self._buffer.append(parsed)
+        now = datetime.now(timezone.utc)
+        self._record_recent(parsed, at=now)
+        self._evict_recent(now, cache_window_seconds=max(int(self._config.market_cache_ttl_seconds), 1))
 
     @staticmethod
     def _score_event(event: NewPositionEvent) -> float:
         return float(event.wallet_score) * float(event.size_usdc)
+
+    @staticmethod
+    def _normalized_score(event: NewPositionEvent) -> float:
+        wallet_component = _clamp(float(event.wallet_score) / 100.0, 0.0, 1.0)
+        size_component = _clamp(float(event.size_usdc) / 500.0, 0.0, 1.0)
+        return _clamp((0.7 * wallet_component) + (0.3 * size_component), 0.0, 1.0)
 
     @classmethod
     def _best_events_by_market(cls, events: list[NewPositionEvent]) -> list[NewPositionEvent]:
@@ -120,6 +186,19 @@ class CopycatSignalProvider:
             "size": float(event.size_usdc),
             "wallet": event.wallet_address,
         }
+
+    def _record_recent(self, event: NewPositionEvent, *, at: datetime) -> None:
+        self._recent_by_market[event.market_id] = (event, at)
+
+    def _evict_recent(self, now: datetime, *, cache_window_seconds: int) -> None:
+        ttl = max(int(cache_window_seconds), 1)
+        stale = [
+            market_id
+            for market_id, (_event, seen_at) in self._recent_by_market.items()
+            if (now - seen_at).total_seconds() >= ttl
+        ]
+        for market_id in stale:
+            self._recent_by_market.pop(market_id, None)
 
 
 def _coerce_new_position_event(value: Any) -> NewPositionEvent | None:
