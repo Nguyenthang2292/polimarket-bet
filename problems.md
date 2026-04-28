@@ -7,3 +7,4 @@ Error: CLOB order failed: PolyApiException[status_code=403, error_message={'erro
 2- eu-west-1 và IP quản trị hiện tại là 116.98.242.171/32
 3 - Vào các trận quá xa
 4 - Vẫn còn logs lỗi
+Grok nuốt lỗi

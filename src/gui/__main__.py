@@ -647,6 +647,8 @@ def main() -> None:
                 publisher=cast(SQSPublisher, _NullPublisher()),
                 table=None,
                 event_bus=None,
+                signal_cache_ttl_sec=settings.signal_cache_ttl_sec,
+                enrichment_backoff_ttl_sec=settings.enrichment_backoff_ttl_sec,
             )
 
     paper_repo = PaperRepository(prefix=settings.dynamodb_table_prefix)
@@ -779,6 +781,8 @@ def main() -> None:
             poll_seconds=settings.paper_scan_interval_sec,
             market_limit=settings.paper_scan_market_limit,
             enrichment_service=shared_enrichment_service,
+            execution_market_cooldown_ttl_sec=settings.execution_market_cooldown_ttl_sec,
+            execution_transient_cooldown_ttl_sec=settings.execution_transient_cooldown_ttl_sec,
         )
     live_scan_controller = _LiveProgramScanController(bus=bus, backend=live_scan_backend)
     wallet_copy_controller = _WalletCopyRuntimeController(

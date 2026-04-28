@@ -129,6 +129,9 @@ class Settings(BaseSettings):
     paper_scan_interval_sec: int = 30
     paper_scan_market_limit: int = 5
     signal_cache_ttl_sec: float = 300.0
+    enrichment_backoff_ttl_sec: float = 120.0
+    execution_market_cooldown_ttl_sec: float = 300.0
+    execution_transient_cooldown_ttl_sec: float = 60.0
     paper_snapshot_interval_sec: int = 300
     paper_data_ttl_days: int = 90
     iching_filter_enabled: bool = True

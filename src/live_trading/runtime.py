@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import dataclass
 import threading
-from typing import Any, Callable, Protocol
+import time
+from typing import Any, Callable, Literal, Protocol
 
 import structlog
 
@@ -19,12 +21,7 @@ from src.events.schemas import EnrichedSignalEvent, ExecutionResultEvent, Market
 from src.execution.clob_client import CLOBClient
 from src.execution.maker_execution_manager import MakerExecutionManager
 from src.execution.order_builder import SignedOrderBuilder
-from src.execution.quote_resolver import (
-    MAX_ENTRY_PRICE,
-    MIN_ENTRY_PRICE,
-    PolymarketQuoteResolver,
-    QuoteResolutionError,
-)
+from src.execution.quote_resolver import MAX_ENTRY_PRICE, MIN_ENTRY_PRICE, PolymarketQuoteResolver
 from src.execution.trade_executor import ExecutionQuote, TradeExecutor
 from src.gui.models.open_orders_fetcher import OpenOrdersFetcher
 from src.gui.event_bus import AppEventBus
@@ -49,6 +46,56 @@ def _is_polymarket_geoblocked_error(error_message: str | None) -> bool:
         return False
     normalized = error_message.lower()
     return "restricted in your region" in normalized or "geoblock" in normalized
+
+
+@dataclass(frozen=True)
+class _ExecutionCooldownState:
+    retry_at: float
+    reason: str
+    detail: str | None = None
+
+
+ExecutionFailureKind = Literal["none", "market", "transient", "account_circuit"]
+
+
+def _classify_execution_failure(
+    result: ExecutionResultEvent,
+    exc: BaseException | None = None,
+) -> tuple[ExecutionFailureKind, str]:
+    message = str(result.error_message or exc or "")
+    normalized = message.lower()
+
+    if _is_polymarket_geoblocked_error(message):
+        return "account_circuit", "geoblocked"
+
+    if result.order_status and str(result.order_status).strip().upper() == "SKIPPED":
+        return "none", "local_skip"
+
+    market_markers = (
+        "market missing clobtokenids",
+        "gamma market payload is invalid",
+        "invalid token",
+        "market closed",
+        "not accepting orders",
+        "orderbook not found",
+        "no such market",
+    )
+    if any(marker in normalized for marker in market_markers):
+        return "market", "market_unavailable"
+
+    transient_markers = (
+        "timeout",
+        "temporarily",
+        "connection",
+        "rate limit",
+        "too many requests",
+        "maker-safe executable price",
+        "best bid missing",
+    )
+    if any(marker in normalized for marker in transient_markers):
+        return "transient", "transient_execution_error"
+
+    return "transient", "unknown_execution_error"
 
 class DynamoReaderLike(Protocol):
     def get_open_positions(self) -> list[dict[str, Any]]: ...
@@ -131,6 +178,8 @@ def _build_default_enrichment_service() -> EnrichmentService:
         publisher=_NullPublisher(),
         table=None,
         event_bus=None,
+        signal_cache_ttl_sec=settings.signal_cache_ttl_sec,
+        enrichment_backoff_ttl_sec=settings.enrichment_backoff_ttl_sec,
     )
 
 
@@ -183,6 +232,8 @@ class LiveTradingRuntime:
         open_position_counter: Callable[[], int] | None = None,
         poll_seconds: float = DEFAULT_CYCLE_SECONDS,
         market_limit: int = DEFAULT_MARKET_LIMIT,
+        execution_market_cooldown_ttl_sec: float = 300.0,
+        execution_transient_cooldown_ttl_sec: float = 60.0,
     ) -> None:
         self._bus = bus
         self._dynamo_reader = dynamo_reader
@@ -196,6 +247,10 @@ class LiveTradingRuntime:
         self._tp_cancelling = tp_cancelling
         self._poll_seconds = max(float(poll_seconds), 0.01)
         self._market_limit = max(int(market_limit), 1)
+        self._execution_market_cooldown_ttl = max(float(execution_market_cooldown_ttl_sec), 0.0)
+        self._execution_transient_cooldown_ttl = max(float(execution_transient_cooldown_ttl_sec), 0.0)
+        self._execution_cooldown: dict[str, _ExecutionCooldownState] = {}
+        self._execution_circuit_reason: str | None = None
         self._scan_enabled = False
         self._stop_event = threading.Event()
         self._wake_event = threading.Event()
@@ -223,6 +278,65 @@ class LiveTradingRuntime:
             except Exception:
                 return False
         return False
+
+    def _get_execution_cooldown(self, market_id: str) -> _ExecutionCooldownState | None:
+        state = self._execution_cooldown.get(str(market_id))
+        if state is None:
+            return None
+        if time.monotonic() >= state.retry_at:
+            self._execution_cooldown.pop(str(market_id), None)
+            logger.info("live.execution_cooldown_expired", market_id=market_id, reason=state.reason)
+            return None
+        return state
+
+    def _store_execution_cooldown(self, market_id: str, *, kind: str, reason: str, detail: str | None) -> None:
+        ttl = self._execution_market_cooldown_ttl if kind == "market" else self._execution_transient_cooldown_ttl
+        if ttl <= 0:
+            return
+        self._execution_cooldown[str(market_id)] = _ExecutionCooldownState(
+            retry_at=time.monotonic() + ttl,
+            reason=reason,
+            detail=detail,
+        )
+        logger.info(
+            "live.execution_cooldown_stored",
+            market_id=market_id,
+            kind=kind,
+            reason=reason,
+            ttl_sec=ttl,
+            detail=detail,
+        )
+
+    def _open_execution_circuit(self, *, reason: str, detail: str | None) -> None:
+        self._execution_circuit_reason = reason
+        self._scan_enabled = False
+        logger.error("live.execution_circuit_open", reason=reason, detail=detail)
+
+    def _publish_execution_cooldown_skip(
+        self,
+        *,
+        candidate: MarketCandidateEvent,
+        profile: RiskProfileConfig,
+        cooldown: _ExecutionCooldownState,
+    ) -> None:
+        summary = f"execution cooldown active: {cooldown.reason}"
+        self._publish_live_signal_event(
+            decision=TradeDecisionEvent(
+                market_id=candidate.market_id,
+                action="SKIP",
+                profile=profile.name,
+                sizing_mode=_setting_value(settings.sizing_mode),
+                reasons=[summary],
+            ),
+            result=ExecutionResultEvent(
+                market_id=candidate.market_id,
+                success=False,
+                error_message=summary,
+            ),
+            signal=None,
+            phase="SKIP",
+            summary=summary,
+        )
 
     def start(self) -> None:
         thread = self._thread
@@ -362,6 +476,15 @@ class LiveTradingRuntime:
                 logger.info("live.candidate_skipped_tp_cancelling", market_id=candidate.market_id)
                 continue
 
+            cooldown = self._get_execution_cooldown(candidate.market_id)
+            if cooldown is not None:
+                self._publish_execution_cooldown_skip(
+                    candidate=candidate,
+                    profile=profile,
+                    cooldown=cooldown,
+                )
+                continue
+
             try:
                 signal = await self._enrichment_service.enrich_only(candidate)
             except Exception as exc:
@@ -436,7 +559,9 @@ class LiveTradingRuntime:
             try:
                 quote = await self._quote_resolver.resolve(decision)
                 result = await self._trade_executor.execute_enter(decision, quote)
-            except (QuoteResolutionError, Exception) as exc:
+                execution_exc: BaseException | None = None
+            except Exception as exc:
+                execution_exc = exc
                 logger.warning(
                     "live.execution_failed",
                     market_id=candidate.market_id,
@@ -460,22 +585,31 @@ class LiveTradingRuntime:
                 summary=summary,
             )
 
-            if not result.success and _is_polymarket_geoblocked_error(result.error_message):
-                logger.error(
-                    "live.execution_geoblocked",
-                    market_id=candidate.market_id,
-                    side=decision.side,
-                    stake_usdc=decision.stake_usdc,
-                    error=result.error_message,
-                )
-                self._scan_enabled = False
-                self._publish_live_status(
-                    engine_state="ERROR",
-                    scan_state="STOPPED",
-                    grok_status="IDLE",
-                    gemini_status="IDLE",
-                )
-                return
+            if not result.success:
+                failure_kind, failure_reason = _classify_execution_failure(result, execution_exc)
+                if failure_kind == "account_circuit":
+                    logger.error(
+                        "live.execution_geoblocked",
+                        market_id=candidate.market_id,
+                        side=decision.side,
+                        stake_usdc=decision.stake_usdc,
+                        error=result.error_message,
+                    )
+                    self._open_execution_circuit(reason=failure_reason, detail=result.error_message)
+                    self._publish_live_status(
+                        engine_state="ERROR",
+                        scan_state="STOPPED",
+                        grok_status="IDLE",
+                        gemini_status="IDLE",
+                    )
+                    return
+                if failure_kind in {"market", "transient"}:
+                    self._store_execution_cooldown(
+                        candidate.market_id,
+                        kind=failure_kind,
+                        reason=failure_reason,
+                        detail=result.error_message,
+                    )
 
             if result.success:
                 open_position_count += 1

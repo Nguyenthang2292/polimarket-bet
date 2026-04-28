@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from contextvars import ContextVar
+from dataclasses import dataclass
 from decimal import Decimal
 import json
 import time
@@ -17,6 +18,13 @@ from src.messaging.sqs import SQSPublisher
 
 _paper_market_id: ContextVar[str | None] = ContextVar("paper_market_id", default=None)
 logger = structlog.get_logger()
+
+
+@dataclass(frozen=True)
+class _EnrichmentBackoffState:
+    retry_at: float
+    reason: str
+    detail: str | None = None
 
 
 class _PaperApiTelemetryClient:
@@ -79,6 +87,7 @@ class EnrichmentService:
         table: Any | None = None,
         event_bus: Any | None = None,
         signal_cache_ttl_sec: float = 300.0,
+        enrichment_backoff_ttl_sec: float = 120.0,
     ):
         self.data_gatherer: Any = data_gatherer
         self.extractor = extractor
@@ -87,6 +96,8 @@ class EnrichmentService:
         self._event_bus = event_bus
         self._signal_cache_ttl = max(float(signal_cache_ttl_sec), 0.0)
         self._signal_cache: dict[str, tuple[dict[str, Any], float]] = {}
+        self._enrichment_backoff_ttl = max(float(enrichment_backoff_ttl_sec), 0.0)
+        self._enrichment_backoff: dict[str, _EnrichmentBackoffState] = {}
 
         if self._event_bus is not None:
             gatherer_gemini = getattr(self.data_gatherer, "gemini_client", None)
@@ -106,10 +117,30 @@ class EnrichmentService:
             if cached is not None:
                 return cached
 
-            gathered = await self.data_gatherer.gather(event)
-            enriched = await self._build_enriched_event(event=event, gathered=gathered)
+            backoff = self._get_enrichment_backoff(event.market_id)
+            if backoff is not None:
+                return self._make_backoff_error_event(event.market_id, backoff)
+
+            try:
+                gathered = await self.data_gatherer.gather(event)
+                enriched = await self._build_enriched_event(event=event, gathered=gathered)
+            except Exception as exc:
+                self._store_enrichment_backoff(
+                    event.market_id,
+                    reason="exception",
+                    detail=f"{type(exc).__name__}: {exc}",
+                )
+                raise
+
             self._persist(enriched)
             self._maybe_store_cached_signal(enriched)
+            reason = self._non_clean_reason(enriched)
+            if reason is not None:
+                self._store_enrichment_backoff(
+                    event.market_id,
+                    reason=reason,
+                    detail=self._non_clean_detail(enriched),
+                )
             return enriched
         finally:
             _paper_market_id.reset(token)
@@ -153,6 +184,85 @@ class EnrichmentService:
             and not enriched.degraded
             and not enriched.fallback_used
             and enriched.penalty_applied <= 0.0
+        )
+
+    def _get_enrichment_backoff(self, market_id: str) -> _EnrichmentBackoffState | None:
+        if self._enrichment_backoff_ttl <= 0:
+            return None
+        state = self._enrichment_backoff.get(market_id)
+        if state is None:
+            return None
+        if time.monotonic() >= state.retry_at:
+            self._enrichment_backoff.pop(market_id, None)
+            logger.info("enrich_only.backoff_expired", market_id=market_id, reason=state.reason)
+            return None
+        return state
+
+    def _store_enrichment_backoff(self, market_id: str, *, reason: str, detail: str | None = None) -> None:
+        if self._enrichment_backoff_ttl <= 0:
+            return
+        self._enrichment_backoff[market_id] = _EnrichmentBackoffState(
+            retry_at=time.monotonic() + self._enrichment_backoff_ttl,
+            reason=reason,
+            detail=detail,
+        )
+        logger.info(
+            "enrich_only.backoff_stored",
+            market_id=market_id,
+            ttl_sec=self._enrichment_backoff_ttl,
+            reason=reason,
+            detail=detail,
+        )
+
+    @staticmethod
+    def _non_clean_reason(enriched: EnrichedSignalEvent) -> str | None:
+        if EnrichmentService._is_cacheable_signal(enriched):
+            return None
+        if enriched.enrichment_status == "error":
+            return "error_status"
+        if enriched.degraded:
+            return "degraded"
+        if enriched.fallback_used:
+            return "fallback"
+        if enriched.penalty_applied > 0:
+            return "penalty"
+        return "non_clean"
+
+    @staticmethod
+    def _non_clean_detail(enriched: EnrichedSignalEvent) -> str:
+        return (
+            f"status={enriched.enrichment_status}; "
+            f"degraded={enriched.degraded}; "
+            f"fallback_used={enriched.fallback_used}; "
+            f"penalty_applied={enriched.penalty_applied}; "
+            f"missing_sources={','.join(enriched.missing_sources)}"
+        )
+
+    def _make_backoff_error_event(self, market_id: str, state: _EnrichmentBackoffState) -> EnrichedSignalEvent:
+        retry_after_sec = max(state.retry_at - time.monotonic(), 0.0)
+        logger.info(
+            "enrich_only.backoff_hit",
+            market_id=market_id,
+            reason=state.reason,
+            retry_after_sec=retry_after_sec,
+        )
+        return EnrichedSignalEvent(
+            market_id=market_id,
+            enrichment_status="error",
+            enrichment_source=None,
+            agreement_ratio=None,
+            confidence_score=None,
+            predicted_yes_probability=None,
+            source_quality=None,
+            raw_payload_ref=None,
+            raw_analysis=(
+                f"enrichment backoff active; reason={state.reason}; "
+                f"retry_after_sec={retry_after_sec:.1f}; detail={state.detail or ''}"
+            ),
+            degraded=True,
+            missing_sources=["enrichment_backoff"],
+            penalty_applied=0.0,
+            fallback_used=True,
         )
 
     async def process(self, event: MarketCandidateEvent) -> EnrichedSignalEvent:

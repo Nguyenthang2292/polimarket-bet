@@ -380,6 +380,7 @@ def test_run_cycle_maps_skipped_execution_to_skip_phase(monkeypatch) -> None:
 
     assert any(event.get("phase") == "SKIP" for event in live_events)
     assert not any(event.get("phase") == "ERROR" for event in live_events)
+    assert runtime._execution_cooldown == {}
 
 
 def test_start_stop_lifecycle(monkeypatch) -> None:
@@ -556,4 +557,119 @@ def test_run_cycle_skips_when_take_profit_cancelling(monkeypatch) -> None:
     market_client.fetch_sports_markets.assert_not_called()
     assert any(status.get("scan_state") == "IDLE" for status in live_statuses)
     assert not any(status.get("scan_state") == "SCANNING" for status in live_statuses)
+
+
+def test_classify_execution_failure_geoblock_variants() -> None:
+    from src.live_trading.runtime import _classify_execution_failure
+
+    result_restricted = ExecutionResultEvent(
+        market_id="mkt-geo-1",
+        success=False,
+        error_message="Trading restricted in your region",
+    )
+    result_geoblock = ExecutionResultEvent(
+        market_id="mkt-geo-2",
+        success=False,
+        error_message="request blocked by geoblock policy",
+    )
+
+    assert _classify_execution_failure(result_restricted) == ("account_circuit", "geoblocked")
+    assert _classify_execution_failure(result_geoblock) == ("account_circuit", "geoblocked")
+
+
+def test_run_cycle_market_cooldown_prevents_enrichment_next_cycle(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "paper_mode", False)
+    monkeypatch.setattr(settings, "iching_filter_enabled", False)
+
+    from src.live_trading.runtime import LiveTradingRuntime
+
+    bus = AppEventBus()
+    live_events: list[dict] = []
+    bus.subscribe("LIVE_SIGNAL_EVENT", lambda payload: live_events.append(payload))
+
+    enrichment_service = MagicMock()
+    enrichment_service.enrich_only = AsyncMock(return_value=_enriched("mkt-001"))
+
+    class _MarketErrorQuoteResolver:
+        async def resolve(self, decision: object) -> ExecutionQuote:
+            _ = decision
+            raise RuntimeError("Market missing clobTokenIds.")
+
+    trade_executor = MagicMock()
+    trade_executor.execute_enter = AsyncMock()
+
+    runtime = LiveTradingRuntime(
+        bus=bus,
+        dynamo_reader=_FakeDynamoReader(),
+        market_client=_FakeMarketClient([_candidate("mkt-001")]),
+        enrichment_service=enrichment_service,
+        trade_executor=trade_executor,
+        quote_resolver=_MarketErrorQuoteResolver(),
+        profile_loader=lambda _name: _profile(),
+        execution_market_cooldown_ttl_sec=300.0,
+        execution_transient_cooldown_ttl_sec=60.0,
+    )
+
+    asyncio.run(runtime.run_cycle())
+    asyncio.run(runtime.run_cycle())
+    bus.drain()
+
+    assert enrichment_service.enrich_only.await_count == 1
+    assert "mkt-001" in runtime._execution_cooldown
+    assert runtime._execution_cooldown["mkt-001"].reason == "market_unavailable"
+    assert any(
+        event.get("phase") == "SKIP" and "execution cooldown active" in str(event.get("summary", ""))
+        for event in live_events
+    )
+
+
+def test_run_cycle_transient_cooldown_expires_then_retries(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "paper_mode", False)
+    monkeypatch.setattr(settings, "iching_filter_enabled", False)
+
+    from src.live_trading.runtime import LiveTradingRuntime
+
+    enrichment_service = MagicMock()
+    enrichment_service.enrich_only = AsyncMock(return_value=_enriched("mkt-001"))
+
+    class _TransientErrorQuoteResolver:
+        async def resolve(self, decision: object) -> ExecutionQuote:
+            _ = decision
+            raise RuntimeError("Unable to determine maker-safe executable price (best bid missing).")
+
+    trade_executor = MagicMock()
+    trade_executor.execute_enter = AsyncMock(
+        return_value=ExecutionResultEvent(
+            market_id="mkt-001",
+            success=True,
+            order_id="ord-001",
+            order_status="LIVE",
+        )
+    )
+
+    runtime = LiveTradingRuntime(
+        bus=AppEventBus(),
+        dynamo_reader=_FakeDynamoReader(),
+        market_client=_FakeMarketClient([_candidate("mkt-001")]),
+        enrichment_service=enrichment_service,
+        trade_executor=trade_executor,
+        quote_resolver=_TransientErrorQuoteResolver(),
+        profile_loader=lambda _name: _profile(),
+        execution_market_cooldown_ttl_sec=300.0,
+        execution_transient_cooldown_ttl_sec=0.01,
+    )
+
+    asyncio.run(runtime.run_cycle())
+    assert enrichment_service.enrich_only.await_count == 1
+    assert runtime._execution_cooldown["mkt-001"].reason == "transient_execution_error"
+
+    asyncio.run(runtime.run_cycle())
+    assert enrichment_service.enrich_only.await_count == 1
+
+    runtime._quote_resolver = _FakeQuoteResolver()
+    time.sleep(0.03)
+    asyncio.run(runtime.run_cycle())
+
+    assert enrichment_service.enrich_only.await_count == 2
+    trade_executor.execute_enter.assert_called_once()
 

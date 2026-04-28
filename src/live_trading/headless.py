@@ -154,6 +154,7 @@ def _build_enrichment_service():
         table=None,
         event_bus=None,
         signal_cache_ttl_sec=settings.signal_cache_ttl_sec,
+        enrichment_backoff_ttl_sec=settings.enrichment_backoff_ttl_sec,
     )
 
 
@@ -250,6 +251,8 @@ async def main(
             open_position_counter=open_position_counter,
             poll_seconds=settings.paper_scan_interval_sec,
             market_limit=settings.paper_scan_market_limit,
+            execution_market_cooldown_ttl_sec=settings.execution_market_cooldown_ttl_sec,
+            execution_transient_cooldown_ttl_sec=settings.execution_transient_cooldown_ttl_sec,
         )
         if notifier is not None and notifier.enabled:
             bridge = TelegramBridge(

@@ -356,6 +356,7 @@ async def test_enrich_only_first_call_populates_cache() -> None:
         publisher=MagicMock(),
         table=None,
         signal_cache_ttl_sec=300.0,
+        enrichment_backoff_ttl_sec=0.0,
     )
 
     event = make_event("mkt-cache-store")
@@ -428,6 +429,7 @@ async def test_enrich_only_does_not_cache_error_signal() -> None:
         publisher=MagicMock(),
         table=None,
         signal_cache_ttl_sec=300.0,
+        enrichment_backoff_ttl_sec=0.0,
     )
 
     event = make_event("mkt-error")
@@ -455,6 +457,7 @@ async def test_enrich_only_does_not_cache_degraded_success() -> None:
         publisher=MagicMock(),
         table=None,
         signal_cache_ttl_sec=300.0,
+        enrichment_backoff_ttl_sec=0.0,
     )
 
     event = make_event("mkt-degraded")
@@ -480,6 +483,7 @@ async def test_enrich_only_does_not_cache_fallback_success() -> None:
         publisher=MagicMock(),
         table=None,
         signal_cache_ttl_sec=300.0,
+        enrichment_backoff_ttl_sec=0.0,
     )
 
     event = make_event("mkt-fallback")
@@ -505,6 +509,7 @@ async def test_enrich_only_does_not_cache_penalized_success() -> None:
         publisher=MagicMock(),
         table=None,
         signal_cache_ttl_sec=300.0,
+        enrichment_backoff_ttl_sec=0.0,
     )
 
     event = make_event("mkt-penalty")
@@ -679,3 +684,144 @@ async def test_enrich_only_emits_cache_miss_disabled_log() -> None:
 
     assert call("enrich_only.cache_miss", market_id="mkt-log-disabled", reason="disabled") in log_info.call_args_list
     assert call("enrich_only.cache_store", market_id="mkt-log-disabled", ttl_sec=0.0) not in log_info.call_args_list
+
+
+@pytest.mark.asyncio
+async def test_enrichment_backoff_set_on_exception_and_hit_returns_synthetic_event() -> None:
+    data_gatherer = MagicMock()
+    data_gatherer.gather = AsyncMock(side_effect=RuntimeError("provider down"))
+    extractor = MagicMock()
+    extractor.extract = AsyncMock(return_value=_make_success_signal())
+
+    service = EnrichmentService(
+        data_gatherer=data_gatherer,
+        extractor=extractor,
+        publisher=MagicMock(),
+        table=None,
+        signal_cache_ttl_sec=300.0,
+        enrichment_backoff_ttl_sec=60.0,
+    )
+    event = make_event("mkt-backoff-exc")
+
+    with pytest.raises(RuntimeError, match="provider down"):
+        await service.enrich_only(event)
+
+    second = await service.enrich_only(event)
+    assert second.enrichment_status == "error"
+    assert second.missing_sources == ["enrichment_backoff"]
+    assert second.degraded is True
+    assert second.fallback_used is True
+    assert second.raw_analysis is not None and "reason=exception" in second.raw_analysis
+    assert data_gatherer.gather.await_count == 1
+    assert extractor.extract.await_count == 0
+
+
+@pytest.mark.asyncio
+async def test_enrichment_backoff_set_on_penalized_success() -> None:
+    data_gatherer = MagicMock()
+    data_gatherer.gather = AsyncMock(return_value=make_gathered_data("serp", penalty_applied=0.2))
+    extractor = MagicMock()
+    extractor.extract = AsyncMock(return_value=_make_success_signal())
+
+    service = EnrichmentService(
+        data_gatherer=data_gatherer,
+        extractor=extractor,
+        publisher=MagicMock(),
+        table=None,
+        signal_cache_ttl_sec=300.0,
+        enrichment_backoff_ttl_sec=120.0,
+    )
+    event = make_event("mkt-backoff-penalty")
+    result = await service.enrich_only(event)
+
+    assert result.enrichment_status == "success"
+    assert event.market_id in service._enrichment_backoff
+    assert service._enrichment_backoff[event.market_id].reason == "penalty"
+
+
+@pytest.mark.asyncio
+async def test_enrichment_backoff_expires_then_retries() -> None:
+    data_gatherer = MagicMock()
+    data_gatherer.gather = AsyncMock(
+        side_effect=[
+            RuntimeError("transient fail"),
+            make_gathered_data("serp"),
+        ]
+    )
+    extractor = MagicMock()
+    extractor.extract = AsyncMock(return_value=_make_success_signal())
+
+    service = EnrichmentService(
+        data_gatherer=data_gatherer,
+        extractor=extractor,
+        publisher=MagicMock(),
+        table=None,
+        signal_cache_ttl_sec=300.0,
+        enrichment_backoff_ttl_sec=0.01,
+    )
+    event = make_event("mkt-backoff-expire")
+
+    with pytest.raises(RuntimeError, match="transient fail"):
+        await service.enrich_only(event)
+
+    second = await service.enrich_only(event)
+    assert second.enrichment_status == "error"
+    assert data_gatherer.gather.await_count == 1
+
+    await asyncio.sleep(0.03)
+    third = await service.enrich_only(event)
+    assert third.enrichment_status == "success"
+    assert data_gatherer.gather.await_count == 2
+    assert extractor.extract.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_signal_cache_precedence_over_enrichment_backoff() -> None:
+    data_gatherer = MagicMock()
+    data_gatherer.gather = AsyncMock(return_value=make_gathered_data("serp"))
+    extractor = MagicMock()
+    extractor.extract = AsyncMock(return_value=_make_success_signal())
+
+    service = EnrichmentService(
+        data_gatherer=data_gatherer,
+        extractor=extractor,
+        publisher=MagicMock(),
+        table=None,
+        signal_cache_ttl_sec=300.0,
+        enrichment_backoff_ttl_sec=120.0,
+    )
+    event = make_event("mkt-cache-priority")
+
+    first = await service.enrich_only(event)
+    service._store_enrichment_backoff(event.market_id, reason="forced", detail="for test")
+    second = await service.enrich_only(event)
+
+    assert first.enrichment_status == "success"
+    assert second.enrichment_status == "success"
+    assert data_gatherer.gather.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_enrichment_backoff_disabled_when_ttl_zero() -> None:
+    data_gatherer = MagicMock()
+    data_gatherer.gather = AsyncMock(side_effect=RuntimeError("provider down"))
+    extractor = MagicMock()
+    extractor.extract = AsyncMock(return_value=_make_success_signal())
+
+    service = EnrichmentService(
+        data_gatherer=data_gatherer,
+        extractor=extractor,
+        publisher=MagicMock(),
+        table=None,
+        signal_cache_ttl_sec=300.0,
+        enrichment_backoff_ttl_sec=0.0,
+    )
+    event = make_event("mkt-backoff-disabled")
+
+    with pytest.raises(RuntimeError, match="provider down"):
+        await service.enrich_only(event)
+    with pytest.raises(RuntimeError, match="provider down"):
+        await service.enrich_only(event)
+
+    assert data_gatherer.gather.await_count == 2
+    assert service._enrichment_backoff == {}
