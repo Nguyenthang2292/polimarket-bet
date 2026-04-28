@@ -1,0 +1,74 @@
+name: Deploy Headless Live Trading
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "src/**"
+      - "Dockerfile.headless"
+      - "requirements-headless.txt"
+      - "scripts/deploy_headless.sh"
+      - "control_config.yaml"
+      - "pyproject.toml"
+      - "uv.lock"
+      - ".github/workflows/deploy-headless.yml"
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      EC2_HOST: ${{ secrets.EC2_HEADLESS_HOST }}
+      EC2_USER: ${{ secrets.EC2_HEADLESS_USER }}
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build ARM64 image archive
+        run: |
+          short_sha="${GITHUB_SHA::12}"
+          docker buildx build \
+            --platform linux/arm64 \
+            -f Dockerfile.headless \
+            -t headless:latest \
+            -t "headless:${short_sha}" \
+            --output type=docker,dest=/tmp/headless.tar \
+            .
+          gzip -f /tmp/headless.tar
+
+      - name: Prepare SSH
+        run: |
+          test -n "$EC2_HOST" || { echo "Missing EC2_HEADLESS_HOST secret" >&2; exit 1; }
+          test -n "${{ secrets.EC2_SSH_KEY }}" || { echo "Missing EC2_SSH_KEY secret" >&2; exit 1; }
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "${{ secrets.EC2_SSH_KEY }}" > ~/.ssh/id_rsa
+          chmod 600 ~/.ssh/id_rsa
+          ssh-keyscan -H "$EC2_HOST" >> ~/.ssh/known_hosts
+
+      - name: Upload artifact and deploy script
+        run: |
+          user="${EC2_USER:-ec2-user}"
+          target="$user@$EC2_HOST"
+          ssh "$target" "mkdir -p ~/headless"
+          scp /tmp/headless.tar.gz "$target:~/headless/headless.tar.gz"
+          scp scripts/deploy_headless.sh "$target:~/headless/deploy_headless.sh"
+
+      - name: Remote deploy and verify
+        run: |
+          user="${EC2_USER:-ec2-user}"
+          target="$user@$EC2_HOST"
+          short_sha="${GITHUB_SHA::12}"
+          ssh "$target" "chmod +x ~/headless/deploy_headless.sh && HEADLESS_IMAGE_TAG=headless:${short_sha} ~/headless/deploy_headless.sh ~/headless/headless.tar.gz"
+          status="$(ssh "$target" "docker ps --filter name=headless --format '{{.Names}} {{.Status}}'")"
+          echo "$status"
+          echo "$status" | grep -E '^headless .*Up' >/dev/null

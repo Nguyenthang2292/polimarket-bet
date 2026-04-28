@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from decimal import Decimal, ROUND_DOWN
 from typing import Any
 
 import httpx
@@ -28,6 +29,7 @@ class QuoteResolutionError(Exception):
 class ResolvedMarket:
     token_id: str
     tick_size: str
+    min_size: float
     neg_risk: bool
     best_bid: float | None
     best_ask: float | None
@@ -67,11 +69,20 @@ class PolymarketQuoteResolver:
                 f"Entry price {price:.4f} outside tradable range "
                 f"[{MIN_ENTRY_PRICE}, {MAX_ENTRY_PRICE}] — market too one-sided."
             )
+        normalized_price = _normalize_price_to_tick(price, resolved_market.tick_size)
+        if not (0.0 < normalized_price < 1.0):
+            raise QuoteResolutionError(f"Normalized price out of range: {normalized_price}")
+        if not (MIN_ENTRY_PRICE <= normalized_price <= MAX_ENTRY_PRICE):
+            raise QuoteResolutionError(
+                f"Normalized entry price {normalized_price:.4f} outside tradable range "
+                f"[{MIN_ENTRY_PRICE}, {MAX_ENTRY_PRICE}] — market too one-sided."
+            )
 
         return ExecutionQuote(
             token_id=resolved_market.token_id,
-            price=price,
+            price=normalized_price,
             tick_size=resolved_market.tick_size,
+            min_size=resolved_market.min_size,
             neg_risk=resolved_market.neg_risk,
             best_bid=resolved_market.best_bid,
             best_ask=resolved_market.best_ask,
@@ -108,12 +119,16 @@ class PolymarketQuoteResolver:
 
         token_id = str(token_ids[0] if side == "YES" else token_ids[1])
         tick_size = str(market.get("minimum_tick_size") or market.get("minimumTickSize") or "0.01")
+        min_size = PolymarketQuoteResolver._parse_float(
+            market.get("orderMinSize") or market.get("order_min_size") or market.get("minSize")
+        ) or 0.0
         neg_risk = bool(market.get("neg_risk", market.get("negRisk", False)))
         best_bid, best_ask = PolymarketQuoteResolver._resolve_top_of_book(market, side)
 
         return ResolvedMarket(
             token_id=token_id,
             tick_size=tick_size,
+            min_size=min_size,
             neg_risk=neg_risk,
             best_bid=best_bid,
             best_ask=best_ask,
@@ -185,3 +200,19 @@ class PolymarketQuoteResolver:
             return float(value)
         except (TypeError, ValueError):
             return None
+
+
+def _normalize_price_to_tick(price: float, tick_size: str) -> float:
+    tick = _normalize_tick_size_decimal(tick_size)
+    value = Decimal(str(price))
+    return float(value.quantize(tick, rounding=ROUND_DOWN))
+
+
+def _normalize_tick_size_decimal(tick_size: str) -> Decimal:
+    try:
+        tick = Decimal(str(tick_size).strip())
+    except Exception:
+        return Decimal("0.01")
+    if tick <= 0:
+        return Decimal("0.01")
+    return tick

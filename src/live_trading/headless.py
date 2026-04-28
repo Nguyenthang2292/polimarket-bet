@@ -9,9 +9,12 @@ import structlog
 
 from src.gui.event_bus import AppEventBus
 from src.multi_agent.bootstrap import (
+    build_telegram_notifier as _bootstrap_build_telegram_notifier,
     install_signal_handlers as _bootstrap_install_signal_handlers,
     load_env as _bootstrap_load_env,
 )
+from src.notifications import TelegramNotifier
+from src.observability.logging_setup import configure_logging
 
 logger = structlog.get_logger()
 
@@ -193,17 +196,28 @@ def _install_signal_handlers(stop_event: asyncio.Event) -> None:
     _bootstrap_install_signal_handlers(stop_event, logger=logging.getLogger(__name__))
 
 
-async def main() -> None:
-    logging.basicConfig(
-        level=os.getenv("LOG_LEVEL", "INFO").upper(),
-        format="%(asctime)s %(levelname)s %(name)s %(message)s",
+def _send_startup_failure_alert(notifier: TelegramNotifier | None, exc: BaseException) -> None:
+    if notifier is None or not notifier.enabled:
+        return
+    notifier.send_async(
+        "[LIVE-BOT] Startup failed\n"
+        "Stage: bootstrap\n"
+        f"Error: {type(exc).__name__}: {exc}",
+        level="error",
     )
-    logging.getLogger("httpx").setLevel(os.getenv("HTTPX_LOG_LEVEL", "WARNING").upper())
+    notifier.flush(timeout_sec=3.0)
 
-    _bootstrap_load_env()
-    _validate_env()
+
+async def main(
+    *,
+    notifier: TelegramNotifier | None = None,
+    validate_env: bool = True,
+) -> None:
+    if validate_env:
+        _validate_env()
 
     from src.config import settings
+    from src.live_trading.telegram_bridge import TelegramBridge
     from src.live_trading.runtime import LiveTradingRuntime
 
     bus = AppEventBus()
@@ -223,37 +237,77 @@ async def main() -> None:
     _install_signal_handlers(stop_event)
     drain_task = asyncio.create_task(_drain_bus_loop(bus, stop_event))
 
-    runtime = LiveTradingRuntime(
-        bus=bus,
-        iching_filter=None,
-        enrichment_service=enrichment_service,
-        dynamo_reader=dynamo_reader,
-        open_position_counter=open_position_counter,
-        poll_seconds=settings.paper_scan_interval_sec,
-        market_limit=settings.paper_scan_market_limit,
-    )
-
-    logger.info(
-        "live_headless_starting",
-        iching_filter=False,
-        poll_seconds=settings.paper_scan_interval_sec,
-        market_limit=settings.paper_scan_market_limit,
-    )
-    runtime.start()
-    runtime.set_scan_enabled(True)
-
+    bridge: TelegramBridge | None = None
+    summary_task: asyncio.Task[None] | None = None
+    runtime: LiveTradingRuntime | None = None
+    runtime_started = False
     try:
+        runtime = LiveTradingRuntime(
+            bus=bus,
+            iching_filter=None,
+            enrichment_service=enrichment_service,
+            dynamo_reader=dynamo_reader,
+            open_position_counter=open_position_counter,
+            poll_seconds=settings.paper_scan_interval_sec,
+            market_limit=settings.paper_scan_market_limit,
+        )
+        if notifier is not None and notifier.enabled:
+            bridge = TelegramBridge(
+                notifier=notifier,
+                summary_interval_sec=float(os.getenv("TELEGRAM_SUMMARY_INTERVAL_SEC", "900")),
+                dynamo_reader=dynamo_reader,
+            )
+            bridge.attach(bus)
+            bridge.install_log_handler()
+            summary_task = asyncio.create_task(bridge.run_summary_loop(stop_event))
+
+        logger.info(
+            "live_headless_starting",
+            iching_filter=False,
+            poll_seconds=settings.paper_scan_interval_sec,
+            market_limit=settings.paper_scan_market_limit,
+        )
+        runtime.start()
+        runtime.set_scan_enabled(True)
+        runtime_started = True
         await stop_event.wait()
+    except Exception as exc:
+        if not runtime_started:
+            _send_startup_failure_alert(notifier, exc)
+        raise
     finally:
-        logger.info("live_headless_stopping")
-        runtime.stop()
+        if bridge is not None:
+            bridge.mark_shutdown_expected()
+        if runtime_started and runtime is not None:
+            logger.info("live_headless_stopping")
+            runtime.stop()
         stop_event.set()
+        if summary_task is not None:
+            await summary_task
         await drain_task
-        logger.info("live_headless_stopped")
+        if bridge is not None:
+            bridge.uninstall_log_handler()
+        if runtime_started:
+            logger.info("live_headless_stopped")
 
 
 def main_sync() -> None:
-    asyncio.run(main())
+    _bootstrap_load_env()
+    configure_logging()
+    notifier = _bootstrap_build_telegram_notifier()
+    try:
+        _validate_env()
+    except Exception as exc:
+        _send_startup_failure_alert(notifier, exc)
+        if notifier is not None and notifier.enabled:
+            notifier.close()
+        raise
+    try:
+        asyncio.run(main(notifier=notifier, validate_env=False))
+    finally:
+        if notifier is not None and notifier.enabled:
+            notifier.flush(timeout_sec=3.0)
+            notifier.close()
 
 
 if __name__ == "__main__":

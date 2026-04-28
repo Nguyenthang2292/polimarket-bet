@@ -97,6 +97,37 @@ async def test_maker_manager_reposts_after_timeout(monkeypatch) -> None:
 
 
 @pytest.mark.asyncio
+async def test_maker_manager_repost_price_respects_tick_size(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "maker_repost_timeout_sec", 0.1)
+    monkeypatch.setattr(settings, "maker_reprice_ticks", 2)
+    monkeypatch.setattr("src.execution.maker_execution_manager.asyncio.sleep", AsyncMock(return_value=None))
+
+    manager = MakerExecutionManager(open_orders_fetcher=_StubOpenOrdersFetcher(is_live=True, cancel_ok=True))
+    builder = _StubOrderBuilder()
+    clob = _StubCLOBClient()
+
+    result = await manager.execute_enter(
+        decision=_decision(),
+        quote=ExecutionQuote(
+            token_id="token-yes",
+            price=0.70,
+            tick_size="0.01",
+            best_bid=0.7085853852489279,
+            best_ask=0.7585853852489279,
+            midpoint=0.7335,
+            price_source="best_bid",
+        ),
+        size=100.0,
+        order_builder=builder,  # type: ignore[arg-type]
+        clob_client=clob,  # type: ignore[arg-type]
+    )
+
+    assert builder.prices == [0.70, 0.72]
+    assert result.success is True
+    assert result.order_id == "ord-2"
+
+
+@pytest.mark.asyncio
 async def test_maker_manager_cancel_fail_includes_reason(monkeypatch) -> None:
     monkeypatch.setattr(settings, "maker_repost_timeout_sec", 0.1)
     monkeypatch.setattr(settings, "maker_reprice_ticks", 2)

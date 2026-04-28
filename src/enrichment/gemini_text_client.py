@@ -137,6 +137,20 @@ class GeminiTextClient:
                     return await self._client.aio.models.generate_content(**kwargs)
                 except Exception as retry_exc:
                     exc = retry_exc
+            if self._should_retry_with_client_rebuild(exc):
+                _log.warning(
+                    "Gemini async transport became stale. Rebuilding client and retrying once."
+                )
+                previous_client = self._client
+                self._client = self._build_client(
+                    self.api_key,
+                    force_httpx_async=self._async_transport_fallback_active,
+                )
+                await self._close_client_quietly(previous_client)
+                try:
+                    return await self._client.aio.models.generate_content(**kwargs)
+                except Exception as retry_exc:
+                    exc = retry_exc
             if not self._is_model_not_found_error(exc):
                 raise
             # Thử lần lượt từ mới nhất → cũ nhất, bỏ qua model vừa fail.
@@ -258,6 +272,11 @@ class GeminiTextClient:
         )
         return any(marker in text for marker in dns_markers)
 
+    def _should_retry_with_client_rebuild(self, exc: Exception) -> bool:
+        if not self._owns_transport_client:
+            return False
+        return "Event loop is closed" in str(exc)
+
     @staticmethod
     async def _close_client_quietly(client: Any) -> None:
         aclose = getattr(client, "aclose", None)
@@ -330,3 +349,4 @@ class GeminiTextClient:
                 return "\n".join(parts)
 
         raise ValueError("Gemini response does not contain text content")
+

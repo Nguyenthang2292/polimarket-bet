@@ -11,8 +11,10 @@ class StubOrderBuilder:
     def __init__(self, signed_order: dict | None = None, error: Exception | None = None):
         self.signed_order = signed_order or {"signature": "0xsig", "feeRateBps": 0}
         self.error = error
+        self.requests: list[object] = []
 
     def build_limit_order(self, request):
+        self.requests.append(request)
         if self.error:
             raise self.error
         return self.signed_order
@@ -136,3 +138,44 @@ async def test_execute_enter_uses_maker_manager_when_available() -> None:
     assert maker_manager.calls == 1
     assert result.success is True
     assert result.order_id == "maker-1"
+
+
+@pytest.mark.asyncio
+async def test_execute_enter_quantizes_buy_size_to_valid_clob_step() -> None:
+    builder = StubOrderBuilder()
+    executor = TradeExecutor(
+        order_builder=builder,
+        clob_client=StubCLOBClient(),
+    )
+
+    result = await executor.execute_enter(
+        make_enter_decision(),
+        ExecutionQuote(token_id="0xYES", price=0.71, tick_size="0.01"),
+    )
+
+    assert result.success is True
+    assert len(builder.requests) == 1
+    request = builder.requests[0]
+    assert request.size == pytest.approx(140.0)
+
+
+@pytest.mark.asyncio
+async def test_execute_enter_skips_when_stake_cannot_reach_market_min_size() -> None:
+    decision = make_enter_decision()
+    decision.stake_usdc = 1.23
+    builder = StubOrderBuilder()
+    executor = TradeExecutor(
+        order_builder=builder,
+        clob_client=StubCLOBClient(),
+    )
+
+    result = await executor.execute_enter(
+        decision,
+        ExecutionQuote(token_id="0xYES", price=0.71, tick_size="0.01", min_size=5.0),
+    )
+
+    assert result.success is False
+    assert result.order_status == "SKIPPED"
+    assert result.error_message is not None
+    assert "stake below minimum tradable size" in result.error_message
+    assert builder.requests == []

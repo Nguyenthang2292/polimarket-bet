@@ -295,6 +295,93 @@ def test_run_cycle_skips_untradable_candidate_window_before_enrichment(monkeypat
     assert any(event.get("market_id") == "tradable" for event in live_events)
 
 
+
+def test_run_cycle_stops_scan_when_polymarket_region_is_geoblocked(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "paper_mode", False)
+    monkeypatch.setattr(settings, "iching_filter_enabled", False)
+
+    from src.live_trading.runtime import LiveTradingRuntime
+
+    bus = AppEventBus()
+    live_events: list[dict] = []
+    live_statuses: list[dict] = []
+    bus.subscribe("LIVE_SIGNAL_EVENT", lambda payload: live_events.append(payload))
+    bus.subscribe("LIVE_STATUS", lambda payload: live_statuses.append(payload))
+
+    trade_executor = MagicMock()
+    trade_executor.execute_enter = AsyncMock(
+        return_value=ExecutionResultEvent(
+            market_id="mkt-001",
+            success=False,
+            error_message=(
+                "PolyApiException[status_code=403, error_message={'error': "
+                "'Trading restricted in your region, please refer to available regions. "
+                "https://docs.polymarket.com/developers/CLOB/geoblock'}]"
+            ),
+        )
+    )
+
+    runtime = LiveTradingRuntime(
+        bus=bus,
+        dynamo_reader=_FakeDynamoReader(balance=500.0),
+        market_client=_FakeMarketClient([_candidate("mkt-001")]),
+        enrichment_service=_FakeEnrichmentService(),
+        trade_executor=trade_executor,
+        quote_resolver=_FakeQuoteResolver(),
+        profile_loader=lambda _name: _profile(),
+        market_limit=5,
+    )
+    runtime.set_scan_enabled(True)
+
+    asyncio.run(runtime.run_cycle())
+    bus.drain()
+
+    assert runtime.is_scan_enabled() is False
+    assert any(event.get("phase") == "ERROR" for event in live_events)
+    assert any(
+        payload.get("engine_state") == "ERROR" and payload.get("scan_state") == "STOPPED"
+        for payload in live_statuses
+    )
+
+
+def test_run_cycle_maps_skipped_execution_to_skip_phase(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "paper_mode", False)
+    monkeypatch.setattr(settings, "iching_filter_enabled", False)
+
+    from src.live_trading.runtime import LiveTradingRuntime
+
+    bus = AppEventBus()
+    live_events: list[dict] = []
+    bus.subscribe("LIVE_SIGNAL_EVENT", lambda payload: live_events.append(payload))
+
+    trade_executor = MagicMock()
+    trade_executor.execute_enter = AsyncMock(
+        return_value=ExecutionResultEvent(
+            market_id="mkt-001",
+            success=False,
+            order_status="SKIPPED",
+            error_message="stake below minimum tradable size",
+        )
+    )
+
+    runtime = LiveTradingRuntime(
+        bus=bus,
+        dynamo_reader=_FakeDynamoReader(balance=500.0),
+        market_client=_FakeMarketClient([_candidate("mkt-001")]),
+        enrichment_service=_FakeEnrichmentService(),
+        trade_executor=trade_executor,
+        quote_resolver=_FakeQuoteResolver(),
+        profile_loader=lambda _name: _profile(),
+        market_limit=5,
+    )
+
+    asyncio.run(runtime.run_cycle())
+    bus.drain()
+
+    assert any(event.get("phase") == "SKIP" for event in live_events)
+    assert not any(event.get("phase") == "ERROR" for event in live_events)
+
+
 def test_start_stop_lifecycle(monkeypatch) -> None:
     monkeypatch.setattr(settings, "paper_mode", False)
 
@@ -469,3 +556,4 @@ def test_run_cycle_skips_when_take_profit_cancelling(monkeypatch) -> None:
     market_client.fetch_sports_markets.assert_not_called()
     assert any(status.get("scan_state") == "IDLE" for status in live_statuses)
     assert not any(status.get("scan_state") == "SCANNING" for status in live_statuses)
+

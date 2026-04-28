@@ -15,6 +15,7 @@ SAMPLE_MARKET = {
     "id": "mkt-001",
     "clobTokenIds": ["0xYES", "0xNO"],
     "minimum_tick_size": "0.01",
+    "orderMinSize": 5,
     "neg_risk": False,
     "bestBid": 0.63,
     "bestAsk": 0.65,
@@ -51,6 +52,7 @@ async def test_resolve_yes_token_and_midpoint() -> None:
     assert quote.best_bid == pytest.approx(0.63)
     assert quote.best_ask == pytest.approx(0.65)
     assert quote.midpoint == pytest.approx(0.61)
+    assert quote.min_size == pytest.approx(5.0)
     assert quote.price_source == "best_bid"
     assert route.calls[0].request.url.params.get("token_id") == "0xYES"
 
@@ -75,6 +77,26 @@ async def test_resolve_no_token_and_midpoint() -> None:
     assert quote.midpoint == pytest.approx(0.41)
     assert quote.price_source == "best_bid"
     assert route.calls[0].request.url.params.get("token_id") == "0xNO"
+
+
+@respx.mock
+@pytest.mark.asyncio
+async def test_resolve_normalizes_price_to_market_tick_size() -> None:
+    market_payload = dict(SAMPLE_MARKET)
+    market_payload["bestBid"] = 0.7085853852489279
+    market_payload["bestAsk"] = 0.7185853852489279
+    respx.get(f"{GAMMA_BASE}/markets/mkt-001").mock(
+        return_value=httpx.Response(200, json=market_payload),
+    )
+    respx.get(f"{CLOB_BASE}/midpoint").mock(
+        return_value=httpx.Response(200, json={"mid": "0.71"}),
+    )
+
+    resolver = PolymarketQuoteResolver()
+    quote = await resolver.resolve(make_decision("YES"))
+
+    assert quote.tick_size == "0.01"
+    assert quote.price == pytest.approx(0.70)
 
 
 @respx.mock

@@ -44,6 +44,12 @@ def _candidate_is_tradable(candidate: MarketCandidateEvent) -> bool:
     return MIN_ENTRY_PRICE <= candidate.implied_prob_yes <= MAX_ENTRY_PRICE
 
 
+def _is_polymarket_geoblocked_error(error_message: str | None) -> bool:
+    if not error_message:
+        return False
+    normalized = error_message.lower()
+    return "restricted in your region" in normalized or "geoblock" in normalized
+
 class DynamoReaderLike(Protocol):
     def get_open_positions(self) -> list[dict[str, Any]]: ...
 
@@ -454,6 +460,23 @@ class LiveTradingRuntime:
                 summary=summary,
             )
 
+            if not result.success and _is_polymarket_geoblocked_error(result.error_message):
+                logger.error(
+                    "live.execution_geoblocked",
+                    market_id=candidate.market_id,
+                    side=decision.side,
+                    stake_usdc=decision.stake_usdc,
+                    error=result.error_message,
+                )
+                self._scan_enabled = False
+                self._publish_live_status(
+                    engine_state="ERROR",
+                    scan_state="STOPPED",
+                    grok_status="IDLE",
+                    gemini_status="IDLE",
+                )
+                return
+
             if result.success:
                 open_position_count += 1
                 logger.info(
@@ -536,9 +559,11 @@ class LiveTradingRuntime:
 
 
 def _resolve_live_phase(result: ExecutionResultEvent) -> str:
+    status = str(result.order_status or "").strip().upper()
+    if status == "SKIPPED":
+        return "SKIP"
     if not result.success:
         return "ERROR"
-    status = str(result.order_status or "").strip().upper()
     if status == "LIVE":
         return "EXECUTED"
     if status in {"MATCHED", "MINED"}:
@@ -559,3 +584,4 @@ def _resolve_live_summary(result: ExecutionResultEvent) -> str:
     if status in {"MATCHED", "MINED"}:
         return "order matched immediately (not open)"
     return f"order accepted with status={status}"
+

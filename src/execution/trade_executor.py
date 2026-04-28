@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from decimal import Decimal, ROUND_DOWN, ROUND_UP
 from typing import Any, Protocol
 
 import structlog
@@ -17,6 +18,7 @@ class ExecutionQuote:
     token_id: str
     price: float
     tick_size: str = "0.01"
+    min_size: float = 0.0
     neg_risk: bool = False
     best_bid: float | None = None
     best_ask: float | None = None
@@ -79,7 +81,18 @@ class TradeExecutor:
                 error_message="Invalid quote price.",
             )
 
-        size = decision.stake_usdc / quote.price
+        size, skip_reason = _resolve_buy_size_for_quote(
+            stake_usdc=decision.stake_usdc,
+            quote=quote,
+        )
+        if size is None:
+            return ExecutionResultEvent(
+                market_id=decision.market_id,
+                success=False,
+                order_status="SKIPPED",
+                error_message=skip_reason or "stake below minimum tradable size",
+            )
+
         if self.maker_execution_manager is not None:
             return await self.maker_execution_manager.execute_enter(
                 decision=decision,
@@ -123,3 +136,108 @@ class TradeExecutor:
             fill_size=result.fill_size,
             error_message=result.error,
         )
+
+
+def _resolve_buy_size_for_quote(*, stake_usdc: float, quote: ExecutionQuote) -> tuple[float | None, str | None]:
+    try:
+        stake = Decimal(str(stake_usdc))
+        price = Decimal(str(quote.price))
+    except Exception:
+        return None, "invalid stake or quote price"
+
+    if stake <= 0 or price <= 0:
+        return None, "invalid stake or quote price"
+
+    tick = _safe_tick_decimal(quote.tick_size)
+    price_decimals = max(-tick.as_tuple().exponent, 1)
+    size_precision = price_decimals + 2
+    size_step = _compute_buy_size_step(price=price, price_decimals=price_decimals, size_precision=size_precision)
+
+    raw_size = stake / price
+    size = _floor_to_step(raw_size, size_step, size_precision)
+    if size <= 0:
+        return None, _format_size_skip_message(
+            stake=stake,
+            price=price,
+            required_size=size_step,
+            min_size=max(size_step, _safe_min_size_decimal(quote.min_size)),
+        )
+
+    min_size = _safe_min_size_decimal(quote.min_size)
+    if min_size > 0:
+        required_size = _ceil_to_step(min_size, size_step, size_precision)
+        if size < required_size:
+            return None, _format_size_skip_message(
+                stake=stake,
+                price=price,
+                required_size=required_size,
+                min_size=min_size,
+            )
+
+    return float(size), None
+
+
+def _safe_tick_decimal(tick_size: str) -> Decimal:
+    try:
+        tick = Decimal(str(tick_size).strip())
+    except Exception:
+        return Decimal("0.01")
+    if tick <= 0:
+        return Decimal("0.01")
+    return tick
+
+
+def _safe_min_size_decimal(min_size: float) -> Decimal:
+    try:
+        parsed = Decimal(str(min_size))
+    except Exception:
+        return Decimal("0")
+    if parsed <= 0:
+        return Decimal("0")
+    return parsed
+
+
+def _compute_buy_size_step(*, price: Decimal, price_decimals: int, size_precision: int) -> Decimal:
+    scale = 10 ** price_decimals
+    price_units = int((price * Decimal(scale)).to_integral_value(rounding=ROUND_DOWN))
+    divisor = 10 ** (price_decimals + size_precision - 2)
+    step_units = divisor // _gcd(max(price_units, 1), divisor)
+    return Decimal(step_units) / Decimal(10**size_precision)
+
+
+def _gcd(left: int, right: int) -> int:
+    while right:
+        left, right = right, left % right
+    return abs(left)
+
+
+def _floor_to_step(value: Decimal, step: Decimal, precision: int) -> Decimal:
+    if value <= 0 or step <= 0:
+        return Decimal("0")
+    units = (value / step).to_integral_value(rounding=ROUND_DOWN)
+    return (units * step).quantize(Decimal(1).scaleb(-precision), rounding=ROUND_DOWN)
+
+
+def _ceil_to_step(value: Decimal, step: Decimal, precision: int) -> Decimal:
+    if value <= 0 or step <= 0:
+        return Decimal("0")
+    units = (value / step).to_integral_value(rounding=ROUND_UP)
+    return (units * step).quantize(Decimal(1).scaleb(-precision), rounding=ROUND_DOWN)
+
+
+def _format_size_skip_message(
+    *,
+    stake: Decimal,
+    price: Decimal,
+    required_size: Decimal,
+    min_size: Decimal,
+) -> str:
+    required_notional = (required_size * price).quantize(Decimal("0.01"), rounding=ROUND_UP)
+    min_size_text = f"{min_size.normalize():f}" if min_size > 0 else f"{required_size.normalize():f}"
+    return (
+        "stake below minimum tradable size: "
+        f"stake=${float(stake):.2f}, "
+        f"price={float(price):.4f}, "
+        f"min_size={min_size_text}, "
+        f"required_stake>=${float(required_notional):.2f}"
+    )

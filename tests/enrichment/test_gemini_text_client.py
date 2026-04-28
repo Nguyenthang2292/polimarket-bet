@@ -4,7 +4,7 @@ import asyncio
 from dataclasses import dataclass
 import sys
 import types
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -404,3 +404,27 @@ async def test_generate_content_does_not_rebuild_custom_injected_client_on_dns_e
             await client.complete("prompt")
 
     build_client.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_generate_content_rebuilds_stale_owned_client_when_event_loop_is_closed() -> None:
+    primary_client = MagicMock()
+    primary_client.aio.models.generate_content = AsyncMock(side_effect=RuntimeError("Event loop is closed"))
+    rebuilt_client = _FakeClient(_Response(text="recovered after rebuild"))
+
+    with patch.object(
+        GeminiTextClient,
+        "_build_client",
+        side_effect=[primary_client, rebuilt_client],
+    ) as build_client:
+        client = GeminiTextClient(api_key="k", model="gemini-3-flash-preview")
+
+        output = await client.complete("prompt")
+
+    assert output == "recovered after rebuild"
+    assert build_client.call_count == 2
+    assert rebuilt_client.models.called_with == {
+        "model": "gemini-3-flash-preview",
+        "contents": "prompt",
+    }
+

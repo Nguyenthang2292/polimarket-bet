@@ -1,0 +1,127 @@
+from __future__ import annotations
+
+import logging
+
+from src.live_trading.telegram_bridge import TelegramBridge
+
+
+class _DummyNotifier:
+    def __init__(self) -> None:
+        self.enabled = True
+        self.calls: list[tuple[str, str]] = []
+
+    def send_async(self, text: str, *, level: str = "info") -> bool:
+        self.calls.append((text, level))
+        return True
+
+
+def test_safe_on_signal_sends_trade_notification() -> None:
+    notifier = _DummyNotifier()
+    bridge = TelegramBridge(notifier=notifier, summary_interval_sec=900.0)
+
+    bridge.safe_on_signal(
+        {
+            "phase": "EXECUTED",
+            "success": True,
+            "market_id": "mkt-1",
+            "side": "YES",
+            "stake_usdc": 12.5,
+            "confidence_score": 0.78,
+            "agreement_ratio": 0.64,
+            "order_id": "ord-1",
+            "order_status": "LIVE",
+            "summary": "order is LIVE on book",
+        }
+    )
+
+    assert notifier.calls
+    text, level = notifier.calls[-1]
+    assert level == "trade"
+    assert "[LIVE-BOT] EXECUTED" in text
+    assert "Market: mkt-1" in text
+
+
+def test_handle_log_record_dedupes_and_ignores_known_events() -> None:
+    notifier = _DummyNotifier()
+    bridge = TelegramBridge(notifier=notifier, summary_interval_sec=900.0)
+
+    record = logging.LogRecord(
+        name="src.live_trading.runtime",
+        level=logging.ERROR,
+        pathname=__file__,
+        lineno=1,
+        msg={"event": "live.fetch_failed", "market_id": "mkt-2", "error": "boom"},
+        args=(),
+        exc_info=None,
+    )
+    bridge.handle_log_record(record)
+    bridge.handle_log_record(record)
+
+    alerts = [call for call in notifier.calls if call[1] in {"warning", "error"}]
+    assert len(alerts) == 1
+    assert "live.fetch_failed" in alerts[0][0]
+
+    ignored = logging.LogRecord(
+        name="src.live_trading.runtime",
+        level=logging.WARNING,
+        pathname=__file__,
+        lineno=1,
+        msg={"event": "live.execution_failed", "market_id": "mkt-2", "error": "ignored"},
+        args=(),
+        exc_info=None,
+    )
+    bridge.handle_log_record(ignored)
+    alerts_after = [call for call in notifier.calls if call[1] in {"warning", "error"}]
+    assert len(alerts_after) == 1
+
+
+
+def test_handle_log_record_ignores_non_actionable_warning() -> None:
+    notifier = _DummyNotifier()
+    bridge = TelegramBridge(notifier=notifier, summary_interval_sec=900.0)
+
+    record = logging.LogRecord(
+        name="src.enrichment.data_gatherer",
+        level=logging.WARNING,
+        pathname=__file__,
+        lineno=1,
+        msg={
+            "event": "enrichment.pytrends_unavailable",
+            "market_id": "mkt-3",
+            "error": "Missing optional dependency 'pandas'",
+        },
+        args=(),
+        exc_info=None,
+    )
+
+    bridge.handle_log_record(record)
+
+    assert notifier.calls == []
+
+def test_summary_counters_reset_after_send() -> None:
+    notifier = _DummyNotifier()
+    bridge = TelegramBridge(notifier=notifier, summary_interval_sec=900.0)
+
+    bridge.safe_on_status({"scan_state": "SCANNING", "grok_status": "LOCKED", "gemini_status": "IDLE"})
+    bridge.safe_on_signal(
+        {
+            "phase": "ERROR",
+            "market_id": "mkt-err",
+            "error_message": "bad request",
+            "summary": "bad request",
+            "success": False,
+        }
+    )
+    bridge._send_summary()
+    bridge._send_summary()
+
+    summaries = [text for text, level in notifier.calls if level == "info" and "[LIVE-BOT] Summary" in text]
+    assert len(summaries) == 2
+    assert "Cycles started: 1" in summaries[0]
+    assert "Bus errors: 1" in summaries[0]
+    assert "Lock events: 1" in summaries[0]
+
+    assert "Cycles started: 0" in summaries[1]
+    assert "Bus errors: 0" in summaries[1]
+    assert "Lock events: 0" in summaries[1]
+

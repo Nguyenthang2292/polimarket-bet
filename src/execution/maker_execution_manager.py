@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
+from decimal import Decimal, ROUND_DOWN
 from typing import TYPE_CHECKING, Any, cast
 
 import structlog
@@ -178,7 +179,7 @@ class MakerExecutionManager:
         target = min(max(target, floor), ceiling)
         if abs(target - quote.price) < 1e-9:
             target = min(max(quote.price + tick, floor), ceiling)
-        return target
+        return _normalize_price_to_tick(target, quote.tick_size)
 
     def _current_config(self) -> MakerExecutionConfig:
         timeout = _safe_float(getattr(settings, "maker_repost_timeout_sec", None))
@@ -233,3 +234,14 @@ def _safe_int(value: Any) -> int | None:
         return int(value)
     except (TypeError, ValueError):
         return None
+
+
+def _normalize_price_to_tick(price: float, tick_size: str) -> float:
+    try:
+        tick = Decimal(str(tick_size).strip())
+    except Exception:
+        tick = Decimal("0.01")
+    if tick <= 0:
+        tick = Decimal("0.01")
+    value = Decimal(str(price))
+    return float(value.quantize(tick, rounding=ROUND_DOWN))

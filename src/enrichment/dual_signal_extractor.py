@@ -54,10 +54,15 @@ class DualSignalExtractor:
             raise gemini_result
         if isinstance(grok_result, BaseException):
             log_event = "dual_extractor.grok_failed"
+            log_fn = logger.warning
             if isinstance(grok_result, TimeoutError):
                 log_event = "dual_extractor.grok_timeout"
-            logger.warning(
+            elif isinstance(grok_result, ExtractionFailedError):
+                log_event = "dual_extractor.grok_invalid_signal"
+                log_fn = logger.info
+            log_fn(
                 log_event,
+                market_id=event.market_id,
                 error=str(grok_result),
                 timeout_sec=self._grok_extract_timeout_sec,
             )
@@ -125,3 +130,4 @@ def _penalty(delta: float) -> float:
     if delta < 0.35:
         return 0.15
     return 0.25
+

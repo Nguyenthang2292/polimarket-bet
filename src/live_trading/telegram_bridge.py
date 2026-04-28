@@ -1,0 +1,408 @@
+from __future__ import annotations
+
+import asyncio
+import logging
+import threading
+import time
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Any
+
+from src.gui.event_bus import AppEventBus
+from src.notifications import TelegramNotifier
+
+_TRADE_PHASES: set[str] = {"EXECUTED", "FILLED", "ACCEPTED"}
+_LOG_EVENT_IGNORE: set[str] = {
+    "live.enrichment_failed",
+    "live.execution_failed",
+    "telegram_send_failed",
+}
+_LOG_EVENT_ALLOW: set[str] = {
+    "live.runtime_cycle_failed",
+    "live.fetch_failed",
+    "live.dynamo_reader_failed",
+    "headless.dynamo_reader_unavailable",
+    "headless.open_orders_fetcher_unavailable",
+    "live.iching_filter_failed",
+}
+_LOG_LOGGER_PREFIX_IGNORE: tuple[str, ...] = (
+    "src.notifications.telegram",
+    "src.live_trading.telegram_bridge",
+)
+
+
+@dataclass(slots=True)
+class _SummarySnapshot:
+    cycles_started: int
+    trades_executed: int
+    total_stake_usdc: float
+    bus_errors: int
+    runtime_log_errors: int
+    lock_events: int
+
+
+class TelegramLogHandler(logging.Handler):
+    """Root logger handler forwarding runtime warning/error logs to TelegramBridge."""
+
+    def __init__(self, bridge: TelegramBridge) -> None:
+        super().__init__(level=logging.WARNING)
+        self._bridge = bridge
+
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            self._bridge.handle_log_record(record)
+        except Exception:
+            # Never fail logging pipeline because of Telegram forwarding.
+            return
+
+
+class TelegramBridge:
+    """Forward live trading events and runtime logs to Telegram."""
+
+    def __init__(
+        self,
+        notifier: TelegramNotifier,
+        *,
+        summary_interval_sec: float = 900.0,
+        dynamo_reader: Any | None = None,
+    ) -> None:
+        self._notifier = notifier
+        self._summary_interval_sec = max(float(summary_interval_sec), 1.0)
+        self._dynamo_reader = dynamo_reader
+
+        self._lock = threading.Lock()
+        self._log_handler: TelegramLogHandler | None = None
+        self._attached = False
+        self._shutdown_expected = False
+
+        self._started_at = time.monotonic()
+        self._cycles_started = 0
+        self._trades_executed = 0
+        self._total_stake_usdc = 0.0
+        self._bus_errors = 0
+        self._runtime_log_errors = 0
+        self._lock_events = 0
+
+        self._dedupe_ttl_sec = 60.0
+        self._dedupe_seen: dict[str, float] = {}
+
+    def attach(self, bus: AppEventBus) -> None:
+        if self._attached:
+            return
+        bus.subscribe("LIVE_SIGNAL_EVENT", self.safe_on_signal)
+        bus.subscribe("LIVE_STATUS", self.safe_on_status)
+        self._attached = True
+
+    def install_log_handler(self) -> None:
+        if self._log_handler is not None:
+            return
+        handler = TelegramLogHandler(self)
+        logging.getLogger().addHandler(handler)
+        self._log_handler = handler
+
+    def uninstall_log_handler(self) -> None:
+        handler = self._log_handler
+        if handler is None:
+            return
+        logging.getLogger().removeHandler(handler)
+        self._log_handler = None
+
+    def mark_shutdown_expected(self) -> None:
+        self._shutdown_expected = True
+
+    async def run_summary_loop(self, stop_event: asyncio.Event) -> None:
+        while not stop_event.is_set():
+            try:
+                await asyncio.wait_for(stop_event.wait(), timeout=self._summary_interval_sec)
+            except TimeoutError:
+                self._send_summary()
+                continue
+            break
+
+    def safe_on_signal(self, payload: dict[str, Any] | None) -> None:
+        try:
+            self._on_signal(payload)
+        except Exception:
+            logging.getLogger(__name__).exception("headless.telegram_bridge_signal_handler_failed")
+
+    def safe_on_status(self, payload: dict[str, Any] | None) -> None:
+        try:
+            self._on_status(payload)
+        except Exception:
+            logging.getLogger(__name__).exception("headless.telegram_bridge_status_handler_failed")
+
+    def handle_log_record(self, record: logging.LogRecord) -> None:
+        level = str(record.levelname or "").lower()
+        if level not in {"warning", "error", "critical"}:
+            return
+
+        logger_name = str(record.name or "")
+        if any(logger_name.startswith(prefix) for prefix in _LOG_LOGGER_PREFIX_IGNORE):
+            return
+
+        event, market_id, error_text = self._extract_log_fields(record)
+        if event in _LOG_EVENT_IGNORE:
+            return
+        if record.levelno < logging.CRITICAL and event not in _LOG_EVENT_ALLOW:
+            return
+
+        dedupe_key = f"log|{level}|{logger_name}|{event}|{market_id}|{error_text}"
+        if not self._should_emit_dedup(dedupe_key):
+            return
+
+        with self._lock:
+            self._runtime_log_errors += 1
+
+        text = self._format_runtime_error(
+            event=event or "(message)",
+            market_id=market_id,
+            error_text=error_text,
+        )
+        self._notifier.send_async(text, level="error" if level in {"error", "critical"} else "warning")
+
+    def _on_signal(self, payload: dict[str, Any] | None) -> None:
+        if not isinstance(payload, Mapping):
+            return
+
+        phase = str(payload.get("phase") or "").upper()
+        success = bool(payload.get("success"))
+        if phase in _TRADE_PHASES and success:
+            stake = self._as_float(payload.get("stake_usdc"))
+            with self._lock:
+                self._trades_executed += 1
+                self._total_stake_usdc += max(stake, 0.0)
+            self._notifier.send_async(self._format_trade(payload), level="trade")
+            return
+
+        if phase == "ERROR":
+            with self._lock:
+                self._bus_errors += 1
+            self._notifier.send_async(self._format_bus_error(payload), level="error")
+
+    def _on_status(self, payload: dict[str, Any] | None) -> None:
+        if not isinstance(payload, Mapping):
+            return
+
+        scan_state = str(payload.get("scan_state") or "").upper()
+        grok_status = str(payload.get("grok_status") or "").upper()
+        gemini_status = str(payload.get("gemini_status") or "").upper()
+        engine_state = str(payload.get("engine_state") or "").upper()
+
+        with self._lock:
+            if scan_state == "SCANNING":
+                self._cycles_started += 1
+            if grok_status == "LOCKED" or gemini_status == "LOCKED":
+                self._lock_events += 1
+
+        if engine_state == "ERROR":
+            self._notifier.send_async(self._format_status_alert(payload), level="error")
+        elif engine_state == "STOPPED" and not self._shutdown_expected:
+            self._notifier.send_async(self._format_status_alert(payload), level="warning")
+
+    def _send_summary(self) -> None:
+        balance_usdc, open_positions = self._fetch_balance_and_positions()
+        snapshot = self._consume_summary_snapshot()
+        uptime = self._format_uptime()
+        text = self._format_summary(
+            snapshot=snapshot,
+            balance_usdc=balance_usdc,
+            open_positions=open_positions,
+            uptime=uptime,
+        )
+        self._notifier.send_async(text, level="info")
+
+    def _fetch_balance_and_positions(self) -> tuple[float | None, int | None]:
+        reader = self._dynamo_reader
+        if reader is None:
+            return None, None
+
+        balance_usdc: float | None = None
+        open_positions_count: int | None = None
+
+        try:
+            balance_info = reader.get_account_balance_allowance()
+            if isinstance(balance_info, Mapping):
+                balance_raw = balance_info.get("account_balance")
+                if balance_raw is not None:
+                    balance_usdc = self._as_float(balance_raw)
+        except Exception:
+            logging.getLogger(__name__).warning("headless.telegram_bridge_balance_fetch_failed")
+
+        try:
+            positions = reader.get_open_positions()
+            open_positions_count = len(positions or [])
+        except Exception:
+            logging.getLogger(__name__).warning("headless.telegram_bridge_positions_fetch_failed")
+
+        return balance_usdc, open_positions_count
+
+    def _consume_summary_snapshot(self) -> _SummarySnapshot:
+        with self._lock:
+            snapshot = _SummarySnapshot(
+                cycles_started=self._cycles_started,
+                trades_executed=self._trades_executed,
+                total_stake_usdc=self._total_stake_usdc,
+                bus_errors=self._bus_errors,
+                runtime_log_errors=self._runtime_log_errors,
+                lock_events=self._lock_events,
+            )
+            self._cycles_started = 0
+            self._trades_executed = 0
+            self._total_stake_usdc = 0.0
+            self._bus_errors = 0
+            self._runtime_log_errors = 0
+            self._lock_events = 0
+            return snapshot
+
+    def _extract_log_fields(self, record: logging.LogRecord) -> tuple[str, str, str]:
+        # structlog records routed through stdlib store the event_dict in
+        # record._record (set by ProcessorFormatter.wrap_for_formatter);
+        # record.msg is set to "" in that path.
+        _structlog_record = getattr(record, "_record", None)
+        msg: Any = _structlog_record if isinstance(_structlog_record, Mapping) else record.msg
+
+        event = ""
+        market_id = ""
+        error_text = ""
+
+        if isinstance(msg, Mapping):
+            event = str(msg.get("event") or "").strip()
+            market_id = str(msg.get("market_id") or "").strip()
+            error_raw = msg.get("error") or msg.get("error_message")
+            if error_raw is not None:
+                error_text = str(error_raw).strip()
+
+        if not event:
+            event = str(getattr(record, "event", "") or "").strip()
+        if not event:
+            event = record.getMessage().strip()
+        if not error_text and record.exc_info:
+            error_text = str(record.exc_info[1]).strip() if record.exc_info[1] is not None else ""
+        return event, market_id, error_text
+
+    def _should_emit_dedup(self, key: str) -> bool:
+        now = time.monotonic()
+        with self._lock:
+            stale_keys = [k for k, ts in self._dedupe_seen.items() if now - ts >= self._dedupe_ttl_sec]
+            for stale in stale_keys:
+                self._dedupe_seen.pop(stale, None)
+
+            last_seen = self._dedupe_seen.get(key)
+            if last_seen is not None and (now - last_seen) < self._dedupe_ttl_sec:
+                return False
+            self._dedupe_seen[key] = now
+            return True
+
+    def _format_trade(self, payload: Mapping[str, Any]) -> str:
+        phase = str(payload.get("phase") or "").upper()
+        market_id = str(payload.get("market_id") or "-")
+        side = str(payload.get("side") or "-").upper()
+        stake = self._as_float(payload.get("stake_usdc"))
+        confidence = payload.get("confidence_score")
+        agreement = payload.get("agreement_ratio")
+        order_id = str(payload.get("order_id") or "-")
+        order_status = str(payload.get("order_status") or "-")
+        summary = str(payload.get("summary") or "-")
+
+        lines = [
+            f"[LIVE-BOT] {phase}",
+            f"Market: {market_id}",
+            f"Side: {side}",
+            f"Stake: ${stake:.2f}",
+        ]
+        if confidence is not None:
+            lines.append(f"Confidence: {self._as_float(confidence):.2f}")
+        if agreement is not None:
+            lines.append(f"Agreement: {self._as_float(agreement):.2f}")
+        lines.extend(
+            [
+                f"Order: {order_id}",
+                f"Status: {order_status}",
+                f"Summary: {summary}",
+            ]
+        )
+        return "\n".join(lines)
+
+    def _format_bus_error(self, payload: Mapping[str, Any]) -> str:
+        market_id = str(payload.get("market_id") or "-")
+        summary = str(payload.get("summary") or "").strip()
+        error = str(payload.get("error_message") or summary or "unknown error").strip()
+        return "\n".join(
+            [
+                "[LIVE-BOT] Runtime error",
+                "Event: LIVE_SIGNAL_EVENT.ERROR",
+                f"Market: {market_id}",
+                f"Error: {error}",
+            ]
+        )
+
+    def _format_status_alert(self, payload: Mapping[str, Any]) -> str:
+        return "\n".join(
+            [
+                "[LIVE-BOT] Engine status alert",
+                f"Engine: {str(payload.get('engine_state') or '-').upper()}",
+                f"Scan: {str(payload.get('scan_state') or '-').upper()}",
+                f"Grok: {str(payload.get('grok_status') or '-').upper()}",
+                f"Gemini: {str(payload.get('gemini_status') or '-').upper()}",
+            ]
+        )
+
+    def _format_runtime_error(
+        self,
+        *,
+        event: str,
+        market_id: str,
+        error_text: str,
+    ) -> str:
+        lines = [
+            "[LIVE-BOT] Runtime error",
+            f"Event: {event}",
+        ]
+        if market_id:
+            lines.append(f"Market: {market_id}")
+        if error_text:
+            lines.append(f"Error: {error_text}")
+        return "\n".join(lines)
+
+    def _format_summary(
+        self,
+        *,
+        snapshot: _SummarySnapshot,
+        balance_usdc: float | None,
+        open_positions: int | None,
+        uptime: str,
+    ) -> str:
+        timestamp = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime())
+        balance_text = f"${balance_usdc:,.2f} USDC" if balance_usdc is not None else "N/A"
+        open_positions_text = str(open_positions) if open_positions is not None else "N/A"
+        total_errors = snapshot.bus_errors + snapshot.runtime_log_errors
+        return "\n".join(
+            [
+                f"[LIVE-BOT] Summary - {timestamp}",
+                "",
+                f"Cycles started: {snapshot.cycles_started}",
+                f"Trades executed: {snapshot.trades_executed}",
+                f"Total stake: ${snapshot.total_stake_usdc:.2f}",
+                f"Bus errors: {snapshot.bus_errors}",
+                f"Runtime log errors: {snapshot.runtime_log_errors}",
+                f"Total errors: {total_errors}",
+                f"Lock events: {snapshot.lock_events}",
+                f"Balance: {balance_text}",
+                f"Open positions: {open_positions_text}",
+                f"Uptime: {uptime}",
+            ]
+        )
+
+    def _format_uptime(self) -> str:
+        elapsed = max(int(time.monotonic() - self._started_at), 0)
+        hours, rem = divmod(elapsed, 3600)
+        minutes, _ = divmod(rem, 60)
+        return f"{hours}h {minutes}m"
+
+    @staticmethod
+    def _as_float(value: Any) -> float:
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return 0.0
+

@@ -406,3 +406,40 @@ async def test_process_with_dual_extractor_is_event_bus_telemetry_compatible() -
 
     assert extractor.gemini_client is wrapped_client
     assert gemini_extractor.gemini_client is wrapped_client
+
+
+@pytest.mark.asyncio
+async def test_grok_invalid_signal_logs_info_and_returns_gemini() -> None:
+    gemini_signal = _sig(predicted_yes_probability=0.62, confidence_score=0.77)
+    gemini_extractor = MagicMock(spec=SignalExtractor)
+    gemini_extractor.extract = AsyncMock(return_value=gemini_signal)
+
+    grok_client = MagicMock()
+    grok_client.get_latest_model = AsyncMock(return_value="grok-3")
+    grok_client.chat_complete_with_tools = AsyncMock(return_value="narrative")
+    grok_client.chat_complete = AsyncMock(return_value='{"ignored": true}')
+
+    extractor = DualSignalExtractor(
+        gemini_extractor=gemini_extractor,
+        grok_client=grok_client,
+    )
+
+    with (
+        patch(
+            "src.enrichment.dual_signal_extractor.SignalExtractor._parse_signal_payload",
+            return_value={"agreement_ratio": -1.0, "confidence_score": 2.0},
+        ),
+        patch(
+            "src.enrichment.dual_signal_extractor.SignalExtractor._is_valid_signal",
+            return_value=False,
+        ),
+        patch("src.enrichment.dual_signal_extractor.logger.info") as info_mock,
+        patch("src.enrichment.dual_signal_extractor.logger.warning") as warning_mock,
+    ):
+        result = await extractor.extract(_gathered(), _event())
+
+    assert result is gemini_signal
+    info_mock.assert_called_once()
+    assert info_mock.call_args.args[0] == "dual_extractor.grok_invalid_signal"
+    warning_mock.assert_not_called()
+

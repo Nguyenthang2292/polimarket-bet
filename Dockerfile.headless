@@ -1,0 +1,16 @@
+FROM python:3.12-slim
+
+WORKDIR /app
+
+ENV PYTHONUNBUFFERED=1
+ENV PYTHONDONTWRITEBYTECODE=1
+
+RUN pip install --no-cache-dir uv==0.4.29
+
+COPY requirements-headless.txt ./
+RUN uv pip install --system --no-cache -r requirements-headless.txt
+
+COPY src/ ./src/
+COPY control_config.yaml ./control_config.yaml
+
+CMD ["python", "-m", "src.live_trading.headless"]
