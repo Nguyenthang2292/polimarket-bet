@@ -77,6 +77,22 @@ class Settings(BaseSettings):
     provider_mesh_breaker_open_cooldown_seconds: int = 20
     provider_mesh_breaker_half_open_probe_requests: int = 2
 
+    # Provider API Circuit Breaker (for account-wide failures like quota/billing/auth)
+    provider_operator_circuit_ttl_sec: float = 3600.0
+    provider_transient_circuit_ttl_sec: float = 0.0
+    provider_circuit_alert_ttl_sec: float = 3600.0
+    grok_disable_on_operator_error: bool = True
+    gemini_disable_on_operator_error: bool = True
+    skip_new_enrichment_when_open_orders: bool = True
+
+    # Backward-compatible legacy flags
+    provider_circuit_enabled: bool = True
+    provider_circuit_grok_operator_ttl_sec: float = 3600.0
+    provider_circuit_gemini_operator_ttl_sec: float = 3600.0
+    provider_circuit_serp_operator_ttl_sec: float = 3600.0
+    provider_circuit_transient_ttl_sec: float = 0.0
+    provider_circuit_open_order_gate_enabled: bool = True
+
     # Sportradar (true live state verification for Find Live Bets)
     sportradar_api_key: str = ""
     sportradar_access_level: str = "trial"

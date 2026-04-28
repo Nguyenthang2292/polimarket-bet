@@ -99,6 +99,7 @@ def _build_enrichment_service():
     from src.enrichment.serp_client import SerpApiClient
     from src.enrichment.dual_signal_extractor import DualSignalExtractor
     from src.enrichment.signal_extractor import SignalExtractor
+    from src.enrichment.provider_breaker_instances import build_circuit_breaker
 
     class _NullPublisher:
         def publish(self, _event: object) -> None:
@@ -132,6 +133,8 @@ def _build_enrichment_service():
         alpha_api_key=settings.google_trends_alpha_api_key,
         alpha_bearer_token=settings.google_trends_alpha_bearer_token,
     )
+    provider_circuit = build_circuit_breaker() if settings.provider_circuit_enabled else None
+
     data_gatherer = DataGatherer(
         serp_client=serp_client,
         grok_client=grok_client,
@@ -140,12 +143,17 @@ def _build_enrichment_service():
         grok_search_max_results=settings.grok_search_max_results,
         serp_min_results_for_primary=settings.serpapi_min_results_for_primary,
         serp_min_relevance_for_primary=settings.serpapi_min_relevance_for_primary,
+        provider_circuit=provider_circuit,
     )
-    gemini_extractor = SignalExtractor(gemini_client=gemini_client)
+    gemini_extractor = SignalExtractor(
+        gemini_client=gemini_client,
+        provider_circuit=provider_circuit,
+    )
     extractor = DualSignalExtractor(
         gemini_extractor=gemini_extractor,
         grok_client=grok_client,
         grok_search_max_results=settings.grok_search_max_results,
+        provider_circuit=provider_circuit,
     )
     return EnrichmentService(
         data_gatherer=data_gatherer,
@@ -155,6 +163,7 @@ def _build_enrichment_service():
         event_bus=None,
         signal_cache_ttl_sec=settings.signal_cache_ttl_sec,
         enrichment_backoff_ttl_sec=settings.enrichment_backoff_ttl_sec,
+        provider_circuit=provider_circuit,
     )
 
 
@@ -253,12 +262,14 @@ async def main(
             market_limit=settings.paper_scan_market_limit,
             execution_market_cooldown_ttl_sec=settings.execution_market_cooldown_ttl_sec,
             execution_transient_cooldown_ttl_sec=settings.execution_transient_cooldown_ttl_sec,
+            provider_circuit=getattr(enrichment_service, "provider_circuit", None),
         )
         if notifier is not None and notifier.enabled:
             bridge = TelegramBridge(
                 notifier=notifier,
                 summary_interval_sec=float(os.getenv("TELEGRAM_SUMMARY_INTERVAL_SEC", "900")),
                 dynamo_reader=dynamo_reader,
+                provider_circuit_alert_ttl_sec=settings.provider_circuit_alert_ttl_sec,
             )
             bridge.attach(bus)
             bridge.install_log_handler()

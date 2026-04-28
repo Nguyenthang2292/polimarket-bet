@@ -1,0 +1,200 @@
+"""Provider API Circuit Breaker for expensive account-wide provider failures.
+
+Provides circuit state management for Grok and Gemini providers with operator
+(billing/quota/auth) error detection and recovery timing.
+
+Architecture:
+- ProviderCircuitBreaker: Manages circuit state per provider
+- ProviderCircuitState: Immutable state snapshot (reason, retry_at, alert_key)
+- Classification: detect operator errors from exceptions and http status codes
+- Exceptions: ProviderCircuitOpenError, AllProvidersCircuitOpenError
+"""
+
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass
+from typing import Literal
+
+ProviderName = Literal["grok", "gemini"]
+CircuitKind = Literal["operator", "transient"]
+
+_PROVIDER_OPERATOR_MARKERS = (
+    "billing",
+    "balance",
+    "credit",
+    "credits",
+    "exhausted",
+    "insufficient quota",
+    "monthly spending limit",
+    "payment",
+    "quota",
+    "resource has been exhausted",
+    "spend limit",
+    "spending limit",
+    "unauthorized",
+    "invalid api key",
+    "forbidden",
+)
+
+
+@dataclass(frozen=True)
+class ProviderCircuitState:
+    """Immutable snapshot of circuit state."""
+
+    provider: ProviderName
+    kind: CircuitKind
+    reason: str
+    detail: str | None
+    opened_at: float
+    retry_at: float
+    alert_key: str
+
+
+class ProviderCircuitBreaker:
+    """Manages provider-wide circuit state for expensive API providers.
+
+    Circuit opens when an operator error (quota, billing, auth) is detected.
+    Circuit closes automatically after the configured TTL (default 3600s).
+    """
+
+    def __init__(
+        self,
+        *,
+        operator_ttl_sec: float = 3600.0,
+        transient_ttl_sec: float = 0.0,
+    ) -> None:
+        self._operator_ttl = max(float(operator_ttl_sec), 0.0)
+        self._transient_ttl = max(float(transient_ttl_sec), 0.0)
+        self._states: dict[ProviderName, ProviderCircuitState] = {}
+
+    def get(self, provider: ProviderName) -> ProviderCircuitState | None:
+        """Get current circuit state, or None if expired/closed."""
+        state = self._states.get(provider)
+        if state is None:
+            return None
+        if time.monotonic() >= state.retry_at:
+            self._states.pop(provider, None)
+            return None
+        return state
+
+    def is_open(self, provider: ProviderName) -> bool:
+        """Check if circuit is currently open."""
+        return self.get(provider) is not None
+
+    def open(
+        self,
+        provider: ProviderName,
+        *,
+        kind: CircuitKind,
+        reason: str,
+        detail: str | None = None,
+    ) -> ProviderCircuitState | None:
+        """Open circuit for the given provider.
+
+        Returns the new state, or None if the circuit is disabled (TTL <= 0).
+        Overwrites existing state without extending TTL.
+        """
+        ttl = self._operator_ttl if kind == "operator" else self._transient_ttl
+        if ttl <= 0:
+            return None
+
+        now = time.monotonic()
+        state = ProviderCircuitState(
+            provider=provider,
+            kind=kind,
+            reason=reason,
+            detail=detail,
+            opened_at=now,
+            retry_at=now + ttl,
+            alert_key=f"provider_circuit|{provider}|{kind}|{reason}",
+        )
+        self._states[provider] = state
+        return state
+
+    def retry_after_sec(self, provider: ProviderName) -> float | None:
+        """Get seconds until retry is possible, or None if closed."""
+        state = self.get(provider)
+        if state is None:
+            return None
+        return max(state.retry_at - time.monotonic(), 0.0)
+
+
+class ProviderCircuitOpenError(Exception):
+    """Raised when a provider circuit is open and cannot serve requests."""
+
+    def __init__(self, provider: ProviderName, state: ProviderCircuitState) -> None:
+        self.provider = provider
+        self.state = state
+        super().__init__(f"{provider} circuit open: {state.reason}")
+
+
+class AllProvidersCircuitOpenError(Exception):
+    """Raised when all required providers have open circuits."""
+
+    def __init__(self, states: dict[ProviderName, ProviderCircuitState]) -> None:
+        self.states = states
+        providers = ",".join(sorted(states))
+        reasons = ",".join(
+            f"{name}={state.reason}" for name, state in sorted(states.items())
+        )
+        super().__init__(
+            f"all provider circuits open: providers={providers}; reasons={reasons}"
+        )
+
+
+def classify_provider_operator_reason(exc: BaseException) -> str:
+    """Classify an exception to a provider operator failure reason.
+
+    Returns one of: "auth", "billing", "quota", "rate_limit", "resource_exhausted", "operator_error"
+    """
+    status_code = _extract_status_code(exc)
+    text = str(exc).lower()
+
+    if status_code in {401, 403} or any(
+        marker in text
+        for marker in ("unauthorized", "invalid api key", "forbidden", "permission denied")
+    ):
+        return "auth"
+    if status_code == 402 or any(
+        marker in text
+        for marker in (
+            "billing",
+            "payment",
+            "balance",
+            "spend limit",
+            "spending limit",
+        )
+    ):
+        return "billing"
+    if any(marker in text for marker in ("resource has been exhausted", "exhausted")):
+        return "resource_exhausted"
+    if status_code == 429 or "rate limit" in text or "too many requests" in text:
+        return "rate_limit"
+    if any(marker in text for marker in ("quota", "credit", "credits", "insufficient quota")):
+        return "quota"
+    return "operator_error"
+
+
+def is_provider_operator_error(exc: BaseException) -> bool:
+    """Check if an exception represents a provider operator (account-wide) error.
+
+    Operator errors are usually auth/billing/quota issues that affect the whole account,
+    not just one request or market.
+    """
+    status_code = _extract_status_code(exc)
+    if status_code in {401, 402, 403, 429}:
+        return True
+    text = str(exc).lower()
+    return any(marker in text for marker in _PROVIDER_OPERATOR_MARKERS)
+
+
+def _extract_status_code(exc: BaseException) -> int | None:
+    """Extract HTTP status code from exception."""
+    for attr in ("status_code", "status"):
+        value = getattr(exc, attr, None)
+        if isinstance(value, int):
+            return value
+    response = getattr(exc, "response", None)
+    value = getattr(response, "status_code", None)
+    return value if isinstance(value, int) else None

@@ -11,6 +11,10 @@ import structlog
 
 from src.enrichment.data_gatherer import DataGatherer, GatheredData
 from src.enrichment.exceptions import DataGatheringError, ExtractionFailedError
+from src.enrichment.provider_circuit import (
+    ProviderCircuitBreaker,
+    ProviderCircuitState,
+)
 from src.enrichment.provider_mesh.models import DegradeMetadata
 from src.enrichment.signal_extractor import SignalExtractor
 from src.events.schemas import EnrichedSignalEvent, MarketCandidateEvent, utc_now
@@ -89,12 +93,14 @@ class EnrichmentService:
         event_bus: Any | None = None,
         signal_cache_ttl_sec: float = 300.0,
         enrichment_backoff_ttl_sec: float = 120.0,
+        provider_circuit: ProviderCircuitBreaker | None = None,
     ):
         self.data_gatherer: Any = data_gatherer
         self.extractor = extractor
         self.publisher: Any = publisher
         self.table = table
         self._event_bus = event_bus
+        self.provider_circuit = provider_circuit or ProviderCircuitBreaker(operator_ttl_sec=0)
         self._signal_cache_ttl = max(float(signal_cache_ttl_sec), 0.0)
         self._signal_cache: dict[str, tuple[dict[str, Any], float]] = {}
         self._enrichment_backoff_ttl = max(float(enrichment_backoff_ttl_sec), 0.0)
@@ -121,6 +127,10 @@ class EnrichmentService:
             backoff = self._get_enrichment_backoff(event.market_id)
             if backoff is not None:
                 return self._make_backoff_error_event(event.market_id, backoff)
+
+            circuit_preflight = self._make_provider_circuit_preflight_error(event.market_id)
+            if circuit_preflight is not None:
+                return circuit_preflight
 
             try:
                 gathered = await self.data_gatherer.gather(event)
@@ -262,6 +272,53 @@ class EnrichmentService:
             ),
             degraded=True,
             missing_sources=["enrichment_backoff"],
+            penalty_applied=0.0,
+            fallback_used=True,
+        )
+
+    def _make_provider_circuit_preflight_error(self, market_id: str) -> EnrichedSignalEvent | None:
+        grok_state = self.provider_circuit.get("grok")
+        gemini_state = self.provider_circuit.get("gemini")
+        if grok_state is None or gemini_state is None:
+            return None
+
+        logger.info(
+            "enrich_only.provider_circuit_preflight_blocked",
+            market_id=market_id,
+            grok_reason=grok_state.reason,
+            gemini_reason=gemini_state.reason,
+        )
+        return self._make_provider_circuit_error_event(
+            market_id=market_id,
+            grok_state=grok_state,
+            gemini_state=gemini_state,
+        )
+
+    def _make_provider_circuit_error_event(
+        self,
+        *,
+        market_id: str,
+        grok_state: ProviderCircuitState,
+        gemini_state: ProviderCircuitState,
+    ) -> EnrichedSignalEvent:
+        grok_retry_after_sec = self.provider_circuit.retry_after_sec("grok")
+        gemini_retry_after_sec = self.provider_circuit.retry_after_sec("gemini")
+        return EnrichedSignalEvent(
+            market_id=market_id,
+            enrichment_status="error",
+            enrichment_source=None,
+            agreement_ratio=None,
+            confidence_score=None,
+            predicted_yes_probability=None,
+            source_quality=None,
+            raw_payload_ref=None,
+            raw_analysis=(
+                "provider circuits active; "
+                f"grok={grok_state.reason} retry_after={grok_retry_after_sec or 0.0:.1f}s; "
+                f"gemini={gemini_state.reason} retry_after={gemini_retry_after_sec or 0.0:.1f}s"
+            ),
+            degraded=True,
+            missing_sources=["grok_operator_circuit", "gemini_operator_circuit"],
             penalty_applied=0.0,
             fallback_used=True,
         )

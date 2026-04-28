@@ -3,13 +3,25 @@ from __future__ import annotations
 from dataclasses import dataclass
 import json
 import re
+import time
 from typing import Any, cast
 
+import structlog
+
+from src.config import settings
 from src.enrichment.data_gatherer import GatheredData
 from src.enrichment.exceptions import ExtractionFailedError
 from src.enrichment.gemini_text_client import GeminiTextClient
 from src.enrichment.prompt_builder import MarketPromptBuilder
+from src.enrichment.provider_circuit import (
+    ProviderCircuitBreaker,
+    ProviderCircuitOpenError,
+    classify_provider_operator_reason,
+    is_provider_operator_error,
+)
 from src.events.schemas import MarketCandidateEvent
+
+logger = structlog.get_logger()
 
 
 @dataclass(frozen=True)
@@ -21,10 +33,19 @@ class ExtractedSignal:
 
 
 class SignalExtractor:
-    def __init__(self, gemini_client: GeminiTextClient):
+    def __init__(
+        self,
+        gemini_client: GeminiTextClient,
+        provider_circuit: ProviderCircuitBreaker | None = None,
+    ):
         self.gemini_client = gemini_client
+        self.provider_circuit = provider_circuit or ProviderCircuitBreaker(operator_ttl_sec=0)
 
     async def extract(self, gathered_data: GatheredData, event: MarketCandidateEvent) -> ExtractedSignal:
+        state = self.provider_circuit.get("gemini")
+        if state is not None:
+            raise ProviderCircuitOpenError(provider="gemini", state=state)
+
         try:
             synthesis_prompt = MarketPromptBuilder.build_synthesis_prompt(
                 event=event,
@@ -35,6 +56,22 @@ class SignalExtractor:
             )
             narrative = await self.gemini_client.complete(synthesis_prompt)
         except Exception as exc:
+            if bool(settings.gemini_disable_on_operator_error) and is_provider_operator_error(exc):
+                state = self.provider_circuit.open(
+                    "gemini",
+                    kind="operator",
+                    reason=classify_provider_operator_reason(exc),
+                    detail=str(exc),
+                )
+                if state is not None:
+                    logger.error(
+                        "provider_circuit.opened",
+                        provider="gemini",
+                        kind=state.kind,
+                        reason=state.reason,
+                        retry_after_sec=max(state.retry_at - time.monotonic(), 0.0),
+                        error=str(exc),
+                    )
             raise ExtractionFailedError("Gemini synthesis failed") from exc
 
         try:
@@ -43,6 +80,22 @@ class SignalExtractor:
             payload = await self.gemini_client.complete(extraction_prompt)
             parsed_signal = self._parse_signal_payload(payload)
         except Exception as exc:
+            if bool(settings.gemini_disable_on_operator_error) and is_provider_operator_error(exc):
+                state = self.provider_circuit.open(
+                    "gemini",
+                    kind="operator",
+                    reason=classify_provider_operator_reason(exc),
+                    detail=str(exc),
+                )
+                if state is not None:
+                    logger.error(
+                        "provider_circuit.opened",
+                        provider="gemini",
+                        kind=state.kind,
+                        reason=state.reason,
+                        retry_after_sec=max(state.retry_at - time.monotonic(), 0.0),
+                        error=str(exc),
+                    )
             raise ExtractionFailedError("Gemini extraction failed") from exc
 
         if not self._is_valid_signal(parsed_signal):

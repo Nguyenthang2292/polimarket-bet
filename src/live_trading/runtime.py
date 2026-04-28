@@ -11,9 +11,12 @@ import structlog
 from src.config import settings
 from src.db.models import RiskProfileConfig
 from src.enrichment.data_gatherer import DataGatherer
+from src.enrichment.dual_signal_extractor import DualSignalExtractor
 from src.enrichment.enrichment_service import EnrichmentService
 from src.enrichment.gemini_text_client import GeminiTextClient
 from src.enrichment.grok_client import GrokClient
+from src.enrichment.provider_breaker_instances import build_circuit_breaker
+from src.enrichment.provider_circuit import ProviderCircuitBreaker
 from src.enrichment.pytrends_adapter import PyTrendsAdapter
 from src.enrichment.serp_client import SerpApiClient
 from src.enrichment.signal_extractor import SignalExtractor
@@ -139,6 +142,7 @@ def _load_profile(profile_name: str) -> RiskProfileConfig:
 
 
 def _build_default_enrichment_service() -> EnrichmentService:
+    provider_circuit = build_circuit_breaker() if settings.provider_circuit_enabled else None
     grok_client = GrokClient(
         api_key=settings.grok_api_key,
         base_url=settings.grok_base_url,
@@ -170,8 +174,18 @@ def _build_default_enrichment_service() -> EnrichmentService:
         grok_search_max_results=settings.grok_search_max_results,
         serp_min_results_for_primary=settings.serpapi_min_results_for_primary,
         serp_min_relevance_for_primary=settings.serpapi_min_relevance_for_primary,
+        provider_circuit=provider_circuit,
     )
-    extractor = SignalExtractor(gemini_client=gemini_client)
+    gemini_extractor = SignalExtractor(
+        gemini_client=gemini_client,
+        provider_circuit=provider_circuit,
+    )
+    extractor = DualSignalExtractor(
+        gemini_extractor=gemini_extractor,
+        grok_client=grok_client,
+        grok_search_max_results=settings.grok_search_max_results,
+        provider_circuit=provider_circuit,
+    )
     return EnrichmentService(
         data_gatherer=data_gatherer,
         extractor=extractor,
@@ -180,6 +194,7 @@ def _build_default_enrichment_service() -> EnrichmentService:
         event_bus=None,
         signal_cache_ttl_sec=settings.signal_cache_ttl_sec,
         enrichment_backoff_ttl_sec=settings.enrichment_backoff_ttl_sec,
+        provider_circuit=provider_circuit,
     )
 
 
@@ -234,6 +249,7 @@ class LiveTradingRuntime:
         market_limit: int = DEFAULT_MARKET_LIMIT,
         execution_market_cooldown_ttl_sec: float = 300.0,
         execution_transient_cooldown_ttl_sec: float = 60.0,
+        provider_circuit: ProviderCircuitBreaker | None = None,
     ) -> None:
         self._bus = bus
         self._dynamo_reader = dynamo_reader
@@ -251,6 +267,7 @@ class LiveTradingRuntime:
         self._execution_transient_cooldown_ttl = max(float(execution_transient_cooldown_ttl_sec), 0.0)
         self._execution_cooldown: dict[str, _ExecutionCooldownState] = {}
         self._execution_circuit_reason: str | None = None
+        self._provider_circuit = provider_circuit
         self._scan_enabled = False
         self._stop_event = threading.Event()
         self._wake_event = threading.Event()
@@ -442,21 +459,30 @@ class LiveTradingRuntime:
         # authoritative source for open orders. Pass the DynamoDB count only as
         # a fallback when no API counter is available, to avoid stale DynamoDB
         # records (state=OPEN but already settled on-chain) causing false locks.
+        open_orders_count = max(int(open_position_count), 0)
+        if self._open_position_counter is not None:
+            try:
+                open_orders_count = max(open_orders_count, max(int(self._open_position_counter()), 0))
+            except Exception as exc:
+                logger.warning("live.open_orders_counter_failed", error=str(exc))
+
         lock_state = evaluate_signal_api_lock(
-            open_position_count=open_position_count if self._open_position_counter is None else None,
-            counter=self._open_position_counter,
+            open_position_count=open_orders_count,
+            counter=None,
         )
-        if lock_state.locked:
+        if self._skip_new_enrichment_due_to_open_orders(open_orders_count):
             logger.info(
-                "live.signal_api_lock_active",
-                open_positions=lock_state.open_positions,
-                reason=lock_state.reason,
+                "live.enrichment_skipped_open_orders",
+                open_orders_count=open_orders_count,
+                reason="active_open_orders",
             )
             self._publish_live_status(
                 engine_state="RUNNING",
                 scan_state="IDLE",
-                grok_status="LOCKED",
-                gemini_status="LOCKED",
+                grok_status=self._provider_status("grok"),
+                gemini_status=self._provider_status("gemini"),
+                open_orders_count=open_orders_count,
+                enrichment_paused_reason="active_open_orders",
             )
             return
         tradable_markets = [market for market in markets if _candidate_is_tradable(market)]
@@ -605,8 +631,9 @@ class LiveTradingRuntime:
                     self._publish_live_status(
                         engine_state="ERROR",
                         scan_state="STOPPED",
-                        grok_status="IDLE",
-                        gemini_status="IDLE",
+                        grok_status=self._provider_status("grok"),
+                        gemini_status=self._provider_status("gemini"),
+                        open_orders_count=open_orders_count,
                     )
                     return
                 if failure_kind in {"market", "transient"}:
@@ -638,7 +665,43 @@ class LiveTradingRuntime:
             if open_position_count >= profile.max_open_positions:
                 break
 
-        self._publish_live_status(engine_state="RUNNING", scan_state="IDLE", grok_status="OK", gemini_status="OK")
+        self._publish_live_status(
+            engine_state="RUNNING",
+            scan_state="IDLE",
+            grok_status=self._provider_status("grok"),
+            gemini_status=self._provider_status("gemini"),
+            open_orders_count=open_orders_count,
+        )
+
+    def _provider_status(self, provider: str) -> str:
+        breaker = self._provider_circuit
+        if breaker is None:
+            return "IDLE"
+        state = breaker.get(provider)  # type: ignore[arg-type]
+        if state is None:
+            return "IDLE"
+        return "LOCKED"
+
+    @staticmethod
+    def _skip_new_enrichment_due_to_open_orders(open_orders_count: int) -> bool:
+        if not bool(settings.skip_new_enrichment_when_open_orders):
+            return False
+        return max(int(open_orders_count), 0) > 0
+
+    def _provider_circuit_snapshot(self) -> dict[str, dict[str, Any]]:
+        snapshot: dict[str, dict[str, Any]] = {}
+        for provider in ("grok", "gemini"):
+            state = self._provider_circuit.get(provider) if self._provider_circuit is not None else None  # type: ignore[arg-type]
+            if state is None:
+                snapshot[provider] = {"open": False}
+                continue
+            retry_after = self._provider_circuit.retry_after_sec(provider) if self._provider_circuit is not None else None  # type: ignore[arg-type]
+            snapshot[provider] = {
+                "open": True,
+                "reason": state.reason,
+                "retry_after_sec": retry_after,
+            }
+        return snapshot
 
     def _publish_live_status(
         self,
@@ -647,6 +710,8 @@ class LiveTradingRuntime:
         scan_state: str,
         grok_status: str = "IDLE",
         gemini_status: str = "IDLE",
+        open_orders_count: int | None = None,
+        enrichment_paused_reason: str | None = None,
     ) -> None:
         self._bus.publish(
             "LIVE_STATUS",
@@ -655,6 +720,9 @@ class LiveTradingRuntime:
                 "scan_state": scan_state,
                 "grok_status": grok_status,
                 "gemini_status": gemini_status,
+                "open_orders_count": open_orders_count,
+                "enrichment_paused_reason": enrichment_paused_reason,
+                "provider_circuits": self._provider_circuit_snapshot(),
                 "source": _LIVE_STATUS_SOURCE,
                 "timestamp": utc_now().isoformat(),
             },

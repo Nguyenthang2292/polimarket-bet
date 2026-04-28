@@ -24,10 +24,7 @@ _LOG_EVENT_ALLOW: set[str] = {
     "headless.dynamo_reader_unavailable",
     "headless.open_orders_fetcher_unavailable",
     "live.iching_filter_failed",
-    "dual_extractor.grok_operator_error",
-    "enrichment.grok_auth_error",
-    "enrichment.grok_operator_error",
-    "enrichment.grok_timeout",
+    "provider_circuit.opened",
 }
 _LOG_LOGGER_PREFIX_IGNORE: tuple[str, ...] = (
     "src.notifications.telegram",
@@ -69,6 +66,7 @@ class TelegramBridge:
         *,
         summary_interval_sec: float = 900.0,
         dynamo_reader: Any | None = None,
+        provider_circuit_alert_ttl_sec: float = 3600.0,
     ) -> None:
         self._notifier = notifier
         self._summary_interval_sec = max(float(summary_interval_sec), 1.0)
@@ -89,6 +87,8 @@ class TelegramBridge:
 
         self._dedupe_ttl_sec = 60.0
         self._dedupe_seen: dict[str, float] = {}
+        self._dedupe_ttls: dict[str, float] = {}
+        self._provider_circuit_alert_ttl_sec = max(float(provider_circuit_alert_ttl_sec), 1.0)
 
     def attach(self, bus: AppEventBus) -> None:
         if self._attached:
@@ -144,10 +144,28 @@ class TelegramBridge:
         if any(logger_name.startswith(prefix) for prefix in _LOG_LOGGER_PREFIX_IGNORE):
             return
 
-        event, market_id, error_text = self._extract_log_fields(record)
+        event, market_id, error_text, payload = self._extract_log_fields(record)
         if event in _LOG_EVENT_IGNORE:
             return
         if record.levelno < logging.CRITICAL and event not in _LOG_EVENT_ALLOW:
+            return
+
+        if event == "provider_circuit.opened":
+            provider = str(payload.get("provider") or "").strip().lower()
+            kind = str(payload.get("kind") or "operator").strip().lower()
+            reason = str(payload.get("reason") or "operator_error").strip().lower()
+            if not provider:
+                provider = "unknown"
+            dedupe_key = f"provider_circuit|{provider}|{kind}|{reason}"
+            if not self._should_emit_dedup(dedupe_key, ttl_sec=self._provider_circuit_alert_ttl_sec):
+                return
+            retry_after = self._as_float(payload.get("retry_after_sec"))
+            text = self._format_provider_circuit_opened(
+                provider=provider,
+                reason=reason,
+                retry_after_sec=retry_after,
+            )
+            self._notifier.send_async(text, level="error")
             return
 
         dedupe_key = f"log|{level}|{logger_name}|{event}|{market_id}|{error_text}"
@@ -258,7 +276,7 @@ class TelegramBridge:
             self._lock_events = 0
             return snapshot
 
-    def _extract_log_fields(self, record: logging.LogRecord) -> tuple[str, str, str]:
+    def _extract_log_fields(self, record: logging.LogRecord) -> tuple[str, str, str, Mapping[str, Any]]:
         # structlog records routed through stdlib store the event_dict in
         # record._record (set by ProcessorFormatter.wrap_for_formatter);
         # record.msg is set to "" in that path.
@@ -268,8 +286,10 @@ class TelegramBridge:
         event = ""
         market_id = ""
         error_text = ""
+        payload: Mapping[str, Any] = {}
 
         if isinstance(msg, Mapping):
+            payload = msg
             event = str(msg.get("event") or "").strip()
             market_id = str(msg.get("market_id") or "").strip()
             error_raw = msg.get("error") or msg.get("error_message")
@@ -282,20 +302,40 @@ class TelegramBridge:
             event = record.getMessage().strip()
         if not error_text and record.exc_info:
             error_text = str(record.exc_info[1]).strip() if record.exc_info[1] is not None else ""
-        return event, market_id, error_text
+        return event, market_id, error_text, payload
 
-    def _should_emit_dedup(self, key: str) -> bool:
+    def _should_emit_dedup(self, key: str, *, ttl_sec: float | None = None) -> bool:
+        ttl = self._dedupe_ttl_sec if ttl_sec is None else max(float(ttl_sec), 0.0)
         now = time.monotonic()
         with self._lock:
-            stale_keys = [k for k, ts in self._dedupe_seen.items() if now - ts >= self._dedupe_ttl_sec]
+            stale_keys = [
+                k
+                for k, ts in self._dedupe_seen.items()
+                if now - ts >= self._dedupe_ttls.get(k, self._dedupe_ttl_sec)
+            ]
             for stale in stale_keys:
                 self._dedupe_seen.pop(stale, None)
+                self._dedupe_ttls.pop(stale, None)
 
             last_seen = self._dedupe_seen.get(key)
-            if last_seen is not None and (now - last_seen) < self._dedupe_ttl_sec:
+            if last_seen is not None and (now - last_seen) < ttl:
                 return False
             self._dedupe_seen[key] = now
+            self._dedupe_ttls[key] = ttl
             return True
+
+    @staticmethod
+    def _format_provider_circuit_opened(*, provider: str, reason: str, retry_after_sec: float) -> str:
+        retry_minutes = max(int(round(retry_after_sec / 60.0)), 0)
+        return "\n".join(
+            [
+                "[LIVE-BOT] Provider circuit opened",
+                f"Provider: {provider.upper()}",
+                f"Reason: {reason}",
+                f"Retry after: {retry_minutes}m",
+                "Action: provider calls disabled temporarily; enrichment continues degraded when possible",
+            ]
+        )
 
     def _format_trade(self, payload: Mapping[str, Any]) -> str:
         phase = str(payload.get("phase") or "").upper()

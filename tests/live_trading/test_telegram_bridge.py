@@ -105,16 +105,19 @@ def test_handle_log_record_ignores_non_actionable_warning() -> None:
 
 def test_handle_log_record_forwards_grok_operator_errors() -> None:
     notifier = _DummyNotifier()
-    bridge = TelegramBridge(notifier=notifier, summary_interval_sec=900.0)
+    bridge = TelegramBridge(notifier=notifier, summary_interval_sec=900.0, provider_circuit_alert_ttl_sec=3600.0)
 
     record = logging.LogRecord(
-        name="src.enrichment.dual_signal_extractor",
+        name="src.enrichment.data_gatherer",
         level=logging.ERROR,
         pathname=__file__,
         lineno=1,
         msg={
-            "event": "dual_extractor.grok_operator_error",
-            "market_id": "mkt-3",
+            "event": "provider_circuit.opened",
+            "provider": "grok",
+            "kind": "operator",
+            "reason": "quota",
+            "retry_after_sec": 3599.0,
             "error": "insufficient credits",
         },
         args=(),
@@ -126,8 +129,9 @@ def test_handle_log_record_forwards_grok_operator_errors() -> None:
     assert len(notifier.calls) == 1
     text, level = notifier.calls[0]
     assert level == "error"
-    assert "dual_extractor.grok_operator_error" in text
-    assert "insufficient credits" in text
+    assert "Provider circuit opened" in text
+    assert "Provider: GROK" in text
+    assert "Reason: quota" in text
 
 
 def test_handle_log_record_ignores_generic_grok_failures() -> None:
@@ -165,6 +169,49 @@ def test_handle_log_record_ignores_generic_grok_failures() -> None:
     bridge.handle_log_record(gatherer_record)
 
     assert notifier.calls == []
+
+
+def test_provider_circuit_alert_dedupes_without_market_id() -> None:
+    notifier = _DummyNotifier()
+    bridge = TelegramBridge(notifier=notifier, summary_interval_sec=900.0, provider_circuit_alert_ttl_sec=3600.0)
+
+    record_market_a = logging.LogRecord(
+        name="src.enrichment.data_gatherer",
+        level=logging.ERROR,
+        pathname=__file__,
+        lineno=1,
+        msg={
+            "event": "provider_circuit.opened",
+            "provider": "grok",
+            "kind": "operator",
+            "reason": "quota",
+            "market_id": "mkt-1",
+            "retry_after_sec": 3500.0,
+        },
+        args=(),
+        exc_info=None,
+    )
+    record_market_b = logging.LogRecord(
+        name="src.enrichment.data_gatherer",
+        level=logging.ERROR,
+        pathname=__file__,
+        lineno=1,
+        msg={
+            "event": "provider_circuit.opened",
+            "provider": "grok",
+            "kind": "operator",
+            "reason": "quota",
+            "market_id": "mkt-2",
+            "retry_after_sec": 3490.0,
+        },
+        args=(),
+        exc_info=None,
+    )
+
+    bridge.handle_log_record(record_market_a)
+    bridge.handle_log_record(record_market_b)
+
+    assert len(notifier.calls) == 1
 
 def test_summary_counters_reset_after_send() -> None:
     notifier = _DummyNotifier()

@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 import asyncio
+import time
+from typing import Any
 
 import structlog
 
+from src.config import settings
 from src.enrichment.data_gatherer import GatheredData
 from src.enrichment.exceptions import (
     ExtractionFailedError,
@@ -14,6 +17,13 @@ from src.enrichment.exceptions import (
 )
 from src.enrichment.grok_client import GrokClient
 from src.enrichment.prompt_builder import MarketPromptBuilder
+from src.enrichment.provider_circuit import (
+    AllProvidersCircuitOpenError,
+    ProviderCircuitBreaker,
+    ProviderCircuitOpenError,
+    classify_provider_operator_reason,
+    is_provider_operator_error,
+)
 from src.enrichment.provider_mesh.models import DegradeMetadata
 from src.enrichment.signal_extractor import ExtractedSignal, SignalExtractor
 from src.events.schemas import MarketCandidateEvent
@@ -21,18 +31,6 @@ from src.events.schemas import MarketCandidateEvent
 logger = structlog.get_logger()
 DEFAULT_GROK_EXTRACT_TIMEOUT_SEC = 45.0
 GROK_MISSING_PENALTY = 0.08
-_GROK_OPERATOR_ERROR_MARKERS = (
-    "billing",
-    "balance",
-    "credit",
-    "credits",
-    "exhausted",
-    "insufficient",
-    "payment",
-    "quota",
-    "rate limit",
-    "spend limit",
-)
 
 
 class DualSignalExtractor:
@@ -42,6 +40,7 @@ class DualSignalExtractor:
         grok_client: GrokClient,
         grok_search_max_results: int = 20,
         grok_extract_timeout_sec: float | None = DEFAULT_GROK_EXTRACT_TIMEOUT_SEC,
+        provider_circuit: ProviderCircuitBreaker | None = None,
     ) -> None:
         self._gemini = gemini_extractor
         self._grok_client = grok_client
@@ -51,6 +50,7 @@ class DualSignalExtractor:
         else:
             timeout = float(grok_extract_timeout_sec)
             self._grok_extract_timeout_sec = timeout if timeout > 0 else None
+        self.provider_circuit = provider_circuit or ProviderCircuitBreaker(operator_ttl_sec=0)
         self.last_metadata = DegradeMetadata()
 
     @property
@@ -67,6 +67,46 @@ class DualSignalExtractor:
         event: MarketCandidateEvent,
     ) -> ExtractedSignal:
         self.last_metadata = DegradeMetadata()
+        grok_state = self.provider_circuit.get("grok")
+        gemini_state = self.provider_circuit.get("gemini")
+
+        if grok_state is not None and gemini_state is not None:
+            raise AllProvidersCircuitOpenError({"grok": grok_state, "gemini": gemini_state})
+
+        if grok_state is not None:
+            logger.info(
+                "provider_circuit.hit",
+                provider="grok",
+                reason=grok_state.reason,
+                retry_after_sec=self.provider_circuit.retry_after_sec("grok"),
+                call_site="dual_extractor.extract",
+            )
+            gemini_result = await self._gemini.extract(gathered_data, event)
+            self.last_metadata = DegradeMetadata(
+                degraded=True,
+                missing_sources=("grok_operator_circuit",),
+                penalty_applied=GROK_MISSING_PENALTY,
+                fallback_used=True,
+            )
+            return gemini_result
+
+        if gemini_state is not None:
+            logger.info(
+                "provider_circuit.hit",
+                provider="gemini",
+                reason=gemini_state.reason,
+                retry_after_sec=self.provider_circuit.retry_after_sec("gemini"),
+                call_site="dual_extractor.extract",
+            )
+            grok_result = await self._grok_extract_with_timeout(event)
+            self.last_metadata = DegradeMetadata(
+                degraded=True,
+                missing_sources=("gemini_operator_circuit",),
+                penalty_applied=0.08,
+                fallback_used=True,
+            )
+            return grok_result
+
         gemini_result, grok_result = await asyncio.gather(
             self._gemini.extract(gathered_data, event),
             self._grok_extract_with_timeout(event),
@@ -75,20 +115,15 @@ class DualSignalExtractor:
         if isinstance(gemini_result, BaseException):
             raise gemini_result
         if isinstance(grok_result, BaseException):
-            log_event, log_fn = _classify_grok_exception(grok_result)
-            log_fn(
-                log_event,
-                market_id=event.market_id,
-                error=str(grok_result),
-                timeout_sec=self._grok_extract_timeout_sec,
-            )
+            _log_grok_exception(grok_result, timeout_sec=self._grok_extract_timeout_sec, market_id=event.market_id)
             self.last_metadata = DegradeMetadata(
                 degraded=True,
-                missing_sources=("grok",),
+                missing_sources=("grok_operator_circuit",),
                 penalty_applied=GROK_MISSING_PENALTY,
                 fallback_used=True,
             )
             return gemini_result
+
         self.last_metadata = DegradeMetadata()
         return _merge(gemini_result, grok_result)
 
@@ -101,25 +136,54 @@ class DualSignalExtractor:
         )
 
     async def _grok_extract(self, event: MarketCandidateEvent) -> ExtractedSignal:
-        model = await self._grok_client.get_latest_model()
-        messages, tools = MarketPromptBuilder.build_search_prompt(
-            event=event,
-            max_search_results=self._grok_search_max_results,
+        state = self.provider_circuit.get("grok")
+        if state is not None:
+            raise ProviderCircuitOpenError(provider="grok", state=state)
+
+        try:
+            model = await self._grok_client.get_latest_model()
+            messages, tools = MarketPromptBuilder.build_search_prompt(
+                event=event,
+                max_search_results=self._grok_search_max_results,
+            )
+            narrative = await self._grok_client.chat_complete_with_tools(
+                model=model,
+                messages=messages,
+                tools=tools,
+            )
+            extraction_messages = MarketPromptBuilder.build_extraction_prompt(narrative)
+            raw_json = await self._grok_client.chat_complete(
+                model=model,
+                messages=extraction_messages,
+            )
+            parsed = SignalExtractor._parse_signal_payload(raw_json)
+            if not SignalExtractor._is_valid_signal(parsed):
+                raise ExtractionFailedError("Grok extraction returned invalid signal values")
+            return ExtractedSignal(**parsed)
+        except Exception as exc:
+            self._maybe_open_grok_operator_circuit(exc)
+            raise
+
+    def _maybe_open_grok_operator_circuit(self, exc: BaseException) -> None:
+        if not bool(settings.grok_disable_on_operator_error):
+            return
+        if not is_provider_operator_error(exc):
+            return
+        state = self.provider_circuit.open(
+            "grok",
+            kind="operator",
+            reason=classify_provider_operator_reason(exc),
+            detail=str(exc),
         )
-        narrative = await self._grok_client.chat_complete_with_tools(
-            model=model,
-            messages=messages,
-            tools=tools,
-        )
-        extraction_messages = MarketPromptBuilder.build_extraction_prompt(narrative)
-        raw_json = await self._grok_client.chat_complete(
-            model=model,
-            messages=extraction_messages,
-        )
-        parsed = SignalExtractor._parse_signal_payload(raw_json)
-        if not SignalExtractor._is_valid_signal(parsed):
-            raise ExtractionFailedError("Grok extraction returned invalid signal values")
-        return ExtractedSignal(**parsed)
+        if state is not None:
+            logger.error(
+                "provider_circuit.opened",
+                provider="grok",
+                kind=state.kind,
+                reason=state.reason,
+                retry_after_sec=max(state.retry_at - time.monotonic(), 0.0),
+                error=str(exc),
+            )
 
 
 def _merge(gemini: ExtractedSignal, grok: ExtractedSignal) -> ExtractedSignal:
@@ -155,19 +219,25 @@ def _penalty(delta: float) -> float:
     return 0.25
 
 
-def _classify_grok_exception(exc: BaseException):
+def _log_grok_exception(exc: BaseException, *, timeout_sec: float | None, market_id: str) -> None:
+    event, log_fn = _classify_grok_exception(exc)
+    log_fn(
+        event,
+        market_id=market_id,
+        error=str(exc),
+        timeout_sec=timeout_sec,
+    )
+
+
+def _classify_grok_exception(exc: BaseException) -> tuple[str, Any]:
+    if isinstance(exc, ProviderCircuitOpenError):
+        return "provider_circuit.hit", logger.info
     if isinstance(exc, TimeoutError | GrokTimeoutError):
         return "dual_extractor.grok_timeout", logger.warning
     if isinstance(exc, ExtractionFailedError):
         return "dual_extractor.grok_invalid_signal", logger.info
     if isinstance(exc, GrokAuthError | GrokRateLimitError):
-        return "dual_extractor.grok_operator_error", logger.error
-    if isinstance(exc, GrokAPIError) and _looks_like_operator_grok_error(exc):
-        return "dual_extractor.grok_operator_error", logger.error
+        return "provider_circuit.opened_source", logger.info
+    if isinstance(exc, GrokAPIError) and is_provider_operator_error(exc):
+        return "provider_circuit.opened_source", logger.info
     return "dual_extractor.grok_failed", logger.warning
-
-
-def _looks_like_operator_grok_error(exc: BaseException) -> bool:
-    text = str(exc).lower()
-    return any(marker in text for marker in _GROK_OPERATOR_ERROR_MARKERS)
-

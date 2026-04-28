@@ -7,6 +7,7 @@ import pytest
 
 from src.enrichment.data_gatherer import GatheredData
 from src.enrichment.exceptions import ExtractionFailedError
+from src.enrichment.provider_circuit import ProviderCircuitBreaker, ProviderCircuitOpenError
 from src.enrichment.pytrends_adapter import TrendContext
 from src.enrichment.serp_client import SerpResult
 from src.enrichment.signal_extractor import SignalExtractor
@@ -123,3 +124,16 @@ async def test_extract_raises_extraction_failed_when_signal_values_out_of_range(
 
     with pytest.raises(ExtractionFailedError):
         await extractor.extract(gathered_data=make_gathered_data(), event=make_event())
+
+
+@pytest.mark.asyncio
+async def test_extract_blocks_when_gemini_circuit_open() -> None:
+    gemini_client = MagicMock()
+    gemini_client.complete = AsyncMock(return_value="should not run")
+    provider_circuit = ProviderCircuitBreaker(operator_ttl_sec=3600.0)
+    provider_circuit.open("gemini", kind="operator", reason="quota")
+    extractor = SignalExtractor(gemini_client=gemini_client, provider_circuit=provider_circuit)
+
+    with pytest.raises(ProviderCircuitOpenError):
+        await extractor.extract(gathered_data=make_gathered_data(), event=make_event())
+    gemini_client.complete.assert_not_awaited()

@@ -9,6 +9,7 @@ import pytest
 from src.enrichment.data_gatherer import GatheredData
 from src.enrichment.dual_signal_extractor import DualSignalExtractor, _merge, _penalty
 from src.enrichment.exceptions import ExtractionFailedError, GrokRateLimitError
+from src.enrichment.provider_circuit import ProviderCircuitBreaker
 from src.enrichment.pytrends_adapter import TrendContext
 from src.enrichment.signal_extractor import ExtractedSignal, SignalExtractor
 
@@ -208,7 +209,7 @@ async def test_grok_fail_returns_gemini_unchanged() -> None:
 
     assert result is gemini_signal
     assert extractor.last_metadata.degraded is True
-    assert extractor.last_metadata.missing_sources == ("grok",)
+    assert extractor.last_metadata.missing_sources == ("grok_operator_circuit",)
     assert extractor.last_metadata.penalty_applied > 0
 
 
@@ -237,7 +238,7 @@ async def test_grok_timeout_returns_gemini_unchanged() -> None:
     assert result is gemini_signal
     warning_mock.assert_called_once()
     assert warning_mock.call_args.args[0] == "dual_extractor.grok_timeout"
-    assert extractor.last_metadata.missing_sources == ("grok",)
+    assert extractor.last_metadata.missing_sources == ("grok_operator_circuit",)
 
 
 @pytest.mark.asyncio
@@ -252,6 +253,7 @@ async def test_grok_rate_limit_logs_operator_error_and_returns_gemini() -> None:
     extractor = DualSignalExtractor(
         gemini_extractor=gemini_extractor,
         grok_client=grok_client,
+        provider_circuit=ProviderCircuitBreaker(operator_ttl_sec=3600.0),
     )
 
     with patch("src.enrichment.dual_signal_extractor.logger.error") as error_mock:
@@ -259,9 +261,9 @@ async def test_grok_rate_limit_logs_operator_error_and_returns_gemini() -> None:
 
     assert result is gemini_signal
     error_mock.assert_called_once()
-    assert error_mock.call_args.args[0] == "dual_extractor.grok_operator_error"
+    assert error_mock.call_args.args[0] == "provider_circuit.opened"
     assert extractor.last_metadata.degraded is True
-    assert extractor.last_metadata.missing_sources == ("grok",)
+    assert extractor.last_metadata.missing_sources == ("grok_operator_circuit",)
 
 
 @pytest.mark.asyncio
@@ -470,4 +472,50 @@ async def test_grok_invalid_signal_logs_info_and_returns_gemini() -> None:
     info_mock.assert_called_once()
     assert info_mock.call_args.args[0] == "dual_extractor.grok_invalid_signal"
     warning_mock.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_grok_circuit_returns_gemini_only() -> None:
+    gemini_signal = _sig(predicted_yes_probability=0.62, confidence_score=0.77)
+    gemini_extractor = MagicMock(spec=SignalExtractor)
+    gemini_extractor.extract = AsyncMock(return_value=gemini_signal)
+
+    provider_circuit = ProviderCircuitBreaker(operator_ttl_sec=3600.0)
+    provider_circuit.open("grok", kind="operator", reason="quota")
+
+    extractor = DualSignalExtractor(
+        gemini_extractor=gemini_extractor,
+        grok_client=MagicMock(),
+        provider_circuit=provider_circuit,
+    )
+
+    result = await extractor.extract(_gathered(), _event())
+    assert result is gemini_signal
+    assert extractor.last_metadata.missing_sources == ("grok_operator_circuit",)
+
+
+@pytest.mark.asyncio
+async def test_gemini_circuit_returns_grok_only() -> None:
+    gemini_extractor = MagicMock(spec=SignalExtractor)
+    gemini_extractor.extract = AsyncMock(side_effect=AssertionError("gemini should be skipped"))
+
+    grok_client = MagicMock()
+    grok_client.get_latest_model = AsyncMock(return_value="grok-3")
+    grok_client.chat_complete_with_tools = AsyncMock(return_value="narrative")
+    grok_client.chat_complete = AsyncMock(
+        return_value='{"agreement_ratio":0.7,"confidence_score":0.8,"predicted_yes_probability":0.6,"source_quality":0.9}'
+    )
+
+    provider_circuit = ProviderCircuitBreaker(operator_ttl_sec=3600.0)
+    provider_circuit.open("gemini", kind="operator", reason="quota")
+
+    extractor = DualSignalExtractor(
+        gemini_extractor=gemini_extractor,
+        grok_client=grok_client,
+        provider_circuit=provider_circuit,
+    )
+
+    result = await extractor.extract(_gathered(), _event())
+    assert isinstance(result, ExtractedSignal)
+    assert extractor.last_metadata.missing_sources == ("gemini_operator_circuit",)
 

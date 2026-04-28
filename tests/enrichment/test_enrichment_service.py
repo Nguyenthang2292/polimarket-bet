@@ -11,6 +11,7 @@ from src.enrichment.data_gatherer import GatheredData
 from src.enrichment.dual_signal_extractor import DualSignalExtractor
 from src.enrichment.enrichment_service import EnrichmentService
 from src.enrichment.exceptions import ExtractionFailedError
+from src.enrichment.provider_circuit import ProviderCircuitBreaker
 from src.enrichment.provider_mesh.models import DegradeMetadata
 from src.enrichment.pytrends_adapter import TrendContext
 from src.enrichment.serp_client import SerpResult
@@ -223,7 +224,7 @@ async def test_process_with_dual_extractor_is_event_bus_telemetry_compatible() -
     assert result.enrichment_status == "success"
     assert result.enrichment_source == "serp"
     assert result.degraded is True
-    assert result.missing_sources == ["grok"]
+    assert result.missing_sources == ["grok_operator_circuit"]
     assert result.penalty_applied == pytest.approx(0.08)
     api_events = [payload for event_type, payload in bus.events if event_type == "PAPER_API_STATUS"]
     assert any(event["api"] == "gemini" and event["status"] == "RUNNING" for event in api_events)
@@ -238,7 +239,7 @@ async def test_build_enriched_event_applies_extractor_degrade_metadata() -> None
     extractor = MagicMock()
     extractor.last_metadata = DegradeMetadata(
         degraded=True,
-        missing_sources=("grok",),
+        missing_sources=("grok_operator_circuit",),
         penalty_applied=0.08,
         fallback_used=True,
     )
@@ -257,7 +258,7 @@ async def test_build_enriched_event_applies_extractor_degrade_metadata() -> None
 
     assert result.degraded is True
     assert result.fallback_used is True
-    assert result.missing_sources == ["serp_cache", "grok"]
+    assert result.missing_sources == ["serp_cache", "grok_operator_circuit"]
     assert result.penalty_applied == pytest.approx(0.08)
     assert result.confidence_score == pytest.approx(_make_success_signal().confidence_score - 0.08)
 
@@ -861,3 +862,32 @@ async def test_enrichment_backoff_disabled_when_ttl_zero() -> None:
 
     assert data_gatherer.gather.await_count == 2
     assert service._enrichment_backoff == {}
+
+
+@pytest.mark.asyncio
+async def test_enrich_only_both_provider_circuits_returns_synthetic_error() -> None:
+    data_gatherer = MagicMock()
+    data_gatherer.gather = AsyncMock(return_value=make_gathered_data("serp"))
+    extractor = MagicMock()
+    extractor.extract = AsyncMock(return_value=_make_success_signal())
+    provider_circuit = ProviderCircuitBreaker(operator_ttl_sec=3600.0)
+    provider_circuit.open("grok", kind="operator", reason="quota")
+    provider_circuit.open("gemini", kind="operator", reason="auth")
+
+    service = EnrichmentService(
+        data_gatherer=data_gatherer,
+        extractor=extractor,
+        publisher=MagicMock(),
+        table=None,
+        signal_cache_ttl_sec=0.0,
+        enrichment_backoff_ttl_sec=120.0,
+        provider_circuit=provider_circuit,
+    )
+    result = await service.enrich_only(make_event("mkt-both-locked"))
+
+    assert result.enrichment_status == "error"
+    assert result.missing_sources == ["grok_operator_circuit", "gemini_operator_circuit"]
+    assert "provider circuits active" in str(result.raw_analysis)
+    data_gatherer.gather.assert_not_called()
+    extractor.extract.assert_not_called()
+    assert "mkt-both-locked" not in service._enrichment_backoff

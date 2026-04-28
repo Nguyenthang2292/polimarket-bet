@@ -8,6 +8,7 @@ import pytest
 
 from src.enrichment.data_gatherer import DataGatherer
 from src.enrichment.exceptions import DataGatheringError, GrokAPIError, GrokRateLimitError, SerpAPIQuotaError
+from src.enrichment.provider_circuit import ProviderCircuitBreaker
 from src.enrichment.pytrends_adapter import TrendContext
 from src.enrichment.serp_client import SerpResult
 from src.events.schemas import MarketCandidateEvent
@@ -222,6 +223,7 @@ async def test_gather_grok_quota_failure_logs_operator_error_before_pytrends_fal
         serp_client=serp_client,
         grok_client=grok_client,
         pytrends_adapter=pytrends_adapter,
+        provider_circuit=ProviderCircuitBreaker(operator_ttl_sec=3600.0),
         serp_min_results_for_primary=0,
         serp_min_relevance_for_primary=0.0,
     )
@@ -231,7 +233,32 @@ async def test_gather_grok_quota_failure_logs_operator_error_before_pytrends_fal
 
     assert gathered.source_used == "pytrends_only"
     error_mock.assert_called_once()
-    assert error_mock.call_args.args[0] == "enrichment.grok_operator_error"
+    assert error_mock.call_args.args[0] == "provider_circuit.opened"
+
+
+@pytest.mark.asyncio
+async def test_grok_fallback_skips_when_circuit_open() -> None:
+    serp_client = MagicMock()
+    serp_client.search_news = AsyncMock(side_effect=SerpAPIQuotaError("quota"))
+    grok_client = MagicMock()
+    grok_client.get_latest_model = AsyncMock(return_value="grok-4")
+    pytrends_adapter = MagicMock()
+    pytrends_adapter.get_trend_context = AsyncMock(return_value=make_trend_context(is_empty=False))
+    provider_circuit = ProviderCircuitBreaker(operator_ttl_sec=3600.0)
+    provider_circuit.open("grok", kind="operator", reason="quota")
+
+    gatherer = DataGatherer(
+        serp_client=serp_client,
+        grok_client=grok_client,
+        pytrends_adapter=pytrends_adapter,
+        provider_circuit=provider_circuit,
+        serp_min_results_for_primary=0,
+        serp_min_relevance_for_primary=0.0,
+    )
+    gathered = await gatherer.gather(make_event())
+
+    assert gathered.source_used == "pytrends_only"
+    grok_client.get_latest_model.assert_not_called()
 
 
 @pytest.mark.asyncio

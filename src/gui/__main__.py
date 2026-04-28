@@ -543,8 +543,10 @@ def main() -> None:
     log_capture.install()
 
     from src.enrichment.data_gatherer import DataGatherer
+    from src.enrichment.dual_signal_extractor import DualSignalExtractor
     from src.enrichment.enrichment_service import EnrichmentService
     from src.enrichment.grok_client import GrokClient
+    from src.enrichment.provider_breaker_instances import build_circuit_breaker
     from src.enrichment.pytrends_adapter import PyTrendsAdapter
     from src.enrichment.serp_client import SerpApiClient
     from src.enrichment.signal_extractor import SignalExtractor
@@ -588,6 +590,7 @@ def main() -> None:
     iching_llm_client: GeminiTextClient | None = None
     shared_serp_client = None
     shared_provider_mesh = None
+    shared_provider_circuit = build_circuit_breaker() if settings.provider_circuit_enabled else None
     shared_enrichment_service = None
     pytrends_adapter = None
     if not MOCK_MODE:
@@ -639,8 +642,18 @@ def main() -> None:
                 grok_search_max_results=settings.grok_search_max_results,
                 serp_min_results_for_primary=settings.serpapi_min_results_for_primary,
                 serp_min_relevance_for_primary=settings.serpapi_min_relevance_for_primary,
+                provider_circuit=shared_provider_circuit,
             )
-            extractor = SignalExtractor(gemini_client=shared_gemini_client)
+            gemini_extractor = SignalExtractor(
+                gemini_client=shared_gemini_client,
+                provider_circuit=shared_provider_circuit,
+            )
+            extractor = DualSignalExtractor(
+                gemini_extractor=gemini_extractor,
+                grok_client=shared_grok_client,
+                grok_search_max_results=settings.grok_search_max_results,
+                provider_circuit=shared_provider_circuit,
+            )
             shared_enrichment_service = EnrichmentService(
                 data_gatherer=data_gatherer,
                 extractor=extractor,
@@ -649,6 +662,7 @@ def main() -> None:
                 event_bus=None,
                 signal_cache_ttl_sec=settings.signal_cache_ttl_sec,
                 enrichment_backoff_ttl_sec=settings.enrichment_backoff_ttl_sec,
+                provider_circuit=shared_provider_circuit,
             )
 
     paper_repo = PaperRepository(prefix=settings.dynamodb_table_prefix)
@@ -783,6 +797,7 @@ def main() -> None:
             enrichment_service=shared_enrichment_service,
             execution_market_cooldown_ttl_sec=settings.execution_market_cooldown_ttl_sec,
             execution_transient_cooldown_ttl_sec=settings.execution_transient_cooldown_ttl_sec,
+            provider_circuit=shared_provider_circuit,
         )
     live_scan_controller = _LiveProgramScanController(bus=bus, backend=live_scan_backend)
     wallet_copy_controller = _WalletCopyRuntimeController(

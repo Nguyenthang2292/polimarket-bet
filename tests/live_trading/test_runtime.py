@@ -22,6 +22,7 @@ def _default_live_runtime_settings(monkeypatch):
     monkeypatch.setattr(settings, "sports_max_horizon_hours", 24 * 365)
     monkeypatch.setattr(settings, "maker_repost_timeout_sec", 60)
     monkeypatch.setattr(settings, "maker_reprice_ticks", 2)
+    monkeypatch.setattr(settings, "skip_new_enrichment_when_open_orders", True)
 
 
 def _candidate(
@@ -257,8 +258,46 @@ def test_run_cycle_skips_enrichment_when_signal_api_lock_is_active(monkeypatch) 
 
     enrichment_service.enrich_only.assert_not_called()
     trade_executor.execute_enter.assert_not_called()
-    assert any(payload.get("grok_status") == "LOCKED" for payload in live_statuses)
-    assert any(payload.get("gemini_status") == "LOCKED" for payload in live_statuses)
+    assert any(payload.get("enrichment_paused_reason") == "active_open_orders" for payload in live_statuses)
+    assert any(payload.get("grok_status") == "IDLE" for payload in live_statuses)
+    assert any(payload.get("gemini_status") == "IDLE" for payload in live_statuses)
+
+
+def test_run_cycle_open_order_gate_disabled_keeps_existing_behavior(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "paper_mode", False)
+    monkeypatch.setattr(settings, "iching_filter_enabled", False)
+    monkeypatch.setattr(settings, "skip_new_enrichment_when_open_orders", False)
+
+    from src.live_trading.runtime import LiveTradingRuntime
+
+    enrichment_service = MagicMock()
+    enrichment_service.enrich_only = AsyncMock(return_value=_enriched("mkt-001"))
+    trade_executor = MagicMock()
+    trade_executor.execute_enter = AsyncMock(
+        return_value=ExecutionResultEvent(
+            market_id="mkt-001",
+            success=True,
+            order_id="ord-001",
+            order_status="LIVE",
+            fill_price=0.60,
+            fill_size=10.0,
+        )
+    )
+
+    runtime = LiveTradingRuntime(
+        bus=AppEventBus(),
+        dynamo_reader=_FakeDynamoReader(balance=500.0, positions=1),
+        market_client=_FakeMarketClient([_candidate("mkt-001")]),
+        enrichment_service=enrichment_service,
+        trade_executor=trade_executor,
+        quote_resolver=_FakeQuoteResolver(),
+        profile_loader=lambda _name: _profile(),
+        market_limit=5,
+    )
+
+    asyncio.run(runtime.run_cycle())
+
+    enrichment_service.enrich_only.assert_awaited_once()
 
 
 def test_run_cycle_skips_untradable_candidate_window_before_enrichment(monkeypatch) -> None:
@@ -493,6 +532,7 @@ def test_live_status_events_published(monkeypatch) -> None:
     assert any(payload.get("engine_state") == "RUNNING" for payload in live_statuses)
     assert any(payload.get("scan_state") == "SCANNING" for payload in live_statuses)
     assert any(payload.get("scan_state") == "IDLE" for payload in live_statuses)
+    assert all("provider_circuits" in payload for payload in live_statuses if isinstance(payload, dict))
 
 
 def test_run_cycle_blocks_enter_when_iching_filter_rejects(monkeypatch) -> None:

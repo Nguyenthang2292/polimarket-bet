@@ -3,11 +3,18 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass, field
 import re
+import time
 from typing import Literal
 
 import structlog
 
+from src.config import settings
 from src.enrichment.gemini_text_client import GeminiTextClient
+from src.enrichment.provider_circuit import (
+    ProviderCircuitBreaker,
+    classify_provider_operator_reason,
+    is_provider_operator_error,
+)
 from src.enrichment.provider_mesh.models import DegradeMetadata
 from src.enrichment.exceptions import (
     DataGatheringError,
@@ -50,6 +57,7 @@ class DataGatherer:
         grok_search_max_results: int = 20,
         serp_min_results_for_primary: int = 3,
         serp_min_relevance_for_primary: float = 0.12,
+        provider_circuit: ProviderCircuitBreaker | None = None,
     ):
         self.serp_client = serp_client
         self.grok_client = grok_client
@@ -58,6 +66,7 @@ class DataGatherer:
         self.grok_search_max_results = grok_search_max_results
         self.serp_min_results_for_primary = max(int(serp_min_results_for_primary), 0)
         self.serp_min_relevance_for_primary = min(max(float(serp_min_relevance_for_primary), 0.0), 1.0)
+        self.provider_circuit = provider_circuit or ProviderCircuitBreaker(operator_ttl_sec=0)
 
     async def gather(self, event: MarketCandidateEvent) -> GatheredData:
         keywords = self._build_keywords(event)
@@ -157,6 +166,17 @@ class DataGatherer:
         raise DataGatheringError("All sources failed")
 
     async def _try_grok_fallback(self, event: MarketCandidateEvent, reason: str) -> str | None:
+        state = self.provider_circuit.get("grok")
+        if state is not None:
+            logger.info(
+                "provider_circuit.hit",
+                provider="grok",
+                reason=state.reason,
+                retry_after_sec=self.provider_circuit.retry_after_sec("grok"),
+                call_site="data_gatherer.grok_fallback",
+            )
+            return None
+
         logger.info(
             "enrichment.grok_fallback_started",
             market_id=event.market_id,
@@ -180,12 +200,40 @@ class DataGatherer:
                     market_id=event.market_id,
                     error=str(exc),
                 )
-            elif isinstance(exc, GrokRateLimitError) or _looks_like_grok_operator_error(exc):
-                logger.error(
-                    "enrichment.grok_operator_error",
-                    market_id=event.market_id,
-                    error=str(exc),
-                )
+                if bool(settings.grok_disable_on_operator_error):
+                    state = self.provider_circuit.open(
+                        "grok",
+                        kind="operator",
+                        reason="auth",
+                        detail=str(exc),
+                    )
+                    if state is not None:
+                        logger.error(
+                            "provider_circuit.opened",
+                            provider="grok",
+                            kind=state.kind,
+                            reason=state.reason,
+                            retry_after_sec=max(state.retry_at - time.monotonic(), 0.0),
+                            error=str(exc),
+                        )
+            elif is_provider_operator_error(exc):
+                state = None
+                if bool(settings.grok_disable_on_operator_error):
+                    state = self.provider_circuit.open(
+                        "grok",
+                        kind="operator",
+                        reason=classify_provider_operator_reason(exc),
+                        detail=str(exc),
+                    )
+                if state is not None:
+                    logger.error(
+                        "provider_circuit.opened",
+                        provider="grok",
+                        kind=state.kind,
+                        reason=state.reason,
+                        retry_after_sec=max(state.retry_at - time.monotonic(), 0.0),
+                        error=str(exc),
+                    )
             elif isinstance(exc, GrokTimeoutError):
                 logger.warning(
                     "enrichment.grok_timeout",
@@ -204,6 +252,17 @@ class DataGatherer:
         if self.gemini_client is None:
             return None
 
+        state = self.provider_circuit.get("gemini")
+        if state is not None:
+            logger.info(
+                "provider_circuit.hit",
+                provider="gemini",
+                reason=state.reason,
+                retry_after_sec=self.provider_circuit.retry_after_sec("gemini"),
+                call_site="data_gatherer.gemini_search",
+            )
+            return None
+
         logger.info(
             "enrichment.gemini_search_started",
             market_id=event.market_id,
@@ -212,11 +271,30 @@ class DataGatherer:
             prompt = MarketPromptBuilder.build_gemini_search_prompt(event=event)
             return await self.gemini_client.complete_with_search(prompt)
         except Exception as exc:
-            logger.warning(
-                "enrichment.gemini_search_failed",
-                market_id=event.market_id,
-                error=str(exc),
-            )
+            if is_provider_operator_error(exc):
+                state = None
+                if bool(settings.gemini_disable_on_operator_error):
+                    state = self.provider_circuit.open(
+                        "gemini",
+                        kind="operator",
+                        reason=classify_provider_operator_reason(exc),
+                        detail=str(exc),
+                    )
+                if state is not None:
+                    logger.error(
+                        "provider_circuit.opened",
+                        provider="gemini",
+                        kind=state.kind,
+                        reason=state.reason,
+                        retry_after_sec=max(state.retry_at - time.monotonic(), 0.0),
+                        error=str(exc),
+                    )
+            else:
+                logger.warning(
+                    "enrichment.gemini_search_failed",
+                    market_id=event.market_id,
+                    error=str(exc),
+                )
             return None
 
     @classmethod
@@ -338,22 +416,3 @@ def _read_provider_metadata(client: object | None) -> DegradeMetadata | None:
     if isinstance(metadata, DegradeMetadata):
         return metadata
     return None
-
-
-def _looks_like_grok_operator_error(exc: BaseException) -> bool:
-    text = str(exc).lower()
-    return any(
-        marker in text
-        for marker in (
-            "billing",
-            "balance",
-            "credit",
-            "credits",
-            "exhausted",
-            "insufficient",
-            "payment",
-            "quota",
-            "rate limit",
-            "spend limit",
-        )
-    )
