@@ -13,6 +13,7 @@ from src.db.models import RiskProfileConfig
 from src.events.schemas import EnrichedSignalEvent, ExecutionResultEvent, MarketCandidateEvent
 from src.execution.trade_executor import ExecutionQuote
 from src.gui.event_bus import AppEventBus
+from src.enrichment.provider_circuit import ProviderCircuitBreaker
 
 
 @pytest.fixture(autouse=True)
@@ -498,6 +499,57 @@ def test_start_stop_lifecycle(monkeypatch) -> None:
     assert runtime.is_scan_enabled()
     runtime.stop()
     assert not runtime.is_scan_enabled()
+
+
+def test_manual_scan_now_resets_provider_circuits_and_wakes_runtime(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "paper_mode", False)
+
+    from src.live_trading.runtime import LiveTradingRuntime
+
+    provider_circuit = ProviderCircuitBreaker(operator_ttl_sec=3600.0)
+    provider_circuit.open("grok", kind="operator", reason="billing")
+    provider_circuit.open("gemini", kind="operator", reason="billing")
+    runtime = LiveTradingRuntime(
+        bus=AppEventBus(),
+        dynamo_reader=_FakeDynamoReader(),
+        market_client=_FakeMarketClient([]),
+        enrichment_service=_FakeEnrichmentService(),
+        trade_executor=MagicMock(),
+        quote_resolver=_FakeQuoteResolver(),
+        provider_circuit=provider_circuit,
+    )
+
+    result = runtime.trigger_scan_now()
+
+    assert result["reset_providers"] == ["gemini", "grok"]
+    assert runtime.is_scan_enabled() is True
+    assert not provider_circuit.is_open("grok")
+    assert not provider_circuit.is_open("gemini")
+
+
+def test_manual_provider_reset_only_resets_requested_provider(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "paper_mode", False)
+
+    from src.live_trading.runtime import LiveTradingRuntime
+
+    provider_circuit = ProviderCircuitBreaker(operator_ttl_sec=3600.0)
+    provider_circuit.open("grok", kind="operator", reason="billing")
+    provider_circuit.open("gemini", kind="operator", reason="billing")
+    runtime = LiveTradingRuntime(
+        bus=AppEventBus(),
+        dynamo_reader=_FakeDynamoReader(),
+        market_client=_FakeMarketClient([]),
+        enrichment_service=_FakeEnrichmentService(),
+        trade_executor=MagicMock(),
+        quote_resolver=_FakeQuoteResolver(),
+        provider_circuit=provider_circuit,
+    )
+
+    removed = runtime.reset_provider_circuit("grok")
+
+    assert set(removed) == {"grok"}
+    assert not provider_circuit.is_open("grok")
+    assert provider_circuit.is_open("gemini")
 
 
 def test_live_status_events_published(monkeypatch) -> None:

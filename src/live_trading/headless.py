@@ -218,6 +218,95 @@ def _send_startup_failure_alert(notifier: TelegramNotifier | None, exc: BaseExce
     notifier.flush(timeout_sec=3.0)
 
 
+def _resolve_telegram_chat_id() -> int | None:
+    raw = str(os.getenv("TELEGRAM_CHAT_ID") or "").strip()
+    if not raw:
+        return None
+    try:
+        return int(raw)
+    except ValueError:
+        return None
+
+
+def _build_live_command_handlers(runtime: Any) -> dict[str, Any]:
+    def _status(_args: list[str]) -> str:
+        snapshot = getattr(runtime, "_provider_circuit_snapshot", lambda: {})()
+        lines = [
+            "[LIVE-BOT] Manual status",
+            f"Scan enabled: {bool(getattr(runtime, 'is_scan_enabled')())}",
+        ]
+        for provider in ("grok", "gemini"):
+            item = snapshot.get(provider, {}) if isinstance(snapshot, dict) else {}
+            if bool(item.get("open")):
+                retry = float(item.get("retry_after_sec") or 0.0)
+                lines.append(f"{provider.upper()}: LOCKED {item.get('reason') or '-'} retry={retry / 60.0:.0f}m")
+            else:
+                lines.append(f"{provider.upper()}: IDLE")
+        return "\n".join(lines)
+
+    def _scan_now(_args: list[str]) -> str:
+        trigger = getattr(runtime, "trigger_scan_now")
+        result = trigger(reset_provider_circuits=True)
+        reset_providers = result.get("reset_providers") if isinstance(result, dict) else []
+        reset_text = ", ".join(str(item).upper() for item in reset_providers) if reset_providers else "none"
+        return "\n".join(
+            [
+                "[LIVE-BOT] Manual scan triggered",
+                f"Provider circuits reset: {reset_text}",
+                "Action: scan cycle wake signal sent.",
+            ]
+        )
+
+    def _provider_reset(args: list[str]) -> str:
+        raw_provider = str(args[0]).strip().lower() if args else "all"
+        if raw_provider not in {"all", "grok", "gemini"}:
+            return "Usage: /provider_reset [all|grok|gemini]"
+        provider = None if raw_provider == "all" else raw_provider
+        reset = getattr(runtime, "reset_provider_circuit")(provider)
+        reset_text = ", ".join(str(item).upper() for item in reset) if reset else "none"
+        return "\n".join(
+            [
+                "[LIVE-BOT] Provider circuit reset",
+                f"Requested: {raw_provider.upper()}",
+                f"Reset: {reset_text}",
+            ]
+        )
+
+    def _help(_args: list[str]) -> str:
+        return "\n".join(
+            [
+                "[LIVE-BOT] Commands",
+                "/scan_now - reset provider circuits and wake the next scan immediately",
+                "/provider_reset [all|grok|gemini] - clear provider circuit state only",
+                "/live_status - show scan/provider circuit state",
+            ]
+        )
+
+    return {
+        "scan_now": _scan_now,
+        "provider_reset": _provider_reset,
+        "live_status": _status,
+        "help": _help,
+    }
+
+
+def _maybe_set_live_bot_commands(notifier: TelegramNotifier, chat_id: int | None) -> None:
+    set_my_commands = getattr(notifier, "set_my_commands", None)
+    if not callable(set_my_commands):
+        return
+    try:
+        set_my_commands(
+            [
+                {"command": "scan_now", "description": "Reset provider circuits and scan now"},
+                {"command": "provider_reset", "description": "Clear Grok/Gemini provider circuit"},
+                {"command": "live_status", "description": "Show live scan/provider state"},
+            ],
+            scope_chat_id=chat_id,
+        )
+    except Exception as exc:
+        logger.warning("live_headless_set_bot_commands_failed", error=str(exc))
+
+
 async def main(
     *,
     notifier: TelegramNotifier | None = None,
@@ -249,6 +338,7 @@ async def main(
 
     bridge: TelegramBridge | None = None
     summary_task: asyncio.Task[None] | None = None
+    command_task: asyncio.Task[None] | None = None
     runtime: LiveTradingRuntime | None = None
     runtime_started = False
     try:
@@ -274,6 +364,20 @@ async def main(
             bridge.attach(bus)
             bridge.install_log_handler()
             summary_task = asyncio.create_task(bridge.run_summary_loop(stop_event))
+            bot_token = str(os.getenv("TELEGRAM_BOT_TOKEN") or "").strip()
+            chat_id = _resolve_telegram_chat_id()
+            if bot_token and chat_id is not None:
+                from src.notifications.telegram_command_listener import TelegramCommandListener
+
+                _maybe_set_live_bot_commands(notifier, chat_id)
+                listener = TelegramCommandListener(
+                    bot_token=bot_token,
+                    authorized_chat_id=chat_id,
+                    notifier=notifier,
+                    command_handlers=_build_live_command_handlers(runtime),
+                )
+                command_task = asyncio.create_task(listener.run(stop_event), name="live-telegram-commands")
+                logger.info("live_headless_command_listener_started")
 
         logger.info(
             "live_headless_starting",
@@ -298,6 +402,8 @@ async def main(
         stop_event.set()
         if summary_task is not None:
             await summary_task
+        if command_task is not None:
+            await command_task
         await drain_task
         if bridge is not None:
             bridge.uninstall_log_handler()

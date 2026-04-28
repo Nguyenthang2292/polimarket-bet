@@ -7,6 +7,7 @@ import pytest
 
 from src.live_trading.headless import (
     _REQUIRED_KEYS,
+    _build_live_command_handlers,
     _drain_bus_loop,
     _resolve_gemini_key_string,
     _validate_env,
@@ -56,6 +57,31 @@ def test_drain_bus_loop_calls_drain_until_stop() -> None:
 
     asyncio.run(_run())
     assert bus.drain.call_count >= 3
+
+
+def test_live_scan_now_command_resets_circuits_and_wakes_scan() -> None:
+    runtime = MagicMock()
+    runtime.trigger_scan_now.return_value = {
+        "scan_enabled": True,
+        "reset_providers": ["gemini", "grok"],
+    }
+
+    reply = _build_live_command_handlers(runtime)["scan_now"]([])
+
+    runtime.trigger_scan_now.assert_called_once_with(reset_provider_circuits=True)
+    assert "Manual scan triggered" in reply
+    assert "GEMINI, GROK" in reply
+
+
+def test_live_provider_reset_command_accepts_provider_arg() -> None:
+    runtime = MagicMock()
+    runtime.reset_provider_circuit.return_value = {"grok": object()}
+
+    reply = _build_live_command_handlers(runtime)["provider_reset"](["grok"])
+
+    runtime.reset_provider_circuit.assert_called_once_with("grok")
+    assert "Provider circuit reset" in reply
+    assert "GROK" in reply
 
 
 def test_main_starts_and_stops_runtime(monkeypatch: pytest.MonkeyPatch) -> None:

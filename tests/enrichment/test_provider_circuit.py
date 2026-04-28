@@ -85,6 +85,28 @@ class TestProviderCircuitBreaker:
         assert state2.reason == "auth"
         assert state2.opened_at >= state1.opened_at
 
+    def test_reset_one_provider(self) -> None:
+        breaker = ProviderCircuitBreaker(operator_ttl_sec=100.0)
+        breaker.open("grok", kind="operator", reason="quota")
+        breaker.open("gemini", kind="operator", reason="billing")
+
+        removed = breaker.reset("grok")
+
+        assert set(removed) == {"grok"}
+        assert not breaker.is_open("grok")
+        assert breaker.is_open("gemini")
+
+    def test_reset_all_providers(self) -> None:
+        breaker = ProviderCircuitBreaker(operator_ttl_sec=100.0)
+        breaker.open("grok", kind="operator", reason="quota")
+        breaker.open("gemini", kind="operator", reason="billing")
+
+        removed = breaker.reset()
+
+        assert set(removed) == {"grok", "gemini"}
+        assert not breaker.is_open("grok")
+        assert not breaker.is_open("gemini")
+
 
 class TestOperatorErrorClassification:
     """Test operator error detection."""

@@ -16,7 +16,7 @@ from src.enrichment.enrichment_service import EnrichmentService
 from src.enrichment.gemini_text_client import GeminiTextClient
 from src.enrichment.grok_client import GrokClient
 from src.enrichment.provider_breaker_instances import build_circuit_breaker
-from src.enrichment.provider_circuit import ProviderCircuitBreaker
+from src.enrichment.provider_circuit import ProviderCircuitBreaker, ProviderName
 from src.enrichment.pytrends_adapter import PyTrendsAdapter
 from src.enrichment.serp_client import SerpApiClient
 from src.enrichment.signal_extractor import SignalExtractor
@@ -386,6 +386,45 @@ class LiveTradingRuntime:
 
     def is_scan_enabled(self) -> bool:
         return bool(self._scan_enabled)
+
+    def trigger_scan_now(self, *, reset_provider_circuits: bool = True) -> dict[str, Any]:
+        removed = {}
+        if reset_provider_circuits and self._provider_circuit is not None:
+            removed = self._provider_circuit.reset()
+        self._scan_enabled = True
+        self._wake_event.set()
+        self._publish_live_status(
+            engine_state="RUNNING",
+            scan_state="IDLE",
+            grok_status=self._provider_status("grok"),
+            gemini_status=self._provider_status("gemini"),
+        )
+        logger.info(
+            "live.manual_scan_triggered",
+            reset_provider_circuits=reset_provider_circuits,
+            reset_providers=sorted(removed),
+        )
+        return {
+            "scan_enabled": self._scan_enabled,
+            "reset_providers": sorted(removed),
+        }
+
+    def reset_provider_circuit(self, provider: ProviderName | None = None) -> dict[ProviderName, Any]:
+        if self._provider_circuit is None:
+            return {}
+        removed = self._provider_circuit.reset(provider)
+        logger.info(
+            "live.provider_circuit_reset",
+            provider=provider or "all",
+            reset_providers=sorted(removed),
+        )
+        self._publish_live_status(
+            engine_state="RUNNING",
+            scan_state="IDLE" if self._scan_enabled else "STOPPED",
+            grok_status=self._provider_status("grok"),
+            gemini_status=self._provider_status("gemini"),
+        )
+        return removed
 
     def _loop(self) -> None:
         self._publish_live_status(engine_state="RUNNING", scan_state="STOPPED")

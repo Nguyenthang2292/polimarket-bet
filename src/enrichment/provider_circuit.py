@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass
+from threading import RLock
 from typing import Literal
 
 ProviderName = Literal["grok", "gemini"]
@@ -67,16 +68,18 @@ class ProviderCircuitBreaker:
         self._operator_ttl = max(float(operator_ttl_sec), 0.0)
         self._transient_ttl = max(float(transient_ttl_sec), 0.0)
         self._states: dict[ProviderName, ProviderCircuitState] = {}
+        self._lock = RLock()
 
     def get(self, provider: ProviderName) -> ProviderCircuitState | None:
         """Get current circuit state, or None if expired/closed."""
-        state = self._states.get(provider)
-        if state is None:
-            return None
-        if time.monotonic() >= state.retry_at:
-            self._states.pop(provider, None)
-            return None
-        return state
+        with self._lock:
+            state = self._states.get(provider)
+            if state is None:
+                return None
+            if time.monotonic() >= state.retry_at:
+                self._states.pop(provider, None)
+                return None
+            return state
 
     def is_open(self, provider: ProviderName) -> bool:
         """Check if circuit is currently open."""
@@ -99,18 +102,29 @@ class ProviderCircuitBreaker:
         if ttl <= 0:
             return None
 
-        now = time.monotonic()
-        state = ProviderCircuitState(
-            provider=provider,
-            kind=kind,
-            reason=reason,
-            detail=detail,
-            opened_at=now,
-            retry_at=now + ttl,
-            alert_key=f"provider_circuit|{provider}|{kind}|{reason}",
-        )
-        self._states[provider] = state
-        return state
+        with self._lock:
+            now = time.monotonic()
+            state = ProviderCircuitState(
+                provider=provider,
+                kind=kind,
+                reason=reason,
+                detail=detail,
+                opened_at=now,
+                retry_at=now + ttl,
+                alert_key=f"provider_circuit|{provider}|{kind}|{reason}",
+            )
+            self._states[provider] = state
+            return state
+
+    def reset(self, provider: ProviderName | None = None) -> dict[ProviderName, ProviderCircuitState]:
+        """Close one provider circuit or all circuits and return removed states."""
+        with self._lock:
+            if provider is not None:
+                state = self._states.pop(provider, None)
+                return {} if state is None else {provider: state}
+            removed = dict(self._states)
+            self._states.clear()
+            return removed
 
     def retry_after_sec(self, provider: ProviderName) -> float | None:
         """Get seconds until retry is possible, or None if closed."""
