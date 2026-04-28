@@ -388,35 +388,48 @@ class LiveTradingRuntime:
         return bool(self._scan_enabled)
 
     def trigger_scan_now(self, *, reset_provider_circuits: bool = True) -> dict[str, Any]:
+        open_providers_before = self._open_provider_names()
         removed = {}
         if reset_provider_circuits and self._provider_circuit is not None:
             removed = self._provider_circuit.reset()
         self._scan_enabled = True
         self._wake_event.set()
+        wake_signal_sent = True
         self._publish_live_status(
             engine_state="RUNNING",
             scan_state="IDLE",
             grok_status=self._provider_status("grok"),
             gemini_status=self._provider_status("gemini"),
         )
+        open_providers_after = self._open_provider_names()
         logger.info(
             "live.manual_scan_triggered",
             reset_provider_circuits=reset_provider_circuits,
             reset_providers=sorted(removed),
+            scan_enabled=self._scan_enabled,
+            wake_signal_sent=wake_signal_sent,
+            open_providers_before=open_providers_before,
+            open_providers_after=open_providers_after,
         )
         return {
             "scan_enabled": self._scan_enabled,
             "reset_providers": sorted(removed),
+            "wake_signal_sent": wake_signal_sent,
         }
 
     def reset_provider_circuit(self, provider: ProviderName | None = None) -> dict[ProviderName, Any]:
         if self._provider_circuit is None:
             return {}
+        open_providers_before = self._open_provider_names()
         removed = self._provider_circuit.reset(provider)
+        open_providers_after = self._open_provider_names()
         logger.info(
             "live.provider_circuit_reset",
             provider=provider or "all",
             reset_providers=sorted(removed),
+            scan_enabled=self._scan_enabled,
+            open_providers_before=open_providers_before,
+            open_providers_after=open_providers_after,
         )
         self._publish_live_status(
             engine_state="RUNNING",
@@ -747,6 +760,13 @@ class LiveTradingRuntime:
                 "retry_after_sec": retry_after,
             }
         return snapshot
+
+    def _open_provider_names(self) -> list[str]:
+        return sorted(
+            provider
+            for provider, state in self._provider_circuit_snapshot().items()
+            if bool(state.get("open"))
+        )
 
     def _publish_live_status(
         self,

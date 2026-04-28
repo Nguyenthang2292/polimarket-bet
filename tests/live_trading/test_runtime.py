@@ -542,6 +542,7 @@ def test_manual_scan_now_resets_provider_circuits_and_wakes_runtime(monkeypatch)
     result = runtime.trigger_scan_now()
 
     assert result["reset_providers"] == ["gemini", "grok"]
+    assert result["wake_signal_sent"] is True
     assert runtime.is_scan_enabled() is True
     assert not provider_circuit.is_open("grok")
     assert not provider_circuit.is_open("gemini")

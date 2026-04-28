@@ -200,6 +200,14 @@ class TelegramBridge:
             with self._lock:
                 self._bus_errors += 1
             self._notifier.send_async(self._format_bus_error(payload), level="error")
+            return
+
+        if phase == "SKIP":
+            market_id = str(payload.get("market_id") or "-")
+            reason = self._resolve_skip_reason(payload)
+            dedupe_key = f"signal_skip|{market_id}|{reason}"
+            if self._should_emit_dedup(dedupe_key, ttl_sec=60.0):
+                self._notifier.send_async(self._format_skip(payload), level="info")
 
     def _on_status(self, payload: dict[str, Any] | None) -> None:
         if not isinstance(payload, Mapping):
@@ -386,6 +394,29 @@ class TelegramBridge:
             ]
         )
 
+    def _format_skip(self, payload: Mapping[str, Any]) -> str:
+        market_id = str(payload.get("market_id") or "-")
+        confidence = payload.get("confidence_score")
+        agreement = payload.get("agreement_ratio")
+        degraded = bool(payload.get("degraded"))
+        missing_sources = payload.get("missing_sources")
+        penalty_applied = self._as_float(payload.get("penalty_applied"))
+        reason = self._resolve_skip_reason(payload)
+
+        lines = [
+            "[LIVE-BOT] SKIP",
+            f"Market: {market_id}",
+            f"Reason: {reason}",
+        ]
+        if confidence is not None:
+            lines.append(f"Confidence: {self._as_float(confidence):.2f}")
+        if agreement is not None:
+            lines.append(f"Agreement: {self._as_float(agreement):.2f}")
+        if degraded:
+            missing_text = self._format_missing_sources(missing_sources)
+            lines.append(f"Degraded: yes{missing_text} penalty={penalty_applied:.2f}")
+        return "\n".join(lines)
+
     def _format_status_alert(self, payload: Mapping[str, Any]) -> str:
         return "\n".join(
             [
@@ -463,4 +494,17 @@ class TelegramBridge:
             if sources:
                 return f" missing={','.join(sources)}"
         return " "
+
+    @staticmethod
+    def _resolve_skip_reason(payload: Mapping[str, Any]) -> str:
+        summary = str(payload.get("summary") or "").strip()
+        if summary:
+            return summary
+        reasons = payload.get("reasons")
+        if isinstance(reasons, (list, tuple)):
+            joined = ", ".join(str(item).strip() for item in reasons if str(item).strip())
+            if joined:
+                return joined
+        error = str(payload.get("error_message") or "").strip()
+        return error or "signal skipped"
 

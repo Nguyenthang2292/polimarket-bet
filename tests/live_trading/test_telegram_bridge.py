@@ -45,6 +45,48 @@ def test_safe_on_signal_sends_trade_notification() -> None:
     assert "Degraded: yes missing=grok penalty=0.08" in text
 
 
+def test_safe_on_signal_sends_skip_reason_notification() -> None:
+    notifier = _DummyNotifier()
+    bridge = TelegramBridge(notifier=notifier, summary_interval_sec=900.0)
+
+    bridge.safe_on_signal(
+        {
+            "phase": "SKIP",
+            "success": False,
+            "market_id": "mkt-skip",
+            "confidence_score": 0.6295,
+            "agreement_ratio": 0.8702,
+            "summary": "abs(edge_score)=0.015 < 0.050 gate",
+        }
+    )
+
+    assert notifier.calls
+    text, level = notifier.calls[-1]
+    assert level == "info"
+    assert "[LIVE-BOT] SKIP" in text
+    assert "Market: mkt-skip" in text
+    assert "Reason: abs(edge_score)=0.015 < 0.050 gate" in text
+    assert "Confidence: 0.63" in text
+    assert "Agreement: 0.87" in text
+
+
+def test_safe_on_signal_dedupes_repeated_skip_reason() -> None:
+    notifier = _DummyNotifier()
+    bridge = TelegramBridge(notifier=notifier, summary_interval_sec=900.0)
+    payload = {
+        "phase": "SKIP",
+        "success": False,
+        "market_id": "mkt-skip",
+        "summary": "decision gate",
+    }
+
+    bridge.safe_on_signal(payload)
+    bridge.safe_on_signal(payload)
+
+    skip_alerts = [text for text, level in notifier.calls if level == "info" and "[LIVE-BOT] SKIP" in text]
+    assert len(skip_alerts) == 1
+
+
 def test_handle_log_record_dedupes_and_ignores_known_events() -> None:
     notifier = _DummyNotifier()
     bridge = TelegramBridge(notifier=notifier, summary_interval_sec=900.0)

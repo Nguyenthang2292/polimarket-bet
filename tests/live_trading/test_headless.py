@@ -64,24 +64,58 @@ def test_live_scan_now_command_resets_circuits_and_wakes_scan() -> None:
     runtime.trigger_scan_now.return_value = {
         "scan_enabled": True,
         "reset_providers": ["gemini", "grok"],
+        "wake_signal_sent": True,
     }
+    runtime._provider_circuit_snapshot.return_value = {"grok": {"open": False}, "gemini": {"open": False}}
 
     reply = _build_live_command_handlers(runtime)["scan_now"]([])
 
     runtime.trigger_scan_now.assert_called_once_with(reset_provider_circuits=True)
     assert "Manual scan triggered" in reply
     assert "GEMINI, GROK" in reply
+    assert "scan wake signal: sent" in reply
 
 
 def test_live_provider_reset_command_accepts_provider_arg() -> None:
     runtime = MagicMock()
     runtime.reset_provider_circuit.return_value = {"grok": object()}
+    runtime._provider_circuit_snapshot.side_effect = [
+        {"grok": {"open": True}, "gemini": {"open": False}},
+        {"grok": {"open": False}, "gemini": {"open": False}},
+    ]
 
     reply = _build_live_command_handlers(runtime)["provider_reset"](["grok"])
 
     runtime.reset_provider_circuit.assert_called_once_with("grok")
     assert "Provider circuit reset" in reply
     assert "GROK" in reply
+
+
+def test_live_scan_now_command_shows_no_open_circuit_when_nothing_reset() -> None:
+    runtime = MagicMock()
+    runtime.trigger_scan_now.return_value = {
+        "scan_enabled": True,
+        "reset_providers": [],
+        "wake_signal_sent": True,
+    }
+    runtime._provider_circuit_snapshot.return_value = {"grok": {"open": False}, "gemini": {"open": False}}
+
+    reply = _build_live_command_handlers(runtime)["scan_now"]([])
+
+    assert "Provider circuits reset: no open circuit" in reply
+
+
+def test_live_provider_reset_command_shows_no_open_circuit_when_nothing_reset() -> None:
+    runtime = MagicMock()
+    runtime.reset_provider_circuit.return_value = {}
+    runtime._provider_circuit_snapshot.side_effect = [
+        {"grok": {"open": False}, "gemini": {"open": False}},
+        {"grok": {"open": False}, "gemini": {"open": False}},
+    ]
+
+    reply = _build_live_command_handlers(runtime)["provider_reset"](["all"])
+
+    assert "Reset: no open circuit" in reply
 
 
 def test_main_starts_and_stops_runtime(monkeypatch: pytest.MonkeyPatch) -> None:

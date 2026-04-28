@@ -229,6 +229,15 @@ def _resolve_telegram_chat_id() -> int | None:
 
 
 def _build_live_command_handlers(runtime: Any) -> dict[str, Any]:
+    def _open_providers(snapshot: dict[str, Any] | Any) -> list[str]:
+        if not isinstance(snapshot, dict):
+            return []
+        return sorted(
+            str(provider)
+            for provider, state in snapshot.items()
+            if isinstance(state, dict) and bool(state.get("open"))
+        )
+
     def _status(_args: list[str]) -> str:
         snapshot = getattr(runtime, "_provider_circuit_snapshot", lambda: {})()
         lines = [
@@ -248,12 +257,21 @@ def _build_live_command_handlers(runtime: Any) -> dict[str, Any]:
         trigger = getattr(runtime, "trigger_scan_now")
         result = trigger(reset_provider_circuits=True)
         reset_providers = result.get("reset_providers") if isinstance(result, dict) else []
-        reset_text = ", ".join(str(item).upper() for item in reset_providers) if reset_providers else "none"
+        reset_text = ", ".join(str(item).upper() for item in reset_providers) if reset_providers else "no open circuit"
+        scan_enabled = bool(result.get("scan_enabled")) if isinstance(result, dict) else False
+        wake_signal_sent = bool(result.get("wake_signal_sent", True)) if isinstance(result, dict) else True
+        logger.info(
+            "live.manual_scan_command_received",
+            scan_enabled=scan_enabled,
+            wake_signal_sent=wake_signal_sent,
+            reset_providers=sorted(str(item) for item in reset_providers),
+            open_providers_after=_open_providers(getattr(runtime, "_provider_circuit_snapshot", lambda: {})()),
+        )
         return "\n".join(
             [
                 "[LIVE-BOT] Manual scan triggered",
                 f"Provider circuits reset: {reset_text}",
-                "Action: scan cycle wake signal sent.",
+                f"Action: scan wake signal: {'sent' if wake_signal_sent else 'not_sent'}",
             ]
         )
 
@@ -262,8 +280,17 @@ def _build_live_command_handlers(runtime: Any) -> dict[str, Any]:
         if raw_provider not in {"all", "grok", "gemini"}:
             return "Usage: /provider_reset [all|grok|gemini]"
         provider = None if raw_provider == "all" else raw_provider
+        snapshot_before = getattr(runtime, "_provider_circuit_snapshot", lambda: {})()
         reset = getattr(runtime, "reset_provider_circuit")(provider)
-        reset_text = ", ".join(str(item).upper() for item in reset) if reset else "none"
+        snapshot_after = getattr(runtime, "_provider_circuit_snapshot", lambda: {})()
+        reset_text = ", ".join(str(item).upper() for item in reset) if reset else "no open circuit"
+        logger.info(
+            "live.manual_provider_reset_command_received",
+            requested_provider=raw_provider,
+            reset_providers=sorted(str(item) for item in reset),
+            open_providers_before=_open_providers(snapshot_before),
+            open_providers_after=_open_providers(snapshot_after),
+        )
         return "\n".join(
             [
                 "[LIVE-BOT] Provider circuit reset",
