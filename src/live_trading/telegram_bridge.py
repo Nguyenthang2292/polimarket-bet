@@ -24,6 +24,10 @@ _LOG_EVENT_ALLOW: set[str] = {
     "headless.dynamo_reader_unavailable",
     "headless.open_orders_fetcher_unavailable",
     "live.iching_filter_failed",
+    "dual_extractor.grok_operator_error",
+    "enrichment.grok_auth_error",
+    "enrichment.grok_operator_error",
+    "enrichment.grok_timeout",
 }
 _LOG_LOGGER_PREFIX_IGNORE: tuple[str, ...] = (
     "src.notifications.telegram",
@@ -300,6 +304,9 @@ class TelegramBridge:
         stake = self._as_float(payload.get("stake_usdc"))
         confidence = payload.get("confidence_score")
         agreement = payload.get("agreement_ratio")
+        degraded = bool(payload.get("degraded"))
+        missing_sources = payload.get("missing_sources")
+        penalty_applied = self._as_float(payload.get("penalty_applied"))
         order_id = str(payload.get("order_id") or "-")
         order_status = str(payload.get("order_status") or "-")
         summary = str(payload.get("summary") or "-")
@@ -314,6 +321,9 @@ class TelegramBridge:
             lines.append(f"Confidence: {self._as_float(confidence):.2f}")
         if agreement is not None:
             lines.append(f"Agreement: {self._as_float(agreement):.2f}")
+        if degraded:
+            missing_text = self._format_missing_sources(missing_sources)
+            lines.append(f"Degraded: yes{missing_text} penalty={penalty_applied:.2f}")
         lines.extend(
             [
                 f"Order: {order_id}",
@@ -405,4 +415,12 @@ class TelegramBridge:
             return float(value)
         except (TypeError, ValueError):
             return 0.0
+
+    @staticmethod
+    def _format_missing_sources(value: Any) -> str:
+        if isinstance(value, (list, tuple, set)):
+            sources = [str(item).strip() for item in value if str(item).strip()]
+            if sources:
+                return f" missing={','.join(sources)}"
+        return " "
 

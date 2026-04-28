@@ -58,6 +58,7 @@ class PolymarketQuoteResolver:
         price, price_source = self._select_anchor_price(
             best_bid=resolved_market.best_bid,
             best_ask=resolved_market.best_ask,
+            tick_size=resolved_market.tick_size,
             midpoint=midpoint,
         )
         if price is None:
@@ -185,9 +186,17 @@ class PolymarketQuoteResolver:
         *,
         best_bid: float | None,
         best_ask: float | None,
+        tick_size: str,
         midpoint: float | None,
     ) -> tuple[float | None, str]:
         if best_bid is not None:
+            tick = float(_normalize_tick_size_decimal(tick_size))
+            if best_ask is not None:
+                post_only_cap = best_ask - tick
+                if post_only_cap <= 0:
+                    return None, "unavailable"
+                if best_bid > post_only_cap:
+                    return post_only_cap, "best_bid_post_only_cap"
             return best_bid, "best_bid"
         _ = (best_ask, midpoint)
         return None, "unavailable"

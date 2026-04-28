@@ -166,9 +166,15 @@ class MakerExecutionManager:
         if quote.best_bid is not None:
             target = quote.best_bid + offset
             if quote.best_ask is not None:
-                target = min(target, quote.best_ask)
+                post_only_ceiling = quote.best_ask - tick
+                if post_only_ceiling <= quote.price:
+                    return None
+                target = min(target, post_only_ceiling)
         elif quote.best_ask is not None:
-            target = quote.best_ask
+            post_only_ceiling = quote.best_ask - tick
+            if post_only_ceiling <= quote.price:
+                return None
+            target = post_only_ceiling
         elif quote.midpoint is not None:
             target = quote.midpoint + offset
         else:
@@ -177,6 +183,8 @@ class MakerExecutionManager:
         floor = tick
         ceiling = max(1.0 - tick, floor)
         target = min(max(target, floor), ceiling)
+        if target <= quote.price + 1e-9:
+            return None
         if abs(target - quote.price) < 1e-9:
             target = min(max(quote.price + tick, floor), ceiling)
         return _normalize_price_to_tick(target, quote.tick_size)

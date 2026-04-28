@@ -5,14 +5,34 @@ import asyncio
 import structlog
 
 from src.enrichment.data_gatherer import GatheredData
-from src.enrichment.exceptions import ExtractionFailedError
+from src.enrichment.exceptions import (
+    ExtractionFailedError,
+    GrokAPIError,
+    GrokAuthError,
+    GrokRateLimitError,
+    GrokTimeoutError,
+)
 from src.enrichment.grok_client import GrokClient
 from src.enrichment.prompt_builder import MarketPromptBuilder
+from src.enrichment.provider_mesh.models import DegradeMetadata
 from src.enrichment.signal_extractor import ExtractedSignal, SignalExtractor
 from src.events.schemas import MarketCandidateEvent
 
 logger = structlog.get_logger()
 DEFAULT_GROK_EXTRACT_TIMEOUT_SEC = 45.0
+GROK_MISSING_PENALTY = 0.08
+_GROK_OPERATOR_ERROR_MARKERS = (
+    "billing",
+    "balance",
+    "credit",
+    "credits",
+    "exhausted",
+    "insufficient",
+    "payment",
+    "quota",
+    "rate limit",
+    "spend limit",
+)
 
 
 class DualSignalExtractor:
@@ -31,6 +51,7 @@ class DualSignalExtractor:
         else:
             timeout = float(grok_extract_timeout_sec)
             self._grok_extract_timeout_sec = timeout if timeout > 0 else None
+        self.last_metadata = DegradeMetadata()
 
     @property
     def gemini_client(self):
@@ -45,6 +66,7 @@ class DualSignalExtractor:
         gathered_data: GatheredData,
         event: MarketCandidateEvent,
     ) -> ExtractedSignal:
+        self.last_metadata = DegradeMetadata()
         gemini_result, grok_result = await asyncio.gather(
             self._gemini.extract(gathered_data, event),
             self._grok_extract_with_timeout(event),
@@ -53,20 +75,21 @@ class DualSignalExtractor:
         if isinstance(gemini_result, BaseException):
             raise gemini_result
         if isinstance(grok_result, BaseException):
-            log_event = "dual_extractor.grok_failed"
-            log_fn = logger.warning
-            if isinstance(grok_result, TimeoutError):
-                log_event = "dual_extractor.grok_timeout"
-            elif isinstance(grok_result, ExtractionFailedError):
-                log_event = "dual_extractor.grok_invalid_signal"
-                log_fn = logger.info
+            log_event, log_fn = _classify_grok_exception(grok_result)
             log_fn(
                 log_event,
                 market_id=event.market_id,
                 error=str(grok_result),
                 timeout_sec=self._grok_extract_timeout_sec,
             )
+            self.last_metadata = DegradeMetadata(
+                degraded=True,
+                missing_sources=("grok",),
+                penalty_applied=GROK_MISSING_PENALTY,
+                fallback_used=True,
+            )
             return gemini_result
+        self.last_metadata = DegradeMetadata()
         return _merge(gemini_result, grok_result)
 
     async def _grok_extract_with_timeout(self, event: MarketCandidateEvent) -> ExtractedSignal:
@@ -130,4 +153,21 @@ def _penalty(delta: float) -> float:
     if delta < 0.35:
         return 0.15
     return 0.25
+
+
+def _classify_grok_exception(exc: BaseException):
+    if isinstance(exc, TimeoutError | GrokTimeoutError):
+        return "dual_extractor.grok_timeout", logger.warning
+    if isinstance(exc, ExtractionFailedError):
+        return "dual_extractor.grok_invalid_signal", logger.info
+    if isinstance(exc, GrokAuthError | GrokRateLimitError):
+        return "dual_extractor.grok_operator_error", logger.error
+    if isinstance(exc, GrokAPIError) and _looks_like_operator_grok_error(exc):
+        return "dual_extractor.grok_operator_error", logger.error
+    return "dual_extractor.grok_failed", logger.warning
+
+
+def _looks_like_operator_grok_error(exc: BaseException) -> bool:
+    text = str(exc).lower()
+    return any(marker in text for marker in _GROK_OPERATOR_ERROR_MARKERS)
 

@@ -2,12 +2,12 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timezone
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 from src.enrichment.data_gatherer import DataGatherer
-from src.enrichment.exceptions import DataGatheringError, GrokAPIError, SerpAPIQuotaError
+from src.enrichment.exceptions import DataGatheringError, GrokAPIError, GrokRateLimitError, SerpAPIQuotaError
 from src.enrichment.pytrends_adapter import TrendContext
 from src.enrichment.serp_client import SerpResult
 from src.events.schemas import MarketCandidateEvent
@@ -207,6 +207,31 @@ async def test_gather_serp_quota_and_grok_failure_falls_back_to_pytrends_only() 
     assert gathered.source_used == "pytrends_only"
     assert gathered.narrative is None
     assert gathered.serp_results == []
+
+
+@pytest.mark.asyncio
+async def test_gather_grok_quota_failure_logs_operator_error_before_pytrends_fallback() -> None:
+    serp_client = MagicMock()
+    serp_client.search_news = AsyncMock(side_effect=SerpAPIQuotaError("quota"))
+    grok_client = MagicMock()
+    grok_client.get_latest_model = AsyncMock(side_effect=GrokRateLimitError("insufficient credits"))
+    pytrends_adapter = MagicMock()
+    pytrends_adapter.get_trend_context = AsyncMock(return_value=make_trend_context(is_empty=False))
+
+    gatherer = DataGatherer(
+        serp_client=serp_client,
+        grok_client=grok_client,
+        pytrends_adapter=pytrends_adapter,
+        serp_min_results_for_primary=0,
+        serp_min_relevance_for_primary=0.0,
+    )
+
+    with patch("src.enrichment.data_gatherer.logger.error") as error_mock:
+        gathered = await gatherer.gather(make_event())
+
+    assert gathered.source_used == "pytrends_only"
+    error_mock.assert_called_once()
+    assert error_mock.call_args.args[0] == "enrichment.grok_operator_error"
 
 
 @pytest.mark.asyncio

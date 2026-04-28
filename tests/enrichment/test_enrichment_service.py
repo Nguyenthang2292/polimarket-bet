@@ -11,6 +11,7 @@ from src.enrichment.data_gatherer import GatheredData
 from src.enrichment.dual_signal_extractor import DualSignalExtractor
 from src.enrichment.enrichment_service import EnrichmentService
 from src.enrichment.exceptions import ExtractionFailedError
+from src.enrichment.provider_mesh.models import DegradeMetadata
 from src.enrichment.pytrends_adapter import TrendContext
 from src.enrichment.serp_client import SerpResult
 from src.enrichment.signal_extractor import ExtractedSignal, SignalExtractor
@@ -221,9 +222,44 @@ async def test_process_with_dual_extractor_is_event_bus_telemetry_compatible() -
 
     assert result.enrichment_status == "success"
     assert result.enrichment_source == "serp"
+    assert result.degraded is True
+    assert result.missing_sources == ["grok"]
+    assert result.penalty_applied == pytest.approx(0.08)
     api_events = [payload for event_type, payload in bus.events if event_type == "PAPER_API_STATUS"]
     assert any(event["api"] == "gemini" and event["status"] == "RUNNING" for event in api_events)
     assert any(event["api"] == "gemini" and event["status"] == "OK" for event in api_events)
+
+
+@pytest.mark.asyncio
+async def test_build_enriched_event_applies_extractor_degrade_metadata() -> None:
+    data_gatherer = MagicMock()
+    data_gatherer.gather = AsyncMock(return_value=make_gathered_data("serp", missing_sources=["serp_cache"]))
+
+    extractor = MagicMock()
+    extractor.last_metadata = DegradeMetadata(
+        degraded=True,
+        missing_sources=("grok",),
+        penalty_applied=0.08,
+        fallback_used=True,
+    )
+    extractor.extract = AsyncMock(return_value=_make_success_signal())
+
+    service = EnrichmentService(
+        data_gatherer=data_gatherer,
+        extractor=extractor,
+        publisher=MagicMock(),
+        table=None,
+        signal_cache_ttl_sec=0.0,
+        enrichment_backoff_ttl_sec=0.0,
+    )
+
+    result = await service.enrich_only(make_event("mkt-extractor-meta"))
+
+    assert result.degraded is True
+    assert result.fallback_used is True
+    assert result.missing_sources == ["serp_cache", "grok"]
+    assert result.penalty_applied == pytest.approx(0.08)
+    assert result.confidence_score == pytest.approx(_make_success_signal().confidence_score - 0.08)
 
 
 @pytest.mark.asyncio

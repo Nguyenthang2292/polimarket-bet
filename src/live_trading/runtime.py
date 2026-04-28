@@ -25,7 +25,7 @@ from src.execution.quote_resolver import MAX_ENTRY_PRICE, MIN_ENTRY_PRICE, Polym
 from src.execution.trade_executor import ExecutionQuote, TradeExecutor
 from src.gui.models.open_orders_fetcher import OpenOrdersFetcher
 from src.gui.event_bus import AppEventBus
-from src.ingestion.polymarket_client import PolymarketAPIError, PolymarketClient, filter_markets_by_horizon
+from src.ingestion.polymarket_client import PolymarketAPIError, PolymarketClient, filter_markets_for_live_trading
 from src.paper_trading.runtime import _PROFILE_FALLBACKS, _default_profile_loader, _setting_value
 from src.pipeline.decision_engine import DecisionEngine
 from src.utils.signal_api_lock import evaluate_signal_api_lock
@@ -403,17 +403,23 @@ class LiveTradingRuntime:
             self._publish_live_status(engine_state="RUNNING", scan_state="ERROR")
             return
 
-        horizon_hours = max(int(getattr(settings, "sports_max_horizon_hours", 3) or 3), 1)
-        horizon_markets, horizon_filtered = filter_markets_by_horizon(
+        start_window_hours = max(float(settings.sports_start_window_hours), 0.0)
+        max_elapsed_fraction = min(max(float(settings.sports_max_elapsed_fraction), 0.0), 1.0)
+        missing_start_horizon_hours = max(float(settings.sports_max_horizon_hours), 0.0)
+        horizon_markets, horizon_filtered = filter_markets_for_live_trading(
             markets,
-            max_horizon_hours=horizon_hours,
+            start_window_hours=start_window_hours,
+            max_elapsed_fraction=max_elapsed_fraction,
+            missing_start_horizon_hours=missing_start_horizon_hours,
         )
         logger.info(
-            "live.horizon_filter_applied",
+            "live.time_window_filter_applied",
             total_markets=len(markets),
             kept_markets=len(horizon_markets),
             filtered_markets=horizon_filtered,
-            horizon_hours=horizon_hours,
+            start_window_hours=start_window_hours,
+            max_elapsed_fraction=round(max_elapsed_fraction, 3),
+            missing_start_horizon_hours=missing_start_horizon_hours,
         )
         markets = horizon_markets
 
@@ -679,6 +685,10 @@ class LiveTradingRuntime:
                 "source_quality": signal.source_quality if signal is not None else None,
                 "enrichment_status": signal.enrichment_status if signal is not None else None,
                 "enrichment_source": signal.enrichment_source if signal is not None else None,
+                "degraded": signal.degraded if signal is not None else False,
+                "missing_sources": list(signal.missing_sources) if signal is not None else [],
+                "penalty_applied": signal.penalty_applied if signal is not None else 0.0,
+                "fallback_used": signal.fallback_used if signal is not None else False,
                 "grok_status": signal.enrichment_status if signal is not None else None,
                 "reasons": list(decision.reasons),
                 "summary": summary,
@@ -718,4 +728,3 @@ def _resolve_live_summary(result: ExecutionResultEvent) -> str:
     if status in {"MATCHED", "MINED"}:
         return "order matched immediately (not open)"
     return f"order accepted with status={status}"
-

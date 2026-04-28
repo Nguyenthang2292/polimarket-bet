@@ -319,5 +319,7 @@ class GrokClient:
             raise GrokRateLimitError(f"Grok rate limit hit: {detail}")
         if status >= 500:
             raise GrokServerError(f"Grok server error {status}: {detail}")
+        if status == 402:
+            raise GrokAPIError(f"Grok credits exhausted - insufficient credits ({status}): {detail}")
         if status >= 400:
             raise GrokAPIError(f"Grok API error {status}: {detail}")

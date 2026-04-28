@@ -97,6 +97,8 @@ class Settings(BaseSettings):
     confidence_threshold: float = 0.60
     agreement_gate: float = 0.60
     edge_score_gate: float = 0.05
+    sports_start_window_hours: float = 1.0
+    sports_max_elapsed_fraction: float = 1.0 / 3
     sports_max_horizon_hours: int = 3
     live_orders_refresh_sec: int = 5
     maker_repost_timeout_sec: int = 60

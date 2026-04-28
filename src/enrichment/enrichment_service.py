@@ -11,6 +11,7 @@ import structlog
 
 from src.enrichment.data_gatherer import DataGatherer, GatheredData
 from src.enrichment.exceptions import DataGatheringError, ExtractionFailedError
+from src.enrichment.provider_mesh.models import DegradeMetadata
 from src.enrichment.signal_extractor import SignalExtractor
 from src.events.schemas import EnrichedSignalEvent, MarketCandidateEvent, utc_now
 from src.messaging.sqs import SQSPublisher
@@ -311,9 +312,12 @@ class EnrichmentService:
 
         try:
             signal = await self.extractor.extract(gathered_data=gathered, event=event)
+            extractor_meta = self._read_extractor_metadata()
+            missing_sources = self._merge_missing_sources(gathered.missing_sources, extractor_meta.missing_sources)
+            penalty_applied = gathered.penalty_applied + extractor_meta.penalty_applied
             confidence_score = signal.confidence_score
-            if gathered.penalty_applied > 0:
-                confidence_score = max(0.05, min(0.99, confidence_score - gathered.penalty_applied))
+            if penalty_applied > 0:
+                confidence_score = max(0.05, min(0.99, confidence_score - penalty_applied))
             return EnrichedSignalEvent(
                 market_id=event.market_id,
                 enrichment_status="success",
@@ -324,12 +328,13 @@ class EnrichmentService:
                 source_quality=signal.source_quality,
                 raw_payload_ref=raw_payload_ref,
                 raw_analysis=raw_analysis,
-                degraded=gathered.degraded,
-                missing_sources=list(gathered.missing_sources),
-                penalty_applied=gathered.penalty_applied,
-                fallback_used=gathered.fallback_used,
+                degraded=gathered.degraded or extractor_meta.degraded,
+                missing_sources=missing_sources,
+                penalty_applied=penalty_applied,
+                fallback_used=gathered.fallback_used or extractor_meta.fallback_used,
             )
         except ExtractionFailedError:
+            extractor_meta = self._read_extractor_metadata()
             return EnrichedSignalEvent(
                 market_id=event.market_id,
                 enrichment_status="error",
@@ -340,11 +345,25 @@ class EnrichmentService:
                 source_quality=None,
                 raw_payload_ref=raw_payload_ref,
                 raw_analysis=raw_analysis,
-                degraded=gathered.degraded,
-                missing_sources=list(gathered.missing_sources),
-                penalty_applied=gathered.penalty_applied,
-                fallback_used=gathered.fallback_used,
+                degraded=gathered.degraded or extractor_meta.degraded,
+                missing_sources=self._merge_missing_sources(gathered.missing_sources, extractor_meta.missing_sources),
+                penalty_applied=gathered.penalty_applied + extractor_meta.penalty_applied,
+                fallback_used=gathered.fallback_used or extractor_meta.fallback_used,
             )
+
+    def _read_extractor_metadata(self) -> DegradeMetadata:
+        metadata = getattr(self.extractor, "last_metadata", None)
+        if isinstance(metadata, DegradeMetadata):
+            return metadata
+        return DegradeMetadata()
+
+    @staticmethod
+    def _merge_missing_sources(first: list[str] | tuple[str, ...], second: tuple[str, ...]) -> list[str]:
+        merged: list[str] = []
+        for source in [*first, *second]:
+            if source and source not in merged:
+                merged.append(source)
+        return merged
 
     @staticmethod
     def _build_raw_payload_ref(gathered: GatheredData) -> str | None:

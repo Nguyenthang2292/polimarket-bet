@@ -26,6 +26,7 @@ class RawMarket:
     best_bid: float = 0.0
     best_ask: float = 0.0
     tags: frozenset[str] = field(default_factory=frozenset)
+    game_start_time: datetime | None = None
 
 
 class GammaAPIError(Exception):
@@ -73,7 +74,9 @@ class PolymarketGammaClient:
                 try:
                     response = await client.get(f"{GAMMA_BASE}/markets", params=params)
                 except httpx.HTTPError as exc:
-                    raise GammaAPIError(f"Gamma /markets request failed: {exc}") from exc
+                    raise GammaAPIError(
+                        f"Gamma /markets request failed: {_format_httpx_error(exc)}"
+                    ) from exc
 
                 if response.status_code != 200:
                     raise GammaAPIError(
@@ -112,7 +115,9 @@ class PolymarketGammaClient:
                     params={"id": market_id, "limit": "1"},
                 )
             except httpx.HTTPError as exc:
-                raise GammaAPIError(f"Gamma /markets?id= request failed: {exc}") from exc
+                raise GammaAPIError(
+                    f"Gamma /markets?id= request failed: {_format_httpx_error(exc)}"
+                ) from exc
 
         if response.status_code != 200:
             return None
@@ -141,6 +146,7 @@ class PolymarketGammaClient:
         closes_at = self._parse_closes_at(payload)
         if closes_at is None:
             return None
+        game_start_time = self._parse_game_start_time(payload)
 
         best_bid_raw = payload.get("bestBid")
         best_ask_raw = payload.get("bestAsk")
@@ -183,6 +189,7 @@ class PolymarketGammaClient:
             best_bid=best_bid,
             best_ask=best_ask,
             tags=frozenset(tags),
+            game_start_time=game_start_time,
         )
 
     @staticmethod
@@ -247,8 +254,26 @@ class PolymarketGammaClient:
 
     @staticmethod
     def _parse_closes_at(payload: dict[str, Any]) -> datetime | None:
-        for key in ("endDate", "closesAt", "closeTime", "resolve_time", "gameStartTime", "startDate"):
+        for key in ("endDate", "closesAt", "closeTime", "resolve_time"):
             raw = payload.get(key)
+            if raw is None:
+                continue
+            try:
+                return datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+            except ValueError:
+                continue
+        return None
+
+    @staticmethod
+    def _parse_game_start_time(payload: dict[str, Any]) -> datetime | None:
+        candidates: list[Any] = [payload.get("gameStartTime"), payload.get("startDate")]
+        events = payload.get("events")
+        if isinstance(events, list):
+            for event in events:
+                if isinstance(event, dict):
+                    candidates.extend([event.get("gameStartTime"), event.get("startDate")])
+
+        for raw in candidates:
             if raw is None:
                 continue
             try:
@@ -293,3 +318,10 @@ class PolymarketGammaClient:
         if not text:
             return set()
         return {part.strip() for part in text.split(",") if part.strip()}
+
+
+def _format_httpx_error(exc: httpx.HTTPError) -> str:
+    message = str(exc).strip()
+    if message:
+        return message
+    return type(exc).__name__

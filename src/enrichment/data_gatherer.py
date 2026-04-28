@@ -180,6 +180,12 @@ class DataGatherer:
                     market_id=event.market_id,
                     error=str(exc),
                 )
+            elif isinstance(exc, GrokRateLimitError) or _looks_like_grok_operator_error(exc):
+                logger.error(
+                    "enrichment.grok_operator_error",
+                    market_id=event.market_id,
+                    error=str(exc),
+                )
             elif isinstance(exc, GrokTimeoutError):
                 logger.warning(
                     "enrichment.grok_timeout",
@@ -332,3 +338,22 @@ def _read_provider_metadata(client: object | None) -> DegradeMetadata | None:
     if isinstance(metadata, DegradeMetadata):
         return metadata
     return None
+
+
+def _looks_like_grok_operator_error(exc: BaseException) -> bool:
+    text = str(exc).lower()
+    return any(
+        marker in text
+        for marker in (
+            "billing",
+            "balance",
+            "credit",
+            "credits",
+            "exhausted",
+            "insufficient",
+            "payment",
+            "quota",
+            "rate limit",
+            "spend limit",
+        )
+    )

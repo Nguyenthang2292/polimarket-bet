@@ -28,6 +28,9 @@ def test_safe_on_signal_sends_trade_notification() -> None:
             "stake_usdc": 12.5,
             "confidence_score": 0.78,
             "agreement_ratio": 0.64,
+            "degraded": True,
+            "missing_sources": ["grok"],
+            "penalty_applied": 0.08,
             "order_id": "ord-1",
             "order_status": "LIVE",
             "summary": "order is LIVE on book",
@@ -39,6 +42,7 @@ def test_safe_on_signal_sends_trade_notification() -> None:
     assert level == "trade"
     assert "[LIVE-BOT] EXECUTED" in text
     assert "Market: mkt-1" in text
+    assert "Degraded: yes missing=grok penalty=0.08" in text
 
 
 def test_handle_log_record_dedupes_and_ignores_known_events() -> None:
@@ -95,6 +99,70 @@ def test_handle_log_record_ignores_non_actionable_warning() -> None:
     )
 
     bridge.handle_log_record(record)
+
+    assert notifier.calls == []
+
+
+def test_handle_log_record_forwards_grok_operator_errors() -> None:
+    notifier = _DummyNotifier()
+    bridge = TelegramBridge(notifier=notifier, summary_interval_sec=900.0)
+
+    record = logging.LogRecord(
+        name="src.enrichment.dual_signal_extractor",
+        level=logging.ERROR,
+        pathname=__file__,
+        lineno=1,
+        msg={
+            "event": "dual_extractor.grok_operator_error",
+            "market_id": "mkt-3",
+            "error": "insufficient credits",
+        },
+        args=(),
+        exc_info=None,
+    )
+
+    bridge.handle_log_record(record)
+
+    assert len(notifier.calls) == 1
+    text, level = notifier.calls[0]
+    assert level == "error"
+    assert "dual_extractor.grok_operator_error" in text
+    assert "insufficient credits" in text
+
+
+def test_handle_log_record_ignores_generic_grok_failures() -> None:
+    notifier = _DummyNotifier()
+    bridge = TelegramBridge(notifier=notifier, summary_interval_sec=900.0)
+
+    dual_record = logging.LogRecord(
+        name="src.enrichment.dual_signal_extractor",
+        level=logging.WARNING,
+        pathname=__file__,
+        lineno=1,
+        msg={
+            "event": "dual_extractor.grok_failed",
+            "market_id": "mkt-4",
+            "error": "temporary upstream issue",
+        },
+        args=(),
+        exc_info=None,
+    )
+    gatherer_record = logging.LogRecord(
+        name="src.enrichment.data_gatherer",
+        level=logging.WARNING,
+        pathname=__file__,
+        lineno=1,
+        msg={
+            "event": "enrichment.grok_fallback_failed",
+            "market_id": "mkt-4",
+            "error": "temporary upstream issue",
+        },
+        args=(),
+        exc_info=None,
+    )
+
+    bridge.handle_log_record(dual_record)
+    bridge.handle_log_record(gatherer_record)
 
     assert notifier.calls == []
 

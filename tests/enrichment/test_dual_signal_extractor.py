@@ -8,7 +8,7 @@ import pytest
 
 from src.enrichment.data_gatherer import GatheredData
 from src.enrichment.dual_signal_extractor import DualSignalExtractor, _merge, _penalty
-from src.enrichment.exceptions import ExtractionFailedError
+from src.enrichment.exceptions import ExtractionFailedError, GrokRateLimitError
 from src.enrichment.pytrends_adapter import TrendContext
 from src.enrichment.signal_extractor import ExtractedSignal, SignalExtractor
 
@@ -207,6 +207,9 @@ async def test_grok_fail_returns_gemini_unchanged() -> None:
     result = await extractor.extract(_gathered(), _event())
 
     assert result is gemini_signal
+    assert extractor.last_metadata.degraded is True
+    assert extractor.last_metadata.missing_sources == ("grok",)
+    assert extractor.last_metadata.penalty_applied > 0
 
 
 @pytest.mark.asyncio
@@ -234,6 +237,31 @@ async def test_grok_timeout_returns_gemini_unchanged() -> None:
     assert result is gemini_signal
     warning_mock.assert_called_once()
     assert warning_mock.call_args.args[0] == "dual_extractor.grok_timeout"
+    assert extractor.last_metadata.missing_sources == ("grok",)
+
+
+@pytest.mark.asyncio
+async def test_grok_rate_limit_logs_operator_error_and_returns_gemini() -> None:
+    gemini_signal = _sig(predicted_yes_probability=0.61, confidence_score=0.79)
+    gemini_extractor = MagicMock(spec=SignalExtractor)
+    gemini_extractor.extract = AsyncMock(return_value=gemini_signal)
+
+    grok_client = MagicMock()
+    grok_client.get_latest_model = AsyncMock(side_effect=GrokRateLimitError("insufficient credits"))
+
+    extractor = DualSignalExtractor(
+        gemini_extractor=gemini_extractor,
+        grok_client=grok_client,
+    )
+
+    with patch("src.enrichment.dual_signal_extractor.logger.error") as error_mock:
+        result = await extractor.extract(_gathered(), _event())
+
+    assert result is gemini_signal
+    error_mock.assert_called_once()
+    assert error_mock.call_args.args[0] == "dual_extractor.grok_operator_error"
+    assert extractor.last_metadata.degraded is True
+    assert extractor.last_metadata.missing_sources == ("grok",)
 
 
 @pytest.mark.asyncio

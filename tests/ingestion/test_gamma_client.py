@@ -137,6 +137,17 @@ async def test_fetch_markets_raises_on_http_error() -> None:
         await client.fetch_markets()
 
 
+@respx.mock
+@pytest.mark.asyncio
+async def test_fetch_markets_http_error_without_message_includes_exception_type() -> None:
+    request = httpx.Request("GET", f"{GAMMA_BASE}/markets")
+    respx.get(f"{GAMMA_BASE}/markets").mock(side_effect=httpx.ReadTimeout("", request=request))
+    client = PolymarketGammaClient()
+
+    with pytest.raises(GammaAPIError, match="ReadTimeout"):
+        await client.fetch_markets()
+
+
 def test_fetch_markets_limit_zero_short_circuit() -> None:
     client = PolymarketGammaClient()
 

@@ -185,7 +185,7 @@ def test_build_limit_order_missing_fee_rate(monkeypatch: pytest.MonkeyPatch) -> 
         )
 
 
-def test_builder_patches_legacy_sdk_rounding_config(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_builder_preserves_valid_sdk_rounding_config(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(
         order_builder_module.sdk_order_builder_module.ROUNDING_CONFIG,
         "0.01",
@@ -196,5 +196,31 @@ def test_builder_patches_legacy_sdk_rounding_config(monkeypatch: pytest.MonkeyPa
 
     patched = order_builder_module.sdk_order_builder_module.ROUNDING_CONFIG["0.01"]
     assert int(patched.price) == 2
-    assert int(patched.size) == 4
-    assert int(patched.amount) == 2
+    assert int(patched.size) == 2
+    assert int(patched.amount) == 4
+
+
+def test_builder_patches_inverted_sdk_rounding_config(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(
+        order_builder_module.sdk_order_builder_module.ROUNDING_CONFIG,
+        "0.01",
+        RoundConfig(price=2, size=4, amount=2),
+    )
+
+    _builder, _sdk_client = make_builder(monkeypatch)
+
+    patched = order_builder_module.sdk_order_builder_module.ROUNDING_CONFIG["0.01"]
+    assert int(patched.price) == 2
+    assert int(patched.size) == 2
+    assert int(patched.amount) == 4
+
+
+def test_builder_coerces_round_config_to_clob_buy_precision() -> None:
+    coerced = SignedOrderBuilder.coerce_round_config_for_side(
+        RoundConfig(price=2, size=4, amount=2),
+        "BUY",
+    )
+
+    assert int(coerced.price) == 2
+    assert int(coerced.size) == 2
+    assert int(coerced.amount) == 4

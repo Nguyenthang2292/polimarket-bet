@@ -17,12 +17,18 @@ from src.gui.event_bus import AppEventBus
 
 @pytest.fixture(autouse=True)
 def _default_live_runtime_settings(monkeypatch):
+    monkeypatch.setattr(settings, "sports_start_window_hours", 1.0)
+    monkeypatch.setattr(settings, "sports_max_elapsed_fraction", 1.0 / 3)
     monkeypatch.setattr(settings, "sports_max_horizon_hours", 24 * 365)
     monkeypatch.setattr(settings, "maker_repost_timeout_sec", 60)
     monkeypatch.setattr(settings, "maker_reprice_ticks", 2)
 
 
-def _candidate(market_id: str = "mkt-001") -> MarketCandidateEvent:
+def _candidate(
+    market_id: str = "mkt-001",
+    *,
+    game_start_time: datetime | None = None,
+) -> MarketCandidateEvent:
     resolve_time = datetime.now(timezone.utc) + timedelta(hours=2)
     return MarketCandidateEvent(
         market_id=market_id,
@@ -35,10 +41,17 @@ def _candidate(market_id: str = "mkt-001") -> MarketCandidateEvent:
         volume=100_000.0,
         resolve_time=resolve_time,
         implied_prob_yes=0.55,
+        game_start_time=game_start_time,
     )
 
 
-def _candidate_with_probability(market_id: str, implied_prob_yes: float, *, liquidity: float = 50_000.0) -> MarketCandidateEvent:
+def _candidate_with_probability(
+    market_id: str,
+    implied_prob_yes: float,
+    *,
+    liquidity: float = 50_000.0,
+    game_start_time: datetime | None = None,
+) -> MarketCandidateEvent:
     resolve_time = datetime.now(timezone.utc) + timedelta(hours=2)
     return MarketCandidateEvent(
         market_id=market_id,
@@ -51,6 +64,7 @@ def _candidate_with_probability(market_id: str, implied_prob_yes: float, *, liqu
         volume=100_000.0,
         resolve_time=resolve_time,
         implied_prob_yes=implied_prob_yes,
+        game_start_time=game_start_time,
     )
 
 
@@ -383,6 +397,46 @@ def test_run_cycle_maps_skipped_execution_to_skip_phase(monkeypatch) -> None:
     assert runtime._execution_cooldown == {}
 
 
+def test_run_cycle_keeps_known_clob_rejection_on_error_phase(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "paper_mode", False)
+    monkeypatch.setattr(settings, "iching_filter_enabled", False)
+
+    from src.live_trading.runtime import LiveTradingRuntime
+
+    bus = AppEventBus()
+    live_events: list[dict] = []
+    bus.subscribe("LIVE_SIGNAL_EVENT", lambda payload: live_events.append(payload))
+
+    trade_executor = MagicMock()
+    trade_executor.execute_enter = AsyncMock(
+        return_value=ExecutionResultEvent(
+            market_id="mkt-001",
+            success=False,
+            error_message=(
+                "CLOB order failed: PolyApiException[status_code=400, "
+                "error_message={'error': 'invalid post-only order: order crosses book'}]"
+            ),
+        )
+    )
+
+    runtime = LiveTradingRuntime(
+        bus=bus,
+        dynamo_reader=_FakeDynamoReader(balance=500.0),
+        market_client=_FakeMarketClient([_candidate("mkt-001")]),
+        enrichment_service=_FakeEnrichmentService(),
+        trade_executor=trade_executor,
+        quote_resolver=_FakeQuoteResolver(),
+        profile_loader=lambda _name: _profile(),
+        market_limit=5,
+    )
+
+    asyncio.run(runtime.run_cycle())
+    bus.drain()
+
+    assert any(event.get("phase") == "ERROR" for event in live_events)
+    assert not any(event.get("phase") == "SKIP" for event in live_events)
+
+
 def test_start_stop_lifecycle(monkeypatch) -> None:
     monkeypatch.setattr(settings, "paper_mode", False)
 
@@ -521,6 +575,87 @@ def test_run_cycle_filters_out_long_horizon_markets(monkeypatch) -> None:
     assert enrichment_service.enrich_only.await_args.args[0].market_id == "near"
     trade_executor.execute_enter.assert_called_once()
     assert all(event.get("market_id") != "far" for event in live_events)
+
+
+def test_run_cycle_applies_start_window_hours_for_markets_with_game_start(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "paper_mode", False)
+    monkeypatch.setattr(settings, "iching_filter_enabled", False)
+    monkeypatch.setattr(settings, "sports_start_window_hours", 1.0)
+    monkeypatch.setattr(settings, "sports_max_elapsed_fraction", 1.0 / 3)
+
+    from src.live_trading.runtime import LiveTradingRuntime
+
+    now = datetime.now(timezone.utc)
+    market = _candidate("mkt-start-window", game_start_time=now + timedelta(hours=2))
+    enrichment_service = MagicMock()
+    enrichment_service.enrich_only = AsyncMock(return_value=_enriched("mkt-start-window"))
+    trade_executor = MagicMock()
+    trade_executor.execute_enter = AsyncMock(
+        return_value=ExecutionResultEvent(
+            market_id="mkt-start-window",
+            success=True,
+            order_id="ord-start-window",
+            order_status="LIVE",
+        )
+    )
+
+    runtime = LiveTradingRuntime(
+        bus=AppEventBus(),
+        dynamo_reader=_FakeDynamoReader(),
+        market_client=_FakeMarketClient([market]),
+        enrichment_service=enrichment_service,
+        trade_executor=trade_executor,
+        quote_resolver=_FakeQuoteResolver(),
+        profile_loader=lambda _name: _profile(),
+        market_limit=5,
+    )
+
+    asyncio.run(runtime.run_cycle())
+    enrichment_service.enrich_only.assert_not_called()
+
+    monkeypatch.setattr(settings, "sports_start_window_hours", 3.0)
+    asyncio.run(runtime.run_cycle())
+    enrichment_service.enrich_only.assert_called_once()
+
+
+def test_run_cycle_uses_missing_start_horizon_when_game_start_absent(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "paper_mode", False)
+    monkeypatch.setattr(settings, "iching_filter_enabled", False)
+    monkeypatch.setattr(settings, "sports_start_window_hours", 0.5)
+    monkeypatch.setattr(settings, "sports_max_horizon_hours", 3)
+
+    from src.live_trading.runtime import LiveTradingRuntime
+
+    bus = AppEventBus()
+    enrichment_service = MagicMock()
+    enrichment_service.enrich_only = AsyncMock(return_value=_enriched("mkt-fallback"))
+    trade_executor = MagicMock()
+    trade_executor.execute_enter = AsyncMock(
+        return_value=ExecutionResultEvent(
+            market_id="mkt-fallback",
+            success=True,
+            order_id="ord-fallback",
+            order_status="LIVE",
+        )
+    )
+
+    market = _candidate("mkt-fallback")
+    runtime = LiveTradingRuntime(
+        bus=bus,
+        dynamo_reader=_FakeDynamoReader(),
+        market_client=_FakeMarketClient([market]),
+        enrichment_service=enrichment_service,
+        trade_executor=trade_executor,
+        quote_resolver=_FakeQuoteResolver(),
+        profile_loader=lambda _name: _profile(),
+        market_limit=5,
+    )
+
+    asyncio.run(runtime.run_cycle())
+    bus.drain()
+
+    enrichment_service.enrich_only.assert_called_once()
+    trade_executor.execute_enter.assert_called_once()
 
 
 def test_run_cycle_skips_when_take_profit_cancelling(monkeypatch) -> None:

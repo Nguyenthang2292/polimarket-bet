@@ -126,6 +126,9 @@ class PolymarketClient:
         resolve_time = market.closes_at
         if resolve_time.tzinfo is None:
             resolve_time = resolve_time.replace(tzinfo=timezone.utc)
+        game_start_time = market.game_start_time
+        if game_start_time is not None and game_start_time.tzinfo is None:
+            game_start_time = game_start_time.replace(tzinfo=timezone.utc)
 
         return MarketCandidateEvent(
             market_id=market.market_id,
@@ -139,6 +142,7 @@ class PolymarketClient:
             volume=market.volume,
             resolve_time=resolve_time,
             implied_prob_yes=implied_prob_yes,
+            game_start_time=game_start_time,
         )
 
     def _resolve_raw_market_sport(
@@ -219,7 +223,7 @@ def filter_markets_by_horizon(
     max_horizon_hours: int,
     now: datetime | None = None,
 ) -> tuple[list[MarketCandidateEvent], int]:
-    """Keep only markets resolving within the configured short horizon window."""
+    """Keep only markets starting/resolving within the configured short horizon window."""
 
     horizon_hours = max(int(max_horizon_hours), 1)
     current_time = now or datetime.now(timezone.utc)
@@ -230,12 +234,76 @@ def filter_markets_by_horizon(
     kept: list[MarketCandidateEvent] = []
     filtered_out = 0
     for market in markets:
-        resolve_time = market.resolve_time
-        if resolve_time.tzinfo is None:
-            resolve_time = resolve_time.replace(tzinfo=timezone.utc)
+        market_time = market.game_start_time or market.resolve_time
+        if market_time.tzinfo is None:
+            market_time = market_time.replace(tzinfo=timezone.utc)
 
-        if resolve_time < current_time or resolve_time > deadline:
+        if market_time < current_time or market_time > deadline:
             filtered_out += 1
             continue
         kept.append(market)
+    return kept, filtered_out
+
+
+def filter_markets_for_live_trading(
+    markets: list[MarketCandidateEvent],
+    *,
+    start_window_hours: float = 1.0,
+    max_elapsed_fraction: float = 1.0 / 3,
+    missing_start_horizon_hours: float = 3.0,
+    now: datetime | None = None,
+) -> tuple[list[MarketCandidateEvent], int]:
+    """Keep markets starting within start_window_hours OR already started with ≤ max_elapsed_fraction elapsed.
+
+    Two conditions for keeping a market:
+    1. Not yet started, but game_start_time is within start_window_hours from now.
+    2. Already started, and elapsed fraction of duration is ≤ max_elapsed_fraction (default 1/3).
+    """
+    start_window_hours = max(float(start_window_hours), 0.0)
+    max_elapsed_fraction = min(max(float(max_elapsed_fraction), 0.0), 1.0)
+    missing_start_horizon_hours = max(float(missing_start_horizon_hours), 0.0)
+
+    current_time = now or datetime.now(timezone.utc)
+    if current_time.tzinfo is None:
+        current_time = current_time.replace(tzinfo=timezone.utc)
+    start_deadline = current_time + timedelta(hours=start_window_hours)
+    missing_start_deadline = current_time + timedelta(hours=missing_start_horizon_hours)
+
+    kept: list[MarketCandidateEvent] = []
+    filtered_out = 0
+    for market in markets:
+        game_start = market.game_start_time
+        resolve = market.resolve_time
+        if game_start is not None and game_start.tzinfo is None:
+            game_start = game_start.replace(tzinfo=timezone.utc)
+        if resolve.tzinfo is None:
+            resolve = resolve.replace(tzinfo=timezone.utc)
+
+        if resolve <= current_time:
+            filtered_out += 1
+            continue
+
+        if game_start is None:
+            if resolve <= missing_start_deadline:
+                kept.append(market)
+            else:
+                filtered_out += 1
+            continue
+
+        if game_start > current_time:
+            if game_start <= start_deadline:
+                kept.append(market)
+            else:
+                filtered_out += 1
+        else:
+            duration = (resolve - game_start).total_seconds()
+            if duration <= 0:
+                filtered_out += 1
+                continue
+            elapsed_frac = (current_time - game_start).total_seconds() / duration
+            if elapsed_frac <= max_elapsed_fraction:
+                kept.append(market)
+            else:
+                filtered_out += 1
+
     return kept, filtered_out
