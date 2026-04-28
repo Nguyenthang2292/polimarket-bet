@@ -27,6 +27,7 @@ class RawMarket:
     best_ask: float = 0.0
     tags: frozenset[str] = field(default_factory=frozenset)
     game_start_time: datetime | None = None
+    outcome_labels: tuple[str, ...] = ()
 
 
 class GammaAPIError(Exception):
@@ -142,6 +143,7 @@ class PolymarketGammaClient:
         token_ids = self._parse_token_ids(payload.get("clobTokenIds"))
         if len(token_ids) < 2:
             return None
+        outcome_labels = self._parse_outcome_labels(payload.get("outcomes"))
 
         closes_at = self._parse_closes_at(payload)
         if closes_at is None:
@@ -190,6 +192,7 @@ class PolymarketGammaClient:
             best_ask=best_ask,
             tags=frozenset(tags),
             game_start_time=game_start_time,
+            outcome_labels=tuple(outcome_labels),
         )
 
     @staticmethod
@@ -229,6 +232,18 @@ class PolymarketGammaClient:
         return parsed
 
     @staticmethod
+    def _parse_outcome_labels(raw_outcomes: Any) -> list[str]:
+        outcomes = raw_outcomes
+        if isinstance(raw_outcomes, str):
+            try:
+                outcomes = json.loads(raw_outcomes)
+            except json.JSONDecodeError:
+                return []
+        if not isinstance(outcomes, list):
+            return []
+        return [str(item).strip() for item in outcomes if str(item).strip()]
+
+    @staticmethod
     def _coerce_float(value: Any, *, index: int | None = None, default: float = 0.0) -> float:
         target = value
         if index is not None:
@@ -266,12 +281,12 @@ class PolymarketGammaClient:
 
     @staticmethod
     def _parse_game_start_time(payload: dict[str, Any]) -> datetime | None:
-        candidates: list[Any] = [payload.get("gameStartTime"), payload.get("startDate")]
+        candidates: list[Any] = [payload.get("gameStartTime"), payload.get("startTime")]
         events = payload.get("events")
         if isinstance(events, list):
             for event in events:
                 if isinstance(event, dict):
-                    candidates.extend([event.get("gameStartTime"), event.get("startDate")])
+                    candidates.extend([event.get("gameStartTime"), event.get("startTime")])
 
         for raw in candidates:
             if raw is None:

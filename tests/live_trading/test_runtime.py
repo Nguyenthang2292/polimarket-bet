@@ -15,12 +15,16 @@ from src.execution.trade_executor import ExecutionQuote
 from src.gui.event_bus import AppEventBus
 from src.enrichment.provider_circuit import ProviderCircuitBreaker
 
+_DEFAULT_GAME_START = object()
+
 
 @pytest.fixture(autouse=True)
 def _default_live_runtime_settings(monkeypatch):
     monkeypatch.setattr(settings, "sports_start_window_hours", 1.0)
     monkeypatch.setattr(settings, "sports_max_elapsed_fraction", 1.0 / 3)
     monkeypatch.setattr(settings, "sports_max_horizon_hours", 24 * 365)
+    monkeypatch.setattr(settings, "sports_require_game_start_time", True)
+    monkeypatch.setattr(settings, "sports_max_event_duration_hours", 12.0)
     monkeypatch.setattr(settings, "maker_repost_timeout_sec", 60)
     monkeypatch.setattr(settings, "maker_reprice_ticks", 2)
     monkeypatch.setattr(settings, "skip_new_enrichment_when_open_orders", True)
@@ -29,9 +33,17 @@ def _default_live_runtime_settings(monkeypatch):
 def _candidate(
     market_id: str = "mkt-001",
     *,
-    game_start_time: datetime | None = None,
+    game_start_time: datetime | None | object = _DEFAULT_GAME_START,
 ) -> MarketCandidateEvent:
-    resolve_time = datetime.now(timezone.utc) + timedelta(hours=2)
+    now = datetime.now(timezone.utc)
+    resolved_game_start_time = (
+        now + timedelta(minutes=30) if game_start_time is _DEFAULT_GAME_START else game_start_time
+    )
+    resolve_time = (
+        resolved_game_start_time + timedelta(hours=2)
+        if isinstance(resolved_game_start_time, datetime)
+        else now + timedelta(hours=2)
+    )
     return MarketCandidateEvent(
         market_id=market_id,
         condition_id=f"cond-{market_id}",
@@ -43,7 +55,7 @@ def _candidate(
         volume=100_000.0,
         resolve_time=resolve_time,
         implied_prob_yes=0.55,
-        game_start_time=game_start_time,
+        game_start_time=resolved_game_start_time if isinstance(resolved_game_start_time, datetime) else None,
     )
 
 
@@ -52,9 +64,17 @@ def _candidate_with_probability(
     implied_prob_yes: float,
     *,
     liquidity: float = 50_000.0,
-    game_start_time: datetime | None = None,
+    game_start_time: datetime | None | object = _DEFAULT_GAME_START,
 ) -> MarketCandidateEvent:
-    resolve_time = datetime.now(timezone.utc) + timedelta(hours=2)
+    now = datetime.now(timezone.utc)
+    resolved_game_start_time = (
+        now + timedelta(minutes=30) if game_start_time is _DEFAULT_GAME_START else game_start_time
+    )
+    resolve_time = (
+        resolved_game_start_time + timedelta(hours=2)
+        if isinstance(resolved_game_start_time, datetime)
+        else now + timedelta(hours=2)
+    )
     return MarketCandidateEvent(
         market_id=market_id,
         condition_id=f"cond-{market_id}",
@@ -66,7 +86,7 @@ def _candidate_with_probability(
         volume=100_000.0,
         resolve_time=resolve_time,
         implied_prob_yes=implied_prob_yes,
-        game_start_time=game_start_time,
+        game_start_time=resolved_game_start_time if isinstance(resolved_game_start_time, datetime) else None,
     )
 
 
@@ -710,7 +730,7 @@ def test_run_cycle_applies_start_window_hours_for_markets_with_game_start(monkey
     enrichment_service.enrich_only.assert_called_once()
 
 
-def test_run_cycle_uses_missing_start_horizon_when_game_start_absent(monkeypatch) -> None:
+def test_run_cycle_rejects_missing_game_start_when_required(monkeypatch) -> None:
     monkeypatch.setattr(settings, "paper_mode", False)
     monkeypatch.setattr(settings, "iching_filter_enabled", False)
     monkeypatch.setattr(settings, "sports_start_window_hours", 0.5)
@@ -731,7 +751,7 @@ def test_run_cycle_uses_missing_start_horizon_when_game_start_absent(monkeypatch
         )
     )
 
-    market = _candidate("mkt-fallback")
+    market = _candidate("mkt-fallback", game_start_time=None)
     runtime = LiveTradingRuntime(
         bus=bus,
         dynamo_reader=_FakeDynamoReader(),
@@ -746,8 +766,8 @@ def test_run_cycle_uses_missing_start_horizon_when_game_start_absent(monkeypatch
     asyncio.run(runtime.run_cycle())
     bus.drain()
 
-    enrichment_service.enrich_only.assert_called_once()
-    trade_executor.execute_enter.assert_called_once()
+    enrichment_service.enrich_only.assert_not_called()
+    trade_executor.execute_enter.assert_not_called()
 
 
 def test_run_cycle_skips_when_take_profit_cancelling(monkeypatch) -> None:

@@ -116,6 +116,8 @@ class Settings(BaseSettings):
     sports_start_window_hours: float = 1.0
     sports_max_elapsed_fraction: float = 1.0 / 3
     sports_max_horizon_hours: int = 3
+    sports_require_game_start_time: bool = True
+    sports_max_event_duration_hours: float = 12.0
     live_orders_refresh_sec: int = 5
     maker_repost_timeout_sec: int = 60
     maker_reprice_ticks: int = 2

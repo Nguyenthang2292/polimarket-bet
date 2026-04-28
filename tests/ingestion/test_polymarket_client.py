@@ -7,6 +7,7 @@ import httpx
 import pytest
 import respx
 
+from src.ingestion.gamma_client import PolymarketGammaClient
 from src.ingestion.polymarket_client import (
     PolymarketAPIError,
     PolymarketClient,
@@ -34,12 +35,21 @@ SAMPLE_MARKET: dict[str, Any] = {
     "gameStartTime": "2026-03-31T22:00:00Z",
     "bestBid": 0.63,
     "bestAsk": 0.65,
+    "question": "Arsenal vs Chelsea",
+    "outcomes": "[\"Arsenal\", \"Chelsea\"]",
 }
 SAMPLE_NEW_SCHEMA_SPORTS = [
     {
         "id": 1,
         "sport": "nhl",
         "tags": "1,100149,100639",
+    }
+]
+SAMPLE_ESPORTS_SPORTS = [
+    {
+        "id": 39,
+        "sport": "lol",
+        "tags": "1,64,65,100639",
     }
 ]
 SAMPLE_NEW_SCHEMA_MARKET: dict[str, Any] = {
@@ -54,6 +64,7 @@ SAMPLE_NEW_SCHEMA_MARKET: dict[str, Any] = {
     "bestBid": 0.54,
     "bestAsk": 0.58,
     "question": "Will the Carolina Hurricanes win the 2026 NHL Stanley Cup?",
+    "outcomes": "[\"Yes\", \"No\"]",
     "events": [
         {
             "title": "2026 NHL Stanley Cup Champion",
@@ -188,7 +199,7 @@ async def test_fetch_sports_markets_handles_markets_pagination() -> None:
 
 @respx.mock
 @pytest.mark.asyncio
-async def test_fetch_sports_markets_supports_current_gamma_schema() -> None:
+async def test_fetch_sports_markets_rejects_championship_futures() -> None:
     respx.get(f"{GAMMA_BASE}/sports").mock(
         return_value=httpx.Response(200, json=SAMPLE_NEW_SCHEMA_SPORTS),
     )
@@ -199,11 +210,7 @@ async def test_fetch_sports_markets_supports_current_gamma_schema() -> None:
     client = PolymarketClient()
     markets = await client.fetch_sports_markets()
 
-    assert len(markets) == 1
-    assert markets[0].market_id == "mkt-nhl-001"
-    assert markets[0].sport == "nhl"
-    assert markets[0].token_yes == "0xYES2"
-    assert markets[0].token_no == "0xNO2"
+    assert markets == []
 
 
 @respx.mock
@@ -226,6 +233,111 @@ async def test_fetch_sports_markets_keeps_non_sports_out_when_tags_missing() -> 
     markets = await client.fetch_sports_markets()
 
     assert markets == []
+
+
+@respx.mock
+@pytest.mark.asyncio
+async def test_fetch_sports_markets_keeps_yes_no_two_team_match() -> None:
+    respx.get(f"{GAMMA_BASE}/sports").mock(
+        return_value=httpx.Response(200, json=SAMPLE_SPORTS),
+    )
+    yes_no_match = {
+        **SAMPLE_MARKET,
+        "id": "mkt-yes-no-match",
+        "question": "Will Arsenal beat Chelsea?",
+        "outcomes": "[\"Yes\", \"No\"]",
+    }
+    respx.get(f"{GAMMA_BASE}/markets").mock(
+        return_value=httpx.Response(200, json=[yes_no_match]),
+    )
+
+    client = PolymarketClient()
+    markets = await client.fetch_sports_markets()
+
+    assert [market.market_id for market in markets] == ["mkt-yes-no-match"]
+
+
+@respx.mock
+@pytest.mark.asyncio
+async def test_fetch_sports_markets_keeps_esports_match_from_polymarket_sports_api() -> None:
+    respx.get(f"{GAMMA_BASE}/sports").mock(
+        return_value=httpx.Response(200, json=SAMPLE_ESPORTS_SPORTS),
+    )
+    esports_match = {
+        **SAMPLE_MARKET,
+        "id": "mkt-lol-match",
+        "tags": [{"id": "65"}],
+        "question": "T1 vs Gen.G",
+        "outcomes": "[\"T1\", \"Gen.G\"]",
+    }
+    respx.get(f"{GAMMA_BASE}/markets").mock(
+        return_value=httpx.Response(200, json=[esports_match]),
+    )
+
+    client = PolymarketClient()
+    markets = await client.fetch_sports_markets()
+
+    assert len(markets) == 1
+    assert markets[0].market_id == "mkt-lol-match"
+    assert markets[0].sport == "lol"
+
+
+@respx.mock
+@pytest.mark.asyncio
+async def test_fetch_sports_markets_rejects_draw_three_way_market() -> None:
+    respx.get(f"{GAMMA_BASE}/sports").mock(
+        return_value=httpx.Response(200, json=SAMPLE_SPORTS),
+    )
+    draw_market = {
+        **SAMPLE_MARKET,
+        "id": "mkt-draw",
+        "question": "Arsenal vs Chelsea",
+        "outcomes": "[\"Arsenal\", \"Draw\", \"Chelsea\"]",
+        "clobTokenIds": "[\"0xARS\", \"0xDRAW\", \"0xCHE\"]",
+    }
+    respx.get(f"{GAMMA_BASE}/markets").mock(
+        return_value=httpx.Response(200, json=[draw_market]),
+    )
+
+    client = PolymarketClient()
+    markets = await client.fetch_sports_markets()
+
+    assert markets == []
+
+
+@respx.mock
+@pytest.mark.asyncio
+async def test_fetch_sports_markets_rejects_at_least_yes_no_prop() -> None:
+    respx.get(f"{GAMMA_BASE}/sports").mock(
+        return_value=httpx.Response(200, json=SAMPLE_SPORTS),
+    )
+    prop_market = {
+        **SAMPLE_MARKET,
+        "id": "mkt-at-least",
+        "question": "Will Arsenal win at least 10 games?",
+        "outcomes": "[\"Yes\", \"No\"]",
+    }
+    respx.get(f"{GAMMA_BASE}/markets").mock(
+        return_value=httpx.Response(200, json=[prop_market]),
+    )
+
+    client = PolymarketClient()
+    markets = await client.fetch_sports_markets()
+
+    assert markets == []
+
+
+def test_gamma_parser_does_not_use_start_date_as_game_start_time() -> None:
+    payload = {
+        **SAMPLE_MARKET,
+        "gameStartTime": None,
+        "startDate": "2026-04-01T00:00:00Z",
+    }
+
+    parsed = PolymarketGammaClient()._parse_raw(payload)
+
+    assert parsed is not None
+    assert parsed.game_start_time is None
 
 
 def test_filter_markets_by_horizon_keeps_short_events_only() -> None:
@@ -266,7 +378,7 @@ def test_filter_markets_by_horizon_prefers_game_start_time_over_resolve_time() -
     assert filtered == 1
 
 
-def test_filter_markets_for_live_trading_uses_missing_start_horizon_fallback() -> None:
+def test_filter_markets_for_live_trading_rejects_missing_game_start_by_default() -> None:
     now = datetime(2026, 4, 1, 12, 0, tzinfo=timezone.utc)
     missing_start_keep = _to_candidate(
         resolve_time=now + timedelta(hours=2),
@@ -282,6 +394,30 @@ def test_filter_markets_for_live_trading_uses_missing_start_horizon_fallback() -
         start_window_hours=0.5,
         max_elapsed_fraction=1.0 / 3,
         missing_start_horizon_hours=3.0,
+        now=now,
+    )
+
+    assert kept == []
+    assert filtered == 2
+
+
+def test_filter_markets_for_live_trading_keeps_legacy_missing_start_when_allowed() -> None:
+    now = datetime(2026, 4, 1, 12, 0, tzinfo=timezone.utc)
+    missing_start_keep = _to_candidate(
+        resolve_time=now + timedelta(hours=2),
+        market_id="mkt-missing-start-keep",
+    )
+    missing_start_drop = _to_candidate(
+        resolve_time=now + timedelta(hours=5),
+        market_id="mkt-missing-start-drop",
+    )
+
+    kept, filtered = filter_markets_for_live_trading(
+        [missing_start_keep, missing_start_drop],
+        start_window_hours=0.5,
+        max_elapsed_fraction=1.0 / 3,
+        missing_start_horizon_hours=3.0,
+        require_game_start_time=False,
         now=now,
     )
 
@@ -311,6 +447,27 @@ def test_filter_markets_for_live_trading_uses_start_window_when_game_start_exist
     )
 
     assert [item.market_id for item in kept] == ["mkt-starts-soon"]
+    assert filtered == 1
+
+
+def test_filter_markets_for_live_trading_rejects_long_duration_season_market() -> None:
+    now = datetime(2026, 4, 28, 12, 0, tzinfo=timezone.utc)
+    season_market = _to_candidate(
+        resolve_time=datetime(2027, 2, 8, 0, 0, tzinfo=timezone.utc),
+        game_start_time=datetime(2026, 4, 1, 0, 0, tzinfo=timezone.utc),
+        market_id="mkt-ravens-2027",
+    )
+
+    kept, filtered = filter_markets_for_live_trading(
+        [season_market],
+        start_window_hours=1.0,
+        max_elapsed_fraction=1.0 / 3,
+        missing_start_horizon_hours=3.0,
+        max_event_duration_hours=12.0,
+        now=now,
+    )
+
+    assert kept == []
     assert filtered == 1
 
 

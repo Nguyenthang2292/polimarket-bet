@@ -28,6 +28,7 @@ class MarketCandidateEvent(BaseModel):
     implied_prob_yes: float
     created_at: datetime = Field(default_factory=utc_now)
     game_start_time: datetime | None = None  # kickoff/tip-off time from gameStartTime
+    outcome_labels: list[str] = Field(default_factory=list)
 
 
 class EnrichedSignalEvent(BaseModel):

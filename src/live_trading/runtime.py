@@ -462,11 +462,15 @@ class LiveTradingRuntime:
         start_window_hours = max(float(settings.sports_start_window_hours), 0.0)
         max_elapsed_fraction = min(max(float(settings.sports_max_elapsed_fraction), 0.0), 1.0)
         missing_start_horizon_hours = max(float(settings.sports_max_horizon_hours), 0.0)
+        require_game_start_time = bool(settings.sports_require_game_start_time)
+        max_event_duration_hours = max(float(settings.sports_max_event_duration_hours), 0.0)
         horizon_markets, horizon_filtered = filter_markets_for_live_trading(
             markets,
             start_window_hours=start_window_hours,
             max_elapsed_fraction=max_elapsed_fraction,
             missing_start_horizon_hours=missing_start_horizon_hours,
+            require_game_start_time=require_game_start_time,
+            max_event_duration_hours=max_event_duration_hours,
         )
         logger.info(
             "live.time_window_filter_applied",
@@ -476,6 +480,8 @@ class LiveTradingRuntime:
             start_window_hours=start_window_hours,
             max_elapsed_fraction=round(max_elapsed_fraction, 3),
             missing_start_horizon_hours=missing_start_horizon_hours,
+            require_game_start_time=require_game_start_time,
+            max_event_duration_hours=max_event_duration_hours,
         )
         markets = horizon_markets
 
