@@ -307,21 +307,136 @@ Success indicators:
 - `live_headless_starting` with `use_headless_grok=True` / `use_headless_gemini=True`
 - No `GrokCaptchaError`, `CloudflareChallenge`, or `auth_failed` lines
 
-### 4D: Run smoke test on EC2 (optional, thorough verification)
+### 4D: Run search-mode smoke prompts on EC2
+
+This step is required before calling the deploy production-ready. It verifies EC2 over
+SSH, uses the EC2 browser profile/session, and exercises the same search-backed web
+clients that `headless.py` wires through `WebSessionManager`.
 
 `tools/` is not included in the Docker image (`Dockerfile.headless` only copies `src/`).
 Run the smoke test from the host where the repo is cloned, not via `docker exec`:
 
 ```bash
 ssh -i "$EC2_SSH_KEY" "$EC2_TARGET" "cd '$APP_DIR' && bash -s" <<'REMOTE'
+set -eu
 source .env
 export DISPLAY=:99
-python tools/headless_web_smoke.py --provider grok --headed --timeout-sec 120
-python tools/headless_web_smoke.py --provider gemini --headed --timeout-sec 120
+python tools/headless_web_smoke.py --provider grok --headed --timeout-sec 180 --cleanup-every 1 --keep-last 1
+python tools/headless_web_smoke.py --provider gemini --headed --timeout-sec 180 --cleanup-every 1 --keep-last 1
 REMOTE
 ```
 
-Check the log output for `"status": "ok"` and `response_chars > 0`.
+Expected:
+
+- The SSH command succeeds and both smoke commands exit `0`.
+- Each generated `logs/headless_web_smoke_<provider>_*.json` has `"status": "ok"`.
+- Each log has `response_chars > 0`; prefer `> 100` so login pages, empty shells, and
+  prompt echoes do not pass as valid responses.
+- Grok uses search tools from `MarketPromptBuilder.build_search_prompt` (`web_search`
+  and `x_search`); Gemini uses `complete_with_search`.
+- Responses must be market-specific sports analysis, not auth/CAPTCHA text, generic
+  UI text, or a copy of the prompt.
+
+### 4E: Verify response format required by `headless.py`
+
+`headless.py` builds a `DualSignalExtractor`. Production output is accepted only when
+the extraction path can produce the `ExtractedSignal` shape used by
+`src.enrichment.signal_extractor`:
+
+```json
+{
+  "agreement_ratio": 0.0,
+  "confidence_score": 0.0,
+  "predicted_yes_probability": 0.0,
+  "source_quality": 0.0
+}
+```
+
+All four keys are required and every value must be a float in `[0, 1]`. Search-mode
+responses may be narrative, but the follow-up extraction request must parse into this
+shape. Check production logs after smoke and after one live scan:
+
+```bash
+ssh -i "$EC2_SSH_KEY" "$EC2_TARGET" \
+  "docker logs --tail 300 headless 2>&1 | grep -iE 'invalid signal|extraction failed|grok_invalid_signal|Gemini extraction returned invalid|Grok extraction returned invalid|provider_circuit.opened_source|status.: .error|captcha|cloudflare|auth' || true"
+```
+
+No matching error lines should be present. If there are matches, treat the deploy as
+not ready even if the container is still running.
+
+### 4F: Verify old dialog cleanup
+
+Run an explicit cleanup smoke for both providers. The smoke command creates a prompt
+and then attempts to delete the newest visible conversation, exercising
+`WebSessionManager` dialog selectors and delete confirmation handling.
+
+```bash
+ssh -i "$EC2_SSH_KEY" "$EC2_TARGET" "cd '$APP_DIR' && bash -s" <<'REMOTE'
+set -eu
+source .env
+export DISPLAY=:99
+python tools/headless_web_smoke.py --provider grok --headed --timeout-sec 180 --cleanup-every 1 --keep-last 1 --delete-new-conversation
+python tools/headless_web_smoke.py --provider gemini --headed --timeout-sec 180 --cleanup-every 1 --keep-last 1 --delete-new-conversation
+REMOTE
+```
+
+Expected:
+
+- Both smoke commands exit `0`.
+- Latest smoke JSON logs contain `"status": "ok"`.
+- The `steps` array contains `{"name": "delete_new_conversation", "status": "ok",
+  "deleted": true}` for each provider. If `deleted` is false or cleanup logs show
+  selector failures, update the local selectors before redeploying.
+
+### 4G: Final production readiness check
+
+After deploy and smoke tests, verify the production container again via SSH:
+
+```bash
+ssh -i "$EC2_SSH_KEY" "$EC2_TARGET" bash -s <<REMOTE
+set -eu
+docker ps --filter name=headless --format '{{.Names}} {{.Status}} {{.Image}}'
+docker inspect -f 'restart={{.HostConfig.RestartPolicy.Name}}' headless
+docker logs --tail 120 headless 2>&1
+REMOTE
+```
+
+Ready-production means:
+
+- SSH to EC2 works and all deploy/verification commands were run on EC2, not only
+  locally.
+- `headless` is `Up` and restart policy is `unless-stopped` or the intended
+  production policy.
+- Grok and Gemini sessions start through `WebSessionManager`.
+- Search-mode prompt tests pass for Grok and Gemini.
+- `ExtractedSignal` format validation has no parse/range errors.
+- Dialog cleanup passes for Grok and Gemini.
+- Logs contain no auth/CAPTCHA/Cloudflare/provider circuit errors after the final
+  restart.
+
+### 4H: If Grok/Gemini HTML changed
+
+If any smoke test fails because Grok or Gemini changed their DOM, selectors, composer,
+response extraction, search controls, or delete-dialog HTML:
+
+1. Do not patch directly on EC2 as the final fix.
+2. Reproduce locally with the same provider profile and `tools/headless_web_smoke.py`.
+3. Fix local code in the relevant modules, usually:
+   - `src/enrichment/grok_web_client.py`
+   - `src/enrichment/gemini_web_client.py`
+   - `src/enrichment/web_session_manager.py`
+   - `tools/headless_web_smoke.py` if the smoke harness no longer validates the real flow
+4. Run focused local tests:
+
+```bash
+python -m pytest tests/enrichment/test_grok_web_client.py tests/live_trading/test_headless.py -q
+python tools/headless_web_smoke.py --provider grok --headed --timeout-sec 180 --delete-new-conversation
+python tools/headless_web_smoke.py --provider gemini --headed --timeout-sec 180 --delete-new-conversation
+```
+
+5. Rebuild, deploy again, then repeat Step 4B through Step 4G on EC2.
+6. Do not mark ready-production until every local issue is fixed and the EC2
+   verification loop passes end to end.
 
 ---
 
