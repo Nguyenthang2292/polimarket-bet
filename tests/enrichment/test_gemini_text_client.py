@@ -59,6 +59,7 @@ class _FakeAioModels:
         self.response = response
         self.called_with: dict[str, object] = {}
         self.available_models = available_models or []
+        self.list_call_count = 0
 
     async def generate_content(
         self, *, model: str, contents: str, config: object | None = None
@@ -69,6 +70,7 @@ class _FakeAioModels:
         return self.response
 
     async def list(self) -> _AsyncModelIterator:
+        self.list_call_count += 1
         return _AsyncModelIterator(self.available_models)
 
 class _FakeAioClient:
@@ -204,6 +206,55 @@ async def test_complete_auto_uses_latest_model_from_api() -> None:
         "contents": "prompt",
     }
     assert client.model == "gemini-3-flash-preview"
+
+
+@pytest.mark.asyncio
+async def test_preflight_auto_uses_models_list_without_generation() -> None:
+    fake_client = _FakeClient(
+        _Response(text="unused"),
+        available_models=[
+            _ModelSpec(name="models/gemini-3-flash-preview", supported_generation_methods=["generateContent"]),
+            _ModelSpec(name="models/gemini-embedding-001", supported_generation_methods=["embedContent"]),
+        ],
+    )
+    client = GeminiTextClient(api_key="k", model="auto", client=fake_client)
+
+    await client.preflight()
+
+    assert fake_client.models.list_call_count == 1
+    assert fake_client.models.called_with == {}
+    assert client.model == "gemini-3-flash-preview"
+
+
+@pytest.mark.asyncio
+async def test_preflight_explicit_model_requires_listed_generation_model() -> None:
+    fake_client = _FakeClient(
+        _Response(text="unused"),
+        available_models=[
+            _ModelSpec(name="models/gemini-3-flash-preview", supported_generation_methods=["generateContent"]),
+        ],
+    )
+    client = GeminiTextClient(api_key="k", model="gemini-3-flash-preview", client=fake_client)
+
+    await client.preflight()
+
+    assert fake_client.models.list_call_count == 1
+    assert fake_client.models.called_with == {}
+    assert client.model == "gemini-3-flash-preview"
+
+
+@pytest.mark.asyncio
+async def test_preflight_explicit_model_fails_when_model_missing() -> None:
+    fake_client = _FakeClient(
+        _Response(text="unused"),
+        available_models=[
+            _ModelSpec(name="models/gemini-2.5-flash", supported_generation_methods=["generateContent"]),
+        ],
+    )
+    client = GeminiTextClient(api_key="k", model="gemini-3-flash-preview", client=fake_client)
+
+    with pytest.raises(ValueError, match="was not returned"):
+        await client.preflight()
 
 
 @pytest.mark.asyncio

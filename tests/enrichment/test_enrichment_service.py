@@ -76,6 +76,10 @@ class FakeEventBus:
         self.events.append((event_type, payload or {}))
 
 
+class _ClientHolder:
+    pass
+
+
 class _FakeExtractor:
     async def extract(self, gathered_data: GatheredData, event: MarketCandidateEvent) -> ExtractedSignal:
         assert gathered_data.source_used == "gemini_search"
@@ -86,6 +90,31 @@ class _FakeExtractor:
             predicted_yes_probability=0.69,
             source_quality=0.58,
         )
+
+
+@pytest.mark.asyncio
+async def test_lifecycle_dedupes_shared_client_behind_telemetry_wrappers() -> None:
+    shared_client = _ClientHolder()
+    shared_client.astart = AsyncMock()
+    shared_client.aclose = AsyncMock()
+
+    data_gatherer = _ClientHolder()
+    data_gatherer.gemini_client = shared_client
+    extractor = _ClientHolder()
+    extractor.gemini_client = shared_client
+
+    service = EnrichmentService(
+        data_gatherer=data_gatherer,
+        extractor=extractor,
+        publisher=MagicMock(),
+        event_bus=FakeEventBus(),
+    )
+
+    await service.astart()
+    await service.aclose()
+
+    shared_client.astart.assert_awaited_once()
+    shared_client.aclose.assert_awaited_once()
 
 
 @pytest.mark.asyncio

@@ -16,7 +16,7 @@ from src.enrichment.provider_circuit import (
     ProviderCircuitState,
 )
 from src.enrichment.provider_mesh.models import DegradeMetadata
-from src.enrichment.signal_extractor import SignalExtractor
+from src.enrichment.protocols import EnrichmentExtractorLike
 from src.events.schemas import EnrichedSignalEvent, MarketCandidateEvent, utc_now
 from src.messaging.sqs import SQSPublisher
 
@@ -39,6 +39,14 @@ class _PaperApiTelemetryClient:
         self._event_bus = event_bus
         self._publish_status("IDLE", message=f"{api_name} ready")
 
+    async def astart(self) -> None:
+        if hasattr(self._client, "astart") and callable(self._client.astart):
+            await self._client.astart()
+
+    async def aclose(self) -> None:
+        if hasattr(self._client, "aclose") and callable(self._client.aclose):
+            await self._client.aclose()
+
     async def gather(self, *args: Any, **kwargs: Any) -> Any:
         return await self._call("gather", self._client.gather, *args, **kwargs)
 
@@ -53,6 +61,10 @@ class _PaperApiTelemetryClient:
 
     def __getattr__(self, item: str) -> Any:
         return getattr(self._client, item)
+
+    @property
+    def lifecycle_identity(self) -> Any:
+        return _lifecycle_identity(self._client)
 
     async def _call(
         self,
@@ -83,11 +95,17 @@ class _PaperApiTelemetryClient:
         )
 
 
+def _lifecycle_identity(client: Any) -> Any:
+    if isinstance(client, _PaperApiTelemetryClient):
+        return client.lifecycle_identity
+    return client
+
+
 class EnrichmentService:
     def __init__(
         self,
         data_gatherer: DataGatherer,
-        extractor: SignalExtractor,
+        extractor: EnrichmentExtractorLike,
         publisher: Any,
         table: Any | None = None,
         event_bus: Any | None = None,
@@ -116,6 +134,55 @@ class EnrichmentService:
             if gemini_client is not None:
                 telemetry_gemini = _PaperApiTelemetryClient("gemini", gemini_client, self._event_bus)
                 setattr(self.extractor, "gemini_client", telemetry_gemini)
+
+    async def astart(self) -> None:
+        """Start all underlying clients and providers."""
+        clients = self._get_unique_clients()
+        for client in clients:
+            astart = getattr(client, "astart", None)
+            if callable(astart):
+                await astart()
+
+    async def aclose(self) -> None:
+        """Close all underlying clients and providers."""
+        clients = self._get_unique_clients()
+        for client in clients:
+            aclose = getattr(client, "aclose", None)
+            if callable(aclose):
+                await aclose()
+
+    def _get_unique_clients(self) -> list[Any]:
+        # Gather all possible clients from gatherer and extractor
+        raw_clients = []
+
+        # DataGatherer clients
+        raw_clients.append(self.data_gatherer)
+        if hasattr(self.data_gatherer, "grok_client"):
+            raw_clients.append(self.data_gatherer.grok_client)
+        if hasattr(self.data_gatherer, "gemini_client"):
+            raw_clients.append(self.data_gatherer.gemini_client)
+        if hasattr(self.data_gatherer, "serp_client"):
+            raw_clients.append(self.data_gatherer.serp_client)
+
+        # Extractor clients
+        raw_clients.append(self.extractor)
+        if hasattr(self.extractor, "gemini_client"):
+            raw_clients.append(self.extractor.gemini_client)
+        if hasattr(self.extractor, "_grok_client"):  # DualSignalExtractor uses _grok_client
+            raw_clients.append(self.extractor._grok_client)
+        if hasattr(self.extractor, "gemini_extractor"):
+            raw_clients.append(self.extractor.gemini_extractor)
+
+        # Deduplicate by object id to avoid starting/closing the same client twice
+        unique_clients = []
+        seen_ids = set()
+        for client in raw_clients:
+            if client is not None:
+                cid = id(_lifecycle_identity(client))
+                if cid not in seen_ids:
+                    unique_clients.append(client)
+                    seen_ids.add(cid)
+        return unique_clients
 
     async def enrich_only(self, event: MarketCandidateEvent) -> EnrichedSignalEvent:
         token = _paper_market_id.set(event.market_id)

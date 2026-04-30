@@ -12,4 +12,6 @@ structlog>=24.1
 google-genai>=0.7.0
 pandas>=2.2
 tenacity>=8.3
+playwright>=1.44
+playwright-stealth>=1.0.6
 

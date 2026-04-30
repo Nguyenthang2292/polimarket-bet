@@ -108,6 +108,22 @@ class GeminiTextClient:
         )
         return self._parse_response(response)
 
+    async def preflight(self) -> None:
+        """Validate fallback API readiness without generating content."""
+        requested_model = self._requested_model.lower()
+        async with self._get_or_create_lock():
+            if requested_model in _AUTO_MODEL_VALUES:
+                self._resolved_model = await self._discover_latest_model()
+                self.model = self._resolved_model
+                if self._resolved_search_model is None:
+                    self._resolved_search_model = _SEARCH_AUTO_MODEL
+                return
+
+            await self._assert_model_available(self._requested_model)
+            self._resolved_model = self._requested_model
+            self._resolved_search_model = self._requested_model
+            self.model = self._resolved_model
+
     async def _generate_content(
         self,
         prompt: str,
@@ -249,6 +265,27 @@ class GeminiTextClient:
             )
 
         return max(candidates, key=self._model_rank)
+
+    async def _assert_model_available(self, requested_model: str) -> None:
+        requested = requested_model.strip()
+        requested_short = requested.rsplit("/", maxsplit=1)[-1]
+        pager = await self._client.aio.models.list()
+        async for item in pager:
+            name = getattr(item, "name", None)
+            if not isinstance(name, str):
+                continue
+            model_name = name.rsplit("/", maxsplit=1)[-1]
+            if requested not in (name, model_name) and requested_short != model_name:
+                continue
+            if not self._supports_generate_content(item):
+                raise ValueError(
+                    f"Gemini model '{requested_model}' does not support generateContent"
+                )
+            return
+
+        raise ValueError(
+            f"Gemini model '{requested_model}' was not returned by models.list()"
+        )
 
     @staticmethod
     def _is_model_not_found_error(exc: Exception) -> bool:

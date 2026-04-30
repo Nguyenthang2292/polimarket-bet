@@ -1,0 +1,418 @@
+from __future__ import annotations
+
+import asyncio
+import json
+from pathlib import Path
+from typing import Any, Literal
+
+import structlog
+from playwright.async_api import Browser, BrowserContext, Page, async_playwright
+
+from src.enrichment.exceptions import (
+    GeminiBrowserRateLimitError,
+    GeminiCaptchaError,
+    GeminiSessionExpiredError,
+    GrokBrowserRateLimitError,
+    GrokCaptchaError,
+    GrokSessionExpiredError,
+)
+
+logger = structlog.get_logger()
+
+Provider = Literal["grok", "gemini"]
+
+_AUTH_SELECTORS: dict[Provider, tuple[str, ...]] = {
+    "grok": (
+        "text=Sign in to Grok",
+        "text=Log in to Grok",
+        "a[href*='login']",
+        "button:has-text('Sign in')",
+    ),
+    "gemini": (
+        "text=Sign in",
+        "a[href*='signin']",
+        "button:has-text('Sign in')",
+    ),
+}
+
+_CAPTCHA_SELECTORS: dict[Provider, tuple[str, ...]] = {
+    "grok": (
+        "iframe[src*='recaptcha']",
+        "iframe[src*='turnstile']",
+        "text=Verify you are human",
+        "text=Checking if the site connection is secure",
+    ),
+    "gemini": (
+        "iframe[src*='recaptcha']",
+        "iframe[src*='challenge']",
+        "text=Verify you are human",
+        "text=unusual traffic",
+    ),
+}
+
+_RATE_LIMIT_SELECTORS: dict[Provider, tuple[str, ...]] = {
+    "grok": (
+        "text=rate limit",
+        "text=usage limit",
+        "text=message limit",
+        "text=try again later",
+        "text=too many requests",
+    ),
+    "gemini": (
+        "text=rate limit",
+        "text=daily limit",
+        "text=try again later",
+        "text=too many requests",
+        "text=limit reached",
+    ),
+}
+
+_CONVERSATION_SELECTORS: dict[Provider, tuple[str, ...]] = {
+    "grok": (
+        "[data-testid*='conversation']",
+        "[aria-label*='Conversation']",
+        "nav a[href*='/chat/']",
+    ),
+    "gemini": (
+        "[data-test-id*='conversation']",
+        "[aria-label*='Chat']",
+        "nav a[href*='/app/']",
+    ),
+}
+
+_DELETE_SELECTORS: dict[Provider, tuple[str, ...]] = {
+    "grok": (
+        "button:has-text('Delete')",
+        "button:has-text('Archive')",
+        "[aria-label*='Delete']",
+        "[aria-label*='Archive']",
+    ),
+    "gemini": (
+        "button:has-text('Delete')",
+        "button:has-text('Archive')",
+        "[aria-label*='Delete']",
+        "[aria-label*='Archive']",
+    ),
+}
+
+_MENU_SELECTORS: dict[Provider, tuple[str, ...]] = {
+    "grok": (
+        "button[aria-label*='More']",
+        "button[aria-label*='Options']",
+        "svg[aria-label*='More']",
+        "button[data-testid*='more']",
+    ),
+    "gemini": (
+        "button[aria-label*='More']",
+        "button[aria-label*='Options']",
+        "svg[aria-label*='More']",
+        "button[data-test-id*='more']",
+    ),
+}
+
+
+class WebSessionManager:
+    def __init__(
+        self,
+        *,
+        provider: Provider,
+        cookie_path: Path | None = None,
+        profile_dir: Path | None = None,
+        base_url: str,
+        headless: bool = True,
+        stealth: bool = True,
+        conv_cleanup_every_n: int = 20,
+        conv_keep_last_n: int = 3,
+        cleanup_timeout_sec: float = 10.0,
+    ) -> None:
+        self.provider = provider
+        self.cookie_path = cookie_path
+        self.profile_dir = profile_dir
+        self.base_url = base_url
+        self.headless = headless
+        self.stealth = stealth
+        self.conv_cleanup_every_n = max(int(conv_cleanup_every_n), 0)
+        self.conv_keep_last_n = max(int(conv_keep_last_n), 0)
+        self.cleanup_timeout_sec = max(float(cleanup_timeout_sec), 1.0)
+
+        self._playwright: Any = None
+        self._browser: Browser | None = None
+        self._context: BrowserContext | None = None
+        self._page: Page | None = None
+        self._lock = asyncio.Lock()
+        self._last_cookie_mtime: float = 0.0
+        self._success_count = 0
+
+    async def start(self) -> None:
+        async with self._lock:
+            if self._page is not None:
+                return
+            self._validate_auth_material()
+            try:
+                await self._start_unlocked()
+            except Exception:
+                await self._close_unlocked()
+                raise
+
+    async def _start_unlocked(self) -> None:
+        logger.info("web_session_manager.starting", provider=self.provider, headless=self.headless)
+        self._playwright = await async_playwright().start()
+
+        launch_args = ["--disable-blink-features=AutomationControlled"] if self.stealth else []
+        if self.profile_dir is not None:
+            self._context = await self._playwright.chromium.launch_persistent_context(
+                user_data_dir=str(self.profile_dir),
+                headless=self.headless,
+                args=launch_args,
+            )
+            self._browser = None
+        else:
+            assert self.cookie_path is not None
+            self._browser = await self._playwright.chromium.launch(headless=self.headless, args=launch_args)
+            self._last_cookie_mtime = self.cookie_path.stat().st_mtime
+            self._context = await self._browser.new_context(storage_state=str(self.cookie_path))
+
+        self._page = await self._context.new_page()
+        if self.stealth:
+            await self._page.add_init_script(
+                "Object.defineProperty(navigator, 'webdriver', {get: () => undefined})",
+            )
+
+        await self._page.goto(self.base_url)
+        await self.ensure_auth()
+        logger.info("web_session_manager.started", provider=self.provider)
+
+    def _validate_auth_material(self) -> None:
+        if self.profile_dir is not None:
+            return
+        cookie_path = self.cookie_path
+        if cookie_path is None:
+            self._raise_auth_error("No browser profile or cookie storage state configured")
+        else:
+            if not cookie_path.exists():
+                self._raise_auth_error(f"Cookie storage state file not found: {cookie_path}")
+
+    async def aclose(self) -> None:
+        async with self._lock:
+            await self._close_unlocked()
+            logger.info("web_session_manager.closed", provider=self.provider)
+
+    async def _close_unlocked(self) -> None:
+        if self._page is not None:
+            await self._page.close()
+            self._page = None
+        if self._context is not None:
+            await self._context.close()
+            self._context = None
+        if self._browser is not None:
+            await self._browser.close()
+            self._browser = None
+        if self._playwright is not None:
+            await self._playwright.stop()
+            self._playwright = None
+
+    async def get_page(self) -> Page:
+        if self._page is None:
+            await self.start()
+        if self._page is None:
+            raise RuntimeError("web session page was not initialized")
+        return self._page
+
+    async def ensure_auth(self) -> None:
+        if self._page is None:
+            return
+
+        url = self._page.url.lower()
+        if "login" in url or "signin" in url or "sign-in" in url:
+            self._raise_auth_error(f"Redirected to login page: {self._page.url}")
+
+        if await self._any_visible(_AUTH_SELECTORS[self.provider]):
+            self._raise_auth_error(f"{self.provider} sign-in prompt detected")
+        if await self._any_visible(_CAPTCHA_SELECTORS[self.provider]):
+            self._raise_captcha_error("CAPTCHA detected")
+        if await self._any_visible(_RATE_LIMIT_SELECTORS[self.provider]):
+            self._raise_rate_limit_error(f"{self.provider} browser rate limit detected")
+
+    async def _any_visible(self, selectors: tuple[str, ...]) -> bool:
+        page = self._page
+        if page is None:
+            return False
+        for selector in selectors:
+            try:
+                if await page.locator(selector).is_visible(timeout=500):
+                    return True
+            except Exception:
+                logger.debug(
+                    "web_session_manager.selector_check_failed",
+                    provider=self.provider,
+                    selector=selector,
+                )
+        return False
+
+    def _raise_auth_error(self, message: str) -> None:
+        if self.provider == "grok":
+            raise GrokSessionExpiredError(message)
+        raise GeminiSessionExpiredError(message)
+
+    def _raise_captcha_error(self, message: str) -> None:
+        if self.provider == "grok":
+            raise GrokCaptchaError(message)
+        raise GeminiCaptchaError(message)
+
+    def _raise_rate_limit_error(self, message: str) -> None:
+        if self.provider == "grok":
+            raise GrokBrowserRateLimitError(message)
+        raise GeminiBrowserRateLimitError(message)
+
+    async def maybe_reload_cookies(self) -> None:
+        if self.cookie_path is None or self.profile_dir is not None:
+            return
+        if not self.cookie_path.exists():
+            self._raise_auth_error(f"Cookie storage state file not found: {self.cookie_path}")
+
+        current_mtime = self.cookie_path.stat().st_mtime
+        if current_mtime <= self._last_cookie_mtime:
+            return
+
+        async with self._lock:
+            if self._context is None:
+                return
+            logger.info("web_session_manager.reloading_cookies", provider=self.provider)
+            state = json.loads(self.cookie_path.read_text(encoding="utf-8"))
+            cookies = state.get("cookies") if isinstance(state, dict) else None
+            if isinstance(cookies, list) and cookies:
+                await self._context.add_cookies(cookies)
+            self._last_cookie_mtime = current_mtime
+            logger.info("web_session_manager.reloaded_cookies", provider=self.provider)
+
+    async def start_new_conversation(self) -> None:
+        page = await self.get_page()
+        await page.goto(self.base_url if self.provider == "grok" else f"{self.base_url.rstrip('/')}/app")
+        await self.ensure_auth()
+
+    async def maybe_cleanup(self) -> None:
+        self._success_count += 1
+        if self.conv_cleanup_every_n <= 0:
+            return
+        if self._success_count % self.conv_cleanup_every_n != 0:
+            return
+
+        async with self._lock:
+            if self._page is None:
+                return
+            try:
+                await asyncio.wait_for(self._cleanup_conversations_unlocked(), timeout=self.cleanup_timeout_sec)
+            except Exception as exc:
+                logger.warning(
+                    "web_session_manager.cleanup_failed",
+                    provider=self.provider,
+                    error=str(exc),
+                )
+
+    async def _cleanup_conversations_unlocked(self) -> None:
+        page = self._page
+        if page is None:
+            return
+
+        logger.info("web_session_manager.cleanup_started", provider=self.provider)
+        rows = await self._conversation_rows(page)
+        delete_count = max(len(rows) - self.conv_keep_last_n, 0)
+        if delete_count <= 0:
+            logger.info(
+                "web_session_manager.cleanup_skipped",
+                provider=self.provider,
+                conversation_count=len(rows),
+                keep_last=self.conv_keep_last_n,
+            )
+            return
+
+        deleted = 0
+        for row in rows[self.conv_keep_last_n :]:
+            if await self._delete_conversation_row(row):
+                deleted += 1
+
+        logger.info(
+            "web_session_manager.cleanup_completed",
+            provider=self.provider,
+            conversation_count=len(rows),
+            keep_last=self.conv_keep_last_n,
+            deleted=deleted,
+        )
+
+    async def _conversation_rows(self, page: Page) -> list[Any]:
+        for selector in _CONVERSATION_SELECTORS[self.provider]:
+            try:
+                locator = page.locator(selector)
+                count = await locator.count()
+                if count > 0:
+                    return [locator.nth(index) for index in range(count)]
+            except Exception as exc:
+                logger.warning(
+                    "web_session_manager.cleanup_selector_failed",
+                    provider=self.provider,
+                    selector=selector,
+                    error=str(exc),
+                )
+        logger.warning("web_session_manager.cleanup_no_conversation_selector", provider=self.provider)
+        return []
+
+    async def _delete_conversation_row(self, row: Any) -> bool:
+        page = self._page
+        if page is None:
+            return False
+
+        # 1. Try to hover to reveal hidden buttons
+        try:
+            await row.hover(timeout=500)
+        except Exception:
+            pass
+
+        # 2. Try direct delete from within the row
+        for selector in _DELETE_SELECTORS[self.provider]:
+            try:
+                button = row.locator(selector).first
+                if await button.is_visible(timeout=500):
+                    await button.click(timeout=1000)
+                    await self._confirm_delete_if_needed()
+                    return True
+            except Exception:
+                continue
+
+        # 3. Try to open menu then delete from page (menus are often portals)
+        for menu_selector in _MENU_SELECTORS[self.provider]:
+            try:
+                menu_button = row.locator(menu_selector).first
+                if await menu_button.is_visible(timeout=500):
+                    await menu_button.click(timeout=1000)
+                    
+                    # Wait a bit for menu to appear
+                    await asyncio.sleep(0.5)
+
+                    for delete_selector in _DELETE_SELECTORS[self.provider]:
+                        try:
+                            # Search in the whole page because menu is likely outside row DOM
+                            delete_button = page.locator(delete_selector).first
+                            if await delete_button.is_visible(timeout=500):
+                                await delete_button.click(timeout=1000)
+                                await self._confirm_delete_if_needed()
+                                return True
+                        except Exception:
+                            continue
+            except Exception:
+                continue
+
+        logger.warning("web_session_manager.cleanup_delete_control_missing", provider=self.provider)
+        return False
+
+    async def _confirm_delete_if_needed(self) -> None:
+        page = self._page
+        if page is None:
+            return
+        for selector in ("button:has-text('Delete')", "button:has-text('Archive')", "button:has-text('Confirm')"):
+            try:
+                button = page.locator(selector).first
+                if await button.is_visible(timeout=500):
+                    await button.click(timeout=1000)
+                    return
+            except Exception:
+                continue

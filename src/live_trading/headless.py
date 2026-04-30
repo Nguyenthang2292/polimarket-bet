@@ -18,14 +18,38 @@ from src.observability.logging_setup import configure_logging
 
 logger = structlog.get_logger()
 
-_REQUIRED_KEYS: tuple[str, ...] = (
+_POLYMARKET_REQUIRED_KEYS: tuple[str, ...] = (
     "POLYMARKET_PRIVATE_KEY",
     "POLYMARKET_API_KEY",
     "POLYMARKET_API_SECRET",
     "POLYMARKET_API_PASSPHRASE",
     "POLYMARKET_FUNDER_ADDRESS",
-    "GROK_API_KEY",
 )
+# Backward-compatible alias for older tests/importers.
+_REQUIRED_KEYS: tuple[str, ...] = _POLYMARKET_REQUIRED_KEYS
+
+
+def _str_flag(name: str, default: bool = False) -> bool:
+    val = str(os.getenv(name, "")).lower().strip()
+    if not val:
+        return default
+    return val in ("true", "1", "yes", "on")
+
+
+def _use_headless_grok() -> bool:
+    return _str_flag("USE_HEADLESS_GROK", False)
+
+
+def _use_headless_gemini() -> bool:
+    return _str_flag("USE_HEADLESS_GEMINI", False)
+
+
+def _grok_api_fallback_enabled() -> bool:
+    return _str_flag("GROK_API_FALLBACK_ENABLED", False)
+
+
+def _gemini_api_fallback_enabled() -> bool:
+    return _str_flag("GEMINI_API_FALLBACK_ENABLED", False)
 
 
 def _resolve_gemini_key_string() -> str:
@@ -36,14 +60,72 @@ def _resolve_gemini_key_string() -> str:
     return ""
 
 
+def _float_env(name: str, default: float) -> float:
+    val = str(os.getenv(name, "")).strip()
+    if not val:
+        return default
+    try:
+        return float(val)
+    except ValueError:
+        return default
+
+
+def _int_env(name: str, default: int) -> int:
+    val = str(os.getenv(name, "")).strip()
+    if not val:
+        return default
+    try:
+        return int(val)
+    except ValueError:
+        return default
+
+
+def _resolve_scan_interval() -> float:
+    from src.config import settings
+    if _use_headless_grok() or _use_headless_gemini():
+        return max(_float_env("HEADLESS_SCAN_INTERVAL_SEC", 300.0), 60.0)
+    return float(settings.paper_scan_interval_sec)
+
+
 def _validate_env() -> None:
-    missing = [key for key in _REQUIRED_KEYS if not str(os.getenv(key, "")).strip()]
-    if missing:
-        raise RuntimeError(f"Missing required env keys: {', '.join(missing)}")
-    if not _resolve_gemini_key_string():
-        raise RuntimeError(
-            "Missing Gemini key: set GEMINI_API_KEYS, GEMINI_TEXT_API_KEYS, or GEMINI_TEXT_API_KEY"
-        )
+    # 1. Polymarket keys are always required
+    missing_poly = [key for key in _POLYMARKET_REQUIRED_KEYS if not str(os.getenv(key, "")).strip()]
+    if missing_poly:
+        raise RuntimeError(f"Missing required Polymarket env keys: {', '.join(missing_poly)}")
+
+    # 2. Grok mode validation
+    use_grok_web = _use_headless_grok()
+    grok_fallback = _grok_api_fallback_enabled()
+    grok_api_key = str(os.getenv("GROK_API_KEY", "")).strip()
+
+    if not use_grok_web:
+        # API-only mode
+        if not grok_api_key:
+            raise RuntimeError("GROK_API_KEY is required for API-only mode (USE_HEADLESS_GROK=false)")
+    else:
+        # Browser mode
+        if grok_fallback and not grok_api_key:
+            raise RuntimeError("GROK_API_KEY is required when Grok API fallback is enabled")
+
+    # 3. Gemini mode validation
+    use_gemini_web = _use_headless_gemini()
+    gemini_fallback = _gemini_api_fallback_enabled()
+    gemini_key_string = _resolve_gemini_key_string()
+
+    if not use_gemini_web:
+        # API-only mode
+        if not gemini_key_string:
+            raise RuntimeError(
+                "Gemini key is required for API-only mode (USE_HEADLESS_GEMINI=false). "
+                "Set GEMINI_API_KEYS, GEMINI_TEXT_API_KEYS, or GEMINI_TEXT_API_KEY"
+            )
+    else:
+        # Browser mode
+        if gemini_fallback and not gemini_key_string:
+            raise RuntimeError(
+                "Gemini key is required when Gemini API fallback is enabled. "
+                "Set GEMINI_API_KEYS, GEMINI_TEXT_API_KEYS, or GEMINI_TEXT_API_KEY"
+            )
 
 
 async def _drain_bus_loop(
@@ -100,30 +182,78 @@ def _build_enrichment_service():
     from src.enrichment.dual_signal_extractor import DualSignalExtractor
     from src.enrichment.signal_extractor import SignalExtractor
     from src.enrichment.provider_breaker_instances import build_circuit_breaker
+    from src.enrichment.web_session_manager import WebSessionManager
+    from src.enrichment.grok_web_client import GrokWebClient
+    from src.enrichment.gemini_web_client import GeminiWebClient
+    from pathlib import Path
 
     class _NullPublisher:
         def publish(self, _event: object) -> None:
             return None
 
     gemini_key_string = _resolve_gemini_key_string()
-    gemini_client = (
-        RotatingGeminiClient.from_key_string(
-            gemini_key_string,
-            model=str(settings.gemini_text_model),
+    
+    # Base API clients (needed if fallback enabled or web disabled)
+    gemini_api_client = None
+    if not _use_headless_gemini() or _gemini_api_fallback_enabled():
+        gemini_api_client = (
+            RotatingGeminiClient.from_key_string(
+                gemini_key_string,
+                model=str(settings.gemini_text_model),
+            )
+            if "," in gemini_key_string
+            else GeminiTextClient(
+                api_key=gemini_key_string,
+                model=str(settings.gemini_text_model),
+            )
         )
-        if "," in gemini_key_string
-        else GeminiTextClient(
-            api_key=gemini_key_string,
-            model=str(settings.gemini_text_model),
-        )
-    )
 
-    grok_client = GrokClient(
-        api_key=settings.grok_api_key,
-        base_url=settings.grok_base_url,
-        timeout=settings.grok_timeout,
-        max_retries=settings.grok_max_retries,
-    )
+    grok_api_client = None
+    if not _use_headless_grok() or _grok_api_fallback_enabled():
+        grok_api_client = GrokClient(
+            api_key=settings.grok_api_key,
+            base_url=settings.grok_base_url,
+            timeout=settings.grok_timeout,
+            max_retries=settings.grok_max_retries,
+        )
+
+    # Web clients
+    grok_client = grok_api_client
+    if _use_headless_grok():
+        grok_session = WebSessionManager(
+            provider="grok",
+            cookie_path=Path(os.getenv("GROK_COOKIE_PATH", ".cookies/grok.json")),
+            profile_dir=Path(os.getenv("GROK_PROFILE_DIR")) if os.getenv("GROK_PROFILE_DIR") else None,
+            base_url="https://grok.com",
+            headless=_str_flag("WEB_CLIENT_HEADLESS", True),
+            stealth=True,
+            conv_cleanup_every_n=_int_env("CONV_CLEANUP_EVERY_N", 20),
+            conv_keep_last_n=_int_env("CONV_KEEP_LAST_N", 3),
+        )
+        grok_client = GrokWebClient(
+            session_manager=grok_session,
+            fallback_client=grok_api_client if _grok_api_fallback_enabled() else None,
+            response_timeout_sec=_float_env("WEB_CLIENT_TIMEOUT_SEC", 90.0),
+        )
+
+    gemini_client = gemini_api_client
+    if _use_headless_gemini():
+        gemini_session = WebSessionManager(
+            provider="gemini",
+            cookie_path=Path(os.getenv("GEMINI_COOKIE_PATH", ".cookies/gemini.json")),
+            profile_dir=Path(os.getenv("GEMINI_PROFILE_DIR")) if os.getenv("GEMINI_PROFILE_DIR") else None,
+            base_url="https://gemini.google.com",
+            headless=_str_flag("WEB_CLIENT_HEADLESS", True),
+            stealth=True,
+            conv_cleanup_every_n=_int_env("CONV_CLEANUP_EVERY_N", 20),
+            conv_keep_last_n=_int_env("CONV_KEEP_LAST_N", 3),
+        )
+        gemini_client = GeminiWebClient(
+            session_manager=gemini_session,
+            fallback_client=gemini_api_client if _gemini_api_fallback_enabled() else None,
+            response_timeout_sec=_float_env("WEB_CLIENT_TIMEOUT_SEC", 90.0),
+        )
+
     serp_client = SerpApiClient(
         api_key=settings.serpapi_api_key,
         max_results=settings.serpapi_max_results,
@@ -229,6 +359,15 @@ def _resolve_telegram_chat_id() -> int | None:
 
 
 def _build_live_command_handlers(runtime: Any) -> dict[str, Any]:
+    def _provider_names(value: Any) -> list[str]:
+        if value is None:
+            return []
+        if isinstance(value, dict):
+            return [str(item) for item in value.keys()]
+        if isinstance(value, (list, tuple, set)):
+            return [str(item) for item in value]
+        return [str(value)]
+
     def _open_providers(snapshot: dict[str, Any] | Any) -> list[str]:
         if not isinstance(snapshot, dict):
             return []
@@ -239,7 +378,7 @@ def _build_live_command_handlers(runtime: Any) -> dict[str, Any]:
         )
 
     def _status(_args: list[str]) -> str:
-        snapshot = getattr(runtime, "_provider_circuit_snapshot", lambda: {})()
+        snapshot: Any = getattr(runtime, "_provider_circuit_snapshot", lambda: {})()
         lines = [
             "[LIVE-BOT] Manual status",
             f"Scan enabled: {bool(getattr(runtime, 'is_scan_enabled')())}",
@@ -255,8 +394,8 @@ def _build_live_command_handlers(runtime: Any) -> dict[str, Any]:
 
     def _scan_now(_args: list[str]) -> str:
         trigger = getattr(runtime, "trigger_scan_now")
-        result = trigger(reset_provider_circuits=True)
-        reset_providers = result.get("reset_providers") if isinstance(result, dict) else []
+        result: Any = trigger(reset_provider_circuits=True)
+        reset_providers = _provider_names(result.get("reset_providers") if isinstance(result, dict) else None)
         reset_text = ", ".join(str(item).upper() for item in reset_providers) if reset_providers else "no open circuit"
         scan_enabled = bool(result.get("scan_enabled")) if isinstance(result, dict) else False
         wake_signal_sent = bool(result.get("wake_signal_sent", True)) if isinstance(result, dict) else True
@@ -264,7 +403,7 @@ def _build_live_command_handlers(runtime: Any) -> dict[str, Any]:
             "live.manual_scan_command_received",
             scan_enabled=scan_enabled,
             wake_signal_sent=wake_signal_sent,
-            reset_providers=sorted(str(item) for item in reset_providers),
+            reset_providers=sorted(reset_providers),
             open_providers_after=_open_providers(getattr(runtime, "_provider_circuit_snapshot", lambda: {})()),
         )
         return "\n".join(
@@ -280,14 +419,15 @@ def _build_live_command_handlers(runtime: Any) -> dict[str, Any]:
         if raw_provider not in {"all", "grok", "gemini"}:
             return "Usage: /provider_reset [all|grok|gemini]"
         provider = None if raw_provider == "all" else raw_provider
-        snapshot_before = getattr(runtime, "_provider_circuit_snapshot", lambda: {})()
-        reset = getattr(runtime, "reset_provider_circuit")(provider)
-        snapshot_after = getattr(runtime, "_provider_circuit_snapshot", lambda: {})()
-        reset_text = ", ".join(str(item).upper() for item in reset) if reset else "no open circuit"
+        snapshot_before: Any = getattr(runtime, "_provider_circuit_snapshot", lambda: {})()
+        reset_raw: Any = getattr(runtime, "reset_provider_circuit")(provider)
+        snapshot_after: Any = getattr(runtime, "_provider_circuit_snapshot", lambda: {})()
+        reset_providers = _provider_names(reset_raw)
+        reset_text = ", ".join(str(item).upper() for item in reset_providers) if reset_providers else "no open circuit"
         logger.info(
             "live.manual_provider_reset_command_received",
             requested_provider=raw_provider,
-            reset_providers=sorted(str(item) for item in reset),
+            reset_providers=sorted(reset_providers),
             open_providers_before=_open_providers(snapshot_before),
             open_providers_after=_open_providers(snapshot_after),
         )
@@ -346,36 +486,45 @@ async def main(
     from src.live_trading.telegram_bridge import TelegramBridge
     from src.live_trading.runtime import LiveTradingRuntime
 
-    bus = AppEventBus()
-    bus.subscribe("LIVE_SIGNAL_EVENT", _log_signal)
-    bus.subscribe("LIVE_STATUS", _log_status)
-
-    enrichment_service = _build_enrichment_service()
-    dynamo_reader = _build_dynamo_reader()
-    open_orders_fetcher = _build_open_orders_fetcher()
-    open_position_counter = (
-        open_orders_fetcher.fetch_open_order_count
-        if open_orders_fetcher is not None
-        else None
-    )
-
-    stop_event = asyncio.Event()
-    _install_signal_handlers(stop_event)
-    drain_task = asyncio.create_task(_drain_bus_loop(bus, stop_event))
-
+    bus: AppEventBus | None = None
+    enrichment_service: Any | None = None
+    stop_event: asyncio.Event | None = None
+    drain_task: asyncio.Task[None] | None = None
     bridge: TelegramBridge | None = None
     summary_task: asyncio.Task[None] | None = None
     command_task: asyncio.Task[None] | None = None
     runtime: LiveTradingRuntime | None = None
     runtime_started = False
     try:
+        bus = AppEventBus()
+        bus.subscribe("LIVE_SIGNAL_EVENT", _log_signal)
+        bus.subscribe("LIVE_STATUS", _log_status)
+
+        enrichment_service = _build_enrichment_service()
+        dynamo_reader = _build_dynamo_reader()
+        open_orders_fetcher = _build_open_orders_fetcher()
+        open_position_counter = (
+            open_orders_fetcher.fetch_open_order_count
+            if open_orders_fetcher is not None
+            else None
+        )
+
+        stop_event = asyncio.Event()
+        _install_signal_handlers(stop_event)
+        drain_task = asyncio.create_task(_drain_bus_loop(bus, stop_event))
+
+        # Preflight startup for enrichment service (browser mode etc)
+        await enrichment_service.astart()
+
+        scan_interval = _resolve_scan_interval()
+
         runtime = LiveTradingRuntime(
             bus=bus,
             iching_filter=None,
             enrichment_service=enrichment_service,
             dynamo_reader=dynamo_reader,
             open_position_counter=open_position_counter,
-            poll_seconds=settings.paper_scan_interval_sec,
+            poll_seconds=scan_interval,
             market_limit=settings.paper_scan_market_limit,
             execution_market_cooldown_ttl_sec=settings.execution_market_cooldown_ttl_sec,
             execution_transient_cooldown_ttl_sec=settings.execution_transient_cooldown_ttl_sec,
@@ -409,8 +558,10 @@ async def main(
         logger.info(
             "live_headless_starting",
             iching_filter=False,
-            poll_seconds=settings.paper_scan_interval_sec,
+            poll_seconds=scan_interval,
             market_limit=settings.paper_scan_market_limit,
+            use_headless_grok=_use_headless_grok(),
+            use_headless_gemini=_use_headless_gemini(),
         )
         runtime.start()
         runtime.set_scan_enabled(True)
@@ -426,12 +577,22 @@ async def main(
         if runtime_started and runtime is not None:
             logger.info("live_headless_stopping")
             runtime.stop()
-        stop_event.set()
+
+        # Shutdown enrichment service (close browsers etc)
+        if enrichment_service is not None:
+            try:
+                await enrichment_service.aclose()
+            except Exception as exc:
+                logger.warning("live_headless_enrichment_aclose_failed", error=str(exc))
+
+        if stop_event is not None:
+            stop_event.set()
         if summary_task is not None:
             await summary_task
         if command_task is not None:
             await command_task
-        await drain_task
+        if drain_task is not None:
+            await drain_task
         if bridge is not None:
             bridge.uninstall_log_handler()
         if runtime_started:

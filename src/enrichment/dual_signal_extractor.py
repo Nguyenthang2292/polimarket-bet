@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from typing import Any
+from typing import Any, cast
 
 import structlog
 
@@ -33,11 +33,14 @@ DEFAULT_GROK_EXTRACT_TIMEOUT_SEC = 45.0
 GROK_MISSING_PENALTY = 0.08
 
 
+from src.enrichment.protocols import GrokLike
+
+
 class DualSignalExtractor:
     def __init__(
         self,
         gemini_extractor: SignalExtractor,
-        grok_client: GrokClient,
+        grok_client: GrokLike,
         grok_search_max_results: int = 20,
         grok_extract_timeout_sec: float | None = DEFAULT_GROK_EXTRACT_TIMEOUT_SEC,
         provider_circuit: ProviderCircuitBreaker | None = None,
@@ -81,14 +84,14 @@ class DualSignalExtractor:
                 retry_after_sec=self.provider_circuit.retry_after_sec("grok"),
                 call_site="dual_extractor.extract",
             )
-            gemini_result = await self._gemini.extract(gathered_data, event)
+            gemini_only_result = await self._gemini.extract(gathered_data, event)
             self.last_metadata = DegradeMetadata(
                 degraded=True,
                 missing_sources=("grok_operator_circuit",),
                 penalty_applied=GROK_MISSING_PENALTY,
                 fallback_used=True,
             )
-            return gemini_result
+            return gemini_only_result
 
         if gemini_state is not None:
             logger.info(
@@ -98,14 +101,14 @@ class DualSignalExtractor:
                 retry_after_sec=self.provider_circuit.retry_after_sec("gemini"),
                 call_site="dual_extractor.extract",
             )
-            grok_result = await self._grok_extract_with_timeout(event)
+            grok_only_result = await self._grok_extract_with_timeout(event)
             self.last_metadata = DegradeMetadata(
                 degraded=True,
                 missing_sources=("gemini_operator_circuit",),
                 penalty_applied=0.08,
                 fallback_used=True,
             )
-            return grok_result
+            return grok_only_result
 
         gemini_result, grok_result = await asyncio.gather(
             self._gemini.extract(gathered_data, event),
@@ -114,6 +117,7 @@ class DualSignalExtractor:
         )
         if isinstance(gemini_result, BaseException):
             raise gemini_result
+        gemini_signal = cast(ExtractedSignal, gemini_result)
         if isinstance(grok_result, BaseException):
             _log_grok_exception(grok_result, timeout_sec=self._grok_extract_timeout_sec, market_id=event.market_id)
             self.last_metadata = DegradeMetadata(
@@ -122,10 +126,11 @@ class DualSignalExtractor:
                 penalty_applied=GROK_MISSING_PENALTY,
                 fallback_used=True,
             )
-            return gemini_result
+            return gemini_signal
 
+        grok_signal = cast(ExtractedSignal, grok_result)
         self.last_metadata = DegradeMetadata()
-        return _merge(gemini_result, grok_result)
+        return _merge(gemini_signal, grok_signal)
 
     async def _grok_extract_with_timeout(self, event: MarketCandidateEvent) -> ExtractedSignal:
         if self._grok_extract_timeout_sec is None:
@@ -139,6 +144,11 @@ class DualSignalExtractor:
         state = self.provider_circuit.get("grok")
         if state is not None:
             raise ProviderCircuitOpenError(provider="grok", state=state)
+
+        # Handle transport pinning if client supports it
+        reset_pin = getattr(self._grok_client, "reset_pin", None)
+        if callable(reset_pin):
+            reset_pin()
 
         try:
             model = await self._grok_client.get_latest_model()
@@ -163,6 +173,11 @@ class DualSignalExtractor:
         except Exception as exc:
             self._maybe_open_grok_operator_circuit(exc)
             raise
+        finally:
+            # Reset pin after the request scope
+            reset_pin = getattr(self._grok_client, "reset_pin", None)
+            if callable(reset_pin):
+                reset_pin()
 
     def _maybe_open_grok_operator_circuit(self, exc: BaseException) -> None:
         if not bool(settings.grok_disable_on_operator_error):

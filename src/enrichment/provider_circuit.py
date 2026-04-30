@@ -160,8 +160,23 @@ class AllProvidersCircuitOpenError(Exception):
 def classify_provider_operator_reason(exc: BaseException) -> str:
     """Classify an exception to a provider operator failure reason.
 
-    Returns one of: "auth", "billing", "quota", "rate_limit", "resource_exhausted", "operator_error"
+    Returns one of: "api_auth", "api_billing", "quota", "api_rate_limit", "resource_exhausted", "operator_error", "web_auth", "web_rate_limit", "web_captcha", "web_session_expired"
     """
+    exc_name = type(exc).__name__
+
+    if exc_name in ("GeminiSessionExpiredError", "GrokSessionExpiredError"):
+        return "web_session_expired"
+    if exc_name in ("GeminiCaptchaError", "GrokCaptchaError"):
+        return "web_captcha"
+    if exc_name in ("GeminiBrowserAuthError", "GrokBrowserAuthError"):
+        return "web_auth"
+    if exc_name in ("GeminiBrowserRateLimitError", "GrokBrowserRateLimitError"):
+        return "web_rate_limit"
+    if exc_name in ("GeminiAuthError", "GrokAuthError"):
+        return "api_auth"
+    if exc_name in ("GeminiRateLimitError", "GrokRateLimitError"):
+        return "api_rate_limit"
+
     status_code = _extract_status_code(exc)
     text = str(exc).lower()
 
@@ -169,7 +184,7 @@ def classify_provider_operator_reason(exc: BaseException) -> str:
         marker in text
         for marker in ("unauthorized", "invalid api key", "forbidden", "permission denied")
     ):
-        return "auth"
+        return "api_auth"
     if status_code == 402 or any(
         marker in text
         for marker in (
@@ -180,11 +195,11 @@ def classify_provider_operator_reason(exc: BaseException) -> str:
             "spending limit",
         )
     ):
-        return "billing"
+        return "api_billing"
     if any(marker in text for marker in ("resource has been exhausted", "exhausted")):
         return "resource_exhausted"
     if status_code == 429 or "rate limit" in text or "too many requests" in text:
-        return "rate_limit"
+        return "api_rate_limit"
     if any(marker in text for marker in ("quota", "credit", "credits", "insufficient quota")):
         return "quota"
     return "operator_error"
@@ -196,6 +211,23 @@ def is_provider_operator_error(exc: BaseException) -> bool:
     Operator errors are usually auth/billing/quota issues that affect the whole account,
     not just one request or market.
     """
+    exc_name = type(exc).__name__
+    if exc_name in (
+        "GeminiAuthError",
+        "GeminiRateLimitError",
+        "GeminiSessionExpiredError",
+        "GeminiCaptchaError",
+        "GeminiBrowserAuthError",
+        "GeminiBrowserRateLimitError",
+        "GrokAuthError",
+        "GrokRateLimitError",
+        "GrokSessionExpiredError",
+        "GrokCaptchaError",
+        "GrokBrowserAuthError",
+        "GrokBrowserRateLimitError",
+    ):
+        return True
+
     status_code = _extract_status_code(exc)
     if status_code in {401, 402, 403, 429}:
         return True

@@ -1,17 +1,112 @@
 from __future__ import annotations
 
 import asyncio
-from unittest.mock import MagicMock, patch
+import sys
+import types
+from contextlib import ExitStack
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 from src.live_trading.headless import (
     _REQUIRED_KEYS,
+    _build_enrichment_service,
     _build_live_command_handlers,
     _drain_bus_loop,
     _resolve_gemini_key_string,
     _validate_env,
 )
+
+
+def _fake_settings() -> SimpleNamespace:
+    return SimpleNamespace(
+        gemini_text_model="gemini-test",
+        grok_api_key="grok-api-key",
+        grok_base_url="https://api.x.ai",
+        grok_timeout=15.0,
+        grok_max_retries=3,
+        serpapi_api_key="serp-key",
+        serpapi_max_results=10,
+        serpapi_timeout=10.0,
+        google_trends_alpha_api_key="trends-key",
+        google_trends_alpha_bearer_token="trends-token",
+        provider_circuit_enabled=False,
+        grok_search_max_results=20,
+        serpapi_min_results_for_primary=3,
+        serpapi_min_relevance_for_primary=0.12,
+        signal_cache_ttl_sec=300.0,
+        enrichment_backoff_ttl_sec=120.0,
+    )
+
+
+def _factory_patch_context(settings: SimpleNamespace | None = None) -> tuple[ExitStack, SimpleNamespace]:
+    stack = ExitStack()
+    fake_config = types.ModuleType("src.config")
+    fake_config.settings = settings or _fake_settings()
+    stack.enter_context(patch.dict(sys.modules, {"src.config": fake_config}, clear=False))
+
+    mocks = SimpleNamespace(
+        service=object(),
+        grok_api=object(),
+        gemini_api=object(),
+        rotating_gemini_api=object(),
+        grok_session=object(),
+        gemini_session=object(),
+        grok_web=object(),
+        gemini_web=object(),
+        serp_client=object(),
+        pytrends_adapter=object(),
+        data_gatherer=object(),
+        signal_extractor=object(),
+        dual_extractor=object(),
+    )
+    mocks.GrokClient = stack.enter_context(
+        patch("src.enrichment.grok_client.GrokClient", return_value=mocks.grok_api)
+    )
+    mocks.GeminiTextClient = stack.enter_context(
+        patch("src.enrichment.gemini_text_client.GeminiTextClient", return_value=mocks.gemini_api)
+    )
+    mocks.RotatingFromKeys = stack.enter_context(
+        patch(
+            "src.enrichment.rotating_gemini_client.RotatingGeminiClient.from_key_string",
+            return_value=mocks.rotating_gemini_api,
+        )
+    )
+    mocks.WebSessionManager = stack.enter_context(
+        patch(
+            "src.enrichment.web_session_manager.WebSessionManager",
+            side_effect=[mocks.grok_session, mocks.gemini_session],
+        )
+    )
+    mocks.GrokWebClient = stack.enter_context(
+        patch("src.enrichment.grok_web_client.GrokWebClient", return_value=mocks.grok_web)
+    )
+    mocks.GeminiWebClient = stack.enter_context(
+        patch("src.enrichment.gemini_web_client.GeminiWebClient", return_value=mocks.gemini_web)
+    )
+    mocks.SerpApiClient = stack.enter_context(
+        patch("src.enrichment.serp_client.SerpApiClient", return_value=mocks.serp_client)
+    )
+    mocks.PyTrendsAdapter = stack.enter_context(
+        patch("src.enrichment.pytrends_adapter.PyTrendsAdapter", return_value=mocks.pytrends_adapter)
+    )
+    mocks.DataGatherer = stack.enter_context(
+        patch("src.enrichment.data_gatherer.DataGatherer", return_value=mocks.data_gatherer)
+    )
+    mocks.SignalExtractor = stack.enter_context(
+        patch("src.enrichment.signal_extractor.SignalExtractor", return_value=mocks.signal_extractor)
+    )
+    mocks.DualSignalExtractor = stack.enter_context(
+        patch(
+            "src.enrichment.dual_signal_extractor.DualSignalExtractor",
+            return_value=mocks.dual_extractor,
+        )
+    )
+    mocks.EnrichmentService = stack.enter_context(
+        patch("src.enrichment.enrichment_service.EnrichmentService", return_value=mocks.service)
+    )
+    return stack, mocks
 
 
 def test_resolve_gemini_key_string_prefers_gemini_api_keys(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -38,6 +133,99 @@ def test_validate_env_raises_when_missing_polymarket_secret(monkeypatch: pytest.
 
     with pytest.raises(RuntimeError, match="POLYMARKET_API_SECRET"):
         _validate_env()
+
+
+def test_build_enrichment_service_api_only_uses_api_clients(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("USE_HEADLESS_GROK", "false")
+    monkeypatch.setenv("USE_HEADLESS_GEMINI", "false")
+    monkeypatch.setenv("GROK_API_FALLBACK_ENABLED", "false")
+    monkeypatch.setenv("GEMINI_API_FALLBACK_ENABLED", "false")
+    monkeypatch.setenv("GEMINI_TEXT_API_KEY", "single")
+
+    stack, mocks = _factory_patch_context()
+    with stack:
+        service = _build_enrichment_service()
+
+    assert service is mocks.service
+    mocks.GrokClient.assert_called_once()
+    mocks.GeminiTextClient.assert_called_once_with(api_key="single", model="gemini-test")
+    mocks.RotatingFromKeys.assert_not_called()
+    mocks.WebSessionManager.assert_not_called()
+    mocks.GrokWebClient.assert_not_called()
+    mocks.GeminiWebClient.assert_not_called()
+    assert mocks.DataGatherer.call_args.kwargs["grok_client"] is mocks.grok_api
+    assert mocks.DataGatherer.call_args.kwargs["gemini_client"] is mocks.gemini_api
+    assert mocks.SignalExtractor.call_args.kwargs["gemini_client"] is mocks.gemini_api
+    assert mocks.DualSignalExtractor.call_args.kwargs["grok_client"] is mocks.grok_api
+
+
+def test_build_enrichment_service_browser_mode_without_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("USE_HEADLESS_GROK", "true")
+    monkeypatch.setenv("USE_HEADLESS_GEMINI", "true")
+    monkeypatch.setenv("GROK_API_FALLBACK_ENABLED", "false")
+    monkeypatch.setenv("GEMINI_API_FALLBACK_ENABLED", "false")
+    monkeypatch.setenv("CONV_CLEANUP_EVERY_N", "7")
+    monkeypatch.setenv("CONV_KEEP_LAST_N", "4")
+    monkeypatch.setenv("WEB_CLIENT_TIMEOUT_SEC", "55")
+
+    stack, mocks = _factory_patch_context()
+    with stack:
+        _build_enrichment_service()
+
+    mocks.GrokClient.assert_not_called()
+    mocks.GeminiTextClient.assert_not_called()
+    mocks.RotatingFromKeys.assert_not_called()
+    assert mocks.WebSessionManager.call_count == 2
+    grok_session_kwargs = mocks.WebSessionManager.call_args_list[0].kwargs
+    gemini_session_kwargs = mocks.WebSessionManager.call_args_list[1].kwargs
+    assert grok_session_kwargs["provider"] == "grok"
+    assert grok_session_kwargs["conv_cleanup_every_n"] == 7
+    assert grok_session_kwargs["conv_keep_last_n"] == 4
+    assert gemini_session_kwargs["provider"] == "gemini"
+    assert gemini_session_kwargs["conv_cleanup_every_n"] == 7
+    assert gemini_session_kwargs["conv_keep_last_n"] == 4
+    mocks.GrokWebClient.assert_called_once_with(
+        session_manager=mocks.grok_session,
+        fallback_client=None,
+        response_timeout_sec=55.0,
+    )
+    mocks.GeminiWebClient.assert_called_once_with(
+        session_manager=mocks.gemini_session,
+        fallback_client=None,
+        response_timeout_sec=55.0,
+    )
+    assert mocks.DataGatherer.call_args.kwargs["grok_client"] is mocks.grok_web
+    assert mocks.DataGatherer.call_args.kwargs["gemini_client"] is mocks.gemini_web
+    assert mocks.SignalExtractor.call_args.kwargs["gemini_client"] is mocks.gemini_web
+    assert mocks.DualSignalExtractor.call_args.kwargs["grok_client"] is mocks.grok_web
+
+
+def test_build_enrichment_service_browser_mode_wires_api_fallbacks(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("USE_HEADLESS_GROK", "true")
+    monkeypatch.setenv("USE_HEADLESS_GEMINI", "true")
+    monkeypatch.setenv("GROK_API_FALLBACK_ENABLED", "true")
+    monkeypatch.setenv("GEMINI_API_FALLBACK_ENABLED", "true")
+    monkeypatch.setenv("GEMINI_API_KEYS", "k1,k2")
+
+    stack, mocks = _factory_patch_context()
+    with stack:
+        _build_enrichment_service()
+
+    mocks.GrokClient.assert_called_once()
+    mocks.GeminiTextClient.assert_not_called()
+    mocks.RotatingFromKeys.assert_called_once_with("k1,k2", model="gemini-test")
+    mocks.GrokWebClient.assert_called_once_with(
+        session_manager=mocks.grok_session,
+        fallback_client=mocks.grok_api,
+        response_timeout_sec=90.0,
+    )
+    mocks.GeminiWebClient.assert_called_once_with(
+        session_manager=mocks.gemini_session,
+        fallback_client=mocks.rotating_gemini_api,
+        response_timeout_sec=90.0,
+    )
+    assert mocks.DataGatherer.call_args.kwargs["grok_client"] is mocks.grok_web
+    assert mocks.DataGatherer.call_args.kwargs["gemini_client"] is mocks.gemini_web
 
 
 def test_drain_bus_loop_calls_drain_until_stop() -> None:
@@ -124,6 +312,9 @@ def test_main_starts_and_stops_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("GEMINI_TEXT_API_KEY", "single")
 
     mock_runtime = MagicMock()
+    enrichment_service = MagicMock()
+    enrichment_service.astart = AsyncMock()
+    enrichment_service.aclose = AsyncMock()
 
     async def _run() -> None:
         import src.live_trading.headless as h
@@ -132,7 +323,7 @@ def test_main_starts_and_stops_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
         stop_event.set()
 
         with (
-            patch.object(h, "_build_enrichment_service", return_value=object()),
+            patch.object(h, "_build_enrichment_service", return_value=enrichment_service),
             patch.object(h, "_build_dynamo_reader", return_value=None),
             patch.object(h, "_build_open_orders_fetcher", return_value=None),
             patch.object(h, "_install_signal_handlers"),
@@ -146,3 +337,22 @@ def test_main_starts_and_stops_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
     mock_runtime.start.assert_called_once()
     mock_runtime.set_scan_enabled.assert_called_once_with(True)
     mock_runtime.stop.assert_called_once()
+    enrichment_service.astart.assert_awaited_once()
+    enrichment_service.aclose.assert_awaited_once()
+
+
+def test_main_sends_startup_failure_alert_when_bootstrap_fails() -> None:
+    async def _run() -> None:
+        import src.live_trading.headless as h
+
+        notifier = MagicMock()
+        notifier.enabled = True
+
+        with patch.object(h, "_build_enrichment_service", side_effect=RuntimeError("boom")):
+            with pytest.raises(RuntimeError, match="boom"):
+                await h.main(notifier=notifier, validate_env=False)
+
+        notifier.send_async.assert_called_once()
+        notifier.flush.assert_called_once()
+
+    asyncio.run(_run())

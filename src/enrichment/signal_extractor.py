@@ -32,10 +32,13 @@ class ExtractedSignal:
     source_quality: float
 
 
+from src.enrichment.protocols import GeminiLike
+
+
 class SignalExtractor:
     def __init__(
         self,
-        gemini_client: GeminiTextClient,
+        gemini_client: GeminiLike,
         provider_circuit: ProviderCircuitBreaker | None = None,
     ):
         self.gemini_client = gemini_client
@@ -45,6 +48,11 @@ class SignalExtractor:
         state = self.provider_circuit.get("gemini")
         if state is not None:
             raise ProviderCircuitOpenError(provider="gemini", state=state)
+
+        # Handle transport pinning if client supports it
+        reset_pin = getattr(self.gemini_client, "reset_pin", None)
+        if callable(reset_pin):
+            reset_pin()
 
         try:
             synthesis_prompt = MarketPromptBuilder.build_synthesis_prompt(
@@ -97,6 +105,11 @@ class SignalExtractor:
                         error=str(exc),
                     )
             raise ExtractionFailedError("Gemini extraction failed") from exc
+        finally:
+            # Reset pin after the request scope
+            reset_pin = getattr(self.gemini_client, "reset_pin", None)
+            if callable(reset_pin):
+                reset_pin()
 
         if not self._is_valid_signal(parsed_signal):
             raise ExtractionFailedError("Gemini extraction returned invalid signal values")

@@ -7,6 +7,12 @@ ENV_FILE="${HEADLESS_ENV_FILE:-$APP_DIR/.env}"
 CONTAINER_NAME="${HEADLESS_CONTAINER_NAME:-headless}"
 IMAGE_TAG="${HEADLESS_IMAGE_TAG:-headless:latest}"
 STARTUP_TIMEOUT_SEC="${HEADLESS_STARTUP_TIMEOUT_SEC:-30}"
+HOST_COOKIES_DIR="${HEADLESS_COOKIES_DIR:-$APP_DIR/.cookies}"
+HOST_BROWSER_PROFILES_DIR="${HEADLESS_BROWSER_PROFILES_DIR:-$APP_DIR/browser-profiles}"
+CONTAINER_COOKIES_DIR="${HEADLESS_CONTAINER_COOKIES_DIR:-/app/.cookies}"
+CONTAINER_BROWSER_PROFILES_DIR="${HEADLESS_CONTAINER_BROWSER_PROFILES_DIR:-/app/browser-profiles}"
+GROK_PROFILE_DIR="${GROK_PROFILE_DIR:-$CONTAINER_BROWSER_PROFILES_DIR/grok}"
+GEMINI_PROFILE_DIR="${GEMINI_PROFILE_DIR:-$CONTAINER_BROWSER_PROFILES_DIR/gemini}"
 
 if ! command -v docker >/dev/null 2>&1; then
   echo "[deploy] docker not found" >&2
@@ -23,7 +29,31 @@ if [[ ! -f "$ARCHIVE_PATH" ]]; then
   exit 1
 fi
 
-mkdir -p "$APP_DIR"
+mkdir -p \
+  "$APP_DIR" \
+  "$HOST_COOKIES_DIR" \
+  "$HOST_BROWSER_PROFILES_DIR/grok" \
+  "$HOST_BROWSER_PROFILES_DIR/gemini"
+chmod 700 "$HOST_COOKIES_DIR" "$HOST_BROWSER_PROFILES_DIR" "$HOST_BROWSER_PROFILES_DIR/grok" "$HOST_BROWSER_PROFILES_DIR/gemini" 2>/dev/null || true
+
+docker_run_headless() {
+  local image="$1"
+  local output_path="$2"
+  docker run -d \
+    --name "$CONTAINER_NAME" \
+    --restart unless-stopped \
+    --env-file "$ENV_FILE" \
+    --env "GROK_COOKIE_PATH=$CONTAINER_COOKIES_DIR/grok.json" \
+    --env "GEMINI_COOKIE_PATH=$CONTAINER_COOKIES_DIR/gemini.json" \
+    --env "GROK_PROFILE_DIR=$GROK_PROFILE_DIR" \
+    --env "GEMINI_PROFILE_DIR=$GEMINI_PROFILE_DIR" \
+    --mount "type=bind,source=$HOST_COOKIES_DIR,target=$CONTAINER_COOKIES_DIR" \
+    --mount "type=bind,source=$HOST_BROWSER_PROFILES_DIR/grok,target=$GROK_PROFILE_DIR" \
+    --mount "type=bind,source=$HOST_BROWSER_PROFILES_DIR/gemini,target=$GEMINI_PROFILE_DIR" \
+    --log-opt max-size=10m \
+    --log-opt max-file=3 \
+    "$image" >"$output_path"
+}
 
 previous_image_id="$(docker inspect -f '{{.Image}}' "$CONTAINER_NAME" 2>/dev/null || true)"
 echo "[deploy] loading image archive: $ARCHIVE_PATH"
@@ -35,13 +65,10 @@ if docker ps -a --format '{{.Names}}' | grep -Fxq "$CONTAINER_NAME"; then
 fi
 
 echo "[deploy] starting container: $CONTAINER_NAME"
-docker run -d \
-  --name "$CONTAINER_NAME" \
-  --restart unless-stopped \
-  --env-file "$ENV_FILE" \
-  --log-opt max-size=10m \
-  --log-opt max-file=3 \
-  "$IMAGE_TAG" >/tmp/headless-container-id.txt
+echo "[deploy] cookies mount: $HOST_COOKIES_DIR -> $CONTAINER_COOKIES_DIR"
+echo "[deploy] grok profile mount: $HOST_BROWSER_PROFILES_DIR/grok -> $GROK_PROFILE_DIR"
+echo "[deploy] gemini profile mount: $HOST_BROWSER_PROFILES_DIR/gemini -> $GEMINI_PROFILE_DIR"
+docker_run_headless "$IMAGE_TAG" /tmp/headless-container-id.txt
 
 container_id="$(cat /tmp/headless-container-id.txt)"
 deadline=$(( $(date +%s) + STARTUP_TIMEOUT_SEC ))
@@ -58,13 +85,7 @@ while true; do
 
     if [[ -n "$previous_image_id" ]]; then
       echo "[deploy] rolling back to previous image: $previous_image_id" >&2
-      docker run -d \
-        --name "$CONTAINER_NAME" \
-        --restart unless-stopped \
-        --env-file "$ENV_FILE" \
-        --log-opt max-size=10m \
-        --log-opt max-file=3 \
-        "$previous_image_id" >/dev/null
+      docker_run_headless "$previous_image_id" /dev/null
     fi
     exit 1
   fi

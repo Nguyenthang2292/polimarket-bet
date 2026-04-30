@@ -35,6 +35,9 @@ from src.events.schemas import MarketCandidateEvent
 logger = structlog.get_logger()
 
 
+from src.enrichment.protocols import GeminiLike, GrokLike
+
+
 @dataclass(frozen=True)
 class GatheredData:
     serp_results: list[SerpResult]
@@ -51,9 +54,9 @@ class DataGatherer:
     def __init__(
         self,
         serp_client: SerpApiClient,
-        grok_client: GrokClient,
+        grok_client: GrokLike,
         pytrends_adapter: PyTrendsAdapter,
-        gemini_client: GeminiTextClient | None = None,
+        gemini_client: GeminiLike | None = None,
         grok_search_max_results: int = 20,
         serp_min_results_for_primary: int = 3,
         serp_min_relevance_for_primary: float = 0.12,
@@ -183,6 +186,11 @@ class DataGatherer:
             reason=reason,
         )
         try:
+            # Handle transport pinning if client supports it
+            reset_pin = getattr(self.grok_client, "reset_pin", None)
+            if callable(reset_pin):
+                reset_pin()
+
             model = await self.grok_client.get_latest_model()
             messages, tools = MarketPromptBuilder.build_search_prompt(
                 event=event,
@@ -193,7 +201,7 @@ class DataGatherer:
                 messages=messages,
                 tools=tools,
             )
-        except (GrokRateLimitError, GrokAPIError) as exc:
+        except (GrokRateLimitError, GrokAPIError, Exception) as exc:
             if isinstance(exc, GrokAuthError):
                 logger.error(
                     "enrichment.grok_auth_error",
@@ -204,7 +212,7 @@ class DataGatherer:
                     state = self.provider_circuit.open(
                         "grok",
                         kind="operator",
-                        reason="auth",
+                        reason=classify_provider_operator_reason(exc),
                         detail=str(exc),
                     )
                     if state is not None:
@@ -247,6 +255,11 @@ class DataGatherer:
                     error=str(exc),
                 )
             return None
+        finally:
+            # Reset pin after the request scope
+            reset_pin = getattr(self.grok_client, "reset_pin", None)
+            if callable(reset_pin):
+                reset_pin()
 
     async def _try_gemini_search(self, event: MarketCandidateEvent) -> str | None:
         if self.gemini_client is None:
@@ -268,6 +281,11 @@ class DataGatherer:
             market_id=event.market_id,
         )
         try:
+            # Handle transport pinning if client supports it
+            reset_pin = getattr(self.gemini_client, "reset_pin", None)
+            if callable(reset_pin):
+                reset_pin()
+
             prompt = MarketPromptBuilder.build_gemini_search_prompt(event=event)
             return await self.gemini_client.complete_with_search(prompt)
         except Exception as exc:
@@ -296,6 +314,11 @@ class DataGatherer:
                     error=str(exc),
                 )
             return None
+        finally:
+            # Reset pin after the request scope
+            reset_pin = getattr(self.gemini_client, "reset_pin", None)
+            if callable(reset_pin):
+                reset_pin()
 
     @classmethod
     def _build_search_query(cls, event: MarketCandidateEvent) -> str:

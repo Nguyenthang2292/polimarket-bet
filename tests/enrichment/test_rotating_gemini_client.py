@@ -45,6 +45,36 @@ async def test_complete_with_search_rotates_across_keys(monkeypatch) -> None:
 
 
 @pytest.mark.asyncio
+async def test_preflight_checks_all_keys(monkeypatch) -> None:
+    calls: list[str] = []
+
+    class _FakeGeminiTextClient:
+        def __init__(self, api_key: str, model: str = "auto") -> None:
+            self.api_key = api_key
+            self.model = model
+
+        async def preflight(self) -> None:
+            calls.append(self.api_key)
+
+        async def complete(self, prompt: str) -> str:
+            return f"{self.api_key}:{prompt}"
+
+        async def complete_with_search(self, prompt: str) -> str:
+            return f"{self.api_key}:{prompt}"
+
+    monkeypatch.setattr(
+        "src.enrichment.gemini_text_client.GeminiTextClient",
+        _FakeGeminiTextClient,
+    )
+
+    client = RotatingGeminiClient.from_key_string("key-1,key-2,key-3", model="auto")
+
+    await client.preflight()
+
+    assert sorted(calls) == ["key-1", "key-2", "key-3"]
+
+
+@pytest.mark.asyncio
 async def test_complete_with_search_hedges_to_next_key_when_primary_is_slow(monkeypatch) -> None:
     calls: list[tuple[str, str]] = []
 

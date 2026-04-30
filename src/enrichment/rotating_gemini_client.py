@@ -9,6 +9,8 @@ _SEARCH_HEDGE_DELAY_SECONDS = 5.0
 
 
 class _GeminiClientProtocol(Protocol):
+    async def preflight(self) -> None: ...
+
     async def complete(self, prompt: str) -> str: ...
 
     async def complete_with_search(self, prompt: str) -> str: ...
@@ -72,6 +74,9 @@ class RotatingGeminiClient:
             self._clients[(start_idx + offset) % len(self._clients)]
             for offset in range(len(self._clients))
         ]
+
+    async def preflight(self) -> None:
+        await asyncio.gather(*(client.preflight() for client in self._clients))
 
     async def complete(self, prompt: str) -> str:
         return await self._pick().complete(prompt)

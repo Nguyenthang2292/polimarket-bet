@@ -23,6 +23,8 @@ node_modules/
 *.log
 *.tmp
 *.cache/
+.cookies/
+.tools/
 dist/
 build/
 .superpowers/
