@@ -19,6 +19,19 @@ flow for Gemini when login persistence on EC2 must be maximally reliable.
 
 ---
 
+## Step 0: Load SSH/Deploy Config
+
+Load this once before running any SSH/SCP command in the runbook:
+
+```bash
+source .env
+EC2_USER="${EC2_USER:-ec2-user}"
+EC2_TARGET="$EC2_USER@$EC2_HOST"
+APP_DIR="${HEADLESS_APP_DIR:-$HOME/headless}"
+```
+
+---
+
 ## Step 1: EC2 noVNC Login (Required for Grok, Recommended for Gemini)
 
 This is the authoritative login path for Grok. It creates the browser profile in the
@@ -31,9 +44,8 @@ If the debug image does not exist yet, build it from the deployed `headless:late
 image:
 
 ```bash
-ssh -i "$EC2_SSH_KEY" "$EC2_TARGET" bash -s <<'REMOTE'
+ssh -i "$EC2_SSH_KEY" "$EC2_TARGET" "cd '$APP_DIR' && bash -s" <<'REMOTE'
 set -eu
-cd "${HEADLESS_APP_DIR:-$HOME/headless}"
 cat > Dockerfile.grok-vnc <<'EOF'
 FROM headless:latest
 USER root
@@ -44,17 +56,34 @@ RUN printf '%s\n' \
   '#!/bin/bash' \
   'set -e' \
   'export DISPLAY="${DISPLAY:-:99}"' \
-  'rm -f /tmp/.X99-lock /tmp/.X11-unix/X99' \
+  'display_num="${DISPLAY#:}"' \
+  'rm -f "/tmp/.X${display_num}-lock" "/tmp/.X11-unix/X${display_num}"' \
   'Xvfb "$DISPLAY" -screen 0 1280x800x24 -nolisten tcp -ac >/tmp/xvfb.log 2>&1 &' \
+  'xvfb_pid="$!"' \
+  'for _ in $(seq 1 50); do' \
+  '  if [ -S "/tmp/.X11-unix/X${display_num}" ]; then break; fi' \
+  '  if ! kill -0 "$xvfb_pid" 2>/dev/null; then cat /tmp/xvfb.log >&2; exit 1; fi' \
+  '  sleep 0.1' \
+  'done' \
   'fluxbox >/tmp/fluxbox.log 2>&1 &' \
   'python - <<PY >/tmp/open-provider.log 2>&1 &' \
-  'import os, subprocess, time' \
+  'import os, time' \
+  'from playwright.sync_api import sync_playwright' \
   'provider = os.environ.get("PROVIDER", "grok")' \
   'url = "https://grok.com/" if provider == "grok" else "https://gemini.google.com/"' \
   'profile = f"/app/browser-profiles/{provider}"' \
   'os.makedirs(profile, exist_ok=True)' \
   'time.sleep(2)' \
-  'subprocess.Popen(["chromium", "--no-sandbox", f"--user-data-dir={profile}", url])' \
+  'args = ["--no-sandbox", "--disable-dev-shm-usage", "--disable-blink-features=AutomationControlled"]' \
+  'with sync_playwright() as p:' \
+  '    context = p.chromium.launch_persistent_context(profile, headless=False, args=args, viewport={"width": 1280, "height": 800})' \
+  '    page = context.pages[0] if context.pages else context.new_page()' \
+  '    try:' \
+  '        page.goto(url, wait_until="domcontentloaded", timeout=60000)' \
+  '    except Exception as exc:' \
+  '        print(f"initial navigation failed: {exc}", flush=True)' \
+  '    while True:' \
+  '        time.sleep(3600)' \
   'PY' \
   'x11vnc -display "$DISPLAY" -forever -shared -nopw -listen 127.0.0.1 >/tmp/x11vnc.log 2>&1 &' \
   'websockify --web=/usr/share/novnc/ 6080 127.0.0.1:5900' \
@@ -69,10 +98,12 @@ REMOTE
 Start noVNC for Grok:
 
 ```bash
-ssh -i "$EC2_SSH_KEY" "$EC2_TARGET" bash -s <<'REMOTE'
+ssh -i "$EC2_SSH_KEY" "$EC2_TARGET" "cd '$APP_DIR' && bash -s" <<'REMOTE'
 set -eu
-cd "${HEADLESS_APP_DIR:-$HOME/headless}"
-docker rm -f headless-vnc headless >/dev/null 2>&1 || true
+docker rm -f headless-vnc >/dev/null 2>&1 || true
+# Stop the production container to release the browser profile lock.
+# The profile cannot be shared between two Chrome processes.
+docker stop headless >/dev/null 2>&1 || true
 mkdir -p .cookies browser-profiles/grok browser-profiles/gemini
 find browser-profiles/grok browser-profiles/gemini \
   \( -name "SingletonLock" -o -name "SingletonCookie" -o -name "SingletonSocket" \) -delete
@@ -86,9 +117,10 @@ docker run -d --name headless-vnc --restart no \
 REMOTE
 ```
 
-For Gemini, run the same container with `-e PROVIDER=gemini`. This is optional when
-Gemini cookies are stable, but recommended when the agent must guarantee persistence
-from the EC2 runtime instead of trusting a local cookie export.
+For Gemini, run the same container with `-e PROVIDER=gemini` after finishing and
+stopping the Grok noVNC session. This is optional when Gemini cookies are stable, but
+recommended when the agent must guarantee persistence from the EC2 runtime instead of
+trusting a local cookie export.
 
 ### 1B: Open noVNC through an SSH tunnel
 
@@ -111,9 +143,8 @@ when using the persistence-first path.
 ### 1C: Stop noVNC and release profile locks
 
 ```bash
-ssh -i "$EC2_SSH_KEY" "$EC2_TARGET" bash -s <<'REMOTE'
+ssh -i "$EC2_SSH_KEY" "$EC2_TARGET" "cd '$APP_DIR' && bash -s" <<'REMOTE'
 set -eu
-cd "${HEADLESS_APP_DIR:-$HOME/headless}"
 docker rm -f headless-vnc >/dev/null 2>&1 || true
 find browser-profiles/grok browser-profiles/gemini \
   \( -name "SingletonLock" -o -name "SingletonCookie" -o -name "SingletonSocket" \) -delete
@@ -126,6 +157,9 @@ After this step, the EC2 profile directories are the source of truth:
 - `browser-profiles/grok`
 - `browser-profiles/gemini`
 - `.cookies/grok.json` / `.cookies/gemini.json` if exported by tooling
+
+Continue to Step 4 to restart the production `headless` container. Step 1 stops it
+while noVNC owns the browser profile.
 
 ---
 
@@ -171,15 +205,19 @@ Expected: `cookies=N` where N > 0. If N=0 or only `__cf` prefixed names, login w
 
 ---
 
-## Step 3: Upload to EC2
+## Step 3: Upload Local Session to EC2 (Fallback Only)
 
-Load SSH config from `.env`:
+Skip this step when Step 1 was used successfully. noVNC login creates the profile
+directly on EC2, and uploading local cookies/profiles afterward can overwrite the
+known-good EC2 session.
+
+If this is a standalone upload run, load SSH config first:
 
 ```bash
 source .env
 EC2_USER="${EC2_USER:-ec2-user}"
 EC2_TARGET="$EC2_USER@$EC2_HOST"
-APP_DIR="${HEADLESS_APP_DIR:-\$HOME/headless}"
+APP_DIR="${HEADLESS_APP_DIR:-$HOME/headless}"
 ```
 
 ### 3A: Upload cookie JSON files
@@ -222,8 +260,8 @@ scp -i "$EC2_SSH_KEY" grok-profile.tgz "$EC2_TARGET:$APP_DIR/"
 scp -i "$EC2_SSH_KEY" gemini-profile.tgz "$EC2_TARGET:$APP_DIR/"
 
 # Extract on EC2
-ssh -i "$EC2_SSH_KEY" "$EC2_TARGET" bash -s <<'REMOTE'
-APP_DIR="${HEADLESS_APP_DIR:-$HOME/headless}"
+ssh -i "$EC2_SSH_KEY" "$EC2_TARGET" "APP_DIR='$APP_DIR' bash -s" <<'REMOTE'
+set -eu
 mkdir -p "$APP_DIR/browser-profiles/grok" "$APP_DIR/browser-profiles/gemini"
 tar -C "$APP_DIR/browser-profiles/grok" --strip-components=1 -xzf "$APP_DIR/grok-profile.tgz"
 tar -C "$APP_DIR/browser-profiles/gemini" --strip-components=1 -xzf "$APP_DIR/gemini-profile.tgz"
@@ -271,20 +309,13 @@ Success indicators:
 
 ### 4D: Run smoke test on EC2 (optional, thorough verification)
 
-```bash
-ssh -i "$EC2_SSH_KEY" "$EC2_TARGET" bash -s <<'REMOTE'
-cd "$HEADLESS_APP_DIR"
-docker exec headless python tools/headless_web_smoke.py --provider grok --headless
-docker exec headless python tools/headless_web_smoke.py --provider gemini --headless
-REMOTE
-```
-
-Or run outside Docker if Python env is available on host:
+`tools/` is not included in the Docker image (`Dockerfile.headless` only copies `src/`).
+Run the smoke test from the host where the repo is cloned, not via `docker exec`:
 
 ```bash
-ssh -i "$EC2_SSH_KEY" "$EC2_TARGET" bash -s <<'REMOTE'
-cd /opt/polimarket-bet
+ssh -i "$EC2_SSH_KEY" "$EC2_TARGET" "cd '$APP_DIR' && bash -s" <<'REMOTE'
 source .env
+export DISPLAY=:99
 python tools/headless_web_smoke.py --provider grok --headed --timeout-sec 120
 python tools/headless_web_smoke.py --provider gemini --headed --timeout-sec 120
 REMOTE
