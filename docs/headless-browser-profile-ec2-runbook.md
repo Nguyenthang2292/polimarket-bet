@@ -28,6 +28,16 @@ GROK_PROFILE_DIR=/app/browser-profiles/grok
 GEMINI_PROFILE_DIR=/app/browser-profiles/gemini
 ```
 
+Runtime code now uses headed Chrome plus persistent profiles by default in browser mode:
+
+```bash
+WEB_CLIENT_HEADLESS=false
+GROK_PROFILE_DIR=browser-profiles/grok
+GEMINI_PROFILE_DIR=browser-profiles/gemini
+```
+
+Inside `Dockerfile.headless`, those profile defaults are pinned to `/app/browser-profiles/grok` and `/app/browser-profiles/gemini`, and `DISPLAY=:99` is served by Xvfb. Override these env vars only when intentionally testing true headless mode or a different mounted profile path.
+
 Browser profiles contain more secrets than cookie JSON exports. Keep host permissions restricted to the runtime user:
 
 ```bash

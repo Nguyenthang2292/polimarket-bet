@@ -21,6 +21,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libcairo2 \
     libasound2 \
     xvfb \
+    xauth \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
@@ -28,6 +29,9 @@ WORKDIR /app
 ENV PYTHONUNBUFFERED=1
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV DISPLAY=:99
+ENV WEB_CLIENT_HEADLESS=false
+ENV GROK_PROFILE_DIR=/app/browser-profiles/grok
+ENV GEMINI_PROFILE_DIR=/app/browser-profiles/gemini
 
 RUN pip install --no-cache-dir uv==0.4.29
 
@@ -40,8 +44,23 @@ RUN playwright install chromium
 COPY src/ ./src/
 COPY control_config.yaml ./control_config.yaml
 
-# Entrypoint script to handle Xvfb
-RUN echo '#!/bin/bash\nXvfb :99 -screen 0 1280x800x24 > /dev/null 2>&1 &\nexec python -m src.live_trading.headless "$@"' > /app/entrypoint.sh && \
+# Entrypoint script to handle Xvfb for headed browser automation.
+RUN printf '%s\n' \
+    '#!/bin/bash' \
+    'set -e' \
+    'export DISPLAY="${DISPLAY:-:99}"' \
+    'display_num="${DISPLAY#:}"' \
+    'rm -f "/tmp/.X${display_num}-lock" "/tmp/.X11-unix/X${display_num}"' \
+    'Xvfb "$DISPLAY" -screen 0 1280x800x24 -nolisten tcp -ac > /tmp/xvfb.log 2>&1 &' \
+    'xvfb_pid="$!"' \
+    'for _ in $(seq 1 50); do' \
+    '  if [ -S "/tmp/.X11-unix/X${display_num}" ]; then break; fi' \
+    '  if ! kill -0 "$xvfb_pid" 2>/dev/null; then cat /tmp/xvfb.log >&2; exit 1; fi' \
+    '  sleep 0.1' \
+    'done' \
+    'sleep 0.5' \
+    'exec python -m src.live_trading.headless "$@"' \
+    > /app/entrypoint.sh && \
     chmod +x /app/entrypoint.sh
 
 ENTRYPOINT ["/app/entrypoint.sh"]

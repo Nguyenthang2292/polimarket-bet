@@ -1,7 +1,8 @@
+import os
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
-from src.enrichment.grok_web_client import GrokWebClient
-from src.enrichment.exceptions import GrokAPIError, GrokSessionExpiredError, GrokTimeoutError
+from src.enrichment.grok_web_client import GrokWebClient, _is_grok_progress_line
+from src.enrichment.exceptions import GrokAPIError, GrokCaptchaError, GrokSessionExpiredError, GrokTimeoutError
 
 @pytest.mark.asyncio
 async def test_grok_web_client_success():
@@ -102,6 +103,14 @@ async def test_grok_web_client_response_selector_variant():
     assert await client._extract_latest_response(page) == "Variant response"
 
 
+def test_grok_progress_lines_are_filtered() -> None:
+    assert _is_grok_progress_line("Identifying next opponent • 2s")
+    assert _is_grok_progress_line("Searched 𝕏")
+    assert _is_grok_progress_line("Warriors next game OR upcoming")
+    assert _is_grok_progress_line("2 posts")
+    assert not _is_grok_progress_line("The market is materially mispriced based on current form.")
+
+
 @pytest.mark.asyncio
 async def test_grok_web_client_fallback_failure_resets_metadata():
     mock_session = AsyncMock()
@@ -115,3 +124,31 @@ async def test_grok_web_client_fallback_failure_resets_metadata():
         await client.chat_complete(model="web-default", messages=[{"role": "user", "content": "hi"}])
 
     assert client.last_metadata.fallback_used is False
+
+
+@pytest.mark.asyncio
+async def test_grok_startup_captcha_auto_switches_to_headed():
+    mock_session = AsyncMock()
+    mock_session.headless = True
+    mock_session.start.side_effect = [GrokCaptchaError("captcha"), None]
+
+    client = GrokWebClient(session_manager=mock_session)
+    await client.astart()
+
+    assert mock_session.headless is False
+    assert mock_session.start.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_grok_startup_captcha_no_switch_when_guard_disabled():
+    mock_session = AsyncMock()
+    mock_session.headless = True
+    mock_session.start.side_effect = GrokCaptchaError("captcha")
+
+    client = GrokWebClient(session_manager=mock_session)
+    with patch.dict(os.environ, {"GROK_AUTO_HEADFUL_ON_STARTUP_CAPTCHA": "false"}, clear=False):
+        with pytest.raises(GrokCaptchaError):
+            await client.astart()
+
+    assert mock_session.headless is True
+    assert mock_session.start.await_count == 1

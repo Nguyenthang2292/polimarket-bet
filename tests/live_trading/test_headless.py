@@ -4,6 +4,7 @@ import asyncio
 import sys
 import types
 from contextlib import ExitStack
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -167,6 +168,9 @@ def test_build_enrichment_service_browser_mode_without_fallback(monkeypatch: pyt
     monkeypatch.setenv("CONV_CLEANUP_EVERY_N", "7")
     monkeypatch.setenv("CONV_KEEP_LAST_N", "4")
     monkeypatch.setenv("WEB_CLIENT_TIMEOUT_SEC", "55")
+    monkeypatch.delenv("WEB_CLIENT_HEADLESS", raising=False)
+    monkeypatch.delenv("GROK_PROFILE_DIR", raising=False)
+    monkeypatch.delenv("GEMINI_PROFILE_DIR", raising=False)
 
     stack, mocks = _factory_patch_context()
     with stack:
@@ -179,9 +183,13 @@ def test_build_enrichment_service_browser_mode_without_fallback(monkeypatch: pyt
     grok_session_kwargs = mocks.WebSessionManager.call_args_list[0].kwargs
     gemini_session_kwargs = mocks.WebSessionManager.call_args_list[1].kwargs
     assert grok_session_kwargs["provider"] == "grok"
+    assert grok_session_kwargs["headless"] is False
+    assert grok_session_kwargs["profile_dir"] == Path("browser-profiles") / "grok"
     assert grok_session_kwargs["conv_cleanup_every_n"] == 7
     assert grok_session_kwargs["conv_keep_last_n"] == 4
     assert gemini_session_kwargs["provider"] == "gemini"
+    assert gemini_session_kwargs["headless"] is False
+    assert gemini_session_kwargs["profile_dir"] == Path("browser-profiles") / "gemini"
     assert gemini_session_kwargs["conv_cleanup_every_n"] == 7
     assert gemini_session_kwargs["conv_keep_last_n"] == 4
     mocks.GrokWebClient.assert_called_once_with(
@@ -198,6 +206,23 @@ def test_build_enrichment_service_browser_mode_without_fallback(monkeypatch: pyt
     assert mocks.DataGatherer.call_args.kwargs["gemini_client"] is mocks.gemini_web
     assert mocks.SignalExtractor.call_args.kwargs["gemini_client"] is mocks.gemini_web
     assert mocks.DualSignalExtractor.call_args.kwargs["grok_client"] is mocks.grok_web
+    assert mocks.DualSignalExtractor.call_args.kwargs["grok_extract_timeout_sec"] == 180.0
+
+
+def test_build_enrichment_service_browser_mode_respects_grok_extract_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("USE_HEADLESS_GROK", "true")
+    monkeypatch.setenv("USE_HEADLESS_GEMINI", "true")
+    monkeypatch.setenv("GROK_API_FALLBACK_ENABLED", "false")
+    monkeypatch.setenv("GEMINI_API_FALLBACK_ENABLED", "false")
+    monkeypatch.setenv("GROK_EXTRACT_TIMEOUT_SEC", "240")
+
+    stack, mocks = _factory_patch_context()
+    with stack:
+        _build_enrichment_service()
+
+    assert mocks.DualSignalExtractor.call_args.kwargs["grok_extract_timeout_sec"] == 240.0
 
 
 def test_build_enrichment_service_browser_mode_wires_api_fallbacks(monkeypatch: pytest.MonkeyPatch) -> None:

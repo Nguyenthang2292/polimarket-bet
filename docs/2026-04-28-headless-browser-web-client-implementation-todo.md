@@ -483,6 +483,7 @@ Exit criteria Phase 9:
 - [x] - container mount path: `/app/browser-profiles/gemini`
 - [x] - env: `GROK_PROFILE_DIR=/app/browser-profiles/grok`
 - [x] - env: `GEMINI_PROFILE_DIR=/app/browser-profiles/gemini`
+- [x] 2026-04-30 code default updated: browser clients now default to headed Chrome (`WEB_CLIENT_HEADLESS=false`) and persistent profile dirs (`browser-profiles/grok`, `browser-profiles/gemini`), with Docker pinning `/app/browser-profiles/*`.
 - [x] Ghi ro profile dir chua nhieu secret hon cookie JSON va phai duoc chmod/chown han che.
 - [x] Ghi ro khong chay cung mot Chrome profile song song tren nhieu process/container.
 - [x] Ghi ro profile phai clean lock files truoc khi zip/upload:
@@ -593,6 +594,12 @@ Smoke notes:
 - [x] Headed Grok smoke passed with exported cookies; prompt `Reply with exactly: PONG3` returned `PONG3`.
 - [ ] Headless Grok smoke is blocked by Cloudflare/security verification even with valid cookies, Chrome channel, and basic anti-automation init script.
 - [ ] Production Grok/Gemini browser path should use headed Chrome in virtual display plus persistent profile as primary EC2 strategy.
+- [x] 2026-04-30 local credential export refreshed: `.cookies/grok.json` and `.cookies/gemini.json` generated from persistent Chrome profiles.
+- [x] 2026-04-30 Gemini headless smoke passed with persistent profile and `MarketPromptBuilder.build_gemini_search_prompt()` sample prompt; response saved under `logs/`.
+- [x] 2026-04-30 Gemini headless delete smoke passed on a newly-created smoke conversation; delete result saved under `logs/headless_delete_smoke_gemini_*.json`.
+- [x] 2026-04-30 Grok headless preflight now fails fast as `GrokCaptchaError` when Cloudflare/security verification appears.
+- [x] 2026-04-30 Grok headed persistent-profile smoke starts and submits the `MarketPromptBuilder.build_search_prompt()` prompt with `web_search`/`x_search` tools, but currently hits provider `High Demand` and is classified as `GrokBrowserRateLimitError`.
+- [x] 2026-04-30 production guard added: when Grok startup in headless mode hits `web_captcha`, `GrokWebClient.astart()` auto-switches to virtual-display mode (`headless=False`) and retries startup once.
 
 ## Verification commands du kien
 

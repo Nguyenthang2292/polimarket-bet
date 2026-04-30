@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+from pathlib import Path
 from typing import Any
 
 import structlog
@@ -27,6 +28,14 @@ _POLYMARKET_REQUIRED_KEYS: tuple[str, ...] = (
 )
 # Backward-compatible alias for older tests/importers.
 _REQUIRED_KEYS: tuple[str, ...] = _POLYMARKET_REQUIRED_KEYS
+_DEFAULT_PROFILE_DIRS: dict[str, Path] = {
+    "grok": Path("browser-profiles") / "grok",
+    "gemini": Path("browser-profiles") / "gemini",
+}
+_DEFAULT_COOKIE_PATHS: dict[str, Path] = {
+    "grok": Path(".cookies") / "grok.json",
+    "gemini": Path(".cookies") / "gemini.json",
+}
 
 
 def _str_flag(name: str, default: bool = False) -> bool:
@@ -80,11 +89,48 @@ def _int_env(name: str, default: int) -> int:
         return default
 
 
+def _resolve_web_client_headless() -> bool:
+    # Browser mode defaults to headed Chrome so EC2/container runs through the
+    # Xvfb virtual display path unless explicitly overridden.
+    return _str_flag("WEB_CLIENT_HEADLESS", False)
+
+
+def _resolve_profile_dir(provider: str) -> Path | None:
+    env_name = "GROK_PROFILE_DIR" if provider == "grok" else "GEMINI_PROFILE_DIR"
+    raw = str(os.getenv(env_name, "")).strip()
+    if raw:
+        return Path(raw)
+    return _DEFAULT_PROFILE_DIRS[provider]
+
+
+def _resolve_cookie_path(provider: str) -> Path:
+    env_name = "GROK_COOKIE_PATH" if provider == "grok" else "GEMINI_COOKIE_PATH"
+    raw = str(os.getenv(env_name, "")).strip()
+    if raw:
+        return Path(raw)
+    return _DEFAULT_COOKIE_PATHS[provider]
+
+
 def _resolve_scan_interval() -> float:
     from src.config import settings
     if _use_headless_grok() or _use_headless_gemini():
-        return max(_float_env("HEADLESS_SCAN_INTERVAL_SEC", 300.0), 60.0)
+        return max(_float_env("HEADLESS_SCAN_INTERVAL_SEC", 600.0), 300.0)
     return float(settings.paper_scan_interval_sec)
+
+
+def _resolve_grok_extract_timeout_sec() -> float | None:
+    raw = str(os.getenv("GROK_EXTRACT_TIMEOUT_SEC", "")).strip()
+    if raw:
+        try:
+            value = float(raw)
+        except ValueError:
+            value = 0.0
+        return value if value > 0 else None
+    if _use_headless_grok():
+        # Browser-backed Grok extraction performs a search-grounded request and
+        # then a JSON extraction request; the API default timeout is too tight.
+        return max(_float_env("WEB_CLIENT_TIMEOUT_SEC", 90.0) * 2.0 + 30.0, 180.0)
+    return 45.0
 
 
 def _validate_env() -> None:
@@ -185,7 +231,6 @@ def _build_enrichment_service():
     from src.enrichment.web_session_manager import WebSessionManager
     from src.enrichment.grok_web_client import GrokWebClient
     from src.enrichment.gemini_web_client import GeminiWebClient
-    from pathlib import Path
 
     class _NullPublisher:
         def publish(self, _event: object) -> None:
@@ -222,10 +267,10 @@ def _build_enrichment_service():
     if _use_headless_grok():
         grok_session = WebSessionManager(
             provider="grok",
-            cookie_path=Path(os.getenv("GROK_COOKIE_PATH", ".cookies/grok.json")),
-            profile_dir=Path(os.getenv("GROK_PROFILE_DIR")) if os.getenv("GROK_PROFILE_DIR") else None,
+            cookie_path=_resolve_cookie_path("grok"),
+            profile_dir=_resolve_profile_dir("grok"),
             base_url="https://grok.com",
-            headless=_str_flag("WEB_CLIENT_HEADLESS", True),
+            headless=_resolve_web_client_headless(),
             stealth=True,
             conv_cleanup_every_n=_int_env("CONV_CLEANUP_EVERY_N", 20),
             conv_keep_last_n=_int_env("CONV_KEEP_LAST_N", 3),
@@ -240,10 +285,10 @@ def _build_enrichment_service():
     if _use_headless_gemini():
         gemini_session = WebSessionManager(
             provider="gemini",
-            cookie_path=Path(os.getenv("GEMINI_COOKIE_PATH", ".cookies/gemini.json")),
-            profile_dir=Path(os.getenv("GEMINI_PROFILE_DIR")) if os.getenv("GEMINI_PROFILE_DIR") else None,
+            cookie_path=_resolve_cookie_path("gemini"),
+            profile_dir=_resolve_profile_dir("gemini"),
             base_url="https://gemini.google.com",
-            headless=_str_flag("WEB_CLIENT_HEADLESS", True),
+            headless=_resolve_web_client_headless(),
             stealth=True,
             conv_cleanup_every_n=_int_env("CONV_CLEANUP_EVERY_N", 20),
             conv_keep_last_n=_int_env("CONV_KEEP_LAST_N", 3),
@@ -283,6 +328,7 @@ def _build_enrichment_service():
         gemini_extractor=gemini_extractor,
         grok_client=grok_client,
         grok_search_max_results=settings.grok_search_max_results,
+        grok_extract_timeout_sec=_resolve_grok_extract_timeout_sec(),
         provider_circuit=provider_circuit,
     )
     return EnrichmentService(

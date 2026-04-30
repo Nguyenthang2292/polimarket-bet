@@ -41,6 +41,10 @@ _CAPTCHA_SELECTORS: dict[Provider, tuple[str, ...]] = {
         "iframe[src*='turnstile']",
         "text=Verify you are human",
         "text=Checking if the site connection is secure",
+        "text=Performing security verification",
+        "text=verifies you are not a bot",
+        "text=malicious bots",
+        "text=Cloudflare",
     ),
     "gemini": (
         "iframe[src*='recaptcha']",
@@ -55,6 +59,8 @@ _RATE_LIMIT_SELECTORS: dict[Provider, tuple[str, ...]] = {
         "text=rate limit",
         "text=usage limit",
         "text=message limit",
+        "text=High Demand",
+        "text=heavy usage",
         "text=try again later",
         "text=too many requests",
     ),
@@ -69,12 +75,14 @@ _RATE_LIMIT_SELECTORS: dict[Provider, tuple[str, ...]] = {
 
 _CONVERSATION_SELECTORS: dict[Provider, tuple[str, ...]] = {
     "grok": (
+        "a[href*='/c/']",
         "[data-testid*='conversation']",
         "[aria-label*='Conversation']",
         "nav a[href*='/chat/']",
     ),
     "gemini": (
-        "[data-test-id*='conversation']",
+        "a[data-test-id='conversation']",
+        "a.conversation",
         "[aria-label*='Chat']",
         "nav a[href*='/app/']",
     ),
@@ -86,12 +94,20 @@ _DELETE_SELECTORS: dict[Provider, tuple[str, ...]] = {
         "button:has-text('Archive')",
         "[aria-label*='Delete']",
         "[aria-label*='Archive']",
+        "[role='menuitem']:has-text('Delete')",
+        "[role='menuitem']:has-text('Archive')",
     ),
     "gemini": (
         "button:has-text('Delete')",
+        "button:has-text('Xoá')",
+        "button:has-text('Xóa')",
         "button:has-text('Archive')",
         "[aria-label*='Delete']",
+        "[aria-label*='Xoá']",
+        "[aria-label*='Xóa']",
         "[aria-label*='Archive']",
+        "[role='menuitem']:has-text('Xoá')",
+        "[role='menuitem']:has-text('Xóa')",
     ),
 }
 
@@ -105,8 +121,23 @@ _MENU_SELECTORS: dict[Provider, tuple[str, ...]] = {
     "gemini": (
         "button[aria-label*='More']",
         "button[aria-label*='Options']",
+        "button[aria-label^='Lựa chọn khác cho']",
+        "button[data-test-id='actions-menu-button']",
         "svg[aria-label*='More']",
         "button[data-test-id*='more']",
+    ),
+}
+
+_SIDEBAR_TOGGLE_SELECTORS: dict[Provider, tuple[str, ...]] = {
+    "grok": (
+        "button[aria-label*='sidebar']",
+        "button[aria-label*='Sidebar']",
+        "button[aria-label*='Menu']",
+    ),
+    "gemini": (
+        "button[aria-label='Trình đơn chính']",
+        "button[aria-label*='Main menu']",
+        "button[aria-label*='menu']",
     ),
 }
 
@@ -315,6 +346,7 @@ class WebSessionManager:
             return
 
         logger.info("web_session_manager.cleanup_started", provider=self.provider)
+        await self._open_sidebar_if_needed(page)
         rows = await self._conversation_rows(page)
         delete_count = max(len(rows) - self.conv_keep_last_n, 0)
         if delete_count <= 0:
@@ -345,7 +377,13 @@ class WebSessionManager:
                 locator = page.locator(selector)
                 count = await locator.count()
                 if count > 0:
-                    return [locator.nth(index) for index in range(count)]
+                    rows: list[Any] = []
+                    for index in range(count):
+                        row = locator.nth(index)
+                        if await self._is_system_conversation_row(row):
+                            continue
+                        rows.append(row)
+                    return rows
             except Exception as exc:
                 logger.warning(
                     "web_session_manager.cleanup_selector_failed",
@@ -356,14 +394,58 @@ class WebSessionManager:
         logger.warning("web_session_manager.cleanup_no_conversation_selector", provider=self.provider)
         return []
 
+    async def _is_system_conversation_row(self, row: Any) -> bool:
+        try:
+            text = (await row.inner_text(timeout=300)).strip().lower()
+        except Exception:
+            return False
+        return text in {"new conversation", "cuộc trò chuyện mới"}
+
+    async def _open_sidebar_if_needed(self, page: Page) -> None:
+        try:
+            rows = await self._visible_conversation_count(page)
+            if rows > 0:
+                return
+        except Exception:
+            pass
+        for selector in _SIDEBAR_TOGGLE_SELECTORS[self.provider]:
+            try:
+                toggle = page.locator(selector).first
+                if await toggle.is_visible(timeout=500):
+                    await toggle.click(timeout=1000)
+                    await asyncio.sleep(0.5)
+                    return
+            except Exception:
+                continue
+
+    async def _visible_conversation_count(self, page: Page) -> int:
+        for selector in _CONVERSATION_SELECTORS[self.provider]:
+            locator = page.locator(selector)
+            count = await locator.count()
+            visible = 0
+            for index in range(count):
+                try:
+                    if await locator.nth(index).is_visible(timeout=100):
+                        visible += 1
+                except Exception:
+                    continue
+            if visible > 0:
+                return visible
+        return 0
+
     async def _delete_conversation_row(self, row: Any) -> bool:
         page = self._page
         if page is None:
             return False
+        row_text = ""
+        try:
+            row_text = (await row.inner_text(timeout=500)).strip()
+        except Exception:
+            row_text = ""
 
         # 1. Try to hover to reveal hidden buttons
         try:
-            await row.hover(timeout=500)
+            await row.hover(timeout=1500)
         except Exception:
             pass
 
@@ -372,47 +454,100 @@ class WebSessionManager:
             try:
                 button = row.locator(selector).first
                 if await button.is_visible(timeout=500):
-                    await button.click(timeout=1000)
+                    await button.click(timeout=1000, force=True)
                     await self._confirm_delete_if_needed()
                     return True
             except Exception:
                 continue
 
         # 3. Try to open menu then delete from page (menus are often portals)
+        if await self._open_row_menu(row=row, row_text=row_text):
+            for delete_selector in _DELETE_SELECTORS[self.provider]:
+                try:
+                    # Search in the whole page because menu is likely outside row DOM
+                    delete_button = page.locator(delete_selector).first
+                    if await delete_button.is_visible(timeout=500):
+                        await delete_button.click(timeout=1000, force=True)
+                        await self._confirm_delete_if_needed()
+                        return True
+                except Exception:
+                    continue
+
+        logger.warning("web_session_manager.cleanup_delete_control_missing", provider=self.provider)
+        return False
+
+    async def _open_row_menu(self, *, row: Any, row_text: str) -> bool:
+        page = self._page
+        if page is None:
+            return False
+
         for menu_selector in _MENU_SELECTORS[self.provider]:
             try:
                 menu_button = row.locator(menu_selector).first
                 if await menu_button.is_visible(timeout=500):
                     await menu_button.click(timeout=1000)
-                    
-                    # Wait a bit for menu to appear
                     await asyncio.sleep(0.5)
-
-                    for delete_selector in _DELETE_SELECTORS[self.provider]:
-                        try:
-                            # Search in the whole page because menu is likely outside row DOM
-                            delete_button = page.locator(delete_selector).first
-                            if await delete_button.is_visible(timeout=500):
-                                await delete_button.click(timeout=1000)
-                                await self._confirm_delete_if_needed()
-                                return True
-                        except Exception:
-                            continue
+                    return True
             except Exception:
                 continue
 
-        logger.warning("web_session_manager.cleanup_delete_control_missing", provider=self.provider)
+        if self.provider == "gemini":
+            try:
+                opened = await row.evaluate(
+                    """el => {
+                        const container = el.closest('div, li, bard-sidenav-conversation') || el.parentElement;
+                        const button = container?.querySelector(
+                            "button[data-test-id='actions-menu-button'], button[aria-label^='Lựa chọn khác cho']"
+                        );
+                        if (!button) return false;
+                        button.click();
+                        return true;
+                    }"""
+                )
+                if opened:
+                    await asyncio.sleep(0.5)
+                    return True
+            except Exception:
+                pass
+
+        row_label = row_text[:40].strip()
+        for menu_selector in _MENU_SELECTORS[self.provider]:
+            try:
+                buttons = page.locator(menu_selector)
+                count = await buttons.count()
+                for index in range(count):
+                    button = buttons.nth(index)
+                    aria = (await button.get_attribute("aria-label")) or ""
+                    if self.provider == "gemini" and not aria.startswith("Lựa chọn khác cho"):
+                        continue
+                    if row_label and row_label not in aria:
+                        continue
+                    if await button.is_visible(timeout=100):
+                        await button.click(timeout=1000)
+                    else:
+                        await button.evaluate("el => el.click()")
+                    await asyncio.sleep(0.5)
+                    return True
+            except Exception:
+                continue
         return False
 
     async def _confirm_delete_if_needed(self) -> None:
         page = self._page
         if page is None:
             return
-        for selector in ("button:has-text('Delete')", "button:has-text('Archive')", "button:has-text('Confirm')"):
+        for selector in (
+            "button:has-text('Delete')",
+            "button:has-text('Xoá')",
+            "button:has-text('Xóa')",
+            "button:has-text('Archive')",
+            "button:has-text('Confirm')",
+            "button:has-text('Xác nhận')",
+        ):
             try:
                 button = page.locator(selector).first
                 if await button.is_visible(timeout=500):
-                    await button.click(timeout=1000)
+                    await button.click(timeout=1000, force=True)
                     return
             except Exception:
                 continue

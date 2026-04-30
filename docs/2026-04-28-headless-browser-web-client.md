@@ -153,7 +153,7 @@ GROK_COOKIE_PATH=.cookies/grok.json
 GEMINI_COOKIE_PATH=.cookies/gemini.json
 
 # Browser request behavior
-HEADLESS_SCAN_INTERVAL_SEC=300
+HEADLESS_SCAN_INTERVAL_SEC=600
 WEB_CLIENT_TIMEOUT_SEC=90
 WEB_CLIENT_HEADLESS=true
 
@@ -499,7 +499,7 @@ Update scan interval:
 ```python
 def _resolve_scan_interval() -> float:
     if _use_headless_grok() or _use_headless_gemini():
-        return max(_float_env("HEADLESS_SCAN_INTERVAL_SEC", 300.0), 60.0)
+        return max(_float_env("HEADLESS_SCAN_INTERVAL_SEC", 600.0), 300.0)
     return float(settings.paper_scan_interval_sec)
 ```
 
