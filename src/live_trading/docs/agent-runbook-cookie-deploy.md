@@ -16,6 +16,9 @@ flow for Gemini when login persistence on EC2 must be maximally reliable.
 - `playwright install chromium` done locally
 - SSH tunnel access to EC2. noVNC must be bound to `127.0.0.1` on EC2 and exposed
   only through SSH local port forwarding.
+- The full repo (including `tools/` and `src/`) must be cloned or synced to
+  `$HEADLESS_APP_DIR` on EC2 for smoke tests (Step 4D-4F). `deploy_headless.sh`
+  only deploys the Docker image; it does not sync the repo.
 
 ---
 
