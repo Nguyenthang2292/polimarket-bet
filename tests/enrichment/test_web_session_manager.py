@@ -62,7 +62,11 @@ async def test_web_session_manager_start(tmp_path: Path) -> None:
 
         assert manager._page == mock_page
         mock_browser.new_context.assert_called_once_with(storage_state=str(cookie_path))
-        mock_page.goto.assert_called_once_with("https://grok.com")
+        mock_page.goto.assert_called_once_with(
+            "https://grok.com",
+            wait_until="domcontentloaded",
+            timeout=60000,
+        )
 
 
 @pytest.mark.asyncio

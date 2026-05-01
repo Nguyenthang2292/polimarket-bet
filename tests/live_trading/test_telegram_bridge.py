@@ -213,6 +213,119 @@ def test_handle_log_record_ignores_generic_grok_failures() -> None:
     assert notifier.calls == []
 
 
+def test_handle_log_record_forwards_web_client_failures() -> None:
+    notifier = _DummyNotifier()
+    bridge = TelegramBridge(notifier=notifier, summary_interval_sec=900.0)
+
+    record = logging.LogRecord(
+        name="src.enrichment.grok_web_client",
+        level=logging.ERROR,
+        pathname=__file__,
+        lineno=1,
+        msg={
+            "event": "grok_web_client.web_failed_no_fallback",
+            "market_id": "mkt-web",
+            "error": "Timed out waiting for Grok response",
+        },
+        args=(),
+        exc_info=None,
+    )
+
+    bridge.handle_log_record(record)
+
+    assert len(notifier.calls) == 1
+    text, level = notifier.calls[0]
+    assert level == "error"
+    assert "grok_web_client.web_failed_no_fallback" in text
+    assert "Market: mkt-web" in text
+    assert "Timed out waiting for Grok response" in text
+
+
+def test_handle_log_record_forwards_web_session_auth_failures() -> None:
+    notifier = _DummyNotifier()
+    bridge = TelegramBridge(notifier=notifier, summary_interval_sec=900.0)
+
+    record = logging.LogRecord(
+        name="src.enrichment.web_session_manager",
+        level=logging.ERROR,
+        pathname=__file__,
+        lineno=1,
+        msg={
+            "event": "web_session_manager.auth_failed",
+            "provider": "gemini",
+            "error": "sign_in_prompt_detected",
+        },
+        args=(),
+        exc_info=None,
+    )
+
+    bridge.handle_log_record(record)
+
+    assert len(notifier.calls) == 1
+    text, level = notifier.calls[0]
+    assert level == "error"
+    assert "web_session_manager.auth_failed" in text
+    assert "sign_in_prompt_detected" in text
+
+
+def test_handle_log_record_forwards_enrichment_timeouts() -> None:
+    notifier = _DummyNotifier()
+    bridge = TelegramBridge(notifier=notifier, summary_interval_sec=900.0)
+
+    record = logging.LogRecord(
+        name="src.enrichment.data_gatherer",
+        level=logging.WARNING,
+        pathname=__file__,
+        lineno=1,
+        msg={
+            "event": "enrichment.gemini_search_timeout",
+            "market_id": "mkt-timeout",
+            "error": "timed out",
+            "timeout_sec": 0.01,
+        },
+        args=(),
+        exc_info=None,
+    )
+
+    bridge.handle_log_record(record)
+
+    assert len(notifier.calls) == 1
+    text, level = notifier.calls[0]
+    assert level == "warning"
+    assert "enrichment.gemini_search_timeout" in text
+    assert "Market: mkt-timeout" in text
+    assert "timed out" in text
+
+
+def test_handle_log_record_forwards_web_client_action_required() -> None:
+    notifier = _DummyNotifier()
+    bridge = TelegramBridge(notifier=notifier, summary_interval_sec=900.0)
+
+    record = logging.LogRecord(
+        name="src.enrichment.data_gatherer",
+        level=logging.ERROR,
+        pathname=__file__,
+        lineno=1,
+        msg={
+            "event": "enrichment.web_client_action_required",
+            "provider": "gemini",
+            "market_id": "mkt-action",
+            "error": "Gemini web client failed. Action: refresh login through noVNC and redeploy.",
+        },
+        args=(),
+        exc_info=None,
+    )
+
+    bridge.handle_log_record(record)
+
+    assert len(notifier.calls) == 1
+    text, level = notifier.calls[0]
+    assert level == "error"
+    assert "enrichment.web_client_action_required" in text
+    assert "Market: mkt-action" in text
+    assert "noVNC" in text
+
+
 def test_provider_circuit_alert_dedupes_without_market_id() -> None:
     notifier = _DummyNotifier()
     bridge = TelegramBridge(notifier=notifier, summary_interval_sec=900.0, provider_circuit_alert_ttl_sec=3600.0)

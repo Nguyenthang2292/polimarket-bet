@@ -10,14 +10,21 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from src.config import settings
 from src.live_trading.headless import (
     _REQUIRED_KEYS,
     _build_enrichment_service,
     _build_live_command_handlers,
     _drain_bus_loop,
     _resolve_gemini_key_string,
+    _telegram_command_listener_enabled,
     _validate_env,
 )
+
+
+@pytest.fixture(autouse=True)
+def _default_live_headless_mode(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "paper_mode", False)
 
 
 def _fake_settings() -> SimpleNamespace:
@@ -126,6 +133,52 @@ def test_validate_env_accepts_legacy_gemini_text_api_keys(monkeypatch: pytest.Mo
     _validate_env()
 
 
+def test_telegram_command_listener_enabled_defaults_true(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("TELEGRAM_COMMAND_LISTENER_ENABLED", raising=False)
+    monkeypatch.delenv("TELEGRAM_COMMAND_ROUTER_ENABLED", raising=False)
+    assert _telegram_command_listener_enabled() is True
+
+
+def test_telegram_command_listener_enabled_explicit_override(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TELEGRAM_COMMAND_LISTENER_ENABLED", "false")
+    monkeypatch.setenv("TELEGRAM_COMMAND_ROUTER_ENABLED", "false")
+    assert _telegram_command_listener_enabled() is False
+
+
+def test_telegram_command_listener_enabled_disables_when_router_enabled(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("TELEGRAM_COMMAND_LISTENER_ENABLED", raising=False)
+    monkeypatch.setenv("TELEGRAM_COMMAND_ROUTER_ENABLED", "true")
+    assert _telegram_command_listener_enabled() is False
+
+
+def test_validate_env_rejects_paper_mode(monkeypatch: pytest.MonkeyPatch) -> None:
+    for key in _REQUIRED_KEYS:
+        monkeypatch.setenv(key, "dummy")
+    monkeypatch.setenv("GEMINI_TEXT_API_KEY", "single")
+    monkeypatch.setattr(settings, "paper_mode", True)
+
+    with pytest.raises(RuntimeError, match="PAPER_MODE must be false"):
+        _validate_env()
+
+
+def test_validate_env_rejects_browser_mode_api_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
+    for key in _REQUIRED_KEYS:
+        monkeypatch.setenv(key, "dummy")
+    monkeypatch.setenv("USE_HEADLESS_GROK", "true")
+    monkeypatch.setenv("USE_HEADLESS_GEMINI", "true")
+    monkeypatch.setenv("GROK_API_FALLBACK_ENABLED", "true")
+    monkeypatch.setenv("GEMINI_API_FALLBACK_ENABLED", "false")
+
+    with pytest.raises(RuntimeError, match="GROK_API_FALLBACK_ENABLED is disabled"):
+        _validate_env()
+
+    monkeypatch.setenv("GROK_API_FALLBACK_ENABLED", "false")
+    monkeypatch.setenv("GEMINI_API_FALLBACK_ENABLED", "true")
+
+    with pytest.raises(RuntimeError, match="GEMINI_API_FALLBACK_ENABLED is disabled"):
+        _validate_env()
+
+
 def test_validate_env_raises_when_missing_polymarket_secret(monkeypatch: pytest.MonkeyPatch) -> None:
     for key in _REQUIRED_KEYS:
         monkeypatch.setenv(key, "dummy")
@@ -204,6 +257,8 @@ def test_build_enrichment_service_browser_mode_without_fallback(monkeypatch: pyt
     )
     assert mocks.DataGatherer.call_args.kwargs["grok_client"] is mocks.grok_web
     assert mocks.DataGatherer.call_args.kwargs["gemini_client"] is mocks.gemini_web
+    assert mocks.DataGatherer.call_args.kwargs["grok_fallback_fail_fast"] is True
+    assert mocks.DataGatherer.call_args.kwargs["gemini_search_fail_fast"] is True
     assert mocks.SignalExtractor.call_args.kwargs["gemini_client"] is mocks.gemini_web
     assert mocks.DualSignalExtractor.call_args.kwargs["grok_client"] is mocks.grok_web
     assert mocks.DualSignalExtractor.call_args.kwargs["grok_extract_timeout_sec"] == 180.0
@@ -225,7 +280,7 @@ def test_build_enrichment_service_browser_mode_respects_grok_extract_timeout(
     assert mocks.DualSignalExtractor.call_args.kwargs["grok_extract_timeout_sec"] == 240.0
 
 
-def test_build_enrichment_service_browser_mode_wires_api_fallbacks(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_build_enrichment_service_browser_mode_ignores_api_fallbacks(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("USE_HEADLESS_GROK", "true")
     monkeypatch.setenv("USE_HEADLESS_GEMINI", "true")
     monkeypatch.setenv("GROK_API_FALLBACK_ENABLED", "true")
@@ -236,21 +291,23 @@ def test_build_enrichment_service_browser_mode_wires_api_fallbacks(monkeypatch: 
     with stack:
         _build_enrichment_service()
 
-    mocks.GrokClient.assert_called_once()
+    mocks.GrokClient.assert_not_called()
     mocks.GeminiTextClient.assert_not_called()
-    mocks.RotatingFromKeys.assert_called_once_with("k1,k2", model="gemini-test")
+    mocks.RotatingFromKeys.assert_not_called()
     mocks.GrokWebClient.assert_called_once_with(
         session_manager=mocks.grok_session,
-        fallback_client=mocks.grok_api,
+        fallback_client=None,
         response_timeout_sec=90.0,
     )
     mocks.GeminiWebClient.assert_called_once_with(
         session_manager=mocks.gemini_session,
-        fallback_client=mocks.rotating_gemini_api,
+        fallback_client=None,
         response_timeout_sec=90.0,
     )
     assert mocks.DataGatherer.call_args.kwargs["grok_client"] is mocks.grok_web
     assert mocks.DataGatherer.call_args.kwargs["gemini_client"] is mocks.gemini_web
+    assert mocks.DataGatherer.call_args.kwargs["grok_fallback_fail_fast"] is True
+    assert mocks.DataGatherer.call_args.kwargs["gemini_search_fail_fast"] is True
 
 
 def test_drain_bus_loop_calls_drain_until_stop() -> None:

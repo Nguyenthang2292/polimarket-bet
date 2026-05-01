@@ -130,6 +130,97 @@ async def test_gather_prefers_gemini_search_before_serp_and_grok() -> None:
 
 
 @pytest.mark.asyncio
+async def test_gather_gemini_search_timeout_falls_back_to_serp() -> None:
+    serp_client = MagicMock()
+    serp_client.search_news = AsyncMock(
+        return_value=[
+            SerpResult(
+                title="Soccer headline",
+                snippet="Latest soccer injury update.",
+                source="ESPN",
+                link="https://example.com/news",
+                published_date="2026-04-01",
+            ),
+            SerpResult(
+                title="Soccer transfer update",
+                snippet="Soccer team confirms lineup changes.",
+                source="Sky Sports",
+                link="https://example.com/news-2",
+                published_date="2026-04-01",
+            ),
+            SerpResult(
+                title="Soccer coach interview",
+                snippet="Pre-match soccer comments and player status.",
+                source="BBC",
+                link="https://example.com/news-3",
+                published_date="2026-04-01",
+            ),
+        ]
+    )
+    grok_client = MagicMock()
+    gemini_client = MagicMock()
+
+    async def hang(_prompt: str) -> str:
+        await asyncio.sleep(10)
+        return "late"
+
+    gemini_client.complete_with_search = AsyncMock(side_effect=hang)
+    pytrends_adapter = MagicMock()
+    pytrends_adapter.get_trend_context = AsyncMock(return_value=make_trend_context(is_empty=False))
+
+    gatherer = DataGatherer(
+        serp_client=serp_client,
+        grok_client=grok_client,
+        pytrends_adapter=pytrends_adapter,
+        gemini_client=gemini_client,
+        gemini_search_timeout_sec=0.01,
+        serp_min_results_for_primary=0,
+        serp_min_relevance_for_primary=0.0,
+    )
+
+    with patch("src.enrichment.data_gatherer.logger.warning") as warning_mock:
+        gathered = await gatherer.gather(make_event())
+
+    assert gathered.source_used == "serp"
+    assert len(gathered.serp_results) == 3
+    assert warning_mock.call_args_list[0].args[0] == "enrichment.gemini_search_timeout"
+
+
+@pytest.mark.asyncio
+async def test_gather_gemini_search_timeout_fail_fast_blocks_serp_fallback() -> None:
+    serp_client = MagicMock()
+    serp_client.search_news = AsyncMock(return_value=[])
+    grok_client = MagicMock()
+    gemini_client = MagicMock()
+
+    async def hang(_prompt: str) -> str:
+        await asyncio.sleep(10)
+        return "late"
+
+    gemini_client.complete_with_search = AsyncMock(side_effect=hang)
+    pytrends_adapter = MagicMock()
+    pytrends_adapter.get_trend_context = AsyncMock(return_value=make_trend_context(is_empty=False))
+
+    gatherer = DataGatherer(
+        serp_client=serp_client,
+        grok_client=grok_client,
+        pytrends_adapter=pytrends_adapter,
+        gemini_client=gemini_client,
+        gemini_search_timeout_sec=0.01,
+        gemini_search_fail_fast=True,
+        serp_min_results_for_primary=0,
+        serp_min_relevance_for_primary=0.0,
+    )
+
+    with patch("src.enrichment.data_gatherer.logger.error") as error_mock:
+        with pytest.raises(DataGatheringError, match="Gemini web client failed"):
+            await gatherer.gather(make_event())
+
+    serp_client.search_news.assert_not_awaited()
+    assert error_mock.call_args.args[0] == "enrichment.web_client_action_required"
+
+
+@pytest.mark.asyncio
 async def test_gather_serp_low_result_count_falls_back_to_grok() -> None:
     serp_client = MagicMock()
     serp_client.search_news = AsyncMock(

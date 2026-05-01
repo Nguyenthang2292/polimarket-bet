@@ -35,6 +35,8 @@ mkdir -p \
   "$HOST_BROWSER_PROFILES_DIR/grok" \
   "$HOST_BROWSER_PROFILES_DIR/gemini"
 chmod 700 "$HOST_COOKIES_DIR" "$HOST_BROWSER_PROFILES_DIR" "$HOST_BROWSER_PROFILES_DIR/grok" "$HOST_BROWSER_PROFILES_DIR/gemini" 2>/dev/null || true
+find "$HOST_BROWSER_PROFILES_DIR/grok" "$HOST_BROWSER_PROFILES_DIR/gemini" \
+  \( -name "SingletonLock" -o -name "SingletonCookie" -o -name "SingletonSocket" \) -delete 2>/dev/null || true
 
 docker_run_headless() {
   local image="$1"

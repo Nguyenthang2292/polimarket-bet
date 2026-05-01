@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from dataclasses import dataclass
 import threading
 import time
@@ -38,6 +39,16 @@ logger = structlog.get_logger()
 DEFAULT_CYCLE_SECONDS = 300.0
 DEFAULT_MARKET_LIMIT = 5
 _LIVE_STATUS_SOURCE = "live_trading.runtime"
+
+
+def _enrich_only_timeout_sec() -> float:
+    raw = os.getenv("ENRICH_ONLY_TIMEOUT_SEC", "")
+    if raw.strip():
+        try:
+            return max(float(raw), 10.0)
+        except ValueError:
+            pass
+    return 600.0
 
 
 def _candidate_is_tradable(candidate: MarketCandidateEvent) -> bool:
@@ -576,7 +587,34 @@ class LiveTradingRuntime:
                 continue
 
             try:
-                signal = await self._enrichment_service.enrich_only(candidate)
+                signal = await asyncio.wait_for(
+                    self._enrichment_service.enrich_only(candidate),
+                    timeout=_enrich_only_timeout_sec(),
+                )
+            except asyncio.TimeoutError:
+                logger.error(
+                    "live.enrichment_timeout",
+                    market_id=candidate.market_id,
+                    timeout_sec=_enrich_only_timeout_sec(),
+                )
+                self._publish_live_signal_event(
+                    decision=TradeDecisionEvent(
+                        market_id=candidate.market_id,
+                        action="SKIP",
+                        profile=profile.name,
+                        sizing_mode=_setting_value(settings.sizing_mode),
+                        reasons=["enrichment timed out"],
+                    ),
+                    result=ExecutionResultEvent(
+                        market_id=candidate.market_id,
+                        success=False,
+                        error_message=f"enrichment timed out after {_enrich_only_timeout_sec()}s",
+                    ),
+                    signal=None,
+                    phase="ERROR",
+                    summary=f"timed out after {_enrich_only_timeout_sec()}s",
+                )
+                continue
             except Exception as exc:
                 logger.error("live.enrichment_failed", market_id=candidate.market_id, error=str(exc))
                 self._publish_live_signal_event(

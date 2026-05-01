@@ -11,6 +11,9 @@ flow for Gemini when login persistence on EC2 must be maximally reliable.
 ## Prerequisites
 
 - `.env` must contain: `EC2_HOST`, `EC2_USER` (default `ec2-user`), `EC2_SSH_KEY` (path to `.pem`), `HEADLESS_APP_DIR` (default `$HOME/headless`)
+- Live trading must run from the Europe EC2 host. Do not deploy the live
+  Polymarket order placer to Asia EC2 because Polymarket order placement is
+  geoblocked there.
 - Local machine has Chrome/Edge installed, only for fallback local cookie export
 - `pip install playwright websocket-client` done locally
 - `playwright install chromium` done locally
@@ -24,6 +27,20 @@ flow for Gemini when login persistence on EC2 must be maximally reliable.
 
 ## Step 0: Load SSH/Deploy Config
 
+Current live EC2 target:
+
+```text
+Region: eu-west-1 (Europe/Ireland)
+Instance: i-02b4718158f58e25d / polimarket-headless-euw1
+EC2_HOST=108.130.196.143
+EC2_USER=ec2-user
+EC2_SSH_KEY=C:\Users\Admin\.ssh\codex-headless-eic
+HEADLESS_APP_DIR=/home/ec2-user/headless
+```
+
+Do not use the old Asia target (`ap-southeast-1`, `polimarket-headless-codex`)
+for live order placement.
+
 Load this once before running any SSH/SCP command in the runbook:
 
 ```bash
@@ -35,11 +52,12 @@ APP_DIR="${HEADLESS_APP_DIR:-$HOME/headless}"
 
 ---
 
-## Step 1: EC2 noVNC Login (Required for Grok, Recommended for Gemini)
+## Step 1: EC2 noVNC Login (Required for Grok and Gemini)
 
-This is the authoritative login path for Grok. It creates the browser profile in the
-same Linux/Xvfb/container environment that `headless.py` will use, so the session is
-not invalidated by moving cookies from local Windows/macOS to EC2.
+This is the authoritative login path for both Grok and Gemini. It creates the
+browser profile in the same Linux/Xvfb/container environment that `headless.py`
+will use, so the session is not invalidated by moving cookies from local
+Windows/macOS to EC2.
 
 ### 1A: Start a temporary noVNC browser container on EC2
 
@@ -120,10 +138,29 @@ docker run -d --name headless-vnc --restart no \
 REMOTE
 ```
 
-For Gemini, run the same container with `-e PROVIDER=gemini` after finishing and
-stopping the Grok noVNC session. This is optional when Gemini cookies are stable, but
-recommended when the agent must guarantee persistence from the EC2 runtime instead of
-trusting a local cookie export.
+After finishing Grok login and Step 1C cleanup, start noVNC for Gemini:
+
+```bash
+ssh -i "$EC2_SSH_KEY" "$EC2_TARGET" "cd '$APP_DIR' && bash -s" <<'REMOTE'
+set -eu
+docker rm -f headless-vnc >/dev/null 2>&1 || true
+# Stop production to release the Gemini browser profile lock.
+docker stop headless >/dev/null 2>&1 || true
+mkdir -p .cookies browser-profiles/grok browser-profiles/gemini
+find browser-profiles/grok browser-profiles/gemini \
+  \( -name "SingletonLock" -o -name "SingletonCookie" -o -name "SingletonSocket" \) -delete
+docker run -d --name headless-vnc --restart no \
+  -e PROVIDER=gemini \
+  --mount type=bind,source="$PWD/.cookies",target=/app/.cookies \
+  --mount type=bind,source="$PWD/browser-profiles/grok",target=/app/browser-profiles/grok \
+  --mount type=bind,source="$PWD/browser-profiles/gemini",target=/app/browser-profiles/gemini \
+  -p 127.0.0.1:6080:6080 \
+  headless-vnc:latest
+REMOTE
+```
+
+Run only one provider noVNC session at a time. The production `headless`
+container must remain stopped while noVNC owns either browser profile.
 
 ### 1B: Open noVNC through an SSH tunnel
 
@@ -140,8 +177,10 @@ http://127.0.0.1:6080/vnc.html?host=127.0.0.1&port=6080&autoconnect=1&resize=sca
 ```
 
 Complete Grok login and Cloudflare verification in that browser. Wait until the
-normal Grok UI is usable. For Gemini, complete Google/Gemini login in the same way
-when using the persistence-first path.
+normal Grok UI is usable. For Gemini, complete Google/Gemini login in the same
+browser path and wait until the normal Gemini prompt UI is usable. If Telegram
+shows `Stage: bootstrap` with `GeminiSessionExpiredError: gemini sign-in prompt
+detected`, run the Gemini noVNC flow before redeploying.
 
 ### 1C: Stop noVNC and release profile locks
 
@@ -451,14 +490,18 @@ python tools/headless_web_smoke.py --provider gemini --headed --timeout-sec 180 
 | `GrokCaptchaError` on EC2 startup | Session expired, IP flagged, or local cookie/profile was moved to EC2 | Re-run Step 1 noVNC login directly on EC2, then Step 4 verify |
 | Grok works locally but fails on EC2 | Cloudflare clearance is bound to local browser/device/IP | Do not upload local Grok session as the primary fix; login through noVNC on EC2 |
 | Gemini repeatedly asks for login on EC2 | Google session did not persist across runtime/profile move | Use the same noVNC EC2 login path with `PROVIDER=gemini` |
+| Telegram shows `Stage: bootstrap` / `GeminiSessionExpiredError: gemini sign-in prompt detected` | Gemini EC2 browser profile is logged out | Stop production, run Step 1 noVNC with `PROVIDER=gemini`, complete login, run Step 1C, then redeploy |
+| Telegram shows `enrichment.web_client_action_required` | A required live web client failed and fallback is intentionally blocked | Refresh the provider login through EC2 noVNC, or intentionally change `USE_HEADLESS_*` config and redeploy |
 | Container exits immediately | Missing env vars | Check `.env` on EC2 has all `POLYMARKET_*` keys and `USE_HEADLESS_GROK=true` |
 | `SingletonLock` errors | Profile used by another process | Kill stale Chrome, remove lock files, re-upload |
 | `Xvfb failed to start` | Display conflict | SSH and run `rm -f /tmp/.X99-lock /tmp/.X11-unix/X99` then restart |
+| Telegram summary shows uptime increasing but `Cycles started: 0` | `PAPER_MODE=true` or scan loop disabled before live scan begins | Set `PAPER_MODE=false`, redeploy, and verify summary shows cycles after the first scan interval |
 
 ## Key Env Vars on EC2 `.env`
 
 ```bash
 # Toggle browser mode (both required for web client)
+PAPER_MODE=false
 USE_HEADLESS_GROK=true
 USE_HEADLESS_GEMINI=true
 
@@ -476,6 +519,9 @@ DISPLAY=:99
 HEADLESS_SCAN_INTERVAL_SEC=600
 
 # API fallback (optional, needs API keys)
+# Keep these false for live web-client mode. If a web client fails, the bot sends
+# Telegram action-required logs and waits for operator config/login remediation
+# instead of silently switching data paths.
 GROK_API_FALLBACK_ENABLED=false
 GEMINI_API_FALLBACK_ENABLED=false
 ```

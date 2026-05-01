@@ -150,6 +150,7 @@ class GrokWebClient:
                     logger.warning("grok_web_client.web_failed_falling_back", error=str(exc))
                     self._pin_to_api = True
                     return await self._execute_api_fallback(api_func)
+                logger.error("grok_web_client.web_failed_no_fallback", error=str(exc))
                 self.last_metadata = DegradeMetadata()
                 raise
 

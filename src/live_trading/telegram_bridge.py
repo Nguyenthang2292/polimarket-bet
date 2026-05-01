@@ -24,7 +24,26 @@ _LOG_EVENT_ALLOW: set[str] = {
     "headless.dynamo_reader_unavailable",
     "headless.open_orders_fetcher_unavailable",
     "live.iching_filter_failed",
+    "enrichment.gemini_search_timeout",
+    "enrichment.grok_auth_error",
+    "enrichment.grok_timeout",
+    "enrichment.web_client_action_required",
     "provider_circuit.opened",
+    "gemini_web_client.fallback_preflight_failed",
+    "gemini_web_client.search_control_unavailable",
+    "gemini_web_client.web_failed_falling_back",
+    "gemini_web_client.web_failed_no_fallback",
+    "grok_web_client.fallback_preflight_failed",
+    "grok_web_client.startup_captcha_switch_to_virtual_display",
+    "grok_web_client.web_failed_falling_back",
+    "grok_web_client.web_failed_no_fallback",
+    "web_session_manager.auth_failed",
+    "web_session_manager.captcha_detected",
+    "web_session_manager.cleanup_delete_control_missing",
+    "web_session_manager.cleanup_failed",
+    "web_session_manager.cleanup_no_conversation_selector",
+    "web_session_manager.cleanup_selector_failed",
+    "web_session_manager.rate_limit_detected",
 }
 _LOG_LOGGER_PREFIX_IGNORE: tuple[str, ...] = (
     "src.notifications.telegram",
@@ -341,7 +360,7 @@ class TelegramBridge:
                 f"Provider: {provider.upper()}",
                 f"Reason: {reason}",
                 f"Retry after: {retry_minutes}m",
-                "Action: provider calls disabled temporarily; enrichment continues degraded when possible",
+                "Action: provider calls disabled temporarily; refresh login/config before resetting the circuit",
             ]
         )
 

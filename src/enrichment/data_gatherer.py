@@ -4,7 +4,7 @@ import asyncio
 from dataclasses import dataclass, field
 import re
 import time
-from typing import Literal
+from typing import Awaitable, Literal, TypeVar
 
 import structlog
 
@@ -33,6 +33,7 @@ from src.enrichment.serp_client import SerpApiClient, SerpResult
 from src.events.schemas import MarketCandidateEvent
 
 logger = structlog.get_logger()
+T = TypeVar("T")
 
 
 from src.enrichment.protocols import GeminiLike, GrokLike
@@ -61,6 +62,10 @@ class DataGatherer:
         serp_min_results_for_primary: int = 3,
         serp_min_relevance_for_primary: float = 0.12,
         provider_circuit: ProviderCircuitBreaker | None = None,
+        gemini_search_timeout_sec: float | None = None,
+        grok_fallback_timeout_sec: float | None = None,
+        gemini_search_fail_fast: bool = False,
+        grok_fallback_fail_fast: bool = False,
     ):
         self.serp_client = serp_client
         self.grok_client = grok_client
@@ -70,6 +75,14 @@ class DataGatherer:
         self.serp_min_results_for_primary = max(int(serp_min_results_for_primary), 0)
         self.serp_min_relevance_for_primary = min(max(float(serp_min_relevance_for_primary), 0.0), 1.0)
         self.provider_circuit = provider_circuit or ProviderCircuitBreaker(operator_ttl_sec=0)
+        self.gemini_search_timeout_sec = _positive_timeout(
+            settings.gemini_search_timeout_sec if gemini_search_timeout_sec is None else gemini_search_timeout_sec
+        )
+        self.grok_fallback_timeout_sec = _positive_timeout(
+            settings.grok_fallback_timeout_sec if grok_fallback_timeout_sec is None else grok_fallback_timeout_sec
+        )
+        self.gemini_search_fail_fast = bool(gemini_search_fail_fast)
+        self.grok_fallback_fail_fast = bool(grok_fallback_fail_fast)
 
     async def gather(self, event: MarketCandidateEvent) -> GatheredData:
         keywords = self._build_keywords(event)
@@ -196,10 +209,13 @@ class DataGatherer:
                 event=event,
                 max_search_results=self.grok_search_max_results,
             )
-            return await self.grok_client.chat_complete_with_tools(
-                model=model,
-                messages=messages,
-                tools=tools,
+            return await _await_with_optional_timeout(
+                self.grok_client.chat_complete_with_tools(
+                    model=model,
+                    messages=messages,
+                    tools=tools,
+                ),
+                timeout_sec=self.grok_fallback_timeout_sec,
             )
         except (GrokRateLimitError, GrokAPIError, Exception) as exc:
             if isinstance(exc, GrokAuthError):
@@ -242,11 +258,12 @@ class DataGatherer:
                         retry_after_sec=max(state.retry_at - time.monotonic(), 0.0),
                         error=str(exc),
                     )
-            elif isinstance(exc, GrokTimeoutError):
+            elif isinstance(exc, (TimeoutError, GrokTimeoutError)):
                 logger.warning(
                     "enrichment.grok_timeout",
                     market_id=event.market_id,
                     error=str(exc),
+                    timeout_sec=self.grok_fallback_timeout_sec,
                 )
             else:
                 logger.warning(
@@ -254,6 +271,16 @@ class DataGatherer:
                     market_id=event.market_id,
                     error=str(exc),
                 )
+            if self.grok_fallback_fail_fast:
+                _log_web_client_action_required(
+                    provider="grok",
+                    market_id=event.market_id,
+                    error=_web_client_action_error(
+                        provider="Grok",
+                        detail=str(exc) or f"timed out after {self.grok_fallback_timeout_sec}s",
+                    ),
+                )
+                raise DataGatheringError("Grok web client failed; operator action required") from exc
             return None
         finally:
             # Reset pin after the request scope
@@ -287,7 +314,28 @@ class DataGatherer:
                 reset_pin()
 
             prompt = MarketPromptBuilder.build_gemini_search_prompt(event=event)
-            return await self.gemini_client.complete_with_search(prompt)
+            return await _await_with_optional_timeout(
+                self.gemini_client.complete_with_search(prompt),
+                timeout_sec=self.gemini_search_timeout_sec,
+            )
+        except TimeoutError as exc:
+            logger.warning(
+                "enrichment.gemini_search_timeout",
+                market_id=event.market_id,
+                error=str(exc) or f"timed out after {self.gemini_search_timeout_sec}s",
+                timeout_sec=self.gemini_search_timeout_sec,
+            )
+            if self.gemini_search_fail_fast:
+                _log_web_client_action_required(
+                    provider="gemini",
+                    market_id=event.market_id,
+                    error=_web_client_action_error(
+                        provider="Gemini",
+                        detail=f"timed out after {self.gemini_search_timeout_sec}s",
+                    ),
+                )
+                raise DataGatheringError("Gemini web client failed; operator action required") from exc
+            return None
         except Exception as exc:
             if is_provider_operator_error(exc):
                 state = None
@@ -313,6 +361,13 @@ class DataGatherer:
                     market_id=event.market_id,
                     error=str(exc),
                 )
+            if self.gemini_search_fail_fast:
+                _log_web_client_action_required(
+                    provider="gemini",
+                    market_id=event.market_id,
+                    error=_web_client_action_error(provider="Gemini", detail=str(exc)),
+                )
+                raise DataGatheringError("Gemini web client failed; operator action required") from exc
             return None
         finally:
             # Reset pin after the request scope
@@ -439,3 +494,35 @@ def _read_provider_metadata(client: object | None) -> DegradeMetadata | None:
     if isinstance(metadata, DegradeMetadata):
         return metadata
     return None
+
+
+def _positive_timeout(value: float | int | None) -> float | None:
+    if value is None:
+        return None
+    timeout = float(value)
+    return timeout if timeout > 0 else None
+
+
+async def _await_with_optional_timeout(awaitable: Awaitable[T], *, timeout_sec: float | None) -> T:
+    if timeout_sec is None:
+        return await awaitable
+    return await asyncio.wait_for(awaitable, timeout=timeout_sec)
+
+
+def _web_client_action_error(*, provider: str, detail: str) -> str:
+    detail_text = detail.strip() or "web client failed"
+    return (
+        f"{provider} web client failed: {detail_text}. "
+        f"Action: refresh {provider} login on the Europe EC2 via noVNC, "
+        f"or change the headless provider config and redeploy. "
+        "Automatic API/Serp fallback is disabled for live web-client failures."
+    )
+
+
+def _log_web_client_action_required(*, provider: str, market_id: str, error: str) -> None:
+    logger.error(
+        "enrichment.web_client_action_required",
+        provider=provider,
+        market_id=market_id,
+        error=error,
+    )

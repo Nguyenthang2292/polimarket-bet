@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 from pathlib import Path
 from typing import Any, Literal
 
@@ -141,6 +142,20 @@ _SIDEBAR_TOGGLE_SELECTORS: dict[Provider, tuple[str, ...]] = {
     ),
 }
 
+_DEFAULT_NAVIGATION_TIMEOUT_MS = 60_000
+
+
+def _navigation_timeout_ms() -> int:
+    raw = str(os.getenv("WEB_CLIENT_NAVIGATION_TIMEOUT_MS", "")).strip()
+    if raw:
+        try:
+            value = int(raw)
+        except ValueError:
+            value = 0
+        if value > 0:
+            return value
+    return _DEFAULT_NAVIGATION_TIMEOUT_MS
+
 
 class WebSessionManager:
     def __init__(
@@ -209,7 +224,11 @@ class WebSessionManager:
                 "Object.defineProperty(navigator, 'webdriver', {get: () => undefined})",
             )
 
-        await self._page.goto(self.base_url)
+        await self._page.goto(
+            self.base_url,
+            wait_until="domcontentloaded",
+            timeout=_navigation_timeout_ms(),
+        )
         await self.ensure_auth()
         logger.info("web_session_manager.started", provider=self.provider)
 
@@ -255,13 +274,37 @@ class WebSessionManager:
 
         url = self._page.url.lower()
         if "login" in url or "signin" in url or "sign-in" in url:
+            logger.error(
+                "web_session_manager.auth_failed",
+                provider=self.provider,
+                url=self._page.url,
+                error="redirected_to_login_page",
+            )
             self._raise_auth_error(f"Redirected to login page: {self._page.url}")
 
         if await self._any_visible(_AUTH_SELECTORS[self.provider]):
+            logger.error(
+                "web_session_manager.auth_failed",
+                provider=self.provider,
+                url=self._page.url,
+                error="sign_in_prompt_detected",
+            )
             self._raise_auth_error(f"{self.provider} sign-in prompt detected")
         if await self._any_visible(_CAPTCHA_SELECTORS[self.provider]):
+            logger.error(
+                "web_session_manager.captcha_detected",
+                provider=self.provider,
+                url=self._page.url,
+                error="captcha_detected",
+            )
             self._raise_captcha_error("CAPTCHA detected")
         if await self._any_visible(_RATE_LIMIT_SELECTORS[self.provider]):
+            logger.error(
+                "web_session_manager.rate_limit_detected",
+                provider=self.provider,
+                url=self._page.url,
+                error="browser_rate_limit_detected",
+            )
             self._raise_rate_limit_error(f"{self.provider} browser rate limit detected")
 
     async def _any_visible(self, selectors: tuple[str, ...]) -> bool:
@@ -318,7 +361,11 @@ class WebSessionManager:
 
     async def start_new_conversation(self) -> None:
         page = await self.get_page()
-        await page.goto(self.base_url if self.provider == "grok" else f"{self.base_url.rstrip('/')}/app")
+        await page.goto(
+            self.base_url if self.provider == "grok" else f"{self.base_url.rstrip('/')}/app",
+            wait_until="domcontentloaded",
+            timeout=_navigation_timeout_ms(),
+        )
         await self.ensure_auth()
 
     async def maybe_cleanup(self) -> None:

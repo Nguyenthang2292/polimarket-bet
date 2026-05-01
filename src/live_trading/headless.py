@@ -118,6 +118,17 @@ def _resolve_scan_interval() -> float:
     return float(settings.paper_scan_interval_sec)
 
 
+def _telegram_command_listener_enabled() -> bool:
+    explicit = str(os.getenv("TELEGRAM_COMMAND_LISTENER_ENABLED", "")).strip()
+    if explicit:
+        return _str_flag("TELEGRAM_COMMAND_LISTENER_ENABLED", True)
+    router_enabled = str(os.getenv("TELEGRAM_COMMAND_ROUTER_ENABLED", "")).strip()
+    if router_enabled:
+        # When command router is enabled (sidecar mode), this runtime should not poll getUpdates.
+        return not _str_flag("TELEGRAM_COMMAND_ROUTER_ENABLED", False)
+    return True
+
+
 def _resolve_grok_extract_timeout_sec() -> float | None:
     raw = str(os.getenv("GROK_EXTRACT_TIMEOUT_SEC", "")).strip()
     if raw:
@@ -139,6 +150,14 @@ def _validate_env() -> None:
     if missing_poly:
         raise RuntimeError(f"Missing required Polymarket env keys: {', '.join(missing_poly)}")
 
+    from src.config import settings
+
+    if bool(settings.paper_mode):
+        raise RuntimeError(
+            "PAPER_MODE must be false for live headless trading. "
+            "When PAPER_MODE=true the runtime stays up but skips every scan cycle."
+        )
+
     # 2. Grok mode validation
     use_grok_web = _use_headless_grok()
     grok_fallback = _grok_api_fallback_enabled()
@@ -150,8 +169,11 @@ def _validate_env() -> None:
             raise RuntimeError("GROK_API_KEY is required for API-only mode (USE_HEADLESS_GROK=false)")
     else:
         # Browser mode
-        if grok_fallback and not grok_api_key:
-            raise RuntimeError("GROK_API_KEY is required when Grok API fallback is enabled")
+        if grok_fallback:
+            raise RuntimeError(
+                "GROK_API_FALLBACK_ENABLED is disabled for live headless web-client mode. "
+                "Refresh Grok login through EC2 noVNC, or set USE_HEADLESS_GROK=false and redeploy intentionally."
+            )
 
     # 3. Gemini mode validation
     use_gemini_web = _use_headless_gemini()
@@ -167,10 +189,10 @@ def _validate_env() -> None:
             )
     else:
         # Browser mode
-        if gemini_fallback and not gemini_key_string:
+        if gemini_fallback:
             raise RuntimeError(
-                "Gemini key is required when Gemini API fallback is enabled. "
-                "Set GEMINI_API_KEYS, GEMINI_TEXT_API_KEYS, or GEMINI_TEXT_API_KEY"
+                "GEMINI_API_FALLBACK_ENABLED is disabled for live headless web-client mode. "
+                "Refresh Gemini login through EC2 noVNC, or set USE_HEADLESS_GEMINI=false and redeploy intentionally."
             )
 
 
@@ -219,6 +241,7 @@ def _log_status(payload: dict[str, Any] | None) -> None:
 def _build_enrichment_service():
     from src.config import settings
     from src.enrichment.data_gatherer import DataGatherer
+    from typing import cast
     from src.enrichment.enrichment_service import EnrichmentService
     from src.enrichment.gemini_text_client import GeminiTextClient
     from src.enrichment.grok_client import GrokClient
@@ -231,6 +254,7 @@ def _build_enrichment_service():
     from src.enrichment.web_session_manager import WebSessionManager
     from src.enrichment.grok_web_client import GrokWebClient
     from src.enrichment.gemini_web_client import GeminiWebClient
+    from src.enrichment.protocols import GrokLike, GeminiLike
 
     class _NullPublisher:
         def publish(self, _event: object) -> None:
@@ -238,9 +262,11 @@ def _build_enrichment_service():
 
     gemini_key_string = _resolve_gemini_key_string()
     
-    # Base API clients (needed if fallback enabled or web disabled)
+    # Base API clients are used only in explicit API-only mode. Live browser mode
+    # must fail loudly so the operator refreshes EC2 web sessions instead of
+    # silently trading on a different data path.
     gemini_api_client = None
-    if not _use_headless_gemini() or _gemini_api_fallback_enabled():
+    if not _use_headless_gemini():
         gemini_api_client = (
             RotatingGeminiClient.from_key_string(
                 gemini_key_string,
@@ -254,7 +280,7 @@ def _build_enrichment_service():
         )
 
     grok_api_client = None
-    if not _use_headless_grok() or _grok_api_fallback_enabled():
+    if not _use_headless_grok():
         grok_api_client = GrokClient(
             api_key=settings.grok_api_key,
             base_url=settings.grok_base_url,
@@ -277,7 +303,7 @@ def _build_enrichment_service():
         )
         grok_client = GrokWebClient(
             session_manager=grok_session,
-            fallback_client=grok_api_client if _grok_api_fallback_enabled() else None,
+            fallback_client=None,
             response_timeout_sec=_float_env("WEB_CLIENT_TIMEOUT_SEC", 90.0),
         )
 
@@ -295,7 +321,7 @@ def _build_enrichment_service():
         )
         gemini_client = GeminiWebClient(
             session_manager=gemini_session,
-            fallback_client=gemini_api_client if _gemini_api_fallback_enabled() else None,
+            fallback_client=None,
             response_timeout_sec=_float_env("WEB_CLIENT_TIMEOUT_SEC", 90.0),
         )
 
@@ -312,21 +338,23 @@ def _build_enrichment_service():
 
     data_gatherer = DataGatherer(
         serp_client=serp_client,
-        grok_client=grok_client,
+        grok_client=cast(GrokLike, grok_client),
         pytrends_adapter=pytrends_adapter,
-        gemini_client=gemini_client,
+        gemini_client=cast(GeminiLike | None, gemini_client),
         grok_search_max_results=settings.grok_search_max_results,
         serp_min_results_for_primary=settings.serpapi_min_results_for_primary,
         serp_min_relevance_for_primary=settings.serpapi_min_relevance_for_primary,
         provider_circuit=provider_circuit,
+        gemini_search_fail_fast=_use_headless_gemini(),
+        grok_fallback_fail_fast=_use_headless_grok(),
     )
     gemini_extractor = SignalExtractor(
-        gemini_client=gemini_client,
+        gemini_client=cast(GeminiLike, gemini_client),
         provider_circuit=provider_circuit,
     )
     extractor = DualSignalExtractor(
         gemini_extractor=gemini_extractor,
-        grok_client=grok_client,
+        grok_client=cast(GrokLike, grok_client),
         grok_search_max_results=settings.grok_search_max_results,
         grok_extract_timeout_sec=_resolve_grok_extract_timeout_sec(),
         provider_circuit=provider_circuit,
@@ -588,7 +616,7 @@ async def main(
             summary_task = asyncio.create_task(bridge.run_summary_loop(stop_event))
             bot_token = str(os.getenv("TELEGRAM_BOT_TOKEN") or "").strip()
             chat_id = _resolve_telegram_chat_id()
-            if bot_token and chat_id is not None:
+            if bot_token and chat_id is not None and _telegram_command_listener_enabled():
                 from src.notifications.telegram_command_listener import TelegramCommandListener
 
                 _maybe_set_live_bot_commands(notifier, chat_id)
@@ -600,6 +628,8 @@ async def main(
                 )
                 command_task = asyncio.create_task(listener.run(stop_event), name="live-telegram-commands")
                 logger.info("live_headless_command_listener_started")
+            elif bot_token and chat_id is not None:
+                logger.info("live_headless_command_listener_disabled", reason="env_toggle")
 
         logger.info(
             "live_headless_starting",

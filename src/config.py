@@ -84,6 +84,8 @@ class Settings(BaseSettings):
     grok_disable_on_operator_error: bool = True
     gemini_disable_on_operator_error: bool = True
     skip_new_enrichment_when_open_orders: bool = True
+    gemini_search_timeout_sec: float = 150.0
+    grok_fallback_timeout_sec: float = 150.0
 
     # Backward-compatible legacy flags
     provider_circuit_enabled: bool = True
