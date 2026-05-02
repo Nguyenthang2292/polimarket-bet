@@ -17,12 +17,14 @@
 
 ## 2. Clients cốt lõi
 
+> **⚠️ CLOB V2 (live 28/04/2026):** Order struct không còn `feeRateBps`, `nonce`, `taker`. Thay bằng `timestamp` (ms) và `builder` (bytes32). Builder attribution nay trong order struct, không phải HMAC headers. SDK: `py-clob-client-v2>=0.1.0` (`py_clob_client_v2`). Deadline V1 shutdown: **30/06/2026**.
+
 | File | Class | API | Mô tả |
 |------|-------|-----|-------|
 | `src/ingestion/gamma_client.py` | `PolymarketGammaClient` | `gamma-api.polymarket.com` | Fetch danh sách markets với pagination, lọc theo `active_only`, `end_date_min`. Exception: `GammaAPIError` |
 | `src/ingestion/polymarket_client.py` | `PolymarketClient` | `gamma-api.polymarket.com/markets`, `/sports` | Fetch & phân loại markets thể thao/esports, filter theo horizon và điều kiện live trading. Exception: `PolymarketAPIError` |
 | `src/execution/clob_client.py` | `CLOBClient` | `clob.polymarket.com` | Submit/cancel orders EIP-712, get order status, heartbeat, fee rate. Hỗ trợ dry-run, idempotency key, auth level-2. Exception: `CLOBError` |
-| `src/execution/order_builder.py` | `SignedOrderBuilder` | SDK `py-clob-client` | Ký lệnh EIP-712 (BUY/SELL), xử lý tick size (0.1 → 0.0001), neg-risk markets |
+| `src/execution/order_builder.py` | `SignedOrderBuilder` | SDK `py-clob-client-v2` | Ký lệnh EIP-712 (BUY/SELL), xử lý tick size (0.1 → 0.0001), neg-risk markets |
 | `src/execution/quote_resolver.py` | `PolymarketQuoteResolver` | `gamma-api.polymarket.com/markets/{id}`, `clob.polymarket.com/order-book/{token_id}` | Lấy giá thực, tính midpoint, validate price range (0.05–0.95). Exception: `QuoteResolutionError` |
 
 ---
@@ -100,7 +102,7 @@
 
 | File | Package | Cung cấp |
 |------|---------|----------|
-| `pyproject.toml` | `py-clob-client>=0.25.0` | CLOB REST client, EIP-712 order signing, authentication headers, order builder utilities |
+| `pyproject.toml` | `py-clob-client-v2>=0.1.0` | CLOB REST V2 client (EIP-712 V2: timestamp replaces nonce, feeRateBps removed), order builder utilities. Module: `py_clob_client_v2`. |
 
 ---
 

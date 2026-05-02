@@ -8,6 +8,96 @@
 			"args": [
 				"noop"
 			]
+		},
+		{
+			"label": "fast-deploy-headless",
+			"type": "shell",
+			"command": "powershell",
+			"args": [
+				"-NoProfile",
+				"-ExecutionPolicy",
+				"Bypass",
+				"-Command",
+				"$envPath='.env'; $vars=@{}; Get-Content $envPath | ForEach-Object { $line=$_.Trim(); if (-not $line -or $line.StartsWith('#')) { return }; if ($line -match '^([^=]+)=(.*)$') { $vars[$matches[1].Trim()]=$matches[2].Trim().Trim('\"') } }; $target=\"$($vars['EC2_USER'])@$($vars['EC2_HOST'])\"; $key=$vars['EC2_SSH_KEY']; $appDir=$vars['HEADLESS_APP_DIR']; if (-not $appDir) { $appDir='/home/ec2-user/headless' }; ssh -i $key $target \"mkdir -p '$appDir/src'\"; scp -i $key -r src/* \"$target:$appDir/src/\"; scp -i $key control_config.yaml \"$target:$appDir/control_config.yaml\"; ssh -i $key $target \"docker restart headless\""
+			],
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "build"
+		},
+		{
+			"label": "fast-deploy-headless",
+			"type": "shell",
+			"command": "powershell",
+			"args": [
+				"-NoProfile",
+				"-ExecutionPolicy",
+				"Bypass",
+				"-Command",
+				"$envPath=\".env\"; $vars=@{}; Get-Content $envPath | ForEach-Object { $line=$_.Trim(); if (-not $line -or $line.StartsWith(\"#\")) { return }; if ($line -match \"^([^=]+)=(.*)$\") { $vars[$matches[1].Trim()]=$matches[2].Trim().Trim([char]34) } }; $target=\"$($vars[\"EC2_USER\"] )@$($vars[\"EC2_HOST\"] )\"; $key=$vars[\"EC2_SSH_KEY\"]; $appDir=$vars[\"HEADLESS_APP_DIR\"]; if (-not $appDir) { $appDir=\"/home/ec2-user/headless\" }; ssh -i $key $target \"mkdir -p $appDir/src\"; scp -i $key -r src/* \"$target:$appDir/src/\"; scp -i $key control_config.yaml \"$target:$appDir/control_config.yaml\"; ssh -i $key $target \"docker restart headless\""
+			],
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "build"
+		},
+		{
+			"label": "fast-deploy-headless-windows",
+			"type": "shell",
+			"command": "powershell",
+			"args": [
+				"-NoProfile",
+				"-ExecutionPolicy",
+				"Bypass",
+				"-File",
+				"scripts/fast_deploy_windows.ps1"
+			],
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "build"
+		},
+		{
+			"label": "fast-deploy-headless-windows-2",
+			"type": "shell",
+			"command": "powershell",
+			"args": [
+				"-NoProfile",
+				"-ExecutionPolicy",
+				"Bypass",
+				"-File",
+				"scripts/fast_deploy_windows.ps1"
+			],
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "build"
+		},
+		{
+			"label": "fast-deploy-headless-with-cache-clear",
+			"type": "shell",
+			"command": "powershell",
+			"args": [
+				"-NoProfile",
+				"-ExecutionPolicy",
+				"Bypass",
+				"-File",
+				"scripts/fast_deploy_windows.ps1"
+			],
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "build"
+		},
+		{
+			"label": "fast-deploy-with-presync-cache-clear",
+			"type": "shell",
+			"command": "powershell",
+			"args": [
+				"-NoProfile",
+				"-ExecutionPolicy",
+				"Bypass",
+				"-File",
+				"scripts/fast_deploy_windows.ps1"
+			],
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "build"
 		}
 	]
 }

@@ -121,19 +121,19 @@ async def test_resolve_caps_buy_price_below_best_ask_for_post_only() -> None:
 
 @respx.mock
 @pytest.mark.asyncio
-async def test_resolve_raises_when_best_bid_missing_even_if_best_ask_exists() -> None:
+async def test_resolve_falls_back_to_best_ask_when_best_bid_missing() -> None:
     market_payload = dict(SAMPLE_MARKET)
     market_payload.pop("bestBid")
     respx.get(f"{GAMMA_BASE}/markets/mkt-001").mock(
         return_value=httpx.Response(200, json=market_payload),
     )
-    respx.get(f"{CLOB_BASE}/midpoint").mock(
-        return_value=httpx.Response(503, json={"error": "down"}),
-    )
+    respx.get(f"{CLOB_BASE}/midpoint").mock(return_value=httpx.Response(503, json={"error": "down"}))
 
     resolver = PolymarketQuoteResolver()
-    with pytest.raises(QuoteResolutionError, match="maker-safe executable price"):
-        await resolver.resolve(make_decision("YES"))
+    quote = await resolver.resolve(make_decision("YES"))
+
+    assert quote.price == pytest.approx(0.64)
+    assert quote.price_source == "best_ask_post_only_cap"
 
 
 @respx.mock

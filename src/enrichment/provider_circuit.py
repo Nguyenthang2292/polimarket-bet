@@ -56,13 +56,13 @@ class ProviderCircuitBreaker:
     """Manages provider-wide circuit state for expensive API providers.
 
     Circuit opens when an operator error (quota, billing, auth) is detected.
-    Circuit closes automatically after the configured TTL (default 3600s).
+    Circuit closes automatically after the configured TTL (default 900s).
     """
 
     def __init__(
         self,
         *,
-        operator_ttl_sec: float = 3600.0,
+        operator_ttl_sec: float = 900.0,
         transient_ttl_sec: float = 0.0,
     ) -> None:
         self._operator_ttl = max(float(operator_ttl_sec), 0.0)

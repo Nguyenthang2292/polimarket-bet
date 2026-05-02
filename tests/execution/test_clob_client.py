@@ -29,7 +29,7 @@ def make_client(*, dry_run: bool) -> CLOBClient:
 def test_post_signed_order_dry_run() -> None:
     client = make_client(dry_run=True)
 
-    result = asyncio.run(client.post_signed_order({"signature": "0xsig", "feeRateBps": 0}))
+    result = asyncio.run(client.post_signed_order({"signature": "0xsig"}))
 
     assert result.success is True
     assert result.status == "DRY_RUN"
@@ -45,6 +45,8 @@ def test_post_signed_order_uses_sdk_client(monkeypatch: pytest.MonkeyPatch) -> N
 
         def post_order(self, order: Any, order_type: str, post_only: bool) -> dict[str, Any]:
             captured["order_payload"] = order.dict()
+            captured["has_timestamp"] = hasattr(order, "timestamp")
+            captured["timestamp"] = getattr(order, "timestamp", None)
             captured["order_type"] = order_type
             captured["post_only"] = post_only
             return {
@@ -61,8 +63,8 @@ def test_post_signed_order_uses_sdk_client(monkeypatch: pytest.MonkeyPatch) -> N
         client.post_signed_order(
             {
                 "signature": "0xsig",
-                "feeRateBps": 0,
                 "maker": "0xfunder",
+                "timestamp": "1713398400000",
             },
         )
     )
@@ -74,6 +76,8 @@ def test_post_signed_order_uses_sdk_client(monkeypatch: pytest.MonkeyPatch) -> N
     assert captured["ctor"]["chain_id"] == 137
     assert captured["ctor"]["key"] == "0xabc"
     assert captured["order_payload"]["signature"] == "0xsig"
+    assert captured["has_timestamp"] is True
+    assert captured["timestamp"] == "1713398400000"
     assert captured["order_type"] == "GTC"
     assert captured["post_only"] is False
 
@@ -94,7 +98,7 @@ def test_post_signed_order_maps_rejected_status_to_failure(monkeypatch: pytest.M
     monkeypatch.setattr("src.execution.clob_client.SDKClobClient", FakeSDKClient)
 
     client = make_client(dry_run=False)
-    result = asyncio.run(client.post_signed_order({"signature": "0xsig", "feeRateBps": 0}))
+    result = asyncio.run(client.post_signed_order({"signature": "0xsig"}))
 
     assert result.success is False
     assert result.status == "REJECTED"
@@ -117,7 +121,7 @@ def test_post_signed_order_maps_unmatched_status_to_failure(monkeypatch: pytest.
     monkeypatch.setattr("src.execution.clob_client.SDKClobClient", FakeSDKClient)
 
     client = make_client(dry_run=False)
-    result = asyncio.run(client.post_signed_order({"signature": "0xsig", "feeRateBps": 0}))
+    result = asyncio.run(client.post_signed_order({"signature": "0xsig"}))
 
     assert result.success is False
     assert result.status == "UNMATCHED"
@@ -148,14 +152,7 @@ def test_post_signed_order_rejects_missing_signature() -> None:
     client = make_client(dry_run=False)
 
     with pytest.raises(CLOBError, match="missing 'signature'"):
-        asyncio.run(client.post_signed_order({"feeRateBps": 0}))
-
-
-def test_post_signed_order_rejects_missing_fee_rate() -> None:
-    client = make_client(dry_run=False)
-
-    with pytest.raises(CLOBError, match="feeRateBps"):
-        asyncio.run(client.post_signed_order({"signature": "0xsig"}))
+        asyncio.run(client.post_signed_order({}))
 
 
 def test_cancel_all_dry_run() -> None:
@@ -204,6 +201,42 @@ def test_cancel_all_rejects_invalid_payload(monkeypatch: pytest.MonkeyPatch) -> 
         asyncio.run(client.cancel_all())
 
 
+def test_sdk_cancel_order_prefers_cancel_order_method() -> None:
+    client = make_client(dry_run=False)
+
+    class FakeSDKClient:
+        def __init__(self) -> None:
+            self.calls: list[tuple[str, str]] = []
+
+        def cancel_order(self, order_id: str) -> dict[str, Any]:
+            self.calls.append(("cancel_order", order_id))
+            return {"canceled": [order_id]}
+
+    sdk_client = FakeSDKClient()
+    payload = client._sdk_cancel_order(sdk_client, "ord-1")
+
+    assert payload == {"canceled": ["ord-1"]}
+    assert sdk_client.calls == [("cancel_order", "ord-1")]
+
+
+def test_sdk_cancel_order_falls_back_to_legacy_cancel_method() -> None:
+    client = make_client(dry_run=False)
+
+    class FakeSDKClient:
+        def __init__(self) -> None:
+            self.calls: list[tuple[str, str]] = []
+
+        def cancel(self, order_id: str) -> dict[str, Any]:
+            self.calls.append(("cancel", order_id))
+            return {"canceled": [order_id]}
+
+    sdk_client = FakeSDKClient()
+    payload = client._sdk_cancel_order(sdk_client, "ord-2")
+
+    assert payload == {"canceled": ["ord-2"]}
+    assert sdk_client.calls == [("cancel", "ord-2")]
+
+
 @respx.mock
 def test_get_fee_rate_bps_success() -> None:
     route = respx.get(f"{CLOB_BASE}/fee-rate", params={"token_id": "0xYES"}).mock(
@@ -238,3 +271,99 @@ def test_get_fee_rate_bps_supports_base_fee_key() -> None:
     fee = asyncio.run(client.get_fee_rate_bps("0xYES"))
 
     assert fee == 7
+
+
+# ── V2 Migration Tests ──────────────────────────────────────────
+
+def test_post_signed_order_v2_accepts_order_without_fee_rate_bps() -> None:
+    """V2: feeRateBps removed from order struct — must not be required."""
+    client = make_client(dry_run=True)
+
+    # V2 order has no feeRateBps field
+    result = asyncio.run(client.post_signed_order({"signature": "0xsig"}))
+
+    assert result.success is True
+    assert result.status == "DRY_RUN"
+
+
+def test_sdk_client_constructor_passes_chain_id_to_v2_sdk(monkeypatch: pytest.MonkeyPatch) -> None:
+    """V2 SDK constructor: verify chain_id kwarg is passed correctly."""
+    captured: dict[str, Any] = {}
+
+    class FakeSDKClientV2:
+        def __init__(self, **kwargs: Any) -> None:
+            captured["ctor"] = kwargs
+
+        def post_order(self, order: Any, order_type: str, post_only: bool) -> dict[str, Any]:
+            return {"orderID": "v2-ord-001", "status": "LIVE"}
+
+    monkeypatch.setattr("src.execution.clob_client.SDKClobClient", FakeSDKClientV2)
+
+    client = make_client(dry_run=False)
+    asyncio.run(
+        client.post_signed_order({"signature": "0xsig"})
+    )
+
+    assert captured["ctor"]["host"] == CLOB_BASE
+    assert captured["ctor"]["chain_id"] == 137
+
+
+def test_idempotency_key_is_set_in_headers(monkeypatch: pytest.MonkeyPatch) -> None:
+    """V2: idempotency key must still be forwarded; builder HMAC headers should not appear."""
+    captured_headers: dict[str, str] = {}
+    captured_body: dict[str, Any] = {}
+
+    class FakeSDKClientV2:
+        def __init__(self, **kwargs: Any) -> None:
+            self.creds = type("C", (), {"api_key": "k"})()
+            self.signer = object()
+
+        def assert_level_2_auth(self) -> None:
+            pass
+
+    def fake_create_level_2_headers(signer: Any, creds: Any, request_args: Any) -> dict[str, str]:
+        captured_body.update(request_args.body)
+        return {"Authorization": "HMAC abc123"}
+
+    def fake_order_to_json_v2(
+        order: Any,
+        owner: str,
+        order_type: str,
+        post_only: bool,
+        defer_exec: bool,
+    ) -> dict[str, Any]:
+        return {
+            "order": {
+                "signature": order.signature,
+                "timestamp": order.timestamp,
+                "builder": order.builder,
+            },
+            "owner": owner,
+            "orderType": order_type,
+            "postOnly": post_only,
+            "deferExec": defer_exec,
+        }
+
+    monkeypatch.setattr("src.execution.clob_client.SDKClobClient", FakeSDKClientV2)
+    monkeypatch.setattr("src.execution.clob_client.pyclob_client_module.order_to_json_v2", fake_order_to_json_v2)
+    monkeypatch.setattr("src.execution.clob_client.pyclob_client_module.create_level_2_headers", fake_create_level_2_headers)
+    monkeypatch.setattr("src.execution.clob_client.pyclob_client_module.RequestArgs", lambda **kw: type("R", (), kw)())
+    monkeypatch.setattr("src.execution.clob_client.pyclob_client_module.POST_ORDER", "/order")
+    monkeypatch.setattr("src.execution.clob_client.CLOBClient._post_raw_order", lambda self, h, b: (captured_headers.update(h) or {"orderID": "idem-ord-001", "status": "LIVE"}))  # type: ignore
+
+    client = make_client(dry_run=False)
+    asyncio.run(
+        client.post_signed_order(
+            {
+                "signature": "0xsig",
+                "timestamp": "1713398400000",
+                "builder": "0x" + "0" * 64,
+            },
+            idempotency_key="test-idem-key-123",
+        )
+    )
+
+    assert captured_headers.get("Idempotency-Key") == "test-idem-key-123"
+    assert captured_body["order"]["timestamp"] == "1713398400000"
+    # V2: no POLY_BUILDER headers
+    assert not any(k.upper().startswith("POLY_BUILDER") for k in captured_headers)

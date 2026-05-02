@@ -332,6 +332,29 @@ async def test_close_position_cancels_acknowledged_but_unfilled_order() -> None:
 
 
 @pytest.mark.asyncio
+async def test_close_position_uses_cancel_order_when_available() -> None:
+    order_builder = StubOrderBuilder()
+    clob_client = StubCLOBClient(
+        responses=[
+            OrderResult(order_id="ord-stuck", success=True, status="LIVE", fill_size=0.0),
+            OrderResult(order_id="ord-stuck", success=True, status="LIVE", fill_size=0.0),
+            OrderResult(order_id="ord-stuck", success=True, status="LIVE", fill_size=0.0),
+        ]
+    )
+    executor = MarketCloseExecutor(
+        clob_client=clob_client,  # type: ignore[arg-type]
+        order_builder=order_builder,  # type: ignore[arg-type]
+        fill_wait_timeout_sec=0.05,
+        fill_poll_interval_sec=0.01,
+    )
+
+    result = await executor.close_position(_position())
+
+    assert result.success is False
+    assert clob_client.canceled_orders == ["ord-stuck"]
+
+
+@pytest.mark.asyncio
 async def test_close_position_normalizes_limit_price_to_tick_size() -> None:
     order_builder = StubOrderBuilder()
     clob_client = StubCLOBClient(

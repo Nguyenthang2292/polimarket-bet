@@ -147,7 +147,7 @@ def test_handle_log_record_ignores_non_actionable_warning() -> None:
 
 def test_handle_log_record_forwards_grok_operator_errors() -> None:
     notifier = _DummyNotifier()
-    bridge = TelegramBridge(notifier=notifier, summary_interval_sec=900.0, provider_circuit_alert_ttl_sec=3600.0)
+    bridge = TelegramBridge(notifier=notifier, summary_interval_sec=900.0, provider_circuit_alert_ttl_sec=900.0)
 
     record = logging.LogRecord(
         name="src.enrichment.data_gatherer",
@@ -328,7 +328,7 @@ def test_handle_log_record_forwards_web_client_action_required() -> None:
 
 def test_provider_circuit_alert_dedupes_without_market_id() -> None:
     notifier = _DummyNotifier()
-    bridge = TelegramBridge(notifier=notifier, summary_interval_sec=900.0, provider_circuit_alert_ttl_sec=3600.0)
+    bridge = TelegramBridge(notifier=notifier, summary_interval_sec=900.0, provider_circuit_alert_ttl_sec=900.0)
 
     record_market_a = logging.LogRecord(
         name="src.enrichment.data_gatherer",

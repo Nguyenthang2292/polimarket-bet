@@ -6,6 +6,7 @@ import pytest
 
 from src.config import settings
 from src.events.schemas import TradeDecisionEvent
+from src.execution.clob_client import CLOBError
 from src.execution.clob_client import OrderResult
 from src.execution.maker_execution_manager import MakerExecutionManager
 from src.execution.trade_executor import ExecutionQuote
@@ -28,6 +29,21 @@ class _StubCLOBClient:
     async def post_signed_order(self, signed_order: dict, post_only: bool = False):
         self._counter += 1
         self.calls.append({"signed_order": signed_order, "post_only": post_only})
+        return OrderResult(order_id=f"ord-{self._counter}", success=True)
+
+
+class _StubCLOBClientCrossFirst:
+    def __init__(self) -> None:
+        self.calls: list[dict] = []
+        self._counter = 0
+
+    async def post_signed_order(self, signed_order: dict, post_only: bool = False):
+        self._counter += 1
+        self.calls.append({"signed_order": signed_order, "post_only": post_only})
+        if self._counter == 1:
+            raise CLOBError(
+                "CLOB order failed: PolyApiException[status_code=400, error_message={'error': 'invalid post-only order: order crosses book'}]"
+            )
         return OrderResult(order_id=f"ord-{self._counter}", success=True)
 
 
@@ -222,3 +238,31 @@ async def test_maker_manager_returns_initial_result_when_not_live(monkeypatch) -
     assert builder.prices == [0.50]
     assert result.success is True
     assert result.order_id == "ord-1"
+
+
+@pytest.mark.asyncio
+async def test_maker_manager_retries_once_when_crosses_book() -> None:
+    manager = MakerExecutionManager(open_orders_fetcher=None)
+    builder = _StubOrderBuilder()
+    clob = _StubCLOBClientCrossFirst()
+
+    result = await manager.execute_enter(
+        decision=_decision(),
+        quote=ExecutionQuote(
+            token_id="token-yes",
+            price=0.50,
+            tick_size="0.01",
+            best_bid=0.50,
+            best_ask=0.55,
+            midpoint=0.525,
+            price_source="best_bid",
+        ),
+        size=100.0,
+        order_builder=builder,  # type: ignore[arg-type]
+        clob_client=clob,  # type: ignore[arg-type]
+    )
+
+    assert result.success is True
+    assert result.order_id == "ord-2"
+    assert builder.prices == [0.50, 0.49]
+    assert [call["post_only"] for call in clob.calls] == [True, True]

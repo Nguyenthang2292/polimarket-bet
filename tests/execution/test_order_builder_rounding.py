@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from py_clob_client.clob_types import RoundConfig  # type: ignore
-from py_clob_client.order_builder.constants import BUY, SELL  # type: ignore
+from py_clob_client_v2.clob_types import RoundConfig  # type: ignore
+from py_clob_client_v2.order_builder.constants import BUY, SELL  # type: ignore
 
 from src.execution.order_builder import SignedOrderBuilder
 

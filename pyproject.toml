@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "polimarket-bet"
 version = "0.1.0"
-requires-python = ">=3.12"
+requires-python = ">=3.12,<3.13"
 dependencies = [
     "pydantic>=2.7",
     "pydantic-settings>=2.3",
@@ -14,7 +14,7 @@ dependencies = [
     "structlog>=24.1",
     "python-dotenv>=1.0",
     "tenacity>=8.3",
-    "py-clob-client>=0.25.0",
+    "py-clob-client-v2>=0.1.0",
     "google-genai>=0.7.0",
     "google>=3.0.0",
     "pillow>=10.1.0,<11.0.0",
@@ -109,7 +109,4 @@ ignore_missing_imports = true
 
 [tool.setuptools.packages.find]
 include = ["src*"]
-
-[tool.uv.sources]
-torch = { url = "https://download.pytorch.org/whl/cu121/torch-2.3.0%2Bcu121-cp312-cp312-win_amd64.whl" }
 

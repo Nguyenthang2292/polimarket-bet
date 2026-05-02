@@ -8,7 +8,7 @@ live_orders_refresh_sec: 5
 maker_repost_timeout_sec: 60
 maker_reprice_ticks: 2
 tp_pos_enabled: true
-tp_pos_target_pct: 150.0
+tp_pos_target_pct: 15.0
 tp_pos_slippage_pct: 5.0
 tp_pos_scan_interval_sec: 5
 tp_pos_retry_max: 3

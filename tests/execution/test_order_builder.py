@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 from unittest.mock import MagicMock
 
 import pytest
-from py_clob_client.clob_types import RoundConfig  # pyright: ignore[reportMissingTypeStubs]
+from py_clob_client_v2.clob_types import RoundConfig  # pyright: ignore[reportMissingTypeStubs]
 
 import src.execution.order_builder as order_builder_module
 from src.execution.order_builder import LimitOrderRequest, OrderBuilderError, SignedOrderBuilder
@@ -20,7 +21,8 @@ class FakeSDKClient:
         self.last_options = options
         return {
             "signature": "0xsig",
-            "feeRateBps": 12,
+            "timestamp": "1713398400000",
+            "builder": "0x" + "0" * 64,
             "tokenId": str(order_args.token_id),
             "price": str(order_args.price),
             "size": str(order_args.size),
@@ -31,11 +33,22 @@ class FakeSignedOrder:
     def dict(self) -> dict:
         return {
             "signature": "0xobjsig",
-            "feeRateBps": "7",
+            "timestamp": "1713398400000",
+            "builder": "0x" + "0" * 64,
             "tokenId": "123",
             "price": "0.5",
             "size": "10",
         }
+
+
+@dataclass
+class FakeDataclassSignedOrder:
+    signature: str
+    timestamp: str
+    builder: str
+    tokenId: str
+    price: str
+    size: str
 
 
 def make_builder(monkeypatch: pytest.MonkeyPatch) -> tuple[SignedOrderBuilder, FakeSDKClient]:
@@ -76,7 +89,7 @@ def test_build_limit_order_success(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
     assert signed["signature"] == "0xsig"
-    assert signed["feeRateBps"] == 12
+    assert "timestamp" in signed  # V2: timestamp replaces nonce/feeRateBps
     assert sdk_client.last_options is not None
     assert sdk_client.last_order_args is not None
     assert sdk_client.last_options.tick_size == "0.01"
@@ -116,7 +129,34 @@ def test_build_limit_order_normalizes_sdk_signed_order_object(monkeypatch: pytes
     )
 
     assert signed["signature"] == "0xobjsig"
-    assert signed["feeRateBps"] == "7"
+    assert "timestamp" in signed  # V2: no feeRateBps in order struct
+
+
+def test_build_limit_order_normalizes_v2_dataclass_signed_order(monkeypatch: pytest.MonkeyPatch) -> None:
+    builder, sdk_client = make_builder(monkeypatch)
+    sdk_client.create_order = MagicMock(
+        return_value=FakeDataclassSignedOrder(
+            signature="0xdataclasssig",
+            timestamp="1713398400000",
+            builder="0x" + "0" * 64,
+            tokenId="123",
+            price="0.5",
+            size="10",
+        ),
+    )
+
+    signed = builder.build_limit_order(
+        LimitOrderRequest(
+            token_id="123",
+            side="BUY",
+            price=0.5,
+            size=10.0,
+        ),
+    )
+
+    assert signed["signature"] == "0xdataclasssig"
+    assert signed["timestamp"] == "1713398400000"
+    assert "feeRateBps" not in signed
 
 
 def test_build_limit_order_invalid_side(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -166,25 +206,6 @@ def test_build_limit_order_maps_down_to_buy(monkeypatch: pytest.MonkeyPatch) -> 
     assert sdk_client.last_order_args.side == "BUY"
 
 
-def test_build_limit_order_missing_fee_rate(monkeypatch: pytest.MonkeyPatch) -> None:
-    builder, sdk_client = make_builder(monkeypatch)
-
-    def no_fee(*args, **kwargs):
-        return {"signature": "0xsig"}
-
-    sdk_client.create_order = no_fee
-
-    with pytest.raises(OrderBuilderError, match="feeRateBps"):
-        builder.build_limit_order(
-            LimitOrderRequest(
-                token_id="123",
-                side="BUY",
-                price=0.5,
-                size=100,
-            ),
-        )
-
-
 def test_builder_preserves_valid_sdk_rounding_config(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(
         order_builder_module.sdk_order_builder_module.ROUNDING_CONFIG,
@@ -222,5 +243,23 @@ def test_builder_coerces_round_config_to_clob_buy_precision() -> None:
     )
 
     assert int(coerced.price) == 2
-    assert int(coerced.size) == 2
-    assert int(coerced.amount) == 4
+    assert int(coerced.size) == 4   # BUY: shares (size) gets high precision
+    assert int(coerced.amount) == 2  # BUY: notional (amount) gets low precision
+
+
+def test_build_limit_order_v2_succeeds_without_fee_rate_bps(monkeypatch: pytest.MonkeyPatch) -> None:
+    """V2: SDK no longer returns feeRateBps — build_limit_order must not raise."""
+    builder, sdk_client = make_builder(monkeypatch)
+
+    def no_fee_v2(*args, **kwargs):
+        # V2 SDK returns timestamp + builder but no feeRateBps
+        return {"signature": "0xsig", "timestamp": "1713398400000", "builder": "0x" + "0" * 64}
+
+    sdk_client.create_order = no_fee_v2
+
+    signed = builder.build_limit_order(
+        LimitOrderRequest(token_id="123", side="BUY", price=0.5, size=100),
+    )
+
+    assert signed["signature"] == "0xsig"
+    assert "feeRateBps" not in signed

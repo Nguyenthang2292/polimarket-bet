@@ -7,9 +7,9 @@ from typing import Any, Callable, cast
 import uuid
 
 import httpx
-from py_clob_client.client import ClobClient as SDKClobClient  # pyright: ignore[reportMissingTypeStubs]
-from py_clob_client import client as pyclob_client_module  # pyright: ignore[reportMissingTypeStubs]
-from py_clob_client.clob_types import ApiCreds  # pyright: ignore[reportMissingTypeStubs]
+from py_clob_client_v2.client import ClobClient as SDKClobClient  # pyright: ignore[reportMissingTypeStubs]
+from py_clob_client_v2 import client as pyclob_client_module  # pyright: ignore[reportMissingTypeStubs]
+from py_clob_client_v2.clob_types import ApiCreds  # pyright: ignore[reportMissingTypeStubs]
 import structlog
 
 from src.execution.cancel_models import CancelAllResult
@@ -108,8 +108,6 @@ class CLOBClient:
     ) -> OrderResult:
         if "signature" not in signed_order:
             raise CLOBError("Signed order payload is required (missing 'signature').")
-        if "feeRateBps" not in signed_order:
-            raise CLOBError("Signed order must include 'feeRateBps' from /fee-rate.")
 
         if self.dry_run:
             logger.info("clob.dry_run_order", order=signed_order)
@@ -268,25 +266,23 @@ class CLOBClient:
         idempotency_key: str,
     ) -> dict[str, Any]:
         sdk_client.assert_level_2_auth()
-        order_to_json = cast(
-            Callable[[Any, str, str, bool], dict[str, Any]],
-            getattr(pyclob_client_module, "order_to_json"),
-        )
+
+        order_to_json = _sdk_order_to_json(sdk_order)
         body = order_to_json(
             sdk_order,
-            sdk_client.creds.api_key,
+            sdk_client.creds.api_key or "",
             order_type,
             post_only,
+            False,
         )
+        serialized_body = json.dumps(body, separators=(",", ":"), ensure_ascii=False)
+
         request_args = pyclob_client_module.RequestArgs(
             method="POST",
             request_path=pyclob_client_module.POST_ORDER,
             body=body,
-            serialized_body=json.dumps(body, separators=(",", ":"), ensure_ascii=False),
+            serialized_body=serialized_body,
         )
-        serialized_body = request_args.serialized_body
-        if not isinstance(serialized_body, str):
-            raise CLOBError("CLOB order request body is invalid")
 
         signer = getattr(sdk_client, "signer", None)
         if signer is None:
@@ -296,29 +292,11 @@ class CLOBClient:
             Callable[[Any, ApiCreds, Any], dict[str, str]],
             pyclob_client_module.create_level_2_headers,
         )
-        headers = create_level_2_headers(
-            signer,
-            sdk_client.creds,
-            request_args,
-        )
+        headers = create_level_2_headers(signer, sdk_client.creds, request_args)
+        # V2: builder attribution is in the order struct (builder bytes32 field).
+        # POLY_BUILDER_* HMAC headers are obsolete and must not be sent.
         headers["Idempotency-Key"] = idempotency_key
         headers["X-Idempotency-Key"] = idempotency_key
-
-        can_builder_auth = cast(Callable[[], bool] | None, getattr(sdk_client, "can_builder_auth", None))
-        generate_builder_headers = cast(
-            Callable[[Any, dict[str, str]], object] | None,
-            getattr(sdk_client, "_generate_builder_headers", None),
-        )
-        if callable(can_builder_auth) and can_builder_auth() and callable(generate_builder_headers):
-            builder_headers_obj = generate_builder_headers(request_args, headers)
-            if isinstance(builder_headers_obj, dict):
-                builder_headers_raw = cast(dict[object, object], builder_headers_obj)
-                builder_headers = {str(key): str(value) for key, value in builder_headers_raw.items()}
-                builder_headers["Idempotency-Key"] = idempotency_key
-                builder_headers["X-Idempotency-Key"] = idempotency_key
-                payload = self._post_raw_order(builder_headers, serialized_body)
-                if payload:
-                    return payload
 
         return self._post_raw_order(headers, serialized_body)
 
@@ -347,6 +325,9 @@ class CLOBClient:
         return get_order(order_id)
 
     def _sdk_cancel_order(self, sdk_client: SDKClobClient, order_id: str) -> object:
+        cancel_order = getattr(sdk_client, "cancel_order", None)
+        if callable(cancel_order):
+            return cast(Callable[[str], object], cancel_order)(order_id)
         cancel = cast(Callable[[str], object], getattr(sdk_client, "cancel"))
         return cancel(order_id)
 
@@ -389,6 +370,20 @@ class _SignedOrderPayload:
 
     def dict(self) -> dict[str, Any]:
         return dict(self.order)
+
+    def __getattr__(self, name: str) -> Any:
+        try:
+            return self.order[name]
+        except KeyError as exc:
+            raise AttributeError(name) from exc
+
+
+def _sdk_order_to_json(sdk_order: object) -> Callable[[Any, str, str, bool, bool], dict[str, Any]]:
+    helper_name = "order_to_json_v2" if hasattr(sdk_order, "timestamp") else "order_to_json_v1"
+    return cast(
+        Callable[[Any, str, str, bool, bool], dict[str, Any]],
+        getattr(pyclob_client_module, helper_name),
+    )
 
 
 def _coerce_payload_dict(payload: object, *, context: str) -> dict[str, Any]:

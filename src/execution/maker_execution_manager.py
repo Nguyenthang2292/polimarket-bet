@@ -59,12 +59,55 @@ class MakerExecutionManager:
             )
             result = await clob_client.post_signed_order(signed_order, post_only=True)
         except (OrderBuilderError, CLOBError, Exception) as exc:
-            logger.error("execution.maker_initial_place_failed", market_id=decision.market_id, error=str(exc))
-            return ExecutionResultEvent(
-                market_id=decision.market_id,
-                success=False,
-                error_message=str(exc),
-            )
+            # Fast book moves can make a quote maker-safe at resolve time but marketable
+            # at submit time. Retry once at a lower post-only price before failing.
+            if _is_post_only_cross_error(exc):
+                fallback_price = _compute_cross_backoff_price(quote)
+                if fallback_price is not None:
+                    try:
+                        retry_order = order_builder.build_limit_order(
+                            LimitOrderRequest(
+                                token_id=quote.token_id,
+                                side="BUY",
+                                price=fallback_price,
+                                size=size,
+                                tick_size=quote.tick_size,
+                                neg_risk=quote.neg_risk,
+                            ),
+                        )
+                        result = await clob_client.post_signed_order(retry_order, post_only=True)
+                        logger.warning(
+                            "execution.maker_cross_book_retry",
+                            market_id=decision.market_id,
+                            original_price=quote.price,
+                            retry_price=fallback_price,
+                            error=str(exc),
+                        )
+                    except (OrderBuilderError, CLOBError, Exception) as retry_exc:
+                        logger.error(
+                            "execution.maker_initial_place_failed",
+                            market_id=decision.market_id,
+                            error=str(retry_exc),
+                        )
+                        return ExecutionResultEvent(
+                            market_id=decision.market_id,
+                            success=False,
+                            error_message=str(retry_exc),
+                        )
+                else:
+                    logger.error("execution.maker_initial_place_failed", market_id=decision.market_id, error=str(exc))
+                    return ExecutionResultEvent(
+                        market_id=decision.market_id,
+                        success=False,
+                        error_message=str(exc),
+                    )
+            else:
+                logger.error("execution.maker_initial_place_failed", market_id=decision.market_id, error=str(exc))
+                return ExecutionResultEvent(
+                    market_id=decision.market_id,
+                    success=False,
+                    error_message=str(exc),
+                )
 
         if not result.success:
             return _to_execution_result(decision.market_id, result)
@@ -253,3 +296,18 @@ def _normalize_price_to_tick(price: float, tick_size: str) -> float:
         tick = Decimal("0.01")
     value = Decimal(str(price))
     return float(value.quantize(tick, rounding=ROUND_DOWN))
+
+
+def _is_post_only_cross_error(exc: BaseException) -> bool:
+    text = str(exc).lower()
+    return "invalid post-only order" in text and "crosses book" in text
+
+
+def _compute_cross_backoff_price(quote: ExecutionQuote) -> float | None:
+    tick = _parse_tick_size(quote.tick_size)
+    floor = tick
+    fallback = max(float(quote.price) - tick, floor)
+    fallback = _normalize_price_to_tick(fallback, quote.tick_size)
+    if fallback <= 0 or fallback >= float(quote.price):
+        return None
+    return fallback

@@ -89,6 +89,143 @@ def _int_env(name: str, default: int) -> int:
         return default
 
 
+def _normalize_int(
+    value: Any,
+    *,
+    default: int,
+    minimum: int,
+    maximum: int,
+) -> int:
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        parsed = int(default)
+    if parsed < minimum:
+        return minimum
+    if parsed > maximum:
+        return maximum
+    return parsed
+
+
+def _normalize_float(
+    value: Any,
+    *,
+    default: float,
+    minimum: float,
+    maximum: float,
+) -> float:
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        parsed = float(default)
+    if parsed < minimum:
+        return minimum
+    if parsed > maximum:
+        return maximum
+    return parsed
+
+
+def _load_control_config_payload() -> dict[str, Any]:
+    import yaml
+
+    candidates = [
+        Path(str(os.getenv("CONTROL_CONFIG_PATH", "")).strip()) if str(os.getenv("CONTROL_CONFIG_PATH", "")).strip() else None,
+        Path("control_config.yaml"),
+        Path(__file__).resolve().parents[2] / "control_config.yaml",
+    ]
+    for candidate in candidates:
+        if candidate is None:
+            continue
+        try:
+            if not candidate.exists():
+                continue
+            raw = yaml.safe_load(candidate.read_text(encoding="utf-8")) or {}
+            if isinstance(raw, dict):
+                return raw
+        except Exception as exc:
+            logger.warning("headless.tp_config_load_failed", path=str(candidate), error=str(exc))
+    return {}
+
+
+def _resolve_take_profit_runtime_config() -> dict[str, bool | float | int]:
+    from src.config import settings
+
+    config: dict[str, bool | float | int] = {
+        "enabled": bool(settings.tp_pos_enabled),
+        "target_pct": float(settings.tp_pos_target_pct),
+        "slippage_pct": float(settings.tp_pos_slippage_pct),
+        "scan_interval_sec": int(settings.tp_pos_scan_interval_sec),
+        "retry_max": int(settings.tp_pos_retry_max),
+        "retry_backoff_sec": float(settings.tp_pos_retry_backoff_sec),
+        "fast_scan_interval_ms": int(settings.tp_pos_fast_scan_interval_ms),
+        "degraded_alert_sec": float(settings.tp_pos_degraded_alert_sec),
+        "allow_stale_quote_close": bool(settings.tp_pos_allow_stale_quote_close),
+    }
+    payload = _load_control_config_payload()
+
+    if not isinstance(payload, dict):
+        payload = {}
+
+    config["enabled"] = bool(payload.get("tp_pos_enabled", config["enabled"]))
+    config["target_pct"] = _normalize_float(
+        payload.get("tp_pos_target_pct", config["target_pct"]),
+        default=float(config["target_pct"]),
+        minimum=0.1,
+        maximum=1000.0,
+    )
+    config["slippage_pct"] = _normalize_float(
+        payload.get("tp_pos_slippage_pct", config["slippage_pct"]),
+        default=float(config["slippage_pct"]),
+        minimum=0.0,
+        maximum=100.0,
+    )
+    config["scan_interval_sec"] = _normalize_int(
+        payload.get("tp_pos_scan_interval_sec", config["scan_interval_sec"]),
+        default=int(config["scan_interval_sec"]),
+        minimum=1,
+        maximum=300,
+    )
+    config["retry_max"] = _normalize_int(
+        payload.get("tp_pos_retry_max", config["retry_max"]),
+        default=int(config["retry_max"]),
+        minimum=1,
+        maximum=20,
+    )
+    config["retry_backoff_sec"] = _normalize_float(
+        payload.get("tp_pos_retry_backoff_sec", config["retry_backoff_sec"]),
+        default=float(config["retry_backoff_sec"]),
+        minimum=0.1,
+        maximum=60.0,
+    )
+    config["fast_scan_interval_ms"] = _normalize_int(
+        payload.get("tp_pos_fast_scan_interval_ms", config["fast_scan_interval_ms"]),
+        default=int(config["fast_scan_interval_ms"]),
+        minimum=100,
+        maximum=3000,
+    )
+    config["degraded_alert_sec"] = _normalize_float(
+        payload.get("tp_pos_degraded_alert_sec", config["degraded_alert_sec"]),
+        default=float(config["degraded_alert_sec"]),
+        minimum=5.0,
+        maximum=3600.0,
+    )
+    config["allow_stale_quote_close"] = bool(
+        payload.get("tp_pos_allow_stale_quote_close", config["allow_stale_quote_close"])
+    )
+
+    settings.tp_pos_enabled = bool(config["enabled"])
+    settings.tp_pos_target_pct = float(config["target_pct"])
+    settings.tp_pos_slippage_pct = float(config["slippage_pct"])
+    settings.tp_pos_scan_interval_sec = int(config["scan_interval_sec"])
+    settings.tp_pos_retry_max = int(config["retry_max"])
+    settings.tp_pos_retry_backoff_sec = float(config["retry_backoff_sec"])
+    settings.tp_pos_fast_scan_interval_ms = int(config["fast_scan_interval_ms"])
+    settings.tp_pos_degraded_alert_sec = float(config["degraded_alert_sec"])
+    settings.tp_pos_allow_stale_quote_close = bool(config["allow_stale_quote_close"])
+
+    return config
+
+
 def _resolve_web_client_headless() -> bool:
     # Browser mode defaults to headed Chrome so EC2/container runs through the
     # Xvfb virtual display path unless explicitly overridden.
@@ -586,6 +723,7 @@ async def main(
     summary_task: asyncio.Task[None] | None = None
     command_task: asyncio.Task[None] | None = None
     runtime: LiveTradingRuntime | None = None
+    tp_position_service: Any | None = None
     runtime_started = False
     try:
         bus = AppEventBus()
@@ -600,6 +738,67 @@ async def main(
             if open_orders_fetcher is not None
             else None
         )
+        tp_trades_reader = None
+        if open_orders_fetcher is not None:
+            from src.execution.trades_reader import TradesReader
+
+            tp_trades_reader = TradesReader.from_open_orders_fetcher(open_orders_fetcher)
+
+        if tp_trades_reader is not None:
+            from src.execution.clob_client import CLOBClient
+            from src.execution.market_close_executor import MarketCloseExecutor
+            from src.execution.order_builder import SignedOrderBuilder
+            from src.execution.position_take_profit_service import PositionTakeProfitService
+            from src.execution.positions_api_provider import PositionsApiProvider
+
+            tp_config = _resolve_take_profit_runtime_config()
+            tp_wallet_provider = PositionsApiProvider(
+                user_address=settings.polymarket_funder_address,
+                clob_host=settings.polymarket_host,
+                quote_stale_seconds=10.0,
+            )
+            tp_clob_client = CLOBClient(
+                host=settings.polymarket_host,
+                chain_id=settings.polymarket_chain_id,
+                private_key=settings.polymarket_private_key,
+                api_key=settings.polymarket_api_key,
+                api_secret=settings.polymarket_api_secret,
+                api_passphrase=settings.polymarket_api_passphrase,
+                funder_address=settings.polymarket_funder_address,
+                signature_type=settings.polymarket_signature_type,
+                dry_run=False,
+            )
+            tp_order_builder = SignedOrderBuilder(
+                host=settings.polymarket_host,
+                chain_id=settings.polymarket_chain_id,
+                private_key=settings.polymarket_private_key,
+                api_key=settings.polymarket_api_key,
+                api_secret=settings.polymarket_api_secret,
+                api_passphrase=settings.polymarket_api_passphrase,
+                signature_type=settings.polymarket_signature_type,
+                funder_address=settings.polymarket_funder_address,
+            )
+            tp_close_executor = MarketCloseExecutor(
+                clob_client=tp_clob_client,
+                order_builder=tp_order_builder,
+                event_bus=bus,
+                slippage_pct=float(tp_config["slippage_pct"]),
+                max_retries=int(tp_config["retry_max"]),
+                retry_backoff_sec=float(tp_config["retry_backoff_sec"]),
+            )
+            tp_position_service = PositionTakeProfitService(
+                wallet_provider=tp_wallet_provider,
+                close_executor=tp_close_executor,
+                event_bus=bus,
+                enabled=bool(tp_config["enabled"]),
+                target_pct=float(tp_config["target_pct"]),
+                slippage_pct=float(tp_config["slippage_pct"]),
+                scan_interval_sec=int(tp_config["scan_interval_sec"]),
+                retry_max=int(tp_config["retry_max"]),
+                retry_backoff_sec=float(tp_config["retry_backoff_sec"]),
+            )
+            tp_position_service.apply_config(tp_config)
+            tp_position_service.set_scan_enabled(bool(tp_config["enabled"]))
 
         stop_event = asyncio.Event()
         _install_signal_handlers(stop_event)
@@ -612,6 +811,7 @@ async def main(
 
         runtime = LiveTradingRuntime(
             bus=bus,
+            tp_cancelling=tp_position_service.is_market_cancelling if tp_position_service is not None else None,
             iching_filter=None,
             enrichment_service=enrichment_service,
             dynamo_reader=dynamo_reader,
@@ -671,6 +871,8 @@ async def main(
         if runtime_started and runtime is not None:
             logger.info("live_headless_stopping")
             runtime.stop()
+        if tp_position_service is not None:
+            tp_position_service.shutdown()
 
         # Shutdown enrichment service (close browsers etc)
         if enrichment_service is not None:

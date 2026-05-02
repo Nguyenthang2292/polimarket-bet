@@ -85,7 +85,7 @@ class TelegramBridge:
         *,
         summary_interval_sec: float = 900.0,
         dynamo_reader: Any | None = None,
-        provider_circuit_alert_ttl_sec: float = 3600.0,
+        provider_circuit_alert_ttl_sec: float = 900.0,
     ) -> None:
         self._notifier = notifier
         self._summary_interval_sec = max(float(summary_interval_sec), 1.0)

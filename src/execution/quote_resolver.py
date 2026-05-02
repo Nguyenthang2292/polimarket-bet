@@ -198,7 +198,12 @@ class PolymarketQuoteResolver:
                 if best_bid > post_only_cap:
                     return post_only_cap, "best_bid_post_only_cap"
             return best_bid, "best_bid"
-        _ = (best_ask, midpoint)
+        if best_ask is not None:
+            tick = float(_normalize_tick_size_decimal(tick_size))
+            post_only_price = best_ask - tick
+            if post_only_price > 0:
+                return post_only_price, "best_ask_post_only_cap"
+        _ = midpoint
         return None, "unavailable"
 
     @staticmethod

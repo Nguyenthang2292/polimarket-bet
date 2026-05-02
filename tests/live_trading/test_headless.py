@@ -17,6 +17,7 @@ from src.live_trading.headless import (
     _build_live_command_handlers,
     _drain_bus_loop,
     _resolve_gemini_key_string,
+    _resolve_take_profit_runtime_config,
     _telegram_command_listener_enabled,
     _validate_env,
 )
@@ -131,6 +132,47 @@ def test_validate_env_accepts_legacy_gemini_text_api_keys(monkeypatch: pytest.Mo
     monkeypatch.setenv("GEMINI_TEXT_API_KEYS", "k1,k2")
 
     _validate_env()
+
+
+def test_resolve_take_profit_runtime_config_prefers_control_store(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "tp_pos_enabled", False)
+    monkeypatch.setattr(settings, "tp_pos_target_pct", 10.0)
+    monkeypatch.setattr(settings, "tp_pos_slippage_pct", 2.0)
+    monkeypatch.setattr(settings, "tp_pos_scan_interval_sec", 5)
+    monkeypatch.setattr(settings, "tp_pos_retry_max", 3)
+    monkeypatch.setattr(settings, "tp_pos_retry_backoff_sec", 1.0)
+    monkeypatch.setattr(settings, "tp_pos_fast_scan_interval_ms", 250)
+    monkeypatch.setattr(settings, "tp_pos_degraded_alert_sec", 60.0)
+    monkeypatch.setattr(settings, "tp_pos_allow_stale_quote_close", True)
+
+    import src.live_trading.headless as h
+
+    payload = {
+        "tp_pos_enabled": True,
+        "tp_pos_target_pct": 88.0,
+        "tp_pos_slippage_pct": 1.5,
+        "tp_pos_scan_interval_sec": 9,
+        "tp_pos_retry_max": 4,
+        "tp_pos_retry_backoff_sec": 2.5,
+        "tp_pos_fast_scan_interval_ms": 300,
+        "tp_pos_degraded_alert_sec": 120.0,
+        "tp_pos_allow_stale_quote_close": False,
+    }
+
+    with patch.object(h, "_load_control_config_payload", return_value=payload):
+        config = h._resolve_take_profit_runtime_config()
+
+    assert config["enabled"] is True
+    assert config["target_pct"] == 88.0
+    assert config["slippage_pct"] == 1.5
+    assert config["scan_interval_sec"] == 9
+    assert config["retry_max"] == 4
+    assert config["retry_backoff_sec"] == 2.5
+    assert config["fast_scan_interval_ms"] == 300
+    assert config["degraded_alert_sec"] == 120.0
+    assert config["allow_stale_quote_close"] is False
+    assert settings.tp_pos_enabled is True
+    assert settings.tp_pos_target_pct == 88.0
 
 
 def test_telegram_command_listener_enabled_defaults_true(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -455,3 +497,62 @@ def test_main_sends_startup_failure_alert_when_bootstrap_fails() -> None:
         notifier.flush.assert_called_once()
 
     asyncio.run(_run())
+
+
+def test_main_wires_tp_service_into_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
+    for key in _REQUIRED_KEYS:
+        monkeypatch.setenv(key, "dummy")
+    monkeypatch.setenv("GEMINI_TEXT_API_KEY", "single")
+
+    mock_runtime = MagicMock()
+    runtime_ctor = MagicMock(return_value=mock_runtime)
+    enrichment_service = MagicMock()
+    enrichment_service.astart = AsyncMock()
+    enrichment_service.aclose = AsyncMock()
+    open_orders_fetcher = MagicMock()
+    mock_tp_service = MagicMock()
+
+    tp_config = {
+        "enabled": True,
+        "target_pct": 15.0,
+        "slippage_pct": 1.0,
+        "scan_interval_sec": 5,
+        "retry_max": 3,
+        "retry_backoff_sec": 1.0,
+        "fast_scan_interval_ms": 250,
+        "degraded_alert_sec": 60.0,
+        "allow_stale_quote_close": True,
+    }
+
+    async def _run() -> None:
+        import src.live_trading.headless as h
+
+        stop_event = asyncio.Event()
+        stop_event.set()
+
+        with (
+            patch.object(h, "_build_enrichment_service", return_value=enrichment_service),
+            patch.object(h, "_build_dynamo_reader", return_value=None),
+            patch.object(h, "_build_open_orders_fetcher", return_value=open_orders_fetcher),
+            patch.object(h, "_resolve_take_profit_runtime_config", return_value=tp_config),
+            patch.object(h, "_install_signal_handlers"),
+            patch.object(h.asyncio, "Event", side_effect=[stop_event]),
+            patch("src.execution.trades_reader.TradesReader.from_open_orders_fetcher", return_value=object()),
+            patch("src.execution.positions_api_provider.PositionsApiProvider", return_value=object()),
+            patch("src.execution.clob_client.CLOBClient", return_value=object()),
+            patch("src.execution.order_builder.SignedOrderBuilder", return_value=object()),
+            patch("src.execution.market_close_executor.MarketCloseExecutor", return_value=object()),
+            patch("src.execution.position_take_profit_service.PositionTakeProfitService", return_value=mock_tp_service),
+            patch("src.live_trading.runtime.LiveTradingRuntime", runtime_ctor),
+        ):
+            await h.main()
+
+    asyncio.run(_run())
+
+    mock_tp_service.apply_config.assert_called_once_with(tp_config)
+    mock_tp_service.set_scan_enabled.assert_called_once_with(True)
+    assert runtime_ctor.call_count == 1
+    assert runtime_ctor.call_args.kwargs["tp_cancelling"] is mock_tp_service.is_market_cancelling
+    mock_runtime.start.assert_called_once()
+    mock_runtime.set_scan_enabled.assert_called_once_with(True)
+    assert mock_tp_service.shutdown.call_count == 1

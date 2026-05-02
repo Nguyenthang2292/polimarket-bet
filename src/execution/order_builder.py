@@ -1,13 +1,13 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, is_dataclass
 from decimal import Decimal, ROUND_DOWN
 from typing import Any, Literal, cast
 
-from py_clob_client.client import ClobClient  # type: ignore
-from py_clob_client.clob_types import ApiCreds, OrderArgs, PartialCreateOrderOptions, RoundConfig  # type: ignore
-from py_clob_client.order_builder import builder as sdk_order_builder_module  # type: ignore
-from py_clob_client.order_builder.constants import BUY, SELL  # type: ignore
+from py_clob_client_v2.client import ClobClient  # type: ignore
+from py_clob_client_v2.clob_types import ApiCreds, OrderArgs, PartialCreateOrderOptions, RoundConfig  # type: ignore
+from py_clob_client_v2.order_builder import builder as sdk_order_builder_module  # type: ignore
+from py_clob_client_v2.order_builder.constants import BUY, SELL  # type: ignore
 import structlog
 
 logger = structlog.get_logger()
@@ -31,7 +31,7 @@ TickSizeLiteral = Literal["0.1", "0.01", "0.001", "0.0001"]
 
 
 class SignedOrderBuilder:
-    """Build signed EIP-712 orders using py-clob-client."""
+    """Build signed EIP-712 orders using py-clob-client-v2."""
 
     def __init__(
         self,
@@ -62,7 +62,7 @@ class SignedOrderBuilder:
 
     @staticmethod
     def _apply_sdk_rounding_compat_patch() -> None:
-        """Install rounding adaptation for py-clob-client.
+        """Install rounding adaptation for py-clob-client-v2.
 
         CLOB validates BUY amount precision as size=shares and amount=notional.
         Some older SDK builds can ship inverted RoundConfig values; normalize the
@@ -126,14 +126,18 @@ class SignedOrderBuilder:
 
     @staticmethod
     def coerce_round_config_for_side(round_config: RoundConfig, side: str) -> RoundConfig:
-        _ = side
-        size_precision = min(int(round_config.size), int(round_config.amount))
-        amount_precision = max(int(round_config.size), int(round_config.amount))
-        return RoundConfig(
-            price=int(round_config.price),
-            size=size_precision,
-            amount=amount_precision,
-        )
+        size_val = int(round_config.size)
+        amount_val = int(round_config.amount)
+        high = max(size_val, amount_val)
+        low = min(size_val, amount_val)
+        normalized = side.strip().upper()
+        if normalized in ("BUY", "YES", "NO", "DOWN"):
+            # BUY: shares (size) need high precision; notional (amount) needs low.
+            return RoundConfig(price=int(round_config.price), size=high, amount=low)
+        if normalized == "SELL":
+            # SELL: shares output (size) needs low precision; notional (amount) needs high.
+            return RoundConfig(price=int(round_config.price), size=low, amount=high)
+        return round_config
 
     def build_limit_order(self, request: LimitOrderRequest) -> dict[str, Any]:
         if request.price <= 0:
@@ -164,8 +168,6 @@ class SignedOrderBuilder:
 
         if "signature" not in signed_order:
             raise OrderBuilderError("SDK returned unsigned order payload.")
-        if "feeRateBps" not in signed_order:
-            raise OrderBuilderError("SDK order payload missing feeRateBps.")
 
         return signed_order
 
@@ -198,6 +200,9 @@ class SignedOrderBuilder:
     def _normalize_signed_order(signed_order: object) -> dict[str, Any]:
         if isinstance(signed_order, dict):
             return cast(dict[str, Any], signed_order)
+
+        if is_dataclass(signed_order) and not isinstance(signed_order, type):
+            return cast(dict[str, Any], asdict(signed_order))
 
         dict_method = getattr(signed_order, "dict", None)
         if callable(dict_method):
