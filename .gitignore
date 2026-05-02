@@ -34,3 +34,6 @@ models/btc_ml/
 
 # Small PDF AWS local config
 small_pdf_helpers/aws/aws_config.json
+
+# Local deployment archives
+headless.tar.gz
