@@ -361,9 +361,13 @@ class WebSessionManager:
 
     async def start_new_conversation(self) -> None:
         page = await self.get_page()
+        if self.provider == "gemini" and "gemini.google.com" in page.url.lower():
+            await self.ensure_auth()
+            return
+        wait_until = "commit" if self.provider == "gemini" else "domcontentloaded"
         await page.goto(
             self.base_url if self.provider == "grok" else f"{self.base_url.rstrip('/')}/app",
-            wait_until="domcontentloaded",
+            wait_until=wait_until,
             timeout=_navigation_timeout_ms(),
         )
         await self.ensure_auth()

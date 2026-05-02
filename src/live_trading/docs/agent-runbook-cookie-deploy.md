@@ -316,10 +316,32 @@ REMOTE
 
 ## Step 4: Redeploy & Verify
 
-### 4A: Rebuild and deploy Docker image
+> **Choose the right deploy path before continuing:**
+>
+> | What changed? | Use which step? |
+> |---|---|
+> | Only `src/` Python files or `control_config.yaml` | **Step 4A-fast** |
+> | `requirements-headless.txt`, `Dockerfile.headless`, or entrypoint | **Step 4A (full)** |
+
+### 4A-fast: Fast code deploy (src/ changes only)
+
+Rsyncs only the changed source files to EC2 and restarts the container. No image
+rebuild or upload required. Typical transfer is a few KB; completes in under 30 seconds.
 
 ```bash
-# Build locally
+bash scripts/fast_deploy.sh
+```
+
+After this completes, skip Step 4A and continue from **Step 4B** to verify.
+
+### 4A: Full rebuild and deploy (deps or Dockerfile changes)
+
+Use this only when `requirements-headless.txt`, `Dockerfile.headless`, or the
+entrypoint script changed. `src/` is no longer baked into the image — it is
+bind-mounted from the EC2 host by `deploy_headless.sh`.
+
+```bash
+# Build locally (src/ is NOT copied into the image)
 docker build -f Dockerfile.headless -t headless:latest .
 docker save headless:latest | gzip > headless.tar.gz
 
@@ -329,6 +351,10 @@ scp -i "$EC2_SSH_KEY" headless.tar.gz "$EC2_TARGET:$APP_DIR/headless.tar.gz"
 # Deploy on EC2 (stops old container, loads new image, starts fresh)
 ssh -i "$EC2_SSH_KEY" "$EC2_TARGET" "bash $APP_DIR/deploy_headless.sh"
 ```
+
+> **One-time migration note:** The first time you run Step 4A after adopting this
+> workflow, the new base image (without `COPY src/`) must be uploaded once (~550 MB).
+> All subsequent code-only changes use Step 4A-fast.
 
 ### 4B: Verify container is running
 
@@ -476,8 +502,11 @@ python tools/headless_web_smoke.py --provider grok --headed --timeout-sec 180 --
 python tools/headless_web_smoke.py --provider gemini --headed --timeout-sec 180 --delete-new-conversation
 ```
 
-5. Rebuild, deploy again, then repeat Step 4B through Step 4G on EC2.
-6. Do not mark ready-production until every local issue is fixed and the EC2
+5. Deploy the fix:
+   - If only `src/` files changed → use **Step 4A-fast** (`bash scripts/fast_deploy.sh`)
+   - If a new Python package was added → use **Step 4A** (full rebuild + upload)
+6. Repeat Step 4B through Step 4G on EC2.
+7. Do not mark ready-production until every local issue is fixed and the EC2
    verification loop passes end to end.
 
 ---

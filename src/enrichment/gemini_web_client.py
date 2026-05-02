@@ -37,18 +37,36 @@ _GEMINI_SEARCH_CONTROL_SELECTORS = (
 )
 
 _GEMINI_INPUT_SELECTORS = (
+    "rich-textarea .ql-editor",
+    "rich-textarea div[contenteditable='true']",
     ".ql-editor",
+    "textarea",
+    "[aria-label*='Enter a prompt']",
+    "[aria-label*='Message Gemini']",
     "div[contenteditable='true'][role='textbox']",
     "div[contenteditable='true']",
     "[role='textbox']",
 )
 
 _GEMINI_SEND_SELECTORS = (
+    "button[aria-label*='Send message']",
     "button[aria-label*='Send']",
+    "button[aria-label*='Submit']",
     "button[aria-label*='Gửi']",
+    "button[data-testid*='send']",
+    "button:has-text('Send')",
     "button.send-button",
     "button[type='submit']",
 )
+
+
+_INPUT_ACTION_TIMEOUT_MS = 2_000
+_SEND_ACTION_TIMEOUT_MS = 2_000
+_RESPONSE_TEXT_TIMEOUT_MS = 1_000
+_MAX_RESPONSE_CANDIDATES_PER_SELECTOR = 8
+_SEARCH_CONTROL_TIMEOUT_SEC = 10.0
+_READ_BODY_TIMEOUT_SEC = 15.0
+_SUBMIT_PROMPT_TIMEOUT_SEC = 35.0
 
 
 class GeminiWebClient:
@@ -147,18 +165,58 @@ class GeminiWebClient:
 
     async def _complete_web(self, prompt: str, use_search: bool = False) -> str:
         page = await self.session_manager.get_page()
-        await self.session_manager.start_new_conversation()
+        logger.info(
+            "gemini_web_client.web_complete_started",
+            prompt_chars=len(prompt),
+            use_search=use_search,
+        )
+        # Gemini's SPA can hang when the already-authenticated app page is
+        # navigated back to /app before every prompt. Startup has already
+        # verified auth, so reuse the current app page for browser completions.
 
-        if use_search and not await self._enable_search_control_if_available(page):
+        search_enabled = True
+        if use_search:
+            try:
+                search_enabled = await self._run_stage(
+                    "enable_search_control",
+                    self._enable_search_control_if_available(page),
+                    timeout_sec=_SEARCH_CONTROL_TIMEOUT_SEC,
+                )
+            except GeminiAPIError as exc:
+                logger.warning(
+                    "gemini_web_client.search_control_unavailable",
+                    error=str(exc),
+                )
+                search_enabled = False
+        if use_search and not search_enabled:
             prompt += "\n\nInstructions: Use Google Search to provide up-to-date information."
 
-        before = await page.locator("body").inner_text(timeout=10_000)
-        await self._submit_prompt(page, prompt)
+        before = await self._run_stage(
+            "read_body_before_submit",
+            page.locator("body").inner_text(timeout=10_000),
+            timeout_sec=_READ_BODY_TIMEOUT_SEC,
+        )
+        await self._run_stage(
+            "submit_prompt",
+            self._submit_prompt(page, prompt),
+            timeout_sec=_SUBMIT_PROMPT_TIMEOUT_SEC,
+        )
 
         last_response = await self._wait_for_response(page, before=before, prompt=prompt)
         
         await self.session_manager.maybe_cleanup()
         return last_response
+
+    async def _run_stage(self, stage: str, awaitable: Awaitable[Any], *, timeout_sec: float) -> Any:
+        try:
+            return await asyncio.wait_for(awaitable, timeout=timeout_sec)
+        except TimeoutError as exc:
+            logger.error(
+                "gemini_web_client.stage_timeout",
+                stage=stage,
+                timeout_sec=timeout_sec,
+            )
+            raise GeminiAPIError(f"Timed out during Gemini {stage} after {timeout_sec}s") from exc
 
     async def _submit_prompt(self, page: Any, prompt: str) -> None:
         last_error: Exception | None = None
@@ -166,11 +224,11 @@ class GeminiWebClient:
             try:
                 fill = getattr(page, "fill", None)
                 if callable(fill):
-                    await fill(selector, prompt)
+                    await fill(selector, prompt, timeout=_INPUT_ACTION_TIMEOUT_MS)
                     break
                 editor = page.locator(selector).last
-                await editor.click(timeout=10_000)
-                await editor.fill(prompt, timeout=10_000)
+                await editor.click(timeout=_INPUT_ACTION_TIMEOUT_MS)
+                await editor.fill(prompt, timeout=_INPUT_ACTION_TIMEOUT_MS)
                 break
             except Exception as exc:
                 last_error = exc
@@ -180,14 +238,19 @@ class GeminiWebClient:
         for selector in _GEMINI_SEND_SELECTORS:
             try:
                 button = page.locator(selector).last
-                await button.wait_for(state="visible", timeout=5_000)
+                await button.wait_for(state="visible", timeout=_SEND_ACTION_TIMEOUT_MS)
                 disabled = await button.get_attribute("disabled")
                 aria_disabled = await button.get_attribute("aria-disabled")
                 if disabled is None and aria_disabled != "true":
-                    await button.click(timeout=5_000)
+                    await button.click(timeout=_SEND_ACTION_TIMEOUT_MS)
                     return
             except Exception:
                 continue
+        try:
+            await page.keyboard.press("Control+Enter")
+            return
+        except Exception:
+            pass
         await page.keyboard.press("Enter")
 
     async def _wait_for_response(self, page: Any, *, before: str, prompt: str) -> str:
@@ -221,6 +284,11 @@ class GeminiWebClient:
                 pass
         if last_response and not extraction_prompt:
             return last_response
+        logger.warning(
+            "gemini_web_client.response_timeout",
+            last_body_chars=len(last_body),
+            last_response_chars=len(last_response),
+        )
         raise GeminiAPIError(f"Timed out waiting for Gemini response. Last body chars={len(last_body)}")
 
     async def _enable_search_control_if_available(self, page: Any) -> bool:
@@ -245,8 +313,16 @@ class GeminiWebClient:
                 responses = await page.locator(selector).all()
             except Exception:
                 continue
-            for response in reversed(responses):
-                text = (await response.inner_text()).strip()
+            for response in reversed(responses[-_MAX_RESPONSE_CANDIDATES_PER_SELECTOR:]):
+                try:
+                    text = (await response.inner_text(timeout=_RESPONSE_TEXT_TIMEOUT_MS)).strip()
+                except Exception as exc:
+                    logger.debug(
+                        "gemini_web_client.response_candidate_unreadable",
+                        selector=selector,
+                        error=str(exc),
+                    )
+                    continue
                 if _is_usable_response(text, prompt):
                     return text
         if before:

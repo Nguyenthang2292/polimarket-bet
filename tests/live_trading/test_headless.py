@@ -257,6 +257,7 @@ def test_build_enrichment_service_browser_mode_without_fallback(monkeypatch: pyt
     )
     assert mocks.DataGatherer.call_args.kwargs["grok_client"] is mocks.grok_web
     assert mocks.DataGatherer.call_args.kwargs["gemini_client"] is mocks.gemini_web
+    assert mocks.DataGatherer.call_args.kwargs["gemini_search_timeout_sec"] == 210.0
     assert mocks.DataGatherer.call_args.kwargs["grok_fallback_fail_fast"] is True
     assert mocks.DataGatherer.call_args.kwargs["gemini_search_fail_fast"] is True
     assert mocks.SignalExtractor.call_args.kwargs["gemini_client"] is mocks.gemini_web
@@ -278,6 +279,22 @@ def test_build_enrichment_service_browser_mode_respects_grok_extract_timeout(
         _build_enrichment_service()
 
     assert mocks.DualSignalExtractor.call_args.kwargs["grok_extract_timeout_sec"] == 240.0
+
+
+def test_build_enrichment_service_browser_mode_respects_gemini_search_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("USE_HEADLESS_GROK", "true")
+    monkeypatch.setenv("USE_HEADLESS_GEMINI", "true")
+    monkeypatch.setenv("GROK_API_FALLBACK_ENABLED", "false")
+    monkeypatch.setenv("GEMINI_API_FALLBACK_ENABLED", "false")
+    monkeypatch.setenv("GEMINI_SEARCH_TIMEOUT_SEC", "240")
+
+    stack, mocks = _factory_patch_context()
+    with stack:
+        _build_enrichment_service()
+
+    assert mocks.DataGatherer.call_args.kwargs["gemini_search_timeout_sec"] == 240.0
 
 
 def test_build_enrichment_service_browser_mode_ignores_api_fallbacks(monkeypatch: pytest.MonkeyPatch) -> None:

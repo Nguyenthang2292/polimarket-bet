@@ -144,6 +144,23 @@ def _resolve_grok_extract_timeout_sec() -> float | None:
     return 45.0
 
 
+def _resolve_gemini_search_timeout_sec() -> float | None:
+    raw = str(os.getenv("GEMINI_SEARCH_TIMEOUT_SEC", "")).strip()
+    if raw:
+        try:
+            value = float(raw)
+        except ValueError:
+            value = 0.0
+        return value if value > 0 else None
+    if _use_headless_gemini():
+        # Browser-backed Gemini has separate navigation, composer, response, and
+        # cleanup stages. Keep the outer DataGatherer budget larger than the
+        # web-client response timeout so the client can emit stage-specific
+        # failures instead of being cancelled at exactly 150s.
+        return max(_float_env("WEB_CLIENT_TIMEOUT_SEC", 90.0) + 120.0, 210.0)
+    return None
+
+
 def _validate_env() -> None:
     # 1. Polymarket keys are always required
     missing_poly = [key for key in _POLYMARKET_REQUIRED_KEYS if not str(os.getenv(key, "")).strip()]
@@ -345,6 +362,7 @@ def _build_enrichment_service():
         serp_min_results_for_primary=settings.serpapi_min_results_for_primary,
         serp_min_relevance_for_primary=settings.serpapi_min_relevance_for_primary,
         provider_circuit=provider_circuit,
+        gemini_search_timeout_sec=_resolve_gemini_search_timeout_sec(),
         gemini_search_fail_fast=_use_headless_gemini(),
         grok_fallback_fail_fast=_use_headless_grok(),
     )

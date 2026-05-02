@@ -243,6 +243,47 @@ async def test_cleanup_timeout_does_not_fail_request() -> None:
 
 
 @pytest.mark.asyncio
+async def test_start_new_conversation_reuses_existing_gemini_app_page() -> None:
+    manager = WebSessionManager(provider="gemini", base_url="https://gemini.google.com")
+    page = _page_with_visible_selectors(set(), url="https://gemini.google.com/app")
+    manager._page = page
+
+    await manager.start_new_conversation()
+
+    page.goto.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_start_new_conversation_uses_commit_navigation_for_gemini_when_offsite() -> None:
+    manager = WebSessionManager(provider="gemini", base_url="https://gemini.google.com")
+    page = _page_with_visible_selectors(set(), url="about:blank")
+    manager._page = page
+
+    await manager.start_new_conversation()
+
+    page.goto.assert_awaited_once_with(
+        "https://gemini.google.com/app",
+        wait_until="commit",
+        timeout=60000,
+    )
+
+
+@pytest.mark.asyncio
+async def test_start_new_conversation_keeps_domcontentloaded_for_grok() -> None:
+    manager = WebSessionManager(provider="grok", base_url="https://grok.com")
+    page = _page_with_visible_selectors(set(), url="https://grok.com")
+    manager._page = page
+
+    await manager.start_new_conversation()
+
+    page.goto.assert_awaited_once_with(
+        "https://grok.com",
+        wait_until="domcontentloaded",
+        timeout=60000,
+    )
+
+
+@pytest.mark.asyncio
 async def test_conversation_rows_uses_first_matching_provider_selector() -> None:
     manager = WebSessionManager(provider="gemini", base_url="https://gemini.google.com")
     page = MagicMock()

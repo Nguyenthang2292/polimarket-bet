@@ -9,6 +9,8 @@ IMAGE_TAG="${HEADLESS_IMAGE_TAG:-headless:latest}"
 STARTUP_TIMEOUT_SEC="${HEADLESS_STARTUP_TIMEOUT_SEC:-30}"
 HOST_COOKIES_DIR="${HEADLESS_COOKIES_DIR:-$APP_DIR/.cookies}"
 HOST_BROWSER_PROFILES_DIR="${HEADLESS_BROWSER_PROFILES_DIR:-$APP_DIR/browser-profiles}"
+HOST_SRC_DIR="${HEADLESS_SRC_DIR:-$APP_DIR/src}"
+HOST_CONFIG_FILE="${HEADLESS_CONFIG_FILE:-$APP_DIR/control_config.yaml}"
 CONTAINER_COOKIES_DIR="${HEADLESS_CONTAINER_COOKIES_DIR:-/app/.cookies}"
 CONTAINER_BROWSER_PROFILES_DIR="${HEADLESS_CONTAINER_BROWSER_PROFILES_DIR:-/app/browser-profiles}"
 GROK_PROFILE_DIR="${GROK_PROFILE_DIR:-$CONTAINER_BROWSER_PROFILES_DIR/grok}"
@@ -33,7 +35,8 @@ mkdir -p \
   "$APP_DIR" \
   "$HOST_COOKIES_DIR" \
   "$HOST_BROWSER_PROFILES_DIR/grok" \
-  "$HOST_BROWSER_PROFILES_DIR/gemini"
+  "$HOST_BROWSER_PROFILES_DIR/gemini" \
+  "$HOST_SRC_DIR"
 chmod 700 "$HOST_COOKIES_DIR" "$HOST_BROWSER_PROFILES_DIR" "$HOST_BROWSER_PROFILES_DIR/grok" "$HOST_BROWSER_PROFILES_DIR/gemini" 2>/dev/null || true
 find "$HOST_BROWSER_PROFILES_DIR/grok" "$HOST_BROWSER_PROFILES_DIR/gemini" \
   \( -name "SingletonLock" -o -name "SingletonCookie" -o -name "SingletonSocket" \) -delete 2>/dev/null || true
@@ -52,6 +55,8 @@ docker_run_headless() {
     --mount "type=bind,source=$HOST_COOKIES_DIR,target=$CONTAINER_COOKIES_DIR" \
     --mount "type=bind,source=$HOST_BROWSER_PROFILES_DIR/grok,target=$GROK_PROFILE_DIR" \
     --mount "type=bind,source=$HOST_BROWSER_PROFILES_DIR/gemini,target=$GEMINI_PROFILE_DIR" \
+    --mount "type=bind,source=$HOST_SRC_DIR,target=/app/src" \
+    --mount "type=bind,source=$HOST_CONFIG_FILE,target=/app/control_config.yaml" \
     --log-opt max-size=10m \
     --log-opt max-file=3 \
     "$image" >"$output_path"
@@ -70,6 +75,8 @@ echo "[deploy] starting container: $CONTAINER_NAME"
 echo "[deploy] cookies mount: $HOST_COOKIES_DIR -> $CONTAINER_COOKIES_DIR"
 echo "[deploy] grok profile mount: $HOST_BROWSER_PROFILES_DIR/grok -> $GROK_PROFILE_DIR"
 echo "[deploy] gemini profile mount: $HOST_BROWSER_PROFILES_DIR/gemini -> $GEMINI_PROFILE_DIR"
+echo "[deploy] src mount: $HOST_SRC_DIR -> /app/src"
+echo "[deploy] config mount: $HOST_CONFIG_FILE -> /app/control_config.yaml"
 docker_run_headless "$IMAGE_TAG" /tmp/headless-container-id.txt
 
 container_id="$(cat /tmp/headless-container-id.txt)"
