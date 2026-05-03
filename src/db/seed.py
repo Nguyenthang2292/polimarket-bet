@@ -51,7 +51,7 @@ PROFILES = [
     RiskProfileConfig(
         name="aggressive",
         max_loss_day_pct=10.0,
-        max_stake_trade_pct=7.0,
+        max_stake_trade_pct=30.0,
         max_open_positions=15,
         kelly_fraction=0.75,
         kelly_cap_pct=10.0,
@@ -66,6 +66,7 @@ def seed_risk_profiles(
     *,
     table: _DynamoTableProtocol | None = None,
     prefix: str | None = None,
+    force: bool = False,
 ) -> None:
     risk_table: _DynamoTableProtocol = table or cast(
         _DynamoTableProtocol,
@@ -86,16 +87,19 @@ def seed_risk_profiles(
             "martingale_max_exposure_pct": Decimal(str(profile.martingale_max_exposure_pct)),
             "martingale_strategy": profile.martingale_strategy or "CLASSIC",
         }
-        try:
-            risk_table.put_item(
-                Item=item,
-                ConditionExpression="attribute_not_exists(pk) AND attribute_not_exists(sk)",
-            )
-        except ClientError as exc:
-            response = cast(_ClientErrorResponse, getattr(exc, "response", {}))
-            error_code = response.get("Error", {}).get("Code", "")
-            if error_code != "ConditionalCheckFailedException":
-                raise
+        if force:
+            risk_table.put_item(Item=item)
+        else:
+            try:
+                risk_table.put_item(
+                    Item=item,
+                    ConditionExpression="attribute_not_exists(pk) AND attribute_not_exists(sk)",
+                )
+            except ClientError as exc:
+                response = cast(_ClientErrorResponse, getattr(exc, "response", {}))
+                error_code = response.get("Error", {}).get("Code", "")
+                if error_code != "ConditionalCheckFailedException":
+                    raise
 
 
 def bootstrap_database(prefix: str | None = None) -> list[str]:

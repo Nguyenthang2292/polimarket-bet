@@ -109,11 +109,15 @@ class TelegramBridge:
         self._dedupe_ttls: dict[str, float] = {}
         self._provider_circuit_alert_ttl_sec = max(float(provider_circuit_alert_ttl_sec), 1.0)
 
+        self._session_pnl_usdc: float = 0.0
+        self._session_pnl_reset_day: tuple[int, int] = (-1, -1)
+
     def attach(self, bus: AppEventBus) -> None:
         if self._attached:
             return
         bus.subscribe("LIVE_SIGNAL_EVENT", self.safe_on_signal)
         bus.subscribe("LIVE_STATUS", self.safe_on_status)
+        bus.subscribe("TP_POSITION_CLOSE_RESULT", self.safe_on_tp_close)
         self._attached = True
 
     def install_log_handler(self) -> None:
@@ -200,6 +204,93 @@ class TelegramBridge:
             error_text=error_text,
         )
         self._notifier.send_async(text, level="error" if level in {"error", "critical"} else "warning")
+
+    def safe_on_tp_close(self, payload: dict | None) -> None:
+        try:
+            self._on_tp_close(payload)
+        except Exception:
+            logging.getLogger(__name__).exception("headless.telegram_bridge_tp_close_handler_failed")
+
+    def _on_tp_close(self, payload: dict | None) -> None:
+        if not isinstance(payload, Mapping):
+            return
+        if not bool(payload.get("success")):
+            return
+
+        fill_price = self._as_float(payload.get("fill_price"))
+        fill_size = self._as_float(payload.get("fill_size"))
+        if fill_size <= 0:
+            return
+        cost_usdc = self._as_float(payload.get("cost_usdc"))
+        realized = fill_price * fill_size - cost_usdc
+        session_pnl = self._add_tp_pnl(realized)
+
+        text = self._format_tp_close(payload, realized_pnl=realized, session_pnl=session_pnl)
+        self._notifier.send_async(text, level="trade")
+
+    def _get_session_pnl(self) -> float:
+        t = time.gmtime()
+        today = (t.tm_year, t.tm_yday)
+        with self._lock:
+            if today != self._session_pnl_reset_day:
+                self._session_pnl_usdc = 0.0
+                self._session_pnl_reset_day = today
+            return self._session_pnl_usdc
+
+    def _add_tp_pnl(self, realized_pnl: float) -> float:
+        t = time.gmtime()
+        today = (t.tm_year, t.tm_yday)
+        with self._lock:
+            if today != self._session_pnl_reset_day:
+                self._session_pnl_usdc = 0.0
+                self._session_pnl_reset_day = today
+            self._session_pnl_usdc += realized_pnl
+            return self._session_pnl_usdc
+
+    def _format_tp_close(
+        self,
+        payload: Mapping[str, Any],
+        *,
+        realized_pnl: float,
+        session_pnl: float,
+    ) -> str:
+        market = str(payload.get("market") or "-")
+        outcome = str(payload.get("outcome") or "-")
+        fill_price = self._as_float(payload.get("fill_price"))
+        fill_size = self._as_float(payload.get("fill_size"))
+        tier_index = payload.get("tier_index")
+        total_tiers = payload.get("total_tiers")
+        partial_close_pct = payload.get("partial_close_pct")
+        remaining_qty = self._as_float(payload.get("remaining_qty"))
+        next_tier_at_pct = payload.get("next_tier_at_pct")
+
+        tier_label = (
+            f"{int(tier_index) + 1}/{int(total_tiers)}"
+            if tier_index is not None and total_tiers
+            else "?"
+        )
+
+        closed_pct_text = ""
+        if partial_close_pct is not None:
+            closed_pct_text = f" ({partial_close_pct:.0f}%)"
+
+        lines = [
+            f"💰 [PARTIAL TP] {market}",
+            f"Tier: {tier_label} | Outcome: {outcome}",
+            f"Closed:{closed_pct_text} {fill_size:.4f} shares @ ${fill_price:.4f}",
+            f"Realized: {self._format_signed_usdc(realized_pnl)}",
+        ]
+
+        if remaining_qty > 0:
+            lines.append(f"Remaining: ~{remaining_qty:.4f} shares")
+
+        if isinstance(next_tier_at_pct, str) and next_tier_at_pct == "trailing":
+            lines.append("Next tier: trailing stop")
+        elif isinstance(next_tier_at_pct, (int, float)):
+            lines.append(f"Next tier: +{next_tier_at_pct:.0f}% profit")
+
+        lines.append(f"📊 Session P&L today: {self._format_signed_usdc(session_pnl)}")
+        return "\n".join(lines)
 
     def _on_signal(self, payload: dict[str, Any] | None) -> None:
         if not isinstance(payload, Mapping):
@@ -505,6 +596,11 @@ class TelegramBridge:
             return float(value)
         except (TypeError, ValueError):
             return 0.0
+
+    @staticmethod
+    def _format_signed_usdc(value: float) -> str:
+        sign = "+" if value >= 0 else "-"
+        return f"{sign}${abs(value):.2f}"
 
     @staticmethod
     def _format_missing_sources(value: Any) -> str:

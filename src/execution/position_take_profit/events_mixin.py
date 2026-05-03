@@ -4,7 +4,12 @@ from datetime import datetime, timezone
 from typing import Any
 
 from src.execution.market_close_executor import PositionCloseResult
-from src.execution.position_take_profit.models import TokenRuntime as _TokenRuntime
+from src.execution.position_take_profit.models import (
+    FixedTierConfig,
+    TierConfig,
+    TokenRuntime as _TokenRuntime,
+    TrailingTierConfig,
+)
 from src.execution.wallet_position_provider import WalletPosition
 
 
@@ -18,6 +23,32 @@ class PositionTakeProfitEventsMixin:
         bus = self._event_bus
         if bus is None:
             return
+
+        total_tiers = len(self._parsed_tiers) if self._tiers_have_override() else 0
+        fill_size = self._as_float(result.fill_size)
+        remaining_qty = max(position.net_qty - fill_size, 0.0)
+
+        cost_usdc: float | None = None
+        avg_entry_price = self._as_float(position.avg_entry_price)
+        if fill_size > 0 and avg_entry_price > 0:
+            cost_usdc = fill_size * avg_entry_price
+        elif runtime.original_qty > 0 and fill_size > 0 and runtime.original_cost_usdc > 0:
+            # Use original cost (not position.cost_usdc which shrinks after partial closes)
+            cost_usdc = (fill_size / runtime.original_qty) * runtime.original_cost_usdc
+
+        partial_close_pct: float | None = None
+        if runtime.original_qty > 0 and fill_size > 0:
+            partial_close_pct = (fill_size / runtime.original_qty) * 100.0
+
+        next_tier_at_pct: str | float | None = None
+        tiers: list[TierConfig] = getattr(self, "_parsed_tiers", [])
+        if self._tiers_have_override() and runtime.tier_index + 1 < len(tiers):
+            next_cfg = tiers[runtime.tier_index + 1]
+            if isinstance(next_cfg, FixedTierConfig):
+                next_tier_at_pct = next_cfg.at_pct
+            elif isinstance(next_cfg, TrailingTierConfig):
+                next_tier_at_pct = "trailing"
+
         bus.publish(
             "TP_POSITION_CLOSE_RESULT",
             {
@@ -42,8 +73,21 @@ class PositionTakeProfitEventsMixin:
                 "t_full_fill": result.t_full_fill,
                 "stale_quote_used": bool(result.stale_quote_used),
                 "pending_age_sec": self._max_pending_age_seconds(datetime.now(timezone.utc)),
+                "tier_index": runtime.tier_index,
+                "total_tiers": total_tiers,
+                "partial_close_pct": partial_close_pct,
+                "remaining_qty": remaining_qty,
+                "next_tier_at_pct": next_tier_at_pct,
+                "cost_usdc": cost_usdc,
             },
         )
+
+    @staticmethod
+    def _as_float(value: Any) -> float:
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return 0.0
 
     def _publish_triggered(self: Any, position: WalletPosition, row: dict[str, Any], runtime: _TokenRuntime) -> None:
         bus = self._event_bus

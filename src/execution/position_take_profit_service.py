@@ -15,12 +15,15 @@ from src.execution.market_close_executor import MarketCloseExecutor, PositionClo
 from src.execution.position_take_profit.events_mixin import PositionTakeProfitEventsMixin
 from src.execution.position_take_profit.metrics_mixin import PositionTakeProfitMetricsMixin
 from src.execution.position_take_profit.rows_mixin import PositionTakeProfitRowsMixin
+from src.execution.position_take_profit.tiers_mixin import PartialTpTiersMixin
 from src.execution.position_take_profit import utils as _tp_utils
 from src.execution.position_take_profit.models import (
+    DEFAULT_TP_TIERS,
     ExecutionOutcome as _ExecutionOutcome,
     ExecutionRequest as _ExecutionRequest,
     LatencySample as _LatencySample,
     TokenRuntime as _TokenRuntime,
+    TrailingTierConfig,
 )
 from src.execution.wallet_position_provider import WalletPosition, WalletPositionProvider
 from src.gui.event_bus import AppEventBus
@@ -35,6 +38,7 @@ class PositionTakeProfitService(
     PositionTakeProfitRowsMixin,
     PositionTakeProfitMetricsMixin,
     PositionTakeProfitEventsMixin,
+    PartialTpTiersMixin,
 ):
     """Position-level TP scanner for live wallet positions.
 
@@ -103,6 +107,8 @@ class PositionTakeProfitService(
         self._stale_trigger_count = 0
         self._skip_reason_count: dict[str, int] = {}
         self._latency_samples_by_cycle: dict[str, _LatencySample] = {}
+
+        self.__init_tiers__()
 
         self.apply_config(
             enabled=enabled,
@@ -291,6 +297,17 @@ class PositionTakeProfitService(
                 max_retries=self._retry_max,
                 retry_backoff_sec=self._retry_backoff_sec,
             )
+
+        if "tp_tiers" in data:
+            try:
+                self._parsed_tiers = self._load_tiers_from_payload(data)
+                self._tiers_active = True
+            except ValueError as exc:
+                logger.warning("tp_position.invalid_tiers_config", error=str(exc))
+                # Revert to defaults rather than keeping a partially-broken state
+                self._parsed_tiers = list(DEFAULT_TP_TIERS)
+                self._tiers_active = True
+
         self._wake_event.set()
 
     def _loop(self) -> None:
@@ -334,7 +351,12 @@ class PositionTakeProfitService(
 
             self._set_cancelling_token(request.token_id, True, request.position.market_id)
             try:
-                result = self._execute_close(request.position, request.idempotency_key, request.stale_quote_used)
+                result = self._execute_close(
+                    request.position,
+                    request.idempotency_key,
+                    request.stale_quote_used,
+                    override_qty=request.override_qty,
+                )
             finally:
                 self._set_cancelling_token(request.token_id, False, request.position.market_id)
 
@@ -553,11 +575,17 @@ class PositionTakeProfitService(
                         position=position,
                         idempotency_key=runtime.idempotency_key,
                         stale_quote_used=runtime.stale_quote_used,
+                        override_qty=row.get("partial_close_qty"),
                     )
                 )
                 continue
 
-            result = self._execute_close(position, runtime.idempotency_key, runtime.stale_quote_used)
+            result = self._execute_close(
+                position,
+                runtime.idempotency_key,
+                runtime.stale_quote_used,
+                override_qty=row.get("partial_close_qty"),
+            )
             self._handle_execution_outcome(
                 _ExecutionOutcome(
                     token_id=token_id,
@@ -574,6 +602,7 @@ class PositionTakeProfitService(
         position: WalletPosition,
         idempotency_key: str | None,
         stale_quote_used: bool,
+        override_qty: float | None = None,
     ) -> PositionCloseResult:
         executor = self._close_executor
         if executor is None:
@@ -591,6 +620,7 @@ class PositionTakeProfitService(
                     position,
                     idempotency_key=idempotency_key,
                     stale_quote_used=stale_quote_used,
+                    override_qty=override_qty,
                 )
             )
         except Exception as exc:
@@ -650,7 +680,18 @@ class PositionTakeProfitService(
         self._record_latency_sample(runtime, result, outcome.completed_at)
 
         if result.success:
-            runtime.state = "DONE"
+            tiers = self._parsed_tiers
+            if self._tiers_have_override() and runtime.tier_index < len(tiers):
+                runtime.tiers_done += 1
+                runtime.tier_index += 1
+                runtime.peak_pnl_pct = None if not runtime.trailing_active else runtime.peak_pnl_pct
+                if runtime.tier_index < len(tiers):
+                    runtime.trailing_active = isinstance(tiers[runtime.tier_index], TrailingTierConfig)
+                else:
+                    runtime.trailing_active = False
+                runtime.state = "IDLE"
+            else:
+                runtime.state = "DONE"
             runtime.last_error = ""
             runtime.first_failure_at = None
             runtime.next_attempt_at = None

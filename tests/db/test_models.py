@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 from moto import mock_aws
 from typing import Any, cast
 
@@ -46,3 +48,32 @@ def test_seed_risk_profiles_idempotent() -> None:
     items = table.scan()["Items"]
     assert len(items) == 3
     assert {item["sk"] for item in items} == {"light", "balanced", "aggressive"}
+
+
+@mock_aws
+def test_seed_risk_profiles_force_overwrites_stale_value() -> None:
+    client = get_dynamodb_client()
+    resource = get_dynamodb_resource()
+    ensure_tables_exist(client=client, prefix="test-bot")
+    table = get_table("risk_profile_configs", resource=resource, prefix="test-bot")
+
+    seed_risk_profiles(table=table)
+
+    # Simulate stale DynamoDB record (old 7% value)
+    table.update_item(
+        Key={"pk": "RISK_PROFILE", "sk": "aggressive"},
+        UpdateExpression="SET max_stake_trade_pct = :v",
+        ExpressionAttributeValues={":v": Decimal("7.0")},
+    )
+    stale = table.get_item(Key={"pk": "RISK_PROFILE", "sk": "aggressive"})["Item"]
+    assert float(stale["max_stake_trade_pct"]) == 7.0
+
+    # Normal seed does NOT overwrite existing record
+    seed_risk_profiles(table=table)
+    unchanged = table.get_item(Key={"pk": "RISK_PROFILE", "sk": "aggressive"})["Item"]
+    assert float(unchanged["max_stake_trade_pct"]) == 7.0
+
+    # force=True overwrites with canonical 30%
+    seed_risk_profiles(table=table, force=True)
+    updated = table.get_item(Key={"pk": "RISK_PROFILE", "sk": "aggressive"})["Item"]
+    assert float(updated["max_stake_trade_pct"]) == 30.0

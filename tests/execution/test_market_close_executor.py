@@ -98,6 +98,28 @@ async def test_close_position_cancels_active_orders_before_submit() -> None:
 
 
 @pytest.mark.asyncio
+async def test_close_position_respects_override_qty() -> None:
+    order_builder = StubOrderBuilder()
+    clob_client = StubCLOBClient(
+        responses=[
+            OrderResult(order_id="ord-partial", success=True, status="MATCHED", fill_price=0.6, fill_size=3.0),
+        ],
+    )
+    executor = MarketCloseExecutor(
+        clob_client=clob_client,  # type: ignore[arg-type]
+        order_builder=order_builder,  # type: ignore[arg-type]
+        max_retries=1,
+        pre_close_settle_sec=0.0,
+    )
+
+    result = await executor.close_position(_position(), override_qty=3.0)
+
+    assert result.success is True
+    assert result.fill_size == 3.0
+    assert float(getattr(order_builder.requests[0], "size")) == pytest.approx(3.0, abs=1e-9)
+
+
+@pytest.mark.asyncio
 async def test_close_position_uses_progressive_fok_and_stops_on_success() -> None:
     order_builder = StubOrderBuilder()
     clob_client = StubCLOBClient(

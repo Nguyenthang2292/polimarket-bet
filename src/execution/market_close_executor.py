@@ -105,9 +105,10 @@ class MarketCloseExecutor:
         *,
         idempotency_key: str | None = None,
         stale_quote_used: bool = False,
+        override_qty: float | None = None,
     ) -> PositionCloseResult:
         token_id = str(position.token_id or "").strip()
-        qty = float(position.net_qty or 0.0)
+        qty = float(override_qty) if override_qty is not None else float(position.net_qty or 0.0)
         if not token_id:
             return PositionCloseResult(token_id="-", success=False, retry_count=0, error="missing token_id")
         if qty <= 0:

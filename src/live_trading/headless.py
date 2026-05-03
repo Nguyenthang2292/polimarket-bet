@@ -213,6 +213,9 @@ def _resolve_take_profit_runtime_config() -> dict[str, bool | float | int]:
         payload.get("tp_pos_allow_stale_quote_close", config["allow_stale_quote_close"])
     )
 
+    if "tp_tiers" in payload:
+        config["tp_tiers"] = payload["tp_tiers"]
+
     settings.tp_pos_enabled = bool(config["enabled"])
     settings.tp_pos_target_pct = float(config["target_pct"])
     settings.tp_pos_slippage_pct = float(config["slippage_pct"])

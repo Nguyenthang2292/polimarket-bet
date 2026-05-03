@@ -16,6 +16,22 @@ tp_pos_retry_backoff_sec: 1.0
 tp_pos_fast_scan_interval_ms: 250
 tp_pos_degraded_alert_sec: 60.0
 tp_pos_allow_stale_quote_close: true
+
+# Partial take-profit tiers.
+# Tiers are evaluated in order. Each tier fires once per position entry.
+# close_pct is % of ORIGINAL qty at entry (not remaining).
+# The last entry must be a trailing block (not an at_pct tier).
+# If this section is absent, the service falls back to the legacy
+# single-threshold behaviour controlled by tp_pos_target_pct.
+tp_tiers:
+  - at_pct: 15
+    close_pct: 30
+  - at_pct: 30
+    close_pct: 50
+  - trailing:
+      pullback_pct: 10
+      floor_pct: 40
+
 hedge:
   hybrid:
     feature_flag: false

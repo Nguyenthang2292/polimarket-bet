@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 
 from src.live_trading.telegram_bridge import TelegramBridge
 
@@ -68,6 +69,65 @@ def test_safe_on_signal_sends_skip_reason_notification() -> None:
     assert "Reason: abs(edge_score)=0.015 < 0.050 gate" in text
     assert "Confidence: 0.63" in text
     assert "Agreement: 0.87" in text
+
+
+def test_safe_on_tp_close_sends_trade_notification_and_accumulates_session_pnl() -> None:
+    notifier = _DummyNotifier()
+    bridge = TelegramBridge(notifier=notifier, summary_interval_sec=900.0)
+    payload = {
+        "success": True,
+        "market": "Will Trump win 2024?",
+        "outcome": "YES",
+        "fill_price": 0.72,
+        "fill_size": 12.5,
+        "cost_usdc": 4.8,
+        "tier_index": 0,
+        "total_tiers": 3,
+        "partial_close_pct": 30.0,
+        "remaining_qty": 29.1667,
+        "next_tier_at_pct": 30.0,
+    }
+
+    bridge.safe_on_tp_close(payload)
+    bridge.safe_on_tp_close(payload)
+
+    assert len(notifier.calls) == 2
+    text, level = notifier.calls[-1]
+    assert level == "trade"
+    assert "[PARTIAL TP] Will Trump win 2024?" in text
+    assert "Tier: 1/3 | Outcome: YES" in text
+    assert "Closed: (30%) 12.5000 shares @ $0.7200" in text
+    assert "Realized: +$4.20" in text
+    assert "Remaining: ~29.1667 shares" in text
+    assert "Next tier: +30% profit" in text
+    assert "Session P&L today: +$8.40" in text
+
+
+def test_safe_on_tp_close_ignores_failures() -> None:
+    notifier = _DummyNotifier()
+    bridge = TelegramBridge(notifier=notifier, summary_interval_sec=900.0)
+
+    bridge.safe_on_tp_close({"success": False, "error": "close failed"})
+
+    assert notifier.calls == []
+
+
+def test_session_pnl_resets_when_utc_day_changes(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    notifier = _DummyNotifier()
+    bridge = TelegramBridge(notifier=notifier, summary_interval_sec=900.0)
+
+    @dataclass
+    class _Day:
+        tm_year: int
+        tm_yday: int
+
+    day = _Day(tm_year=2025, tm_yday=100)
+    monkeypatch.setattr("src.live_trading.telegram_bridge.time.gmtime", lambda: day)
+
+    assert bridge._add_tp_pnl(5.0) == 5.0
+    day.tm_yday = 101
+
+    assert bridge._get_session_pnl() == 0.0
 
 
 def test_safe_on_signal_dedupes_repeated_skip_reason() -> None:

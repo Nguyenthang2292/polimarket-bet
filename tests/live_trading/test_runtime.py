@@ -148,7 +148,7 @@ def _profile() -> RiskProfileConfig:
     return RiskProfileConfig(
         name="aggressive",
         max_loss_day_pct=10.0,
-        max_stake_trade_pct=7.0,
+        max_stake_trade_pct=30.0,
         max_open_positions=15,
         kelly_fraction=0.75,
         kelly_cap_pct=10.0,

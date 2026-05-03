@@ -26,18 +26,21 @@ class StubExecutor:
     def __init__(self, result: PositionCloseResult) -> None:
         self.result = result
         self.calls = 0
+        self.kwargs: list[dict[str, object]] = []
 
     def update_config(self, **_kwargs: object) -> None:
         return None
 
     async def close_position(self, _position: WalletPosition, **_kwargs: object) -> PositionCloseResult:
         self.calls += 1
+        self.kwargs.append(dict(_kwargs))
         return self.result
 
 
 class RaisingExecutor(StubExecutor):
     async def close_position(self, _position: WalletPosition, **_kwargs: object) -> PositionCloseResult:
         self.calls += 1
+        self.kwargs.append(dict(_kwargs))
         raise RuntimeError("close failed")
 
 
@@ -174,6 +177,100 @@ def test_scan_triggers_when_pnl_equals_target(monkeypatch: MonkeyPatch) -> None:
     positions_payload = cast(dict[str, Any], seen_events["positions"])
     rows = cast(list[dict[str, Any]], positions_payload.get("positions", []))
     assert rows and rows[0]["last_action"] == "CLOSED"
+
+
+def test_scan_without_tp_tiers_keeps_legacy_single_threshold(monkeypatch: MonkeyPatch) -> None:
+    monkeypatch.setattr("src.execution.position_take_profit_service.settings.paper_mode", False)
+
+    bus = AppEventBus()
+    seen_events: dict[str, object] = {}
+    bus.subscribe("TP_POSITION_CLOSE_RESULT", lambda payload: seen_events.__setitem__("close", payload))
+
+    provider = StubProvider(positions=[_position(mark_price=0.55, best_bid=0.55, cost_usdc=5.0, net_qty=10.0)])
+    executor = StubExecutor(PositionCloseResult(token_id="token-1", success=True, retry_count=1))
+    service = PositionTakeProfitService(
+        wallet_provider=provider,  # type: ignore[arg-type]
+        close_executor=executor,  # type: ignore[arg-type]
+        event_bus=bus,
+        enabled=True,
+        target_pct=10.0,
+        scan_interval_sec=1,
+    )
+
+    cast(Any, service)._run_scan_cycle()
+    bus.drain()
+
+    assert executor.calls == 1
+    assert executor.kwargs[0]["override_qty"] is None
+    assert cast(Any, service)._tiers_have_override() is False
+    close_payload = cast(dict[str, Any], seen_events["close"])
+    assert close_payload["total_tiers"] == 0
+    assert close_payload["next_tier_at_pct"] is None
+
+
+def test_partial_tp_first_scan_closes_configured_tier_qty_and_advances(monkeypatch: MonkeyPatch) -> None:
+    monkeypatch.setattr("src.execution.position_take_profit_service.settings.paper_mode", False)
+
+    bus = AppEventBus()
+    seen_events: dict[str, object] = {}
+    bus.subscribe("TP_POSITION_CLOSE_RESULT", lambda payload: seen_events.__setitem__("close", payload))
+    bus.subscribe("TP_POSITIONS_UPDATED", lambda payload: seen_events.__setitem__("positions", payload))
+
+    provider = StubProvider(positions=[_position(mark_price=0.6, best_bid=0.6, cost_usdc=5.0, net_qty=10.0)])
+    executor = StubExecutor(
+        PositionCloseResult(
+            token_id="token-1",
+            success=True,
+            retry_count=1,
+            order_id="ord-partial",
+            status="MATCHED",
+            fill_price=0.6,
+            fill_size=3.0,
+        )
+    )
+    service = PositionTakeProfitService(
+        wallet_provider=provider,  # type: ignore[arg-type]
+        close_executor=executor,  # type: ignore[arg-type]
+        event_bus=bus,
+        enabled=True,
+        target_pct=50.0,
+        scan_interval_sec=1,
+    )
+    service.apply_config(
+        {
+            "tp_tiers": [
+                {"at_pct": 15, "close_pct": 30},
+                {"at_pct": 30, "close_pct": 50},
+                {"trailing": {"pullback_pct": 10, "floor_pct": 40}},
+            ]
+        }
+    )
+
+    cast(Any, service)._run_scan_cycle()
+    bus.drain()
+
+    assert executor.calls == 1
+    _assert_close(executor.kwargs[0]["override_qty"], 3.0)
+
+    runtime = cast(Any, service)._token_runtime["token-1"]
+    _assert_close(runtime.original_qty, 10.0)
+    assert runtime.tier_index == 1
+    assert runtime.tiers_done == 1
+    assert runtime.state == "IDLE"
+
+    close_payload = cast(dict[str, Any], seen_events["close"])
+    assert close_payload["tier_index"] == 0
+    assert close_payload["total_tiers"] == 3
+    _assert_close(close_payload["partial_close_pct"], 30.0)
+    _assert_close(close_payload["remaining_qty"], 7.0)
+    _assert_close(close_payload["cost_usdc"], 1.5)
+    assert close_payload["next_tier_at_pct"] == 30.0
+
+    positions_payload = cast(dict[str, Any], seen_events["positions"])
+    rows = cast(list[dict[str, Any]], positions_payload.get("positions", []))
+    assert rows
+    _assert_close(rows[0]["partial_close_qty"], 3.0)
+    assert rows[0]["tier_index"] == 1
 
 
 def test_scan_does_not_trigger_when_pnl_below_target(monkeypatch: MonkeyPatch) -> None:
