@@ -825,6 +825,40 @@ def test_classify_execution_failure_geoblock_variants() -> None:
     assert _classify_execution_failure(result_geoblock) == ("account_circuit", "geoblocked")
 
 
+def test_classify_execution_failure_crosses_book_is_transient() -> None:
+    from src.live_trading.runtime import _classify_execution_failure
+
+    # The full CLOB error message as it appears in production logs
+    full_msg = ExecutionResultEvent(
+        market_id="mkt-cross-1",
+        success=False,
+        error_message=(
+            "CLOB order failed: PolyApiException[status_code=400, "
+            "error_message={'error': 'invalid post-only order: order crosses book'}]"
+        ),
+    )
+    # Bare "crosses book" substring
+    short_msg = ExecutionResultEvent(
+        market_id="mkt-cross-2",
+        success=False,
+        error_message="order crosses book",
+    )
+    # "invalid post-only order" without "crosses book"
+    post_only_msg = ExecutionResultEvent(
+        market_id="mkt-cross-3",
+        success=False,
+        error_message="invalid post-only order: price too aggressive",
+    )
+
+    kind_full, _ = _classify_execution_failure(full_msg)
+    kind_short, _ = _classify_execution_failure(short_msg)
+    kind_post_only, _ = _classify_execution_failure(post_only_msg)
+
+    assert kind_full == "transient"
+    assert kind_short == "transient"
+    assert kind_post_only == "transient"
+
+
 def test_run_cycle_market_cooldown_prevents_enrichment_next_cycle(monkeypatch) -> None:
     monkeypatch.setattr(settings, "paper_mode", False)
     monkeypatch.setattr(settings, "iching_filter_enabled", False)

@@ -303,10 +303,15 @@ def _is_post_only_cross_error(exc: BaseException) -> bool:
     return "invalid post-only order" in text and "crosses book" in text
 
 
-def _compute_cross_backoff_price(quote: ExecutionQuote) -> float | None:
+def _compute_cross_backoff_price(quote: ExecutionQuote, ticks: int = 3) -> float | None:
+    # The book moved at least 1 tick against us since quote resolution.
+    # Back off N ticks from quote.price to stay below the (unknown) new best_ask.
+    # Anchoring to the stale best_ask would be wrong: the new best_ask is
+    # below quote.price by definition (otherwise no cross), while the snapshot
+    # best_ask was above it.
     tick = _parse_tick_size(quote.tick_size)
     floor = tick
-    fallback = max(float(quote.price) - tick, floor)
+    fallback = max(float(quote.price) - tick * ticks, floor)
     fallback = _normalize_price_to_tick(fallback, quote.tick_size)
     if fallback <= 0 or fallback >= float(quote.price):
         return None

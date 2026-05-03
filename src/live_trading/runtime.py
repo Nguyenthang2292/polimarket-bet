@@ -105,6 +105,8 @@ def _classify_execution_failure(
         "too many requests",
         "maker-safe executable price",
         "best bid missing",
+        "crosses book",
+        "invalid post-only order",
     )
     if any(marker in normalized for marker in transient_markers):
         return "transient", "transient_execution_error"

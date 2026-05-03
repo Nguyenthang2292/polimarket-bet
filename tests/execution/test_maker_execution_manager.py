@@ -8,7 +8,10 @@ from src.config import settings
 from src.events.schemas import TradeDecisionEvent
 from src.execution.clob_client import CLOBError
 from src.execution.clob_client import OrderResult
-from src.execution.maker_execution_manager import MakerExecutionManager
+from src.execution.maker_execution_manager import (
+    MakerExecutionManager,
+    _compute_cross_backoff_price,
+)
 from src.execution.trade_executor import ExecutionQuote
 
 
@@ -264,5 +267,130 @@ async def test_maker_manager_retries_once_when_crosses_book() -> None:
 
     assert result.success is True
     assert result.order_id == "ord-2"
-    assert builder.prices == [0.50, 0.49]
+    assert builder.prices == [0.50, 0.47]  # 3-tick backoff from 0.50
     assert [call["post_only"] for call in clob.calls] == [True, True]
+
+
+# ---------------------------------------------------------------------------
+# _compute_cross_backoff_price unit tests
+# ---------------------------------------------------------------------------
+
+
+def _quote(price: float, tick_size: str = "0.01", best_ask: float | None = None) -> ExecutionQuote:
+    return ExecutionQuote(
+        token_id="tok",
+        price=price,
+        tick_size=tick_size,
+        best_ask=best_ask,
+    )
+
+
+def test_cross_backoff_default_three_ticks() -> None:
+    # Standard case: back off 3 ticks (0.03) from quote price
+    assert _compute_cross_backoff_price(_quote(0.50)) == pytest.approx(0.47)
+
+
+def test_cross_backoff_ignores_best_ask_for_calculation() -> None:
+    # wide spread: best_ask far above quote.price should not be used as anchor
+    # (anchoring to stale best_ask can produce fallback >= quote.price when spread is wide)
+    result = _compute_cross_backoff_price(_quote(0.50, best_ask=0.80))
+    assert result == pytest.approx(0.47)
+
+
+def test_cross_backoff_tight_spread_best_ask() -> None:
+    # tight spread: best_ask = quote.price + 1 tick; backoff still 3 ticks from price
+    result = _compute_cross_backoff_price(_quote(0.50, best_ask=0.51))
+    assert result == pytest.approx(0.47)
+
+
+def test_cross_backoff_custom_tick_count() -> None:
+    result = _compute_cross_backoff_price(_quote(0.50), ticks=5)
+    assert result == pytest.approx(0.45)
+
+
+def test_cross_backoff_returns_none_when_price_near_floor() -> None:
+    # price = 0.03 → floor = 0.01, fallback = max(0.03 - 0.03, 0.01) = 0.01
+    # 0.01 < 0.03 → valid
+    result = _compute_cross_backoff_price(_quote(0.03))
+    assert result == pytest.approx(0.01)
+
+
+def test_cross_backoff_returns_none_at_minimum_price() -> None:
+    # price = 0.01 = floor → fallback = max(0.01 - 0.03, 0.01) = 0.01 = quote.price → None
+    assert _compute_cross_backoff_price(_quote(0.01)) is None
+
+
+def test_cross_backoff_fine_tick_size() -> None:
+    # tick_size=0.001, price=0.500 → fallback = 0.500 - 0.003 = 0.497
+    result = _compute_cross_backoff_price(_quote(0.500, tick_size="0.001"))
+    assert result == pytest.approx(0.497)
+
+
+# ---------------------------------------------------------------------------
+# Cross-book retry: both attempts fail → failure returned
+# ---------------------------------------------------------------------------
+
+
+class _StubCLOBClientCrossAlways:
+    """Always raises the post-only cross error."""
+
+    async def post_signed_order(self, signed_order: dict, post_only: bool = False):
+        raise CLOBError(
+            "CLOB order failed: PolyApiException[status_code=400, "
+            "error_message={'error': 'invalid post-only order: order crosses book'}]"
+        )
+
+
+@pytest.mark.asyncio
+async def test_maker_manager_both_cross_attempts_fail_returns_failure() -> None:
+    manager = MakerExecutionManager(open_orders_fetcher=None)
+    builder = _StubOrderBuilder()
+    clob = _StubCLOBClientCrossAlways()
+
+    result = await manager.execute_enter(
+        decision=_decision(),
+        quote=ExecutionQuote(
+            token_id="token-yes",
+            price=0.50,
+            tick_size="0.01",
+            best_bid=0.50,
+            best_ask=0.51,
+            price_source="best_bid",
+        ),
+        size=100.0,
+        order_builder=builder,  # type: ignore[arg-type]
+        clob_client=clob,  # type: ignore[arg-type]
+    )
+
+    assert result.success is False
+    assert result.error_message is not None
+    assert "crosses book" in result.error_message
+    # Both prices attempted: original then 3-tick fallback
+    assert builder.prices == [0.50, 0.47]
+
+
+@pytest.mark.asyncio
+async def test_maker_manager_cross_retry_wide_spread_uses_price_not_ask() -> None:
+    """When spread is wide, retry must still anchor to quote.price, not stale best_ask."""
+    clob = _StubCLOBClientCrossFirst()
+    builder = _StubOrderBuilder()
+    manager = MakerExecutionManager(open_orders_fetcher=None)
+
+    result = await manager.execute_enter(
+        decision=_decision(),
+        quote=ExecutionQuote(
+            token_id="token-yes",
+            price=0.50,
+            tick_size="0.01",
+            best_bid=0.50,
+            best_ask=0.80,  # wide spread at snapshot time
+            price_source="best_bid",
+        ),
+        size=100.0,
+        order_builder=builder,  # type: ignore[arg-type]
+        clob_client=clob,  # type: ignore[arg-type]
+    )
+
+    assert result.success is True
+    # fallback = 0.50 - 3*0.01 = 0.47, NOT anchored to 0.80 (which would exceed quote.price)
+    assert builder.prices == [0.50, 0.47]
