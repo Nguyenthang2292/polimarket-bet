@@ -17,11 +17,14 @@ class StubOrderBuilder:
 
 
 class StubCLOBClient:
-    def __init__(self, responses: list[OrderResult]) -> None:
+    def __init__(self, responses: list[OrderResult], *, pre_close_cancel_count: int = 0) -> None:
         self._responses = list(responses)
+        self._pre_close_cancel_count = int(pre_close_cancel_count)
         self.calls: list[tuple[str, bool, str | None]] = []
         self.order_checks: list[str] = []
         self.canceled_orders: list[str] = []
+        self.pre_close_cancel_tokens: list[str] = []
+        self.events: list[str] = []
 
     async def post_signed_order(
         self,
@@ -31,6 +34,7 @@ class StubCLOBClient:
         idempotency_key: str | None = None,
     ) -> OrderResult:
         self.calls.append((order_type, post_only, idempotency_key))
+        self.events.append(f"post:{order_type}")
         if self._responses:
             return self._responses.pop(0)
         return OrderResult(order_id="ord-final", success=False, error="no response")
@@ -43,7 +47,13 @@ class StubCLOBClient:
 
     async def cancel_order(self, order_id: str) -> bool:
         self.canceled_orders.append(order_id)
+        self.events.append(f"cancel_order:{order_id}")
         return True
+
+    async def cancel_open_orders_for_token(self, token_id: str) -> int:
+        self.pre_close_cancel_tokens.append(token_id)
+        self.events.append(f"pre_close_cancel:{token_id}")
+        return self._pre_close_cancel_count
 
 
 def _position(mark_price: float | None = 0.62, best_bid: float | None = 0.61, best_ask: float | None = 0.63) -> WalletPosition:
@@ -62,6 +72,29 @@ def _position(mark_price: float | None = 0.62, best_bid: float | None = 0.61, be
         best_ask=best_ask,
         quote_is_stale=False,
     )
+
+
+@pytest.mark.asyncio
+async def test_close_position_cancels_active_orders_before_submit() -> None:
+    order_builder = StubOrderBuilder()
+    clob_client = StubCLOBClient(
+        responses=[
+            OrderResult(order_id="ord-filled", success=True, status="MATCHED", fill_price=0.6, fill_size=10.0),
+        ],
+        pre_close_cancel_count=2,
+    )
+    executor = MarketCloseExecutor(
+        clob_client=clob_client,  # type: ignore[arg-type]
+        order_builder=order_builder,  # type: ignore[arg-type]
+        max_retries=1,
+        pre_close_settle_sec=0.0,
+    )
+
+    result = await executor.close_position(_position())
+
+    assert result.success is True
+    assert clob_client.pre_close_cancel_tokens == ["token-1"]
+    assert clob_client.events[:2] == ["pre_close_cancel:token-1", "post:FOK"]
 
 
 @pytest.mark.asyncio

@@ -1,8 +1,13 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 from dataclasses import dataclass
+import hashlib
+import hmac
 import json
+import time
 from typing import Any, Callable, cast
 import uuid
 
@@ -171,26 +176,28 @@ class CLOBClient:
             logger.info("clob.dry_run_cancel_order", order_id=order_value)
             return True
 
-        sdk_client = self._sdk_client()
-        try:
-            payload_obj = await asyncio.to_thread(self._sdk_cancel_order, sdk_client, order_value)
-        except Exception as exc:
-            raise CLOBError(f"CLOB cancel failed: {exc}") from exc
+        request_path = "/order"
+        body = json.dumps({"orderID": order_value}, separators=(",", ":"), ensure_ascii=False)
+        headers = self._l2_headers("DELETE", request_path, body)
+        headers["Content-Type"] = "application/json"
 
-        payload = _coerce_payload_dict(payload_obj, context="cancel")
+        async with httpx.AsyncClient(timeout=self.timeout) as client:
+            try:
+                response = await client.request(
+                    "DELETE",
+                    f"{self.host}{request_path}",
+                    headers=headers,
+                    content=body,
+                )
+            except Exception as exc:
+                raise CLOBError(f"CLOB cancel failed: {exc}") from exc
 
-        canceled = payload.get("canceled")
-        if isinstance(canceled, list):
-            canceled_items = cast(list[object], canceled)
-            return order_value in {str(item) for item in canceled_items if item is not None}
-        if isinstance(canceled, str):
-            return canceled.strip() == order_value
+        if response.status_code in {200, 202, 204}:
+            return True
 
-        not_canceled = payload.get("not_canceled")
-        if isinstance(not_canceled, dict):
-            not_canceled_dict = cast(dict[object, object], not_canceled)
-            return order_value not in {str(key) for key in not_canceled_dict.keys()}
-        return False
+        raise CLOBError(
+            f"CLOB cancel failed {response.status_code}: {response.text[:300]}"
+        )
 
     async def post_heartbeat(self, heartbeat_id: str | None = None) -> str | None:
         if self.dry_run:
@@ -215,6 +222,89 @@ class CLOBClient:
             return None
         heartbeat_value = str(raw_heartbeat_id).strip()
         return heartbeat_value or None
+
+    async def get_open_order_ids_for_token(self, token_id: str) -> list[str]:
+        token_value = str(token_id or "").strip()
+        if not token_value or self.dry_run:
+            return []
+
+        request_path = "/data/orders"
+        headers = self._l2_headers("GET", request_path, "")
+        headers["Content-Type"] = "application/json"
+
+        async with httpx.AsyncClient(timeout=self.timeout) as client:
+            response = await client.get(
+                f"{self.host}{request_path}",
+                params={"asset_id": token_value, "status": "LIVE"},
+                headers=headers,
+            )
+
+        if response.status_code != 200:
+            raise CLOBError(
+                f"CLOB open orders fetch failed {response.status_code}: {response.text[:300]}"
+            )
+
+        try:
+            payload = response.json()
+        except Exception as exc:
+            raise CLOBError(f"CLOB open orders parse failed: {exc}") from exc
+
+        return self._extract_order_ids(payload)
+
+    async def cancel_open_orders_for_token(self, token_id: str) -> int:
+        order_ids = await self.get_open_order_ids_for_token(token_id)
+        if not order_ids:
+            return 0
+        canceled = 0
+        for order_id in order_ids:
+            try:
+                ok = await self.cancel_order(order_id)
+                if ok:
+                    canceled += 1
+            except CLOBError as exc:
+                logger.warning("clob.pre_close_cancel_failed", order_id=order_id, error=str(exc))
+        return canceled
+
+    def _l2_headers(self, method: str, request_path: str, body: str) -> dict[str, str]:
+        timestamp = str(int(time.time()))
+        message = f"{timestamp}{method.upper()}{request_path}{body}"
+        digest = hmac.new(self._api_secret_bytes(), message.encode("utf-8"), hashlib.sha256).digest()
+        signature = base64.urlsafe_b64encode(digest).decode("utf-8")
+        return {
+            "POLY_ADDRESS": self.funder_address,
+            "POLY_SIGNATURE": signature,
+            "POLY_TIMESTAMP": timestamp,
+            "POLY_API_KEY": self.api_key,
+            "POLY_PASSPHRASE": self.api_passphrase,
+        }
+
+    def _api_secret_bytes(self) -> bytes:
+        padded = self.api_secret + ("=" * (-len(self.api_secret) % 4))
+        try:
+            return base64.urlsafe_b64decode(padded)
+        except (binascii.Error, ValueError):
+            return self.api_secret.encode("utf-8")
+
+    @staticmethod
+    def _extract_order_ids(payload: object) -> list[str]:
+        if isinstance(payload, list):
+            items: list[object] = list(payload)
+        elif isinstance(payload, dict):
+            raw = payload.get("data") or payload.get("orders") or payload.get("items") or payload.get("results")
+            items = list(raw) if isinstance(raw, list) else []
+        else:
+            return []
+
+        ids: list[str] = []
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            raw_id = item.get("id") or item.get("orderID") or item.get("order_id")
+            if raw_id is not None:
+                order_id = str(raw_id).strip()
+                if order_id:
+                    ids.append(order_id)
+        return ids
 
     async def cancel_all(self) -> CancelAllResult:
         """Cancel all open orders through CLOB /cancel-all."""

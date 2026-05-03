@@ -49,10 +49,14 @@ class MarketCloseExecutor:
         retry_backoff_sec: float = 1.0,
         fill_wait_timeout_sec: float = 3.0,
         fill_poll_interval_sec: float = 0.25,
+        cancel_open_orders_before_close: bool = True,
+        pre_close_settle_sec: float = 0.3,
     ) -> None:
         self._clob_client = clob_client
         self._order_builder = order_builder
         self._event_bus = event_bus
+        self._cancel_open_orders_before_close = bool(cancel_open_orders_before_close)
+        self._pre_close_settle_sec = max(0.0, float(pre_close_settle_sec))
         self._slippage_pct = 0.0
         self._max_retries = 1
         self._retry_backoff_sec = 0.1
@@ -118,6 +122,9 @@ class MarketCloseExecutor:
                 ref_price=ref_price,
                 error="missing valid reference price",
             )
+
+        if self._cancel_open_orders_before_close:
+            await self._run_pre_close_cancel(token_id)
 
         attempt = 0
         last_failure: PositionCloseResult | None = None
@@ -769,6 +776,21 @@ class MarketCloseExecutor:
             idempotency_key=idempotency_key,
             stale_quote_used=bool(stale_quote_used),
         )
+
+    async def _run_pre_close_cancel(self, token_id: str) -> None:
+        try:
+            canceled = await self._clob_client.cancel_open_orders_for_token(token_id)
+        except (CLOBError, Exception) as exc:
+            logger.warning("tp_position.pre_close_cancel_error", token_id=token_id, error=str(exc))
+            return
+        if canceled > 0:
+            logger.info(
+                "tp_position.pre_close_canceled_orders",
+                token_id=token_id,
+                canceled=canceled,
+            )
+            if self._pre_close_settle_sec > 0:
+                await asyncio.sleep(self._pre_close_settle_sec)
 
     def _publish_log(self, message: str, *, level: str) -> None:
         bus = self._event_bus

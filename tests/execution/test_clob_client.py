@@ -273,6 +273,61 @@ def test_get_fee_rate_bps_supports_base_fee_key() -> None:
     assert fee == 7
 
 
+@respx.mock
+def test_get_open_order_ids_for_token_fetches_live_orders() -> None:
+    route = respx.get(f"{CLOB_BASE}/data/orders", params={"asset_id": "token-1", "status": "LIVE"}).mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "data": [
+                    {"id": "ord-1"},
+                    {"orderID": "ord-2"},
+                    {"order_id": "ord-3"},
+                    {"id": ""},
+                    {"other": "ignored"},
+                ],
+            },
+        ),
+    )
+
+    client = make_client(dry_run=False)
+    order_ids = asyncio.run(client.get_open_order_ids_for_token("token-1"))
+
+    assert order_ids == ["ord-1", "ord-2", "ord-3"]
+    assert route.called
+
+
+def test_get_open_order_ids_for_token_dry_run_skips_http() -> None:
+    client = make_client(dry_run=True)
+
+    order_ids = asyncio.run(client.get_open_order_ids_for_token("token-1"))
+
+    assert order_ids == []
+
+
+def test_cancel_open_orders_for_token_continues_after_single_cancel_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    client = make_client(dry_run=False)
+    canceled: list[str] = []
+
+    async def fake_get_open_order_ids_for_token(token_id: str) -> list[str]:
+        assert token_id == "token-1"
+        return ["ord-1", "ord-2", "ord-3"]
+
+    async def fake_cancel_order(order_id: str) -> bool:
+        if order_id == "ord-2":
+            raise CLOBError("cancel rejected")
+        canceled.append(order_id)
+        return True
+
+    monkeypatch.setattr(client, "get_open_order_ids_for_token", fake_get_open_order_ids_for_token)
+    monkeypatch.setattr(client, "cancel_order", fake_cancel_order)
+
+    canceled_count = asyncio.run(client.cancel_open_orders_for_token("token-1"))
+
+    assert canceled_count == 2
+    assert canceled == ["ord-1", "ord-3"]
+
+
 # ── V2 Migration Tests ──────────────────────────────────────────
 
 def test_post_signed_order_v2_accepts_order_without_fee_rate_bps() -> None:
