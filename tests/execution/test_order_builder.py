@@ -97,6 +97,42 @@ def test_build_limit_order_success(monkeypatch: pytest.MonkeyPatch) -> None:
     assert float(sdk_client.last_order_args.price) == pytest.approx(0.65)
 
 
+def test_build_limit_order_normalizes_buy_size_to_price_step(monkeypatch: pytest.MonkeyPatch) -> None:
+    builder, sdk_client = make_builder(monkeypatch)
+
+    builder.build_limit_order(
+        LimitOrderRequest(
+            token_id="123",
+            side="BUY",
+            price=0.22,
+            size=2.075,
+            tick_size="0.01",
+        ),
+    )
+
+    assert sdk_client.last_order_args is not None
+    assert float(sdk_client.last_order_args.price) == pytest.approx(0.22)
+    assert float(sdk_client.last_order_args.size) == pytest.approx(2.0)
+
+
+def test_build_limit_order_normalizes_sell_size_to_sdk_precision(monkeypatch: pytest.MonkeyPatch) -> None:
+    builder, sdk_client = make_builder(monkeypatch)
+
+    builder.build_limit_order(
+        LimitOrderRequest(
+            token_id="123",
+            side="SELL",
+            price=0.22,
+            size=2.075,
+            tick_size="0.01",
+        ),
+    )
+
+    assert sdk_client.last_order_args is not None
+    assert float(sdk_client.last_order_args.price) == pytest.approx(0.22)
+    assert float(sdk_client.last_order_args.size) == pytest.approx(2.07)
+
+
 def test_build_limit_order_passes_sdk_options_object(monkeypatch: pytest.MonkeyPatch) -> None:
     builder, sdk_client = make_builder(monkeypatch)
 

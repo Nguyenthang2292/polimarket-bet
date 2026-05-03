@@ -36,18 +36,151 @@ comma-separated string directly to `GeminiTextClient`.
 
 ## Step 0: Load Deploy Config
 
+Dynamically fetch the EC2 host IP using AWS credentials and boto3 instead of
+using a hardcoded IP address. This ensures the config always reflects the current
+EC2 instance state.
+
+### Prerequisites for Step 0
+
+- AWS credentials configured (via `~/.aws/credentials`, `AWS_*` env vars, or IAM role)
+- boto3 installed: `pip install boto3`
+- EC2 instance ID: `i-02b4718158f58e25d` (eu-west-1 region)
+- EC2 region: `eu-west-1`
+
+### 0A: Bash (Linux/macOS)
+
 ```bash
-EC2_HOST=108.130.196.143
+# Set fixed variables
+EC2_INSTANCE_ID="i-02b4718158f58e25d"
+EC2_REGION="eu-west-1"
 EC2_USER="${EC2_USER:-ec2-user}"
-EC2_TARGET="$EC2_USER@$EC2_HOST"
 APP_DIR="${HEADLESS_APP_DIR:-/home/ec2-user/headless}"
+
+# Fetch EC2 host IP using boto3
+EC2_HOST=$(python3 << 'PYSCRIPT'
+import boto3
+import sys
+
+instance_id = "i-02b4718158f58e25d"
+region = "eu-west-1"
+
+try:
+    ec2 = boto3.client("ec2", region_name=region)
+    response = ec2.describe_instances(InstanceIds=[instance_id])
+    
+    if not response["Reservations"]:
+        print(f"Error: Instance {instance_id} not found in {region}", file=sys.stderr)
+        sys.exit(1)
+    
+    instance = response["Reservations"][0]["Instances"][0]
+    state = instance["State"]["Name"]
+    
+    if state != "running":
+        print(f"Error: Instance {instance_id} is {state}, not running", file=sys.stderr)
+        sys.exit(1)
+    
+    public_ip = instance.get("PublicIpAddress")
+    if not public_ip:
+        print(f"Error: Instance {instance_id} has no public IP", file=sys.stderr)
+        sys.exit(1)
+    
+    print(public_ip)
+except Exception as e:
+    print(f"Error: {e}", file=sys.stderr)
+    sys.exit(1)
+PYSCRIPT
+)
+
+if [ -z "$EC2_HOST" ]; then
+    echo "Failed to fetch EC2 host IP. Check AWS credentials and instance status."
+    exit 1
+fi
+
+EC2_TARGET="$EC2_USER@$EC2_HOST"
+
+echo "EC2_HOST=$EC2_HOST"
+echo "EC2_TARGET=$EC2_TARGET"
+echo "APP_DIR=$APP_DIR"
 ```
 
-If using Windows PowerShell from this repo, use the available EC2 key, for
-example:
+### 0B: PowerShell (Windows)
 
 ```powershell
-$EC2_SSH_KEY="C:\Users\Admin\.ssh\wcopy_eic"
+# Set fixed variables
+$EC2_INSTANCE_ID = "i-02b4718158f58e25d"
+$EC2_REGION = "eu-west-1"
+$EC2_USER = $env:EC2_USER -or "ec2-user"
+$APP_DIR = $env:HEADLESS_APP_DIR -or "/home/ec2-user/headless"
+
+# Fetch EC2 host IP using boto3
+$EC2_HOST = python3 -c @"
+import boto3
+import sys
+
+instance_id = '$EC2_INSTANCE_ID'
+region = '$EC2_REGION'
+
+try:
+    ec2 = boto3.client('ec2', region_name=region)
+    response = ec2.describe_instances(InstanceIds=[instance_id])
+    
+    if not response['Reservations']:
+        print(f'Error: Instance {instance_id} not found in {region}', file=sys.stderr)
+        sys.exit(1)
+    
+    instance = response['Reservations'][0]['Instances'][0]
+    state = instance['State']['Name']
+    
+    if state != 'running':
+        print(f'Error: Instance {instance_id} is {state}, not running', file=sys.stderr)
+        sys.exit(1)
+    
+    public_ip = instance.get('PublicIpAddress')
+    if not public_ip:
+        print(f'Error: Instance {instance_id} has no public IP', file=sys.stderr)
+        sys.exit(1)
+    
+    print(public_ip)
+except Exception as e:
+    print(f'Error: {e}', file=sys.stderr)
+    sys.exit(1)
+"@
+
+if ([string]::IsNullOrEmpty($EC2_HOST)) {
+    Write-Error "Failed to fetch EC2 host IP. Check AWS credentials and instance status."
+    exit 1
+}
+
+$EC2_TARGET = "$EC2_USER@$EC2_HOST"
+
+# EC2 SSH key
+$EC2_SSH_KEY = "C:\Users\Admin\.ssh\wcopy_eic"
+
+Write-Host "EC2_HOST=$EC2_HOST"
+Write-Host "EC2_TARGET=$EC2_TARGET"
+Write-Host "APP_DIR=$APP_DIR"
+Write-Host "EC2_SSH_KEY=$EC2_SSH_KEY"
+```
+
+### 0C: Verify Configuration
+
+After running the appropriate script above, verify the variables are set:
+
+**Bash:**
+
+```bash
+echo "Host: $EC2_HOST"
+echo "Target: $EC2_TARGET"
+echo "App directory: $APP_DIR"
+```
+
+**PowerShell:**
+
+```powershell
+Write-Host "Host: $EC2_HOST"
+Write-Host "Target: $EC2_TARGET"
+Write-Host "App directory: $APP_DIR"
+Write-Host "SSH key: $EC2_SSH_KEY"
 ```
 
 ## Step 1: Grok noVNC Login

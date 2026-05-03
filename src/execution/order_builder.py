@@ -147,6 +147,14 @@ class SignedOrderBuilder:
 
         client_side = self._map_side(request.side)
         normalized_price = self._normalize_price(request.price, request.tick_size)
+        normalized_size = self._normalize_size_for_price(
+            size=request.size,
+            price=normalized_price,
+            tick_size=request.tick_size,
+            side=str(client_side),
+        )
+        if normalized_size <= 0:
+            raise OrderBuilderError("Order size is too small after CLOB precision normalization.")
 
         try:
             signed_order = self._client.create_order(
@@ -154,7 +162,7 @@ class SignedOrderBuilder:
                     token_id=request.token_id,
                     side=client_side,
                     price=normalized_price,
-                    size=request.size,
+                    size=normalized_size,
                 ),
                 options=PartialCreateOrderOptions(
                     tick_size=self._normalize_tick_size(request.tick_size),
@@ -188,6 +196,69 @@ class SignedOrderBuilder:
         value = Decimal(str(price))
         normalized = value.quantize(tick, rounding=ROUND_DOWN)
         return float(normalized)
+
+    @staticmethod
+    def _normalize_size_for_price(*, size: float, price: float, tick_size: str, side: str) -> float:
+        try:
+            size_value = Decimal(str(size))
+            price_value = Decimal(str(price))
+        except Exception:
+            raise OrderBuilderError("Invalid order size or price.")
+
+        if size_value <= 0 or price_value <= 0:
+            return 0.0
+
+        tick = SignedOrderBuilder._safe_tick_decimal(tick_size)
+        price_decimals = max(-tick.as_tuple().exponent, 1)
+        normalized_side = str(side or "").strip().upper()
+
+        if normalized_side == "BUY":
+            size_precision = price_decimals + 2
+            size_step = SignedOrderBuilder._compute_buy_size_step(
+                price=price_value,
+                price_decimals=price_decimals,
+                size_precision=size_precision,
+            )
+            return float(SignedOrderBuilder._floor_to_step(size_value, size_step, size_precision))
+
+        if normalized_side == "SELL":
+            # py-clob-client-v2 rounds SELL maker share size to 2 decimals for all
+            # supported tick sizes. Mirror that before signing so caller-visible
+            # order args match the eventual maker/taker ratio.
+            return float(size_value.quantize(Decimal("0.01"), rounding=ROUND_DOWN))
+
+        return float(size_value)
+
+    @staticmethod
+    def _safe_tick_decimal(tick_size: str) -> Decimal:
+        try:
+            tick = Decimal(str(tick_size).strip())
+        except Exception:
+            return Decimal("0.01")
+        if tick <= 0:
+            return Decimal("0.01")
+        return tick
+
+    @staticmethod
+    def _compute_buy_size_step(*, price: Decimal, price_decimals: int, size_precision: int) -> Decimal:
+        scale = 10**price_decimals
+        price_units = int((price * Decimal(scale)).to_integral_value(rounding=ROUND_DOWN))
+        divisor = 10 ** (price_decimals + size_precision - 2)
+        step_units = divisor // SignedOrderBuilder._gcd(max(price_units, 1), divisor)
+        return Decimal(step_units) / Decimal(10**size_precision)
+
+    @staticmethod
+    def _gcd(left: int, right: int) -> int:
+        while right:
+            left, right = right, left % right
+        return abs(left)
+
+    @staticmethod
+    def _floor_to_step(value: Decimal, step: Decimal, precision: int) -> Decimal:
+        if value <= 0 or step <= 0:
+            return Decimal("0")
+        units = (value / step).to_integral_value(rounding=ROUND_DOWN)
+        return (units * step).quantize(Decimal(1).scaleb(-precision), rounding=ROUND_DOWN)
 
     @staticmethod
     def _normalize_tick_size(tick_size: str) -> TickSizeLiteral:
