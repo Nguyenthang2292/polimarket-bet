@@ -37,6 +37,81 @@ _DEFAULT_COOKIE_PATHS: dict[str, Path] = {
     "grok": Path(".cookies") / "grok.json",
     "gemini": Path(".cookies") / "gemini.json",
 }
+_HEADLESS_DISABLED_ESPORT_SLUGS: frozenset[str] = frozenset(
+    (
+        "call-of-duty",
+        "cod",
+        "codmw",
+        "counter-strike",
+        "counter-strike-2",
+        "cs2",
+        "dota",
+        "dota-2",
+        "dota2",
+        "e-sport",
+        "e-sports",
+        "ea-fc",
+        "ea-sports-fc",
+        "esport",
+        "esports",
+        "fifa",
+        "fifa-esports",
+        "hok",
+        "honor-of-kings",
+        "league-of-legends",
+        "lol",
+        "mobile-legends",
+        "mobile-legends-bang-bang",
+        "mlbb",
+        "modern-warfare",
+        "overwatch",
+        "overwatch-2",
+        "ow",
+        "pubg",
+        "r6-siege",
+        "r6siege",
+        "rainbow-six",
+        "rainbow-six-siege",
+        "rocket-league",
+        "rl",
+        "sc",
+        "sc2",
+        "starcraft",
+        "starcraft-2",
+        "starcraft-ii",
+        "val",
+        "valorant",
+        "vct",
+        "wild-rift",
+        "wildrift",
+    )
+)
+
+
+def _normalize_headless_market_sport(value: Any) -> str:
+    return str(value or "").strip().lower().replace("_", "-").replace(" ", "-")
+
+
+def _is_headless_esport_market(market: Any) -> bool:
+    return _normalize_headless_market_sport(getattr(market, "sport", "")) in _HEADLESS_DISABLED_ESPORT_SLUGS
+
+
+class _HeadlessSportsOnlyMarketClient:
+    def __init__(self, client: Any) -> None:
+        self._client = client
+
+    async def fetch_sports_markets(self) -> list[Any]:
+        markets = await self._client.fetch_sports_markets()
+        sports_markets = [market for market in markets if not _is_headless_esport_market(market)]
+        skipped_count = len(markets) - len(sports_markets)
+        if skipped_count:
+            logger.info(
+                "headless.esport_markets_disabled",
+                total_markets=len(markets),
+                kept_markets=len(sports_markets),
+                skipped_markets=skipped_count,
+            )
+        return sports_markets
 
 
 def _str_flag(name: str, default: bool = False) -> bool:
@@ -228,6 +303,88 @@ def _resolve_take_profit_runtime_config() -> dict[str, bool | float | int]:
     settings.tp_pos_allow_stale_quote_close = bool(config["allow_stale_quote_close"])
 
     return config
+
+
+def _coerce_bool(value: Any, *, default: bool) -> bool:
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return default
+    if isinstance(value, (int, float)):
+        return value != 0
+    text = str(value).strip().lower()
+    if not text:
+        return default
+    if text in {"true", "1", "yes", "on"}:
+        return True
+    if text in {"false", "0", "no", "off"}:
+        return False
+    return default
+
+
+def _resolve_fast_scan_enabled(default_enabled: bool) -> tuple[bool, bool]:
+    payload = _load_control_config_payload()
+    if isinstance(payload, dict) and "fast_scan_enabled" in payload:
+        return _coerce_bool(payload.get("fast_scan_enabled"), default=bool(default_enabled)), True
+    return bool(default_enabled), False
+
+
+async def _cancel_fast_scan_task(task: asyncio.Task[None] | None) -> None:
+    if task is None:
+        return
+    task.cancel()
+    try:
+        await task
+    except (asyncio.CancelledError, Exception):
+        pass
+
+
+async def _run_fast_scan_controller(
+    *,
+    stop_event: asyncio.Event,
+    fast_scanner: Any,
+    default_enabled: bool,
+    poll_sec: float = 5.0,
+) -> None:
+    fast_scan_task: asyncio.Task[None] | None = None
+    active_enabled: bool | None = None
+    active_from_control: bool | None = None
+    delay = max(float(poll_sec), 0.5)
+    try:
+        while not stop_event.is_set():
+            enabled, from_control = _resolve_fast_scan_enabled(default_enabled)
+            if (
+                enabled != active_enabled
+                or from_control != active_from_control
+                or (enabled and (fast_scan_task is None or fast_scan_task.done()))
+            ):
+                if enabled:
+                    if fast_scan_task is None or fast_scan_task.done():
+                        fast_scan_task = asyncio.create_task(
+                            fast_scanner.run(stop_event),
+                            name="fast-scanner",
+                        )
+                    logger.info(
+                        "headless.fast_scan_enabled",
+                        enabled=True,
+                        source="control_config" if from_control else "settings",
+                    )
+                else:
+                    await _cancel_fast_scan_task(fast_scan_task)
+                    fast_scan_task = None
+                    logger.info(
+                        "headless.fast_scan_enabled",
+                        enabled=False,
+                        source="control_config" if from_control else "settings",
+                    )
+                active_enabled = enabled
+                active_from_control = from_control
+            try:
+                await asyncio.wait_for(stop_event.wait(), timeout=delay)
+            except asyncio.TimeoutError:
+                continue
+    finally:
+        await _cancel_fast_scan_task(fast_scan_task)
 
 
 def _resolve_web_client_headless() -> bool:
@@ -565,6 +722,34 @@ def _build_open_orders_fetcher():
         return None
 
 
+def _resolve_polymarket_l2_auth_address(*, private_key: str, configured_funder_address: str) -> str:
+    signer_address = ""
+    normalized_funder = str(configured_funder_address or "").strip()
+    normalized_private_key = str(private_key or "").strip()
+    if normalized_private_key:
+        try:
+            from eth_account import Account
+
+            signer_address = str(Account.from_key(normalized_private_key).address).strip()
+        except Exception as exc:
+            logger.warning("headless.polymarket_signer_address_resolve_failed", error=str(exc))
+            signer_address = ""
+
+    if (
+        signer_address
+        and normalized_funder
+        and signer_address.lower() != normalized_funder.lower()
+    ):
+        logger.warning(
+            "headless.polymarket_auth_address_mismatch",
+            configured_funder_address=normalized_funder,
+            signer_address=signer_address,
+            selected_address=signer_address,
+        )
+
+    return signer_address or normalized_funder
+
+
 def _install_signal_handlers(stop_event: asyncio.Event) -> None:
     _bootstrap_install_signal_handlers(stop_event, logger=logging.getLogger(__name__))
 
@@ -592,6 +777,38 @@ def _resolve_telegram_chat_id() -> int | None:
 
 
 def _build_live_command_handlers(runtime: Any) -> dict[str, Any]:
+    def _format_usdc(value: Any) -> str:
+        if value is None:
+            return "-"
+        try:
+            amount = float(value)
+        except (TypeError, ValueError):
+            return str(value)
+        if amount == float("inf"):
+            return "unlimited"
+        return f"{amount:.2f}"
+
+    def _fetch_balance_payload() -> dict[str, Any] | None:
+        getter = getattr(runtime, "get_account_balance_allowance", None)
+        if callable(getter):
+            try:
+                payload = getter()
+            except Exception:
+                payload = None
+            if isinstance(payload, dict):
+                return payload
+        reader = getattr(runtime, "_dynamo_reader", None)
+        if reader is None:
+            return None
+        reader_getter = getattr(reader, "get_account_balance_allowance", None)
+        if not callable(reader_getter):
+            return None
+        try:
+            payload = reader_getter()
+        except Exception:
+            payload = None
+        return payload if isinstance(payload, dict) else None
+
     def _provider_names(value: Any) -> list[str]:
         if value is None:
             return []
@@ -679,6 +896,30 @@ def _build_live_command_handlers(runtime: Any) -> dict[str, Any]:
                 "/scan_now - reset provider circuits and wake the next scan immediately",
                 "/provider_reset [all|grok|gemini] - clear provider circuit state only",
                 "/live_status - show scan/provider circuit state",
+                "/balance - show account balance snapshot",
+            ]
+        )
+
+    def _balance(_args: list[str]) -> str:
+        payload = _fetch_balance_payload()
+        if payload is None:
+            return "\n".join(
+                [
+                    "[LIVE-BOT] Account balance",
+                    "Status: unavailable",
+                ]
+            )
+        balance = _format_usdc(payload.get("account_balance"))
+        allowance = _format_usdc(payload.get("account_allowance"))
+        wallet = _format_usdc(payload.get("wallet_balance"))
+        clob = _format_usdc(payload.get("clob_balance"))
+        return "\n".join(
+            [
+                "[LIVE-BOT] Account balance",
+                f"Balance: {balance} USDC",
+                f"Allowance: {allowance} USDC",
+                f"Wallet: {wallet} USDC",
+                f"CLOB: {clob} USDC",
             ]
         )
 
@@ -686,6 +927,7 @@ def _build_live_command_handlers(runtime: Any) -> dict[str, Any]:
         "scan_now": _scan_now,
         "provider_reset": _provider_reset,
         "live_status": _status,
+        "balance": _balance,
         "help": _help,
     }
 
@@ -700,6 +942,7 @@ def _maybe_set_live_bot_commands(notifier: TelegramNotifier, chat_id: int | None
                 {"command": "scan_now", "description": "Reset provider circuits and scan now"},
                 {"command": "provider_reset", "description": "Clear Grok/Gemini provider circuit"},
                 {"command": "live_status", "description": "Show live scan/provider state"},
+                {"command": "balance", "description": "Show current account balance"},
             ],
             scope_chat_id=chat_id,
         )
@@ -716,6 +959,7 @@ async def main(
         _validate_env()
 
     from src.config import settings
+    from src.ingestion.polymarket_client import PolymarketClient
     from src.live_trading.telegram_bridge import TelegramBridge
     from src.live_trading.runtime import LiveTradingRuntime
 
@@ -726,7 +970,7 @@ async def main(
     bridge: TelegramBridge | None = None
     summary_task: asyncio.Task[None] | None = None
     command_task: asyncio.Task[None] | None = None
-    fast_scan_task: asyncio.Task[None] | None = None
+    fast_scan_control_task: asyncio.Task[None] | None = None
     runtime: LiveTradingRuntime | None = None
     tp_position_service: Any | None = None
     runtime_started = False
@@ -757,6 +1001,10 @@ async def main(
             from src.execution.positions_api_provider import PositionsApiProvider
 
             tp_config = _resolve_take_profit_runtime_config()
+            polymarket_auth_address = _resolve_polymarket_l2_auth_address(
+                private_key=settings.polymarket_private_key,
+                configured_funder_address=settings.polymarket_funder_address,
+            )
             tp_wallet_provider = PositionsApiProvider(
                 user_address=settings.polymarket_funder_address,
                 clob_host=settings.polymarket_host,
@@ -769,7 +1017,7 @@ async def main(
                 api_key=settings.polymarket_api_key,
                 api_secret=settings.polymarket_api_secret,
                 api_passphrase=settings.polymarket_api_passphrase,
-                funder_address=settings.polymarket_funder_address,
+                funder_address=polymarket_auth_address,
                 signature_type=settings.polymarket_signature_type,
                 dry_run=False,
             )
@@ -781,7 +1029,7 @@ async def main(
                 api_secret=settings.polymarket_api_secret,
                 api_passphrase=settings.polymarket_api_passphrase,
                 signature_type=settings.polymarket_signature_type,
-                funder_address=settings.polymarket_funder_address,
+                funder_address=polymarket_auth_address,
             )
             tp_close_executor = MarketCloseExecutor(
                 clob_client=tp_clob_client,
@@ -823,11 +1071,13 @@ async def main(
         snapshot_store = MarketSnapshotStore(
             max_snapshots_per_market=getattr(settings, "fast_scan_snapshot_window", 10),
         )
+        market_client = _HeadlessSportsOnlyMarketClient(PolymarketClient())
 
         runtime = LiveTradingRuntime(
             bus=bus,
             tp_cancelling=tp_position_service.is_market_cancelling if tp_position_service is not None else None,
             iching_filter=None,
+            market_client=market_client,
             enrichment_service=enrichment_service,
             dynamo_reader=dynamo_reader,
             open_position_counter=open_position_counter,
@@ -875,32 +1125,38 @@ async def main(
         )
         runtime.start()
         runtime.set_scan_enabled(True)
+        fast_scanner = FastScanner(
+            market_client=runtime._market_client,
+            snapshot_store=snapshot_store,
+            priority_queue=prefilter_queue,
+            wake_deep_scan=lambda: getattr(runtime, "_wake_event", threading.Event()).set(),
+            interval_sec=getattr(settings, "fast_scan_interval_sec", 60),
+            flag_threshold=getattr(settings, "fast_scan_flag_threshold", 0.40),
+            urgent_threshold=getattr(settings, "fast_scan_urgent_threshold", 0.70),
+            price_delta_weight=getattr(settings, "fast_scan_price_delta_weight", 0.35),
+            volume_spike_weight=getattr(settings, "fast_scan_volume_spike_weight", 0.30),
+            event_proximity_weight=getattr(settings, "fast_scan_event_proximity_weight", 0.20),
+            spread_compression_weight=getattr(settings, "fast_scan_spread_compression_weight", 0.15),
+            price_delta_ceiling=getattr(settings, "fast_scan_price_delta_ceiling", 0.10),
+            volume_spike_factor=getattr(settings, "fast_scan_volume_spike_factor", 1.0),
+            countdown_bonus_enabled=bool(getattr(settings, "countdown_priority_enabled", False)),
+            countdown_bonus_weight=0.15,
+            countdown_imminent_minutes=getattr(settings, "countdown_imminent_minutes", 30.0),
+            countdown_approaching_minutes=getattr(settings, "countdown_approaching_minutes", 60.0),
+            countdown_upcoming_minutes=getattr(settings, "countdown_upcoming_minutes", 120.0),
+        )
         try:
-            fast_scan_enabled = bool(getattr(settings, "fast_scan_enabled", True))
+            fast_scan_default_enabled = bool(getattr(settings, "fast_scan_enabled", True))
         except Exception:
-            fast_scan_enabled = True
-        if fast_scan_enabled:
-            fast_scanner = FastScanner(
-                market_client=runtime._market_client,
-                snapshot_store=snapshot_store,
-                priority_queue=prefilter_queue,
-                wake_deep_scan=lambda: getattr(runtime, "_wake_event", threading.Event()).set(),
-                interval_sec=getattr(settings, "fast_scan_interval_sec", 60),
-                flag_threshold=getattr(settings, "fast_scan_flag_threshold", 0.40),
-                urgent_threshold=getattr(settings, "fast_scan_urgent_threshold", 0.70),
-                price_delta_weight=getattr(settings, "fast_scan_price_delta_weight", 0.35),
-                volume_spike_weight=getattr(settings, "fast_scan_volume_spike_weight", 0.30),
-                event_proximity_weight=getattr(settings, "fast_scan_event_proximity_weight", 0.20),
-                spread_compression_weight=getattr(settings, "fast_scan_spread_compression_weight", 0.15),
-                price_delta_ceiling=getattr(settings, "fast_scan_price_delta_ceiling", 0.10),
-                volume_spike_factor=getattr(settings, "fast_scan_volume_spike_factor", 1.0),
-                countdown_bonus_enabled=bool(getattr(settings, "countdown_priority_enabled", False)),
-                countdown_bonus_weight=0.15,
-                countdown_imminent_minutes=getattr(settings, "countdown_imminent_minutes", 30.0),
-                countdown_approaching_minutes=getattr(settings, "countdown_approaching_minutes", 60.0),
-                countdown_upcoming_minutes=getattr(settings, "countdown_upcoming_minutes", 120.0),
-            )
-            fast_scan_task = asyncio.create_task(fast_scanner.run(stop_event), name="fast-scanner")
+            fast_scan_default_enabled = True
+        fast_scan_control_task = asyncio.create_task(
+            _run_fast_scan_controller(
+                stop_event=stop_event,
+                fast_scanner=fast_scanner,
+                default_enabled=fast_scan_default_enabled,
+            ),
+            name="fast-scan-control",
+        )
         runtime_started = True
         await stop_event.wait()
     except Exception as exc:
@@ -931,12 +1187,8 @@ async def main(
             await command_task
         if drain_task is not None:
             await drain_task
-        if fast_scan_task is not None:
-            fast_scan_task.cancel()
-            try:
-                await fast_scan_task
-            except (asyncio.CancelledError, Exception):
-                pass
+        if fast_scan_control_task is not None:
+            await fast_scan_control_task
         if bridge is not None:
             bridge.uninstall_log_handler()
         if runtime_started:

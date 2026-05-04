@@ -12,12 +12,16 @@ import pytest
 
 from src.config import settings
 from src.live_trading.headless import (
+    _HeadlessSportsOnlyMarketClient,
     _REQUIRED_KEYS,
     _build_enrichment_service,
     _build_live_command_handlers,
     _drain_bus_loop,
+    _resolve_polymarket_l2_auth_address,
+    _resolve_fast_scan_enabled,
     _resolve_gemini_key_string,
     _resolve_take_profit_runtime_config,
+    _run_fast_scan_controller,
     _telegram_command_listener_enabled,
     _validate_env,
 )
@@ -47,6 +51,25 @@ def _fake_settings() -> SimpleNamespace:
         signal_cache_ttl_sec=300.0,
         enrichment_backoff_ttl_sec=120.0,
     )
+
+
+def test_headless_sports_only_market_client_filters_esports() -> None:
+    class SourceClient:
+        async def fetch_sports_markets(self) -> list[SimpleNamespace]:
+            return [
+                SimpleNamespace(market_id="nba-1", sport="nba"),
+                SimpleNamespace(market_id="nfl-1", sport="nfl"),
+                SimpleNamespace(market_id="cs2-1", sport="cs2"),
+                SimpleNamespace(market_id="lol-1", sport="league of legends"),
+                SimpleNamespace(market_id="esports-1", sport="esports"),
+            ]
+
+    async def _run() -> list[SimpleNamespace]:
+        return await _HeadlessSportsOnlyMarketClient(SourceClient()).fetch_sports_markets()
+
+    markets = asyncio.run(_run())
+
+    assert [market.market_id for market in markets] == ["nba-1", "nfl-1"]
 
 
 def _factory_patch_context(settings: SimpleNamespace | None = None) -> tuple[ExitStack, SimpleNamespace]:
@@ -173,6 +196,90 @@ def test_resolve_take_profit_runtime_config_prefers_control_store(monkeypatch: p
     assert config["allow_stale_quote_close"] is False
     assert settings.tp_pos_enabled is True
     assert settings.tp_pos_target_pct == 88.0
+
+
+def test_resolve_fast_scan_enabled_prefers_control_config(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        "src.live_trading.headless._load_control_config_payload",
+        lambda: {"fast_scan_enabled": False},
+    )
+    enabled, from_control = _resolve_fast_scan_enabled(True)
+    assert enabled is False
+    assert from_control is True
+
+
+def test_resolve_polymarket_l2_auth_address_prefers_signer(monkeypatch: pytest.MonkeyPatch) -> None:
+    mock_account = types.SimpleNamespace(from_key=MagicMock(return_value=types.SimpleNamespace(address="0xSigner")))
+    monkeypatch.setitem(sys.modules, "eth_account", types.SimpleNamespace(Account=mock_account))
+
+    resolved = _resolve_polymarket_l2_auth_address(
+        private_key="0xabc",
+        configured_funder_address="0xFunder",
+    )
+
+    assert resolved == "0xSigner"
+    mock_account.from_key.assert_called_once_with("0xabc")
+
+
+def test_resolve_polymarket_l2_auth_address_falls_back_when_signer_unavailable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    mock_account = types.SimpleNamespace(from_key=MagicMock(side_effect=ValueError("bad key")))
+    monkeypatch.setitem(sys.modules, "eth_account", types.SimpleNamespace(Account=mock_account))
+
+    resolved = _resolve_polymarket_l2_auth_address(
+        private_key="invalid",
+        configured_funder_address="0xFunder",
+    )
+
+    assert resolved == "0xFunder"
+
+
+def test_run_fast_scan_controller_toggles_scanner(monkeypatch: pytest.MonkeyPatch) -> None:
+    class _DummyFastScanner:
+        def __init__(self) -> None:
+            self.run_calls = 0
+            self.cancel_calls = 0
+
+        async def run(self, stop_event: asyncio.Event) -> None:
+            self.run_calls += 1
+            try:
+                await stop_event.wait()
+            except asyncio.CancelledError:
+                self.cancel_calls += 1
+                raise
+
+    states = [(True, True), (False, True)]
+    index = {"value": 0}
+
+    def _resolve(_default: bool) -> tuple[bool, bool]:
+        pos = index["value"]
+        index["value"] += 1
+        if pos < len(states):
+            return states[pos]
+        return states[-1]
+
+    monkeypatch.setattr("src.live_trading.headless._resolve_fast_scan_enabled", _resolve)
+
+    async def _run() -> _DummyFastScanner:
+        scanner = _DummyFastScanner()
+        stop_event = asyncio.Event()
+        task = asyncio.create_task(
+            _run_fast_scan_controller(
+                stop_event=stop_event,
+                fast_scanner=scanner,
+                default_enabled=True,
+                poll_sec=0.01,
+            )
+        )
+        await asyncio.sleep(0.08)
+        stop_event.set()
+        await task
+        return scanner
+
+    scanner = asyncio.run(_run())
+    assert scanner.run_calls == 1
+    assert scanner.cancel_calls == 1
 
 
 def test_telegram_command_listener_enabled_defaults_true(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -447,6 +554,34 @@ def test_live_provider_reset_command_shows_no_open_circuit_when_nothing_reset() 
     assert "Reset: no open circuit" in reply
 
 
+def test_live_balance_command_returns_account_snapshot() -> None:
+    runtime = MagicMock()
+    runtime._dynamo_reader.get_account_balance_allowance.return_value = {
+        "account_balance": 123.456,
+        "account_allowance": 1000.0,
+        "wallet_balance": 120.0,
+        "clob_balance": 80.0,
+    }
+
+    reply = _build_live_command_handlers(runtime)["balance"]([])
+
+    assert "Account balance" in reply
+    assert "Balance: 123.46 USDC" in reply
+    assert "Allowance: 1000.00 USDC" in reply
+    assert "Wallet: 120.00 USDC" in reply
+    assert "CLOB: 80.00 USDC" in reply
+
+
+def test_live_balance_command_handles_unavailable_payload() -> None:
+    runtime = MagicMock()
+    runtime._dynamo_reader.get_account_balance_allowance.return_value = None
+
+    reply = _build_live_command_handlers(runtime)["balance"]([])
+
+    assert "Account balance" in reply
+    assert "Status: unavailable" in reply
+
+
 def test_main_starts_and_stops_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
     for key in _REQUIRED_KEYS:
         monkeypatch.setenv(key, "dummy")
@@ -523,6 +658,7 @@ def test_main_wires_tp_service_into_runtime(monkeypatch: pytest.MonkeyPatch) -> 
         "degraded_alert_sec": 60.0,
         "allow_stale_quote_close": True,
     }
+    resolved_auth_address = "0xauth000000000000000000000000000000000000"
 
     async def _run() -> None:
         import src.live_trading.headless as h
@@ -535,17 +671,21 @@ def test_main_wires_tp_service_into_runtime(monkeypatch: pytest.MonkeyPatch) -> 
             patch.object(h, "_build_dynamo_reader", return_value=None),
             patch.object(h, "_build_open_orders_fetcher", return_value=open_orders_fetcher),
             patch.object(h, "_resolve_take_profit_runtime_config", return_value=tp_config),
+            patch.object(h, "_resolve_polymarket_l2_auth_address", return_value=resolved_auth_address),
             patch.object(h, "_install_signal_handlers"),
             patch.object(h.asyncio, "Event", side_effect=[stop_event]),
             patch("src.execution.trades_reader.TradesReader.from_open_orders_fetcher", return_value=object()),
             patch("src.execution.positions_api_provider.PositionsApiProvider", return_value=object()),
-            patch("src.execution.clob_client.CLOBClient", return_value=object()),
-            patch("src.execution.order_builder.SignedOrderBuilder", return_value=object()),
+            patch("src.execution.clob_client.CLOBClient", return_value=object()) as clob_ctor,
+            patch("src.execution.order_builder.SignedOrderBuilder", return_value=object()) as order_builder_ctor,
             patch("src.execution.market_close_executor.MarketCloseExecutor", return_value=object()),
             patch("src.execution.position_take_profit_service.PositionTakeProfitService", return_value=mock_tp_service),
             patch("src.live_trading.runtime.LiveTradingRuntime", runtime_ctor),
         ):
             await h.main()
+
+        assert clob_ctor.call_args.kwargs["funder_address"] == resolved_auth_address
+        assert order_builder_ctor.call_args.kwargs["funder_address"] == resolved_auth_address
 
     asyncio.run(_run())
 
