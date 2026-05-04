@@ -148,8 +148,8 @@ class Settings(BaseSettings):
     # Paper Trading
     paper_mode: bool = False
     paper_starting_bankroll: float = 1000.0
-    paper_scan_interval_sec: int = 30
-    paper_scan_market_limit: int = 5
+    scan_interval_sec: int = 30
+    scan_market_limit: int = 5
     signal_cache_ttl_sec: float = 300.0
     enrichment_backoff_ttl_sec: float = 120.0
     execution_market_cooldown_ttl_sec: float = 300.0

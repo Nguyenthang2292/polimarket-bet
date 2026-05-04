@@ -255,7 +255,7 @@ def _resolve_scan_interval() -> float:
     from src.config import settings
     if _use_headless_grok() or _use_headless_gemini():
         return max(_float_env("HEADLESS_SCAN_INTERVAL_SEC", 600.0), 300.0)
-    return float(settings.paper_scan_interval_sec)
+    return float(settings.scan_interval_sec)
 
 
 def _telegram_command_listener_enabled() -> bool:
@@ -820,7 +820,7 @@ async def main(
             dynamo_reader=dynamo_reader,
             open_position_counter=open_position_counter,
             poll_seconds=scan_interval,
-            market_limit=settings.paper_scan_market_limit,
+            market_limit=settings.scan_market_limit,
             execution_market_cooldown_ttl_sec=settings.execution_market_cooldown_ttl_sec,
             execution_transient_cooldown_ttl_sec=settings.execution_transient_cooldown_ttl_sec,
             provider_circuit=getattr(enrichment_service, "provider_circuit", None),
@@ -856,7 +856,7 @@ async def main(
             "live_headless_starting",
             iching_filter=False,
             poll_seconds=scan_interval,
-            market_limit=settings.paper_scan_market_limit,
+            market_limit=settings.scan_market_limit,
             use_headless_grok=_use_headless_grok(),
             use_headless_gemini=_use_headless_gemini(),
         )

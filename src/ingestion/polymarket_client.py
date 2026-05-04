@@ -240,7 +240,7 @@ _POLYMARKET_SPORT_GROUPS: dict[str, frozenset[str]] = {
 _GENERIC_POLYMARKET_SPORT_TAG_IDS = {"1", "100639"}
 _SHARED_POLYMARKET_SPORT_TAGS = {
     "28": "basketball",
-    # "64": "esports",  # DISABLED: e-sports market scanning
+    "64": "esports",
     "517": "cricket",
     "100350": "soccer",
 }
@@ -367,13 +367,10 @@ class PolymarketClient:
                 sports_tags_by_id[tag_id] = shared_group
                 continue
             if len(sports) == 1:
-                sport = next(iter(sports))
-                if sport not in _POLYMARKET_ESPORT_SLUGS:  # DISABLED: e-sports market scanning
-                    sports_tags_by_id[tag_id] = sport
+                sports_tags_by_id[tag_id] = next(iter(sports))
                 continue
-            # DISABLED: e-sports market scanning
-            # if sports and sports.issubset(_POLYMARKET_ESPORT_SLUGS):
-            #     sports_tags_by_id[tag_id] = "esports"
+            if sports and sports.issubset(_POLYMARKET_ESPORT_SLUGS):
+                sports_tags_by_id[tag_id] = "esports"
 
         if not sports_tags_by_id:
             raise PolymarketAPIError("Gamma /sports returned no usable sport tag IDs.")
@@ -465,7 +462,7 @@ class PolymarketClient:
 
         known_sports = set(sports_tags_by_id.values())
         known_sports.update(_POLYMARKET_SPORT_SLUGS)
-        # known_sports.update(_POLYMARKET_ESPORT_SLUGS)  # DISABLED: e-sports market scanning
+        known_sports.update(_POLYMARKET_ESPORT_SLUGS)
         for sport, keywords in self._keyword_map(known_sports).items():
             if any(self._keyword_matches_text(keyword, text, tokens) for keyword in keywords):
                 return sport

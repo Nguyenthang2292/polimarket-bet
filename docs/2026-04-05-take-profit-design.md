@@ -50,11 +50,11 @@ ControlProxy  (in-memory only)           │ loop every 30s
         │                               YES:
         │                         _tp_cancelling.set()       ◄──┐
         │                         cancel_all() [retry ≤3]       │ shared Event
-        │                         _tp_cancelling.clear()         │
-        │                         reset baseline                  │
-        │                                                         │
-LiveTradingRuntime.run_cycle()                                    │
-  └─ if _tp_cancelling.is_set(): return ──────────────────────────┘
+        │                         _tp_cancelling.clear()        │
+        │                         reset baseline                │
+        │                                                       │
+LiveTradingRuntime.run_cycle()                                  │
+  └─ if _tp_cancelling.is_set(): return ────────────────────────┘
   └─ (tiếp tục bình thường nếu flag clear)
         │
         ▼

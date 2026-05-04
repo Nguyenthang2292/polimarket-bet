@@ -674,8 +674,8 @@ def main() -> None:
         bus=bus,
         repository=paper_repo,
         session_manager=paper_session_manager,
-        poll_seconds=settings.paper_scan_interval_sec,
-        market_limit=settings.paper_scan_market_limit,
+        poll_seconds=settings.scan_interval_sec,
+        market_limit=settings.scan_market_limit,
     )
     paper_resolver = PaperMarketResolver(
         session_manager=paper_session_manager,
@@ -792,8 +792,8 @@ def main() -> None:
             iching_filter=iching_filter_instance,
             dynamo_reader=dynamo,
             open_position_counter=live_open_position_counter,
-            poll_seconds=settings.paper_scan_interval_sec,
-            market_limit=settings.paper_scan_market_limit,
+            poll_seconds=settings.scan_interval_sec,
+            market_limit=settings.scan_market_limit,
             enrichment_service=shared_enrichment_service,
             execution_market_cooldown_ttl_sec=settings.execution_market_cooldown_ttl_sec,
             execution_transient_cooldown_ttl_sec=settings.execution_transient_cooldown_ttl_sec,

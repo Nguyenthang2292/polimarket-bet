@@ -26,6 +26,7 @@ DynamoDB table `positions` lưu live trade với `state=OPEN` khi lệnh đặt 
 nhưng **không có cơ chế nào** cập nhật `state → CLOSED` khi market resolve trên Polymarket.
 
 Hậu quả chuỗi:
+
 - `get_open_positions()` trả về 19 records stale → `signal_api_lock` bị kích hoạt sai
 - `MartingaleSessionManager.on_position_closed()` không bao giờ được gọi trong live trading
 - Martingale stake bước tiếp theo không được tính → hệ thống martingale vô hiệu trong thực tế
@@ -33,6 +34,7 @@ Hậu quả chuỗi:
 ### Giải pháp
 
 `PositionSyncService` — service độc lập chạy nền (Approach 3), poll mỗi 60 giây:
+
 1. Phát hiện positions đã closed bằng `GET /data/orders?status=LIVE`
 2. Tính realized PnL từ `GET /data/trades`
 3. Cập nhật DynamoDB (`state=CLOSED`, `realized_pnl`, `closed_at`)
@@ -136,12 +138,14 @@ class TradesReader:
 ```
 
 **Notes:**
+
 - Endpoint: `GET /data/trades` (theo `py-clob-client/endpoints.py: TRADES = "/data/trades"`)
 - L2 auth headers: copy pattern từ `OpenOrdersFetcher._build_l2_headers()`
 - `_extract_orders()` pattern tương tự: check `data`, `trades`, `items` keys
 - **Không** tạo thêm httpx session — dùng `httpx.get()` stateless như `OpenOrdersFetcher`
 
 **PnL calculation từ trades:**
+
 ```
 Với mỗi trade matching order_id:
   - side=BUY  → contribution = -(price * size)   [chi phí mua]
@@ -222,6 +226,7 @@ class PositionSyncService:
 ```
 
 **Thread safety note:**
+
 - `_close_position_in_db()` dùng `ConditionExpression=Attr("state").eq("OPEN")` khi update
 - Nếu trading thread đã close position trước → condition fail → skip silently (đúng behavior)
 
@@ -430,6 +435,7 @@ Không tìm thấy trades → pnl = 0.0
 ### Martingale `on_position_closed` object contract
 
 `MartingaleSessionManager.on_position_closed()` cần object có:
+
 - `.realized_pnl: float`
 - `.position_id: str`
 

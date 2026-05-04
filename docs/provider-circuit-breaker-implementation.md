@@ -2,12 +2,14 @@
 
 Overview
 ========
+
 Implements a circuit breaker pattern to detect and mitigate account-wide provider
 API failures (auth, billing, quota exhaustion). Distinct from the provider mesh,
 which handles transient failures via retries and fallbacks.
 
 Problems Solved
 ===============
+
 1. Expensive Cascading Retries
    - Without circuit breaker: Each market candidate triggers expensive API calls
      even when provider is down (e.g., quota exhausted, billing issue)
@@ -30,6 +32,7 @@ Architecture
 ============
 
 Circuit Breaker States
+
 ~~~~~~~~~~~~~~~~~~~~~~
 CLOSED (normal)
   - All requests pass through
@@ -123,6 +126,7 @@ Integration Points
 
 Example: Grok Provider with Quota Exhaustion
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
 Timeline:
   T=0: grok_client.search() fails with "quota exhausted"
        is_provider_operator_error(exc) -> True
@@ -141,7 +145,9 @@ Timeline:
 
 Degraded Data Flow
 ==================
+
 When circuit is open:
+
   1. check_provider_circuits() finds open grok circuit
   2. Raises AllProvidersCircuitOpenError
   3. data_gatherer catches, triggers degraded mode:
@@ -154,12 +160,15 @@ When circuit is open:
 
 Order Gate Integration
 ======================
+
 When provider_circuit_open_order_gate_enabled = True:
-  - Orders blocked if circuit open (TBD in order manager)
-  - Can be disabled if fallback enrichment is trusted
+
+- Orders blocked if circuit open (TBD in order manager)
+- Can be disabled if fallback enrichment is trusted
 
 Monitoring & Observability
 ===========================
+
 Log Events:
   provider.circuit_opened:
     provider: str
@@ -175,7 +184,9 @@ Log Events:
 
 Testing
 =======
+
 File: tests/enrichment/test_provider_circuit.py
+
 - Test circuit state machine (CLOSED -> OPEN -> HALF_OPEN -> CLOSED)
 - Test TTL expiration and recovery
 - Test operator error classification
@@ -186,6 +197,7 @@ Run tests:
 
 Future Enhancements
 ===================
+
 1. Half-open probe request logic (currently placeholder)
 2. Exponential backoff for repeated operator errors
 3. Provider-specific failure budgets (allow some errors before opening)
