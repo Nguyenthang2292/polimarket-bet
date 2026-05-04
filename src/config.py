@@ -115,7 +115,7 @@ class Settings(BaseSettings):
     confidence_threshold: float = 0.60
     agreement_gate: float = 0.60
     edge_score_gate: float = 0.05
-    sports_start_window_hours: float = 1.0
+    sports_start_window_hours: float = 2.0
     sports_max_elapsed_fraction: float = 1.0 / 3
     sports_max_horizon_hours: int = 3
     sports_require_game_start_time: bool = True
@@ -134,6 +134,26 @@ class Settings(BaseSettings):
     tp_pos_allow_stale_quote_close: bool = True
     hedge_source_timeout_seconds: float = 120.0
     hedge_judge_timeout_seconds: float = 60.0
+
+    # Prefilter / Fast Scan (Tier 1)
+    fast_scan_enabled: bool = True
+    fast_scan_interval_sec: int = 60
+    fast_scan_flag_threshold: float = 0.40
+    fast_scan_urgent_threshold: float = 0.70
+    fast_scan_snapshot_window: int = 10
+    fast_scan_price_delta_weight: float = 0.35
+    fast_scan_volume_spike_weight: float = 0.30
+    fast_scan_event_proximity_weight: float = 0.20
+    fast_scan_spread_compression_weight: float = 0.15
+    fast_scan_price_delta_ceiling: float = 0.10
+    fast_scan_volume_spike_factor: float = 1.0
+
+    # Direction B: Event Countdown Prioritization
+    countdown_priority_enabled: bool = True
+    countdown_priority_weight: float = 0.60
+    countdown_imminent_minutes: float = 30.0
+    countdown_approaching_minutes: float = 60.0
+    countdown_upcoming_minutes: float = 120.0
 
     # Martingale
     martingale_strategy: str = "CLASSIC"

@@ -12,6 +12,13 @@ import structlog
 
 logger = structlog.get_logger()
 
+__all__ = [
+    "OrderBuilderError",
+    "LimitOrderRequest",
+    "SignedOrderBuilder",
+    "normalize_buy_size_for_price",
+]
+
 
 class OrderBuilderError(Exception):
     """Raised when building a signed order fails."""
@@ -32,6 +39,11 @@ TickSizeLiteral = Literal["0.1", "0.01", "0.001", "0.0001"]
 
 class SignedOrderBuilder:
     """Build signed EIP-712 orders using py-clob-client-v2."""
+
+    _BUY_SIZE_MAX_DECIMALS = 4
+    _BUY_AMOUNT_MAX_DECIMALS = 2
+    _SELL_SIZE_MAX_DECIMALS = 2
+    _SELL_AMOUNT_MAX_DECIMALS = 4
 
     def __init__(
         self,
@@ -128,15 +140,21 @@ class SignedOrderBuilder:
     def coerce_round_config_for_side(round_config: RoundConfig, side: str) -> RoundConfig:
         size_val = int(round_config.size)
         amount_val = int(round_config.amount)
-        high = max(size_val, amount_val)
-        low = min(size_val, amount_val)
         normalized = side.strip().upper()
         if normalized in ("BUY", "YES", "NO", "DOWN"):
-            # BUY: shares (size) need high precision; notional (amount) needs low.
-            return RoundConfig(price=int(round_config.price), size=high, amount=low)
+            # BUY: shares (size) need up to 4 decimals; notional (amount) up to 2.
+            return RoundConfig(
+                price=int(round_config.price),
+                size=min(max(size_val, amount_val), SignedOrderBuilder._BUY_SIZE_MAX_DECIMALS),
+                amount=min(min(size_val, amount_val), SignedOrderBuilder._BUY_AMOUNT_MAX_DECIMALS),
+            )
         if normalized == "SELL":
-            # SELL: shares output (size) needs low precision; notional (amount) needs high.
-            return RoundConfig(price=int(round_config.price), size=low, amount=high)
+            # SELL: shares output (size) up to 2 decimals; notional (amount) up to 4.
+            return RoundConfig(
+                price=int(round_config.price),
+                size=min(min(size_val, amount_val), SignedOrderBuilder._SELL_SIZE_MAX_DECIMALS),
+                amount=min(max(size_val, amount_val), SignedOrderBuilder._SELL_AMOUNT_MAX_DECIMALS),
+            )
         return round_config
 
     def build_limit_order(self, request: LimitOrderRequest) -> dict[str, Any]:
@@ -209,11 +227,11 @@ class SignedOrderBuilder:
             return 0.0
 
         tick = SignedOrderBuilder._safe_tick_decimal(tick_size)
-        price_decimals = max(-tick.as_tuple().exponent, 1)
+        price_decimals = max(-SignedOrderBuilder._decimal_exponent(tick), 1)
         normalized_side = str(side or "").strip().upper()
 
         if normalized_side == "BUY":
-            size_precision = price_decimals + 2
+            size_precision = min(price_decimals + 2, SignedOrderBuilder._BUY_SIZE_MAX_DECIMALS)
             size_step = SignedOrderBuilder._compute_buy_size_step(
                 price=price_value,
                 price_decimals=price_decimals,
@@ -238,6 +256,11 @@ class SignedOrderBuilder:
         if tick <= 0:
             return Decimal("0.01")
         return tick
+
+    @staticmethod
+    def _decimal_exponent(value: Decimal) -> int:
+        exponent = value.as_tuple().exponent
+        return exponent if isinstance(exponent, int) else 0
 
     @staticmethod
     def _compute_buy_size_step(*, price: Decimal, price_decimals: int, size_precision: int) -> Decimal:
@@ -284,3 +307,30 @@ class SignedOrderBuilder:
         raise OrderBuilderError(
             f"Unsupported SDK signed order payload type: {type(signed_order).__name__}",
         )
+
+
+def normalize_buy_size_for_price(size: float, price: float, tick_size: str = "0.01") -> float:
+    """Normalize a BUY size to an exchange-safe step and precision (caps at 4 decimals).
+
+    This mirrors `SignedOrderBuilder._normalize_size_for_price` for BUY and
+    exposes a small helper so other modules (e.g., hedge) can pre-normalize
+    sizes to match what will be submitted to the exchange.
+    """
+    try:
+        size_value = Decimal(str(size))
+        price_value = Decimal(str(price))
+    except Exception:
+        raise OrderBuilderError("Invalid order size or price.")
+
+    if size_value <= 0 or price_value <= 0:
+        return 0.0
+
+    tick = SignedOrderBuilder._safe_tick_decimal(tick_size)
+    price_decimals = max(-SignedOrderBuilder._decimal_exponent(tick), 1)
+    size_precision = min(price_decimals + 2, SignedOrderBuilder._BUY_SIZE_MAX_DECIMALS)
+    size_step = SignedOrderBuilder._compute_buy_size_step(
+        price=price_value,
+        price_decimals=price_decimals,
+        size_precision=size_precision,
+    )
+    return float(SignedOrderBuilder._floor_to_step(size_value, size_step, size_precision))

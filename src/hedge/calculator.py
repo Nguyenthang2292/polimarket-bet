@@ -7,6 +7,7 @@ import httpx
 import structlog
 
 from src.execution.clob_client import CLOBClient
+from src.execution.order_builder import normalize_buy_size_for_price
 from src.execution.wallet_position_provider import WalletQuote, _parse_books_payload
 from src.hedge.decision import HedgeDecisionEngine
 from src.hedge.models import HedgeCalculationSnapshot, HedgeMarket, HedgeResearchSnapshot, map_recommendation_label
@@ -310,6 +311,13 @@ class HedgeCalculator:
             self._emit_metric("hedge_mc_risk_score", mc_result.stats.mc_risk_score)
             self._emit_metric("hedge_mc_prob_profit", mc_result.stats.prob_profit)
 
+        # Normalize BUY sizes to exchange-safe precision (cap to 4 decimals)
+        raw_size_a = active_sizing.stake_a / entry_price_a
+        raw_size_b = active_sizing.stake_b / entry_price_b
+        # Tick size unavailable from books payload — use builder default tick of 0.01
+        norm_size_a = normalize_buy_size_for_price(raw_size_a, entry_price_a, tick_size="0.01")
+        norm_size_b = normalize_buy_size_for_price(raw_size_b, entry_price_b, tick_size="0.01")
+
         return HedgeCalculationSnapshot(
             market_id=market.market_id,
             stake_per_outcome=float(stake_per_outcome),
@@ -317,8 +325,8 @@ class HedgeCalculator:
             outcome_b_label=outcome_b,
             entry_price_a=entry_price_a,
             entry_price_b=entry_price_b,
-            size_a=active_sizing.stake_a / entry_price_a,
-            size_b=active_sizing.stake_b / entry_price_b,
+            size_a=norm_size_a,
+            size_b=norm_size_b,
             total_capital=total_capital,
             gross_payout_a=gross_payout_a,
             gross_payout_b=gross_payout_b,

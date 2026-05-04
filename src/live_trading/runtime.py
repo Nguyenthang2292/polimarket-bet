@@ -16,6 +16,7 @@ from src.enrichment.dual_signal_extractor import DualSignalExtractor
 from src.enrichment.enrichment_service import EnrichmentService
 from src.enrichment.gemini_text_client import GeminiTextClient
 from src.enrichment.grok_client import GrokClient
+from src.live_trading.prefilter_queue import PrefilterPriorityQueue
 from src.enrichment.provider_breaker_instances import build_circuit_breaker
 from src.enrichment.provider_circuit import ProviderCircuitBreaker, ProviderName
 from src.enrichment.pytrends_adapter import PyTrendsAdapter
@@ -250,6 +251,7 @@ class LiveTradingRuntime:
         *,
         bus: AppEventBus,
         tp_cancelling: Callable[[str], bool] | threading.Event | None = None,
+        prefilter_queue: PrefilterPriorityQueue | None = None,
         iching_filter: IChingFilterLike | None = None,
         dynamo_reader: DynamoReaderLike | None = None,
         market_client: MarketClientLike | None = None,
@@ -274,6 +276,7 @@ class LiveTradingRuntime:
         self._profile_loader = profile_loader or _load_profile
         self._open_position_counter = open_position_counter
         self._tp_cancelling = tp_cancelling
+        self._prefilter_queue: PrefilterPriorityQueue | None = prefilter_queue
         self._poll_seconds = max(float(poll_seconds), 0.01)
         self._market_limit = max(int(market_limit), 1)
         self._execution_market_cooldown_ttl = max(float(execution_market_cooldown_ttl_sec), 0.0)
@@ -557,16 +560,84 @@ class LiveTradingRuntime:
             )
             return
         tradable_markets = [market for market in markets if _candidate_is_tradable(market)]
-        candidates = sorted(
-            tradable_markets,
-            key=lambda market: (market.liquidity, market.volume),
-            reverse=True,
-        )[: self._market_limit]
+
+        # --- NEW: drain priority queue ---
+        priority_candidates = []
+        try:
+            if self._prefilter_queue is not None:
+                flagged = self._prefilter_queue.drain(limit=self._market_limit)
+            else:
+                flagged = []
+        except Exception:
+            flagged = []
+
+        tradable_by_id = {m.market_id: m for m in tradable_markets}
+        for score in flagged:
+            market = tradable_by_id.pop(score.market_id, None)
+            if market is not None:
+                priority_candidates.append(market)
+
+        # Fill remaining slots with countdown-aware or static ranking
+        remaining_slots = max(self._market_limit - len(priority_candidates), 0)
+        _countdown_enabled = bool(getattr(settings, "countdown_priority_enabled", False))
+        if _countdown_enabled and remaining_slots > 0 and tradable_by_id:
+            from src.live_trading.countdown_prioritizer import CountdownPrioritizer, combined_score as _combined_score
+            from datetime import datetime as _dt, timezone as _tz
+
+            _now = _dt.now(_tz.utc)
+            _prioritizer = CountdownPrioritizer(
+                imminent_minutes=float(getattr(settings, "countdown_imminent_minutes", 30.0)),
+                approaching_minutes=float(getattr(settings, "countdown_approaching_minutes", 60.0)),
+                upcoming_minutes=float(getattr(settings, "countdown_upcoming_minutes", 120.0)),
+            )
+            _countdown_weight = float(getattr(settings, "countdown_priority_weight", 0.60))
+            _remaining_list = list(tradable_by_id.values())
+            _max_liq = max((m.liquidity for m in _remaining_list), default=1.0)
+            _max_vol = max((m.volume for m in _remaining_list), default=1.0)
+
+            _scored = []
+            for _m in _remaining_list:
+                _cp = _prioritizer.score(_m, now=_now)
+                _s = _combined_score(_m, _cp, _max_liq, _max_vol, _countdown_weight)
+                _scored.append((_s, _cp, _m))
+            _scored.sort(key=lambda x: x[0], reverse=True)
+            static_candidates = [m for _, _, m in _scored[:remaining_slots]]
+
+            # Observability: log tier distribution
+            _tier_counts: dict[str, int] = {}
+            for _, _cp, _ in _scored[:remaining_slots]:
+                _tier_counts[_cp.tier] = _tier_counts.get(_cp.tier, 0) + 1
+            logger.info(
+                "live.countdown_ranking_applied",
+                candidate_count=len(static_candidates),
+                tier_distribution=_tier_counts,
+                countdown_weight=_countdown_weight,
+            )
+
+            # Warn if start window is too small for UPCOMING tier
+            _start_window = float(getattr(settings, "sports_start_window_hours", 1.0))
+            if _start_window < 2.0:
+                logger.warning(
+                    "live.countdown_start_window_too_small",
+                    sports_start_window_hours=_start_window,
+                    recommended=2.0,
+                    hint="UPCOMING tier (60-120min) markets are filtered before ranking",
+                )
+        else:
+            static_candidates = sorted(
+                tradable_by_id.values(),
+                key=lambda m: (m.liquidity, m.volume),
+                reverse=True,
+            )[:remaining_slots]
+
+        candidates = priority_candidates + static_candidates
         logger.info(
             "live.candidate_window_selected",
             total_markets=len(markets),
             tradable_markets=len(tradable_markets),
             selected_candidates=len(candidates),
+            priority_count=len(priority_candidates),
+            countdown_enabled=_countdown_enabled,
             min_entry_price=MIN_ENTRY_PRICE,
             max_entry_price=MAX_ENTRY_PRICE,
         )

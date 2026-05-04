@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from decimal import Decimal
 from unittest.mock import MagicMock
 
 import pytest
@@ -113,6 +114,20 @@ def test_build_limit_order_normalizes_buy_size_to_price_step(monkeypatch: pytest
     assert sdk_client.last_order_args is not None
     assert float(sdk_client.last_order_args.price) == pytest.approx(0.22)
     assert float(sdk_client.last_order_args.size) == pytest.approx(2.0)
+
+
+def test_build_limit_order_clamps_buy_size_precision_to_four_decimals(monkeypatch: pytest.MonkeyPatch) -> None:
+    builder, _sdk_client = make_builder(monkeypatch)
+
+    size_value = builder._normalize_size_for_price(  # noqa: SLF001 - regression test for internal precision cap
+        size=1.234567,
+        price=0.1234,
+        tick_size="0.0001",
+        side="BUY",
+    )
+
+    size_dec = Decimal(str(size_value))
+    assert abs(size_dec.as_tuple().exponent) <= 4
 
 
 def test_build_limit_order_normalizes_sell_size_to_sdk_precision(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -5,6 +5,11 @@ import logging
 import re
 from typing import Any, cast
 
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from src.enrichment.provider_mesh.models import DegradeMetadata
+
 _log = logging.getLogger(__name__)
 
 
@@ -46,6 +51,10 @@ class GeminiTextClient:
         # đóng (asyncio.run() kết thúc) và lần analyze tiếp theo mở loop mới,
         # lock cũ báo "Event loop is closed".
         self._resolve_lock: asyncio.Lock | None = None
+        # Metadata used by enrichment/data gatherer to surface degraded state
+        # Use a runtime-agnostic default to avoid circular imports; typing
+        # will expose the real type during static analysis.
+        self.last_metadata: "DegradeMetadata | None" = None
 
     def _get_or_create_lock(self) -> asyncio.Lock:
         """Trả về lock, tạo mới nếu chưa có hoặc bị stale từ event loop cũ.

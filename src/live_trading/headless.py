@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import threading
 import os
 from pathlib import Path
 from typing import Any
@@ -725,6 +726,7 @@ async def main(
     bridge: TelegramBridge | None = None
     summary_task: asyncio.Task[None] | None = None
     command_task: asyncio.Task[None] | None = None
+    fast_scan_task: asyncio.Task[None] | None = None
     runtime: LiveTradingRuntime | None = None
     tp_position_service: Any | None = None
     runtime_started = False
@@ -812,6 +814,16 @@ async def main(
 
         scan_interval = _resolve_scan_interval()
 
+        # Pre-filter pipeline components (optional)
+        from src.live_trading.prefilter_queue import PrefilterPriorityQueue
+        from src.live_trading.market_snapshot_store import MarketSnapshotStore
+        from src.live_trading.fast_scanner import FastScanner
+
+        prefilter_queue = PrefilterPriorityQueue()
+        snapshot_store = MarketSnapshotStore(
+            max_snapshots_per_market=getattr(settings, "fast_scan_snapshot_window", 10),
+        )
+
         runtime = LiveTradingRuntime(
             bus=bus,
             tp_cancelling=tp_position_service.is_market_cancelling if tp_position_service is not None else None,
@@ -824,6 +836,7 @@ async def main(
             execution_market_cooldown_ttl_sec=settings.execution_market_cooldown_ttl_sec,
             execution_transient_cooldown_ttl_sec=settings.execution_transient_cooldown_ttl_sec,
             provider_circuit=getattr(enrichment_service, "provider_circuit", None),
+            prefilter_queue=prefilter_queue,
         )
         if notifier is not None and notifier.enabled:
             bridge = TelegramBridge(
@@ -862,6 +875,32 @@ async def main(
         )
         runtime.start()
         runtime.set_scan_enabled(True)
+        try:
+            fast_scan_enabled = bool(getattr(settings, "fast_scan_enabled", True))
+        except Exception:
+            fast_scan_enabled = True
+        if fast_scan_enabled:
+            fast_scanner = FastScanner(
+                market_client=runtime._market_client,
+                snapshot_store=snapshot_store,
+                priority_queue=prefilter_queue,
+                wake_deep_scan=lambda: getattr(runtime, "_wake_event", threading.Event()).set(),
+                interval_sec=getattr(settings, "fast_scan_interval_sec", 60),
+                flag_threshold=getattr(settings, "fast_scan_flag_threshold", 0.40),
+                urgent_threshold=getattr(settings, "fast_scan_urgent_threshold", 0.70),
+                price_delta_weight=getattr(settings, "fast_scan_price_delta_weight", 0.35),
+                volume_spike_weight=getattr(settings, "fast_scan_volume_spike_weight", 0.30),
+                event_proximity_weight=getattr(settings, "fast_scan_event_proximity_weight", 0.20),
+                spread_compression_weight=getattr(settings, "fast_scan_spread_compression_weight", 0.15),
+                price_delta_ceiling=getattr(settings, "fast_scan_price_delta_ceiling", 0.10),
+                volume_spike_factor=getattr(settings, "fast_scan_volume_spike_factor", 1.0),
+                countdown_bonus_enabled=bool(getattr(settings, "countdown_priority_enabled", False)),
+                countdown_bonus_weight=0.15,
+                countdown_imminent_minutes=getattr(settings, "countdown_imminent_minutes", 30.0),
+                countdown_approaching_minutes=getattr(settings, "countdown_approaching_minutes", 60.0),
+                countdown_upcoming_minutes=getattr(settings, "countdown_upcoming_minutes", 120.0),
+            )
+            fast_scan_task = asyncio.create_task(fast_scanner.run(stop_event), name="fast-scanner")
         runtime_started = True
         await stop_event.wait()
     except Exception as exc:
@@ -892,6 +931,12 @@ async def main(
             await command_task
         if drain_task is not None:
             await drain_task
+        if fast_scan_task is not None:
+            fast_scan_task.cancel()
+            try:
+                await fast_scan_task
+            except (asyncio.CancelledError, Exception):
+                pass
         if bridge is not None:
             bridge.uninstall_log_handler()
         if runtime_started:

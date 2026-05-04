@@ -149,8 +149,8 @@ def _resolve_buy_size_for_quote(*, stake_usdc: float, quote: ExecutionQuote) -> 
         return None, "invalid stake or quote price"
 
     tick = _safe_tick_decimal(quote.tick_size)
-    price_decimals = max(-tick.as_tuple().exponent, 1)
-    size_precision = price_decimals + 2
+    price_decimals = max(-_decimal_exponent(tick), 1)
+    size_precision = min(price_decimals + 2, 4)
     size_step = _compute_buy_size_step(price=price, price_decimals=price_decimals, size_precision=size_precision)
 
     raw_size = stake / price
@@ -185,6 +185,11 @@ def _safe_tick_decimal(tick_size: str) -> Decimal:
     if tick <= 0:
         return Decimal("0.01")
     return tick
+
+
+def _decimal_exponent(value: Decimal) -> int:
+    exponent = value.as_tuple().exponent
+    return exponent if isinstance(exponent, int) else 0
 
 
 def _safe_min_size_decimal(min_size: float) -> Decimal:

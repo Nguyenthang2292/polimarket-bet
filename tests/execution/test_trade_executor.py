@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+from decimal import Decimal
+
 import pytest
 
 from src.events.schemas import ExecutionResultEvent, TradeDecisionEvent
 from src.execution.clob_client import CLOBError, OrderResult
-from src.execution.trade_executor import ExecutionQuote, TradeExecutor
+from src.execution.trade_executor import ExecutionQuote, TradeExecutor, _resolve_buy_size_for_quote
 
 
 class StubOrderBuilder:
@@ -179,3 +181,15 @@ async def test_execute_enter_skips_when_stake_cannot_reach_market_min_size() -> 
     assert result.error_message is not None
     assert "stake below minimum tradable size" in result.error_message
     assert builder.requests == []
+
+
+def test_resolve_buy_size_clamps_precision_to_four_decimals() -> None:
+    size, skip_reason = _resolve_buy_size_for_quote(
+        stake_usdc=100.0,
+        quote=ExecutionQuote(token_id="0xYES", price=0.1234, tick_size="0.0001"),
+    )
+
+    assert skip_reason is None
+    assert size is not None
+    size_dec = Decimal(str(size))
+    assert abs(size_dec.as_tuple().exponent) <= 4

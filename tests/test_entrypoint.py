@@ -133,12 +133,14 @@ async def test_run_all_wires_monitor_event_bus_from_orchestrator(monkeypatch: py
             telegram_notifier: object | None,
             stop_event: py_asyncio.Event,
             execution_gateway: object | None = None,
+            open_positions_provider: object | None = None,
         ) -> None:
             captured["orchestrator_config"] = config
             captured["orchestrator_gemini_client"] = gemini_client
             captured["orchestrator_notifier"] = telegram_notifier
             captured["orchestrator_stop_event"] = stop_event
             captured["orchestrator_execution_gateway"] = execution_gateway
+            captured["orchestrator_open_positions_provider"] = open_positions_provider
             self._event_bus = object()
             captured["orchestrator_event_bus"] = self._event_bus
             self._stop_calls = 0
@@ -153,6 +155,9 @@ async def test_run_all_wires_monitor_event_bus_from_orchestrator(monkeypatch: py
         async def stop(self) -> None:
             self._stop_calls += 1
             captured["orchestrator_stop_calls"] = self._stop_calls
+
+        def get_status(self) -> dict[str, object]:
+            return {"agents": {}, "status": "OK"}
 
     class _FakeWalletRuntime:
         def __init__(
@@ -278,8 +283,9 @@ async def test_run_all_initializes_single_router_for_wallet_and_multi_agent(
             telegram_notifier: object | None,
             stop_event: py_asyncio.Event,
             execution_gateway: object | None = None,
+            open_positions_provider: object | None = None,
         ) -> None:
-            _ = (config, gemini_client, telegram_notifier, execution_gateway)
+            _ = (config, gemini_client, telegram_notifier, execution_gateway, open_positions_provider)
             self._event_bus = object()
             self._stop_event = stop_event
             captured["run_all_stop_event"] = stop_event
@@ -296,6 +302,9 @@ async def test_run_all_initializes_single_router_for_wallet_and_multi_agent(
 
         async def stop(self) -> None:
             return
+
+        def get_status(self) -> dict[str, object]:
+            return {"agents": {}, "status": "OK"}
 
     class _FakeWalletRuntime:
         def __init__(
@@ -465,8 +474,9 @@ async def test_run_all_registers_telegram_chat_commands_when_notifier_supports_i
             telegram_notifier: object | None,
             stop_event: py_asyncio.Event,
             execution_gateway: object | None = None,
+            open_positions_provider: object | None = None,
         ) -> None:
-            _ = (config, gemini_client, telegram_notifier, execution_gateway)
+            _ = (config, gemini_client, telegram_notifier, execution_gateway, open_positions_provider)
             self._event_bus = object()
             self._stop_event = stop_event
 
@@ -479,6 +489,9 @@ async def test_run_all_registers_telegram_chat_commands_when_notifier_supports_i
 
         async def stop(self) -> None:
             return
+
+        def get_status(self) -> dict[str, object]:
+            return {"agents": {}, "status": "OK"}
 
     class _FakeWalletRuntime:
         def __init__(

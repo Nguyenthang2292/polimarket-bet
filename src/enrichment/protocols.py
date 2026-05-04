@@ -27,7 +27,7 @@ class GrokLike(Protocol):
 
 @runtime_checkable
 class GeminiLike(Protocol):
-    last_metadata: DegradeMetadata
+    last_metadata: DegradeMetadata | None
 
     async def complete_with_search(self, prompt: str) -> str: ...
 
