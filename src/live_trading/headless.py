@@ -1001,10 +1001,8 @@ async def main(
             from src.execution.positions_api_provider import PositionsApiProvider
 
             tp_config = _resolve_take_profit_runtime_config()
-            polymarket_auth_address = _resolve_polymarket_l2_auth_address(
-                private_key=settings.polymarket_private_key,
-                configured_funder_address=settings.polymarket_funder_address,
-            )
+            # TP order submission must use the configured funder/deposit wallet path.
+            polymarket_auth_address = str(settings.polymarket_funder_address or "").strip()
             tp_wallet_provider = PositionsApiProvider(
                 user_address=settings.polymarket_funder_address,
                 clob_host=settings.polymarket_host,

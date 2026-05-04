@@ -658,7 +658,7 @@ def test_main_wires_tp_service_into_runtime(monkeypatch: pytest.MonkeyPatch) -> 
         "degraded_alert_sec": 60.0,
         "allow_stale_quote_close": True,
     }
-    resolved_auth_address = "0xauth000000000000000000000000000000000000"
+    expected_funder_address = str(settings.polymarket_funder_address)
 
     async def _run() -> None:
         import src.live_trading.headless as h
@@ -671,7 +671,6 @@ def test_main_wires_tp_service_into_runtime(monkeypatch: pytest.MonkeyPatch) -> 
             patch.object(h, "_build_dynamo_reader", return_value=None),
             patch.object(h, "_build_open_orders_fetcher", return_value=open_orders_fetcher),
             patch.object(h, "_resolve_take_profit_runtime_config", return_value=tp_config),
-            patch.object(h, "_resolve_polymarket_l2_auth_address", return_value=resolved_auth_address),
             patch.object(h, "_install_signal_handlers"),
             patch.object(h.asyncio, "Event", side_effect=[stop_event]),
             patch("src.execution.trades_reader.TradesReader.from_open_orders_fetcher", return_value=object()),
@@ -684,8 +683,8 @@ def test_main_wires_tp_service_into_runtime(monkeypatch: pytest.MonkeyPatch) -> 
         ):
             await h.main()
 
-        assert clob_ctor.call_args.kwargs["funder_address"] == resolved_auth_address
-        assert order_builder_ctor.call_args.kwargs["funder_address"] == resolved_auth_address
+        assert clob_ctor.call_args.kwargs["funder_address"] == expected_funder_address
+        assert order_builder_ctor.call_args.kwargs["funder_address"] == expected_funder_address
 
     asyncio.run(_run())
 

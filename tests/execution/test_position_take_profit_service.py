@@ -747,6 +747,99 @@ def test_non_retryable_orderbook_missing_error_stops_future_retries(monkeypatch:
     assert cast(Any, service)._position_state["token-missing-book"]["last_error"] == "NON_RETRYABLE_CLOSE_ERROR"
 
 
+def test_non_retryable_maker_address_not_allowed_error_stops_future_retries(monkeypatch: MonkeyPatch) -> None:
+    monkeypatch.setattr("src.execution.position_take_profit_service.settings.paper_mode", False)
+
+    provider = StubProvider(positions=[_position(token_id="token-maker-not-allowed", mark_price=0.7, best_bid=0.7)])
+    executor = StubExecutor(
+        PositionCloseResult(
+            token_id="token-maker-not-allowed",
+            success=False,
+            retry_count=1,
+            error=(
+                "CLOB order failed: PolyApiException[status_code=400, error_message={'error': "
+                "'maker address not allowed, please use the deposit wallet flow'}]"
+            ),
+        )
+    )
+    service = PositionTakeProfitService(
+        wallet_provider=provider,  # type: ignore[arg-type]
+        close_executor=executor,  # type: ignore[arg-type]
+        event_bus=AppEventBus(),
+        enabled=True,
+        target_pct=10.0,
+        scan_interval_sec=1,
+    )
+
+    cast(Any, service)._run_scan_cycle()
+    cast(Any, service)._run_scan_cycle()
+
+    assert executor.calls == 1
+    runtime = cast(Any, service)._token_runtime["token-maker-not-allowed"]
+    assert runtime.state == "DONE"
+    assert cast(Any, service)._position_state["token-maker-not-allowed"]["last_error"] == "NON_RETRYABLE_CLOSE_ERROR"
+
+
+def test_scheduler_skips_pending_close_when_reference_quote_unavailable(monkeypatch: MonkeyPatch) -> None:
+    monkeypatch.setattr("src.execution.position_take_profit_service.settings.paper_mode", False)
+
+    bus = AppEventBus()
+    seen_events: dict[str, object] = {}
+    bus.subscribe("TP_POSITIONS_UPDATED", lambda payload: seen_events.__setitem__("positions", payload))
+
+    invalid_quote_position = WalletPosition(
+        token_id="token-quote-missing",
+        market_id="m-quote",
+        condition_id="c-quote",
+        outcome="YES",
+        question="Quote Missing",
+        net_qty=10.0,
+        total_buy_qty=10.0,
+        avg_entry_price=0.5,
+        cost_usdc=5.0,
+        mark_price=0.0,
+        best_bid=None,
+        best_ask=None,
+        quote_age_seconds=1.0,
+        quote_is_stale=False,
+    )
+    provider = StubProvider(positions=[invalid_quote_position])
+    executor = StubExecutor(PositionCloseResult(token_id="token-quote-missing", success=True, retry_count=1))
+    service = PositionTakeProfitService(
+        wallet_provider=provider,  # type: ignore[arg-type]
+        close_executor=executor,  # type: ignore[arg-type]
+        event_bus=bus,
+        enabled=True,
+        target_pct=10.0,
+        scan_interval_sec=1,
+    )
+
+    from src.execution.position_take_profit.models import TokenRuntime as _TR
+
+    runtime = _TR(
+        token_id="token-quote-missing",
+        state="RETRY_PENDING",
+        cycle_id=1,
+        idempotency_key="token-quote-missing:1",
+        retry_count=1,
+    )
+    cast(Any, service)._token_runtime["token-quote-missing"] = runtime
+    cast(Any, service)._pending_queue.append("token-quote-missing")
+    cast(Any, service)._pending_set.add("token-quote-missing")
+
+    cast(Any, service)._run_scan_cycle()
+    bus.drain()
+
+    assert executor.calls == 0
+    runtime_after = cast(Any, service)._token_runtime["token-quote-missing"]
+    assert runtime_after.state == "DONE"
+    assert cast(Any, service)._position_state["token-quote-missing"]["last_error"] == "QUOTE_UNAVAILABLE"
+    positions_payload = cast(dict[str, Any], seen_events["positions"])
+    rows = cast(list[dict[str, Any]], positions_payload.get("positions", []))
+    assert rows and rows[0]["last_action"] == "SKIPPED"
+    assert rows[0]["last_error"] == "QUOTE_UNAVAILABLE"
+
+
 def test_trigger_event_includes_threshold_source_and_base(monkeypatch: MonkeyPatch) -> None:
     monkeypatch.setattr("src.execution.position_take_profit_service.settings.paper_mode", False)
 

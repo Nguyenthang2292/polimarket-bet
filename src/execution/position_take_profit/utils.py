@@ -8,9 +8,13 @@ def is_non_retryable_close_error(error_text: str) -> bool:
     text = str(error_text or "").strip().lower()
     if not text:
         return False
-    return ("orderbook" in text and "does not exist" in text) or (
+    if ("orderbook" in text and "does not exist" in text) or (
         "order book" in text and "does not exist" in text
-    )
+    ):
+        return True
+    if "maker address not allowed" in text and "deposit wallet flow" in text:
+        return True
+    return False
 
 
 def parse_iso_dt(value: str | None) -> datetime | None:

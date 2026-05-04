@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 from collections import deque
 from datetime import datetime, timedelta, timezone
+import math
 from queue import Empty, Queue
 import threading
 import time
@@ -565,6 +566,27 @@ class PositionTakeProfitService(
             if row is None:
                 row = self._build_row(position)
                 rows_by_token[token_id] = row
+
+            if not self._has_executable_reference_price(position):
+                runtime.state = "DONE"
+                runtime.next_attempt_at = None
+                runtime.last_error = "QUOTE_UNAVAILABLE"
+                row["will_trigger"] = "NO"
+                row["partial_close_qty"] = None
+                row["last_action"] = "SKIPPED"
+                row["last_error"] = "QUOTE_UNAVAILABLE"
+                rows_by_token[token_id] = row
+                self._position_state[token_id] = {
+                    "last_action": "SKIPPED",
+                    "last_error": "QUOTE_UNAVAILABLE",
+                }
+                self._count_skip_reason("QUOTE_UNAVAILABLE")
+                self._publish_log(
+                    f"Skip token={token_id}: QUOTE_UNAVAILABLE for close attempt",
+                    level="warning",
+                )
+                continue
+
             row["last_action"] = "CLOSING"
 
             if async_dispatch:
@@ -774,6 +796,19 @@ class PositionTakeProfitService(
     @staticmethod
     def _is_non_retryable_close_error(error_text: str) -> bool:
         return _tp_utils.is_non_retryable_close_error(error_text)
+
+    @staticmethod
+    def _has_executable_reference_price(position: WalletPosition) -> bool:
+        for raw in (position.best_bid, position.mark_price, position.best_ask):
+            if raw is None:
+                continue
+            try:
+                value = float(raw)
+            except (TypeError, ValueError):
+                continue
+            if math.isfinite(value) and value > 0:
+                return True
+        return False
 
     @staticmethod
     def _parse_iso_dt(value: str | None) -> datetime | None:
