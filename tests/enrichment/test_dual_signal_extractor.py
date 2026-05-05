@@ -253,7 +253,7 @@ async def test_grok_rate_limit_logs_operator_error_and_returns_gemini() -> None:
     extractor = DualSignalExtractor(
         gemini_extractor=gemini_extractor,
         grok_client=grok_client,
-        provider_circuit=ProviderCircuitBreaker(operator_ttl_sec=3600.0),
+        provider_circuit=ProviderCircuitBreaker(operator_ttl_sec=3600.0, transient_ttl_sec=120.0),
     )
 
     with patch("src.enrichment.dual_signal_extractor.logger.error") as error_mock:

@@ -18,8 +18,11 @@ from src.enrichment.provider_circuit import (
 from src.enrichment.provider_mesh.models import DegradeMetadata
 from src.enrichment.exceptions import (
     DataGatheringError,
+    GeminiBrowserRateLimitError,
+    GeminiRateLimitError,
     GrokAPIError,
     GrokAuthError,
+    GrokBrowserRateLimitError,
     GrokRateLimitError,
     GrokTimeoutError,
     SerpAPIAuthError,
@@ -225,9 +228,10 @@ class DataGatherer:
                     error=str(exc),
                 )
                 if bool(settings.grok_disable_on_operator_error):
+                    kind = "transient" if isinstance(exc, (GrokBrowserRateLimitError, GrokRateLimitError)) else "operator"
                     state = self.provider_circuit.open(
                         "grok",
-                        kind="operator",
+                        kind=kind,
                         reason=classify_provider_operator_reason(exc),
                         detail=str(exc),
                     )
@@ -243,9 +247,10 @@ class DataGatherer:
             elif is_provider_operator_error(exc):
                 state = None
                 if bool(settings.grok_disable_on_operator_error):
+                    kind = "transient" if isinstance(exc, (GrokBrowserRateLimitError, GrokRateLimitError)) else "operator"
                     state = self.provider_circuit.open(
                         "grok",
-                        kind="operator",
+                        kind=kind,
                         reason=classify_provider_operator_reason(exc),
                         detail=str(exc),
                     )
@@ -340,9 +345,10 @@ class DataGatherer:
             if is_provider_operator_error(exc):
                 state = None
                 if bool(settings.gemini_disable_on_operator_error):
+                    kind = "transient" if isinstance(exc, (GeminiBrowserRateLimitError, GeminiRateLimitError)) else "operator"
                     state = self.provider_circuit.open(
                         "gemini",
-                        kind="operator",
+                        kind=kind,
                         reason=classify_provider_operator_reason(exc),
                         detail=str(exc),
                     )

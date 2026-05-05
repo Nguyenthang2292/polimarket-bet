@@ -314,7 +314,7 @@ async def test_gather_grok_quota_failure_logs_operator_error_before_pytrends_fal
         serp_client=serp_client,
         grok_client=grok_client,
         pytrends_adapter=pytrends_adapter,
-        provider_circuit=ProviderCircuitBreaker(operator_ttl_sec=3600.0),
+        provider_circuit=ProviderCircuitBreaker(operator_ttl_sec=3600.0, transient_ttl_sec=120.0),
         serp_min_results_for_primary=0,
         serp_min_relevance_for_primary=0.0,
     )

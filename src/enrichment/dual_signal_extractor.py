@@ -12,6 +12,7 @@ from src.enrichment.exceptions import (
     ExtractionFailedError,
     GrokAPIError,
     GrokAuthError,
+    GrokBrowserRateLimitError,
     GrokRateLimitError,
     GrokTimeoutError,
 )
@@ -184,10 +185,12 @@ class DualSignalExtractor:
             return
         if not is_provider_operator_error(exc):
             return
+        reason = classify_provider_operator_reason(exc)
+        kind = "transient" if isinstance(exc, (GrokBrowserRateLimitError, GrokRateLimitError)) else "operator"
         state = self.provider_circuit.open(
             "grok",
-            kind="operator",
-            reason=classify_provider_operator_reason(exc),
+            kind=kind,
+            reason=reason,
             detail=str(exc),
         )
         if state is not None:

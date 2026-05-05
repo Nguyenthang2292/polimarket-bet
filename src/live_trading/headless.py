@@ -101,17 +101,7 @@ class _HeadlessSportsOnlyMarketClient:
         self._client = client
 
     async def fetch_sports_markets(self) -> list[Any]:
-        markets = await self._client.fetch_sports_markets()
-        sports_markets = [market for market in markets if not _is_headless_esport_market(market)]
-        skipped_count = len(markets) - len(sports_markets)
-        if skipped_count:
-            logger.info(
-                "headless.esport_markets_disabled",
-                total_markets=len(markets),
-                kept_markets=len(sports_markets),
-                skipped_markets=skipped_count,
-            )
-        return sports_markets
+        return await self._client.fetch_sports_markets()
 
 
 def _str_flag(name: str, default: bool = False) -> bool:
@@ -1142,6 +1132,7 @@ async def main(
             countdown_imminent_minutes=getattr(settings, "countdown_imminent_minutes", 30.0),
             countdown_approaching_minutes=getattr(settings, "countdown_approaching_minutes", 60.0),
             countdown_upcoming_minutes=getattr(settings, "countdown_upcoming_minutes", 120.0),
+            min_liquidity=getattr(settings, "fast_scan_min_liquidity", 10_000.0),
         )
         try:
             fast_scan_default_enabled = bool(getattr(settings, "fast_scan_enabled", True))

@@ -53,7 +53,7 @@ def _fake_settings() -> SimpleNamespace:
     )
 
 
-def test_headless_sports_only_market_client_filters_esports() -> None:
+def test_headless_sports_only_market_client_includes_esports() -> None:
     class SourceClient:
         async def fetch_sports_markets(self) -> list[SimpleNamespace]:
             return [
@@ -69,7 +69,7 @@ def test_headless_sports_only_market_client_filters_esports() -> None:
 
     markets = asyncio.run(_run())
 
-    assert [market.market_id for market in markets] == ["nba-1", "nfl-1"]
+    assert [market.market_id for market in markets] == ["nba-1", "nfl-1", "cs2-1", "lol-1", "esports-1"]
 
 
 def _factory_patch_context(settings: SimpleNamespace | None = None) -> tuple[ExitStack, SimpleNamespace]:

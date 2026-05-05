@@ -98,7 +98,7 @@ async def _run_fastscanner_once():
     client = _MockClient(markets)
     store = MarketSnapshotStore(max_snapshots_per_market=5)
     queue = PrefilterPriorityQueue()
-    fs = FastScanner(client, store, queue, wake_deep_scan=lambda: None, interval_sec=1)
+    fs = FastScanner(client, store, queue, wake_deep_scan=lambda: None, interval_sec=1, min_liquidity=0)
     # run scan once
     await fs._scan_once()
     items = queue.drain(limit=10)
@@ -129,7 +129,7 @@ def test_fastscanner_first_cycle_requires_history_before_flagging():
         ]
     )
     queue = PrefilterPriorityQueue()
-    scanner = FastScanner(client, MarketSnapshotStore(max_snapshots_per_market=5), queue, wake_deep_scan=lambda: None)
+    scanner = FastScanner(client, MarketSnapshotStore(max_snapshots_per_market=5), queue, wake_deep_scan=lambda: None, min_liquidity=0)
 
     asyncio.run(scanner._scan_once())
 
@@ -175,6 +175,7 @@ def test_fastscanner_urgent_market_wakes_deep_scan():
         queue,
         wake_deep_scan=lambda: wake_calls.append("wake"),
         urgent_threshold=0.70,
+        min_liquidity=0,
     )
 
     asyncio.run(scanner._scan_once())

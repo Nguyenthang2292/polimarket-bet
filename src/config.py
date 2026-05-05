@@ -79,7 +79,7 @@ class Settings(BaseSettings):
 
     # Provider API Circuit Breaker (for account-wide failures like quota/billing/auth)
     provider_operator_circuit_ttl_sec: float = 900.0
-    provider_transient_circuit_ttl_sec: float = 0.0
+    provider_transient_circuit_ttl_sec: float = 120.0
     provider_circuit_alert_ttl_sec: float = 900.0
     grok_disable_on_operator_error: bool = True
     gemini_disable_on_operator_error: bool = True
@@ -147,6 +147,7 @@ class Settings(BaseSettings):
     fast_scan_spread_compression_weight: float = 0.15
     fast_scan_price_delta_ceiling: float = 0.10
     fast_scan_volume_spike_factor: float = 1.0
+    fast_scan_min_liquidity: float = 10_000.0
 
     # Direction B: Event Countdown Prioritization
     countdown_priority_enabled: bool = True

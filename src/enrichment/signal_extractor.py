@@ -10,7 +10,11 @@ import structlog
 
 from src.config import settings
 from src.enrichment.data_gatherer import GatheredData
-from src.enrichment.exceptions import ExtractionFailedError
+from src.enrichment.exceptions import (
+    ExtractionFailedError,
+    GeminiBrowserRateLimitError,
+    GeminiRateLimitError,
+)
 from src.enrichment.gemini_text_client import GeminiTextClient
 from src.enrichment.prompt_builder import MarketPromptBuilder
 from src.enrichment.provider_circuit import (
@@ -65,9 +69,10 @@ class SignalExtractor:
             narrative = await self.gemini_client.complete(synthesis_prompt)
         except Exception as exc:
             if bool(settings.gemini_disable_on_operator_error) and is_provider_operator_error(exc):
+                kind = "transient" if isinstance(exc, (GeminiBrowserRateLimitError, GeminiRateLimitError)) else "operator"
                 state = self.provider_circuit.open(
                     "gemini",
-                    kind="operator",
+                    kind=kind,
                     reason=classify_provider_operator_reason(exc),
                     detail=str(exc),
                 )
@@ -89,9 +94,10 @@ class SignalExtractor:
             parsed_signal = self._parse_signal_payload(payload)
         except Exception as exc:
             if bool(settings.gemini_disable_on_operator_error) and is_provider_operator_error(exc):
+                kind = "transient" if isinstance(exc, (GeminiBrowserRateLimitError, GeminiRateLimitError)) else "operator"
                 state = self.provider_circuit.open(
                     "gemini",
-                    kind="operator",
+                    kind=kind,
                     reason=classify_provider_operator_reason(exc),
                     detail=str(exc),
                 )

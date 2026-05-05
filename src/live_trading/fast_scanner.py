@@ -34,6 +34,7 @@ class FastScanner:
         countdown_imminent_minutes: float = 30.0,
         countdown_approaching_minutes: float = 60.0,
         countdown_upcoming_minutes: float = 120.0,
+        min_liquidity: float = 10_000.0,
     ):
         self._market_client = market_client
         self._snapshot_store = snapshot_store
@@ -42,6 +43,7 @@ class FastScanner:
         self._interval = float(interval_sec)
         self._flag_threshold = float(flag_threshold)
         self._urgent_threshold = float(urgent_threshold)
+        self._min_liquidity = float(min_liquidity)
         self._scorer = AnomalyScorer(
             weights=SignalWeights(
                 price_delta=float(price_delta_weight),
@@ -75,6 +77,7 @@ class FastScanner:
         flagged = 0
         urgent_count = 0
         urgent_market_ids: list[str] = []
+        skipped_low_liq = 0
         for market in markets:
             snapshot = MarketSnapshot(
                 market_id=market.market_id,
@@ -86,6 +89,11 @@ class FastScanner:
                 captured_at=now,
             )
             self._snapshot_store.push(snapshot)
+
+            if market.liquidity < self._min_liquidity:
+                skipped_low_liq += 1
+                continue
+
             history = self._snapshot_store.get_history(market.market_id)
             if len(history) < 2:
                 continue
@@ -112,6 +120,7 @@ class FastScanner:
             markets_scanned=len(markets),
             flagged_count=flagged,
             urgent_count=urgent_count,
+            skipped_low_liquidity=skipped_low_liq,
         )
 
         if has_urgent:
