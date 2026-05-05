@@ -113,8 +113,8 @@ class Settings(BaseSettings):
     risk_profile: RiskProfile = RiskProfile.AGGRESSIVE
     sizing_mode: SizingMode = SizingMode.PERCENT
     confidence_threshold: float = 0.60
-    agreement_gate: float = 0.60
     edge_score_gate: float = 0.05
+    min_trade_liquidity: float = 10_000.0
     sports_start_window_hours: float = 2.0
     sports_max_elapsed_fraction: float = 1.0 / 3
     sports_max_horizon_hours: int = 3

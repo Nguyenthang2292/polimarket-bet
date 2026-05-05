@@ -369,6 +369,59 @@ def test_run_cycle_skips_untradable_candidate_window_before_enrichment(monkeypat
     assert any(event.get("market_id") == "tradable" for event in live_events)
 
 
+def test_run_cycle_filters_low_liquidity_before_countdown_enrichment(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "paper_mode", False)
+    monkeypatch.setattr(settings, "iching_filter_enabled", False)
+    monkeypatch.setattr(settings, "countdown_priority_enabled", True)
+    monkeypatch.setattr(settings, "sports_start_window_hours", 2.0)
+    monkeypatch.setattr(settings, "min_trade_liquidity", 10_000.0)
+
+    from src.live_trading.runtime import LiveTradingRuntime
+
+    now = datetime.now(timezone.utc)
+    low_liquidity_imminent = _candidate_with_probability(
+        "low-liq-imminent",
+        0.55,
+        liquidity=216.0,
+        game_start_time=now + timedelta(minutes=5),
+    )
+    tradable_approaching = _candidate_with_probability(
+        "tradable-approaching",
+        0.55,
+        liquidity=50_000.0,
+        game_start_time=now + timedelta(minutes=45),
+    )
+
+    enrichment_service = MagicMock()
+    enrichment_service.enrich_only = AsyncMock(return_value=_enriched("tradable-approaching"))
+    trade_executor = MagicMock()
+    trade_executor.execute_enter = AsyncMock(
+        return_value=ExecutionResultEvent(
+            market_id="tradable-approaching",
+            success=True,
+            order_id="ord-tradable-approaching",
+        )
+    )
+
+    runtime = LiveTradingRuntime(
+        bus=AppEventBus(),
+        dynamo_reader=_FakeDynamoReader(),
+        market_client=_FakeMarketClient([low_liquidity_imminent, tradable_approaching]),
+        enrichment_service=enrichment_service,
+        trade_executor=trade_executor,
+        quote_resolver=_FakeQuoteResolver(),
+        profile_loader=lambda _name: _profile(),
+        market_limit=1,
+    )
+
+    asyncio.run(runtime.run_cycle())
+
+    enrichment_service.enrich_only.assert_called_once()
+    enriched_candidate = enrichment_service.enrich_only.await_args.args[0]
+    assert enriched_candidate.market_id == "tradable-approaching"
+    trade_executor.execute_enter.assert_called_once()
+
+
 
 def test_run_cycle_stops_scan_when_polymarket_region_is_geoblocked(monkeypatch) -> None:
     monkeypatch.setattr(settings, "paper_mode", False)

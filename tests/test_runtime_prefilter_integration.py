@@ -57,8 +57,8 @@ class MockEnrichment:
 def test_runtime_drains_prefilter_queue_and_enriches_priority_first():
     # Build two markets
     now = datetime.now(timezone.utc)
-    m1 = SimpleMarket("m1", implied_prob_yes=0.4, volume=5.0, liquidity=50.0, spread=0.02, game_start_time=now + timedelta(minutes=60))
-    m2 = SimpleMarket("m2", implied_prob_yes=0.6, volume=20.0, liquidity=100.0, spread=0.01, game_start_time=now + timedelta(minutes=10))
+    m1 = SimpleMarket("m1", implied_prob_yes=0.4, volume=5.0, liquidity=50_000.0, spread=0.02, game_start_time=now + timedelta(minutes=60))
+    m2 = SimpleMarket("m2", implied_prob_yes=0.6, volume=20.0, liquidity=100_000.0, spread=0.01, game_start_time=now + timedelta(minutes=10))
 
     client = MockClient([m1, m2])
     queue = PrefilterPriorityQueue()

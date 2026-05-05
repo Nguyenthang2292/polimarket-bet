@@ -44,7 +44,7 @@ class DecisionEngine:
         reasons: list[str] = []
         score = None
 
-        if signal.enrichment_status != "success" or signal.agreement_ratio is None:
+        if signal.enrichment_status != "success":
             reasons.append("enrichment signal unavailable or failed")
             decision = self._skip(candidate.market_id, profile, reasons)
             self._publish_paper_signal_event(
@@ -67,22 +67,19 @@ class DecisionEngine:
         predicted_yes_probability = signal.predicted_yes_probability
         if predicted_yes_probability is None:
             predicted_yes_probability = signal.confidence_score or 0.5
+        agreement_ratio = signal.agreement_ratio if signal.agreement_ratio is not None else 0.5
 
         score = self._scorer.compute(
             market_id=candidate.market_id,
             implied_prob_market=candidate.implied_prob_yes,
             implied_prob_grok=predicted_yes_probability,
-            agreement_ratio=signal.agreement_ratio,
+            agreement_ratio=agreement_ratio,
             source_quality=signal.source_quality or 0.5,
             signal_stability=signal.confidence_score or 0.5,
             liquidity=candidate.liquidity,
         )
 
         if not score.passes_gate:
-            if not score.meets_agreement_gate:
-                reasons.append(
-                    f"agreement_ratio={signal.agreement_ratio:.2f} < {score.agreement_gate:.2f} gate",
-                )
             if not score.meets_edge_gate:
                 reasons.append(
                     (
@@ -90,6 +87,10 @@ class DecisionEngine:
                         f"(model={predicted_yes_probability:.3f}, market={candidate.implied_prob_yes:.3f}) "
                         f"< {score.edge_score_gate:.3f} gate"
                     ),
+                )
+            if not score.meets_confidence_gate:
+                reasons.append(
+                    f"final_confidence={score.final_confidence:.3f} < {score.confidence_gate:.3f} gate",
                 )
             if not reasons:
                 reasons.append("score gate not passed")

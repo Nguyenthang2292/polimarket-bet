@@ -197,6 +197,9 @@ class SignedOrderBuilder:
 
         return signed_order
 
+    def build_order(self, request: LimitOrderRequest) -> dict[str, Any]:
+        return self.build_limit_order(request)
+
     @staticmethod
     def _map_side(side: str):
         normalized = side.strip().upper()

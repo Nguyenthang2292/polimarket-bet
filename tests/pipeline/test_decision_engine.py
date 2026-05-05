@@ -134,25 +134,53 @@ def test_skip_when_grok_failed() -> None:
     assert event["confidence_score"] is None
 
 
-def test_skip_when_agreement_below_gate() -> None:
+def test_low_agreement_can_enter_when_support_metrics_and_edge_pass() -> None:
     bus = FakeEventBus()
     engine = DecisionEngine(bankroll=10_000, open_positions=2, daily_loss_pct=0.5, event_bus=bus)
     decision = engine.decide(
-        candidate=make_candidate(),
-        signal=make_signal(agreement=0.50),
+        candidate=make_candidate(implied_prob_yes=0.55, liquidity=200_000),
+        signal=make_signal(
+            agreement=0.30,
+            confidence=0.95,
+            predicted_yes_probability=0.75,
+            quality=0.95,
+        ),
         profile=PROFILE,
         sizing_mode="percent",
     )
-    assert decision.action == "SKIP"
+    assert decision.action == "ENTER"
     signal_events = [payload for event_type, payload in bus.events if event_type == "PAPER_SIGNAL_EVENT"]
     live_events = [payload for event_type, payload in bus.events if event_type == "LIVE_SIGNAL_EVENT"]
     assert signal_events
     assert not live_events
     event = signal_events[-1]
+    assert event["action"] == "ENTER"
+    assert event["agreement_ratio"] == pytest.approx(0.30)
+    assert event["final_confidence"] >= 0.60
+    assert not any("agreement_ratio=" in reason for reason in event["reasons"])
+
+
+def test_skip_when_final_confidence_below_gate() -> None:
+    bus = FakeEventBus()
+    engine = DecisionEngine(bankroll=10_000, open_positions=2, daily_loss_pct=0.5, event_bus=bus)
+    decision = engine.decide(
+        candidate=make_candidate(implied_prob_yes=0.55, liquidity=500),
+        signal=make_signal(
+            agreement=0.05,
+            confidence=0.10,
+            predicted_yes_probability=0.75,
+            quality=0.10,
+        ),
+        profile=PROFILE,
+        sizing_mode="percent",
+    )
+    assert decision.action == "SKIP"
+    signal_events = [payload for event_type, payload in bus.events if event_type == "PAPER_SIGNAL_EVENT"]
+    assert signal_events
+    event = signal_events[-1]
     assert event["action"] == "SKIP"
-    assert event["agreement_ratio"] == pytest.approx(0.50)
-    assert "agreement_ratio=" in event["summary"]
-    assert any("agreement_ratio=" in reason for reason in event["reasons"])
+    assert "final_confidence=" in event["summary"]
+    assert any("final_confidence=" in reason for reason in event["reasons"])
 
 
 def test_skip_when_risk_gate_rejects() -> None:

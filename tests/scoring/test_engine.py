@@ -32,22 +32,23 @@ def test_final_confidence_weighted_sum() -> None:
     assert score.final_confidence > 0.75
 
 
-def test_agreement_ratio_gate_blocks() -> None:
+def test_agreement_ratio_is_support_metric_not_hard_gate() -> None:
     engine = ScoringEngine()
     score = engine.compute(
         market_id="mkt-001",
         implied_prob_market=0.60,
         implied_prob_grok=0.80,
-        agreement_ratio=0.55,
-        source_quality=0.90,
-        signal_stability=0.85,
+        agreement_ratio=0.30,
+        source_quality=0.95,
+        signal_stability=0.95,
         liquidity=200_000,
     )
-    assert score.passes_gate is False
-    assert score.meets_agreement_gate is False
+    assert score.passes_gate is True
+    assert score.meets_confidence_gate is True
+    assert score.meets_edge_gate is True
 
 
-def test_agreement_ratio_gate_passes() -> None:
+def test_confidence_gate_passes() -> None:
     engine = ScoringEngine()
     score = engine.compute(
         market_id="mkt-001",
@@ -59,8 +60,24 @@ def test_agreement_ratio_gate_passes() -> None:
         liquidity=50_000,
     )
     assert score.passes_gate is True
-    assert score.meets_agreement_gate is True
+    assert score.meets_confidence_gate is True
     assert score.meets_edge_gate is True
+
+
+def test_low_support_metrics_fail_confidence_gate() -> None:
+    engine = ScoringEngine()
+    score = engine.compute(
+        market_id="mkt-001",
+        implied_prob_market=0.55,
+        implied_prob_grok=0.75,
+        agreement_ratio=0.05,
+        source_quality=0.10,
+        signal_stability=0.10,
+        liquidity=500,
+    )
+    assert score.meets_edge_gate is True
+    assert score.meets_confidence_gate is False
+    assert score.passes_gate is False
 
 
 def test_low_liquidity_penalizes_confidence() -> None:

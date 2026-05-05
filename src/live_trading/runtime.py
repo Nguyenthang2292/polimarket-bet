@@ -5,7 +5,7 @@ import os
 from dataclasses import dataclass
 import threading
 import time
-from typing import Any, Callable, Literal, Protocol
+from typing import Any, Callable, Literal, Protocol, cast
 
 import structlog
 
@@ -40,6 +40,7 @@ logger = structlog.get_logger()
 DEFAULT_CYCLE_SECONDS = 300.0
 DEFAULT_MARKET_LIMIT = 5
 _LIVE_STATUS_SOURCE = "live_trading.runtime"
+DEFAULT_MIN_TRADE_LIQUIDITY = 10_000.0
 
 
 def _enrich_only_timeout_sec() -> float:
@@ -52,8 +53,19 @@ def _enrich_only_timeout_sec() -> float:
     return 600.0
 
 
-def _candidate_is_tradable(candidate: MarketCandidateEvent) -> bool:
-    return MIN_ENTRY_PRICE <= candidate.implied_prob_yes <= MAX_ENTRY_PRICE
+def _minimum_trade_liquidity() -> float:
+    try:
+        return max(float(getattr(settings, "min_trade_liquidity", DEFAULT_MIN_TRADE_LIQUIDITY)), 0.0)
+    except (TypeError, ValueError):
+        return DEFAULT_MIN_TRADE_LIQUIDITY
+
+
+def _candidate_is_tradable(candidate: MarketCandidateEvent, *, min_liquidity: float | None = None) -> bool:
+    liquidity_floor = _minimum_trade_liquidity() if min_liquidity is None else max(float(min_liquidity), 0.0)
+    return (
+        MIN_ENTRY_PRICE <= candidate.implied_prob_yes <= MAX_ENTRY_PRICE
+        and candidate.liquidity >= liquidity_floor
+    )
 
 
 def _is_polymarket_geoblocked_error(error_message: str | None) -> bool:
@@ -237,7 +249,7 @@ def _build_default_trade_executor() -> TradeExecutor:
     open_orders_fetcher = OpenOrdersFetcher.from_runtime_settings(settings)
     maker_execution_manager = MakerExecutionManager(open_orders_fetcher=open_orders_fetcher)
     return TradeExecutor(
-        order_builder=order_builder,
+        order_builder=cast(Any, order_builder),
         clob_client=clob_client,
         maker_execution_manager=maker_execution_manager,
     )
@@ -559,7 +571,16 @@ class LiveTradingRuntime:
                 enrichment_paused_reason="active_open_orders",
             )
             return
-        tradable_markets = [market for market in markets if _candidate_is_tradable(market)]
+        min_trade_liquidity = _minimum_trade_liquidity()
+        price_tradable_markets = [
+            market for market in markets if MIN_ENTRY_PRICE <= market.implied_prob_yes <= MAX_ENTRY_PRICE
+        ]
+        low_liquidity_filtered = sum(
+            1 for market in price_tradable_markets if market.liquidity < min_trade_liquidity
+        )
+        tradable_markets = [
+            market for market in price_tradable_markets if _candidate_is_tradable(market, min_liquidity=min_trade_liquidity)
+        ]
 
         # --- NEW: drain priority queue ---
         priority_candidates = []
@@ -640,6 +661,8 @@ class LiveTradingRuntime:
             countdown_enabled=_countdown_enabled,
             min_entry_price=MIN_ENTRY_PRICE,
             max_entry_price=MAX_ENTRY_PRICE,
+            min_trade_liquidity=min_trade_liquidity,
+            low_liquidity_filtered=low_liquidity_filtered,
         )
 
         for candidate in candidates:

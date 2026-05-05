@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from src.config import settings
 from src.db.models import RiskProfileConfig
 
 
@@ -12,9 +13,14 @@ class RiskGateResult:
 
 
 class RiskGate:
-    def __init__(self, max_spread: float = 0.05, min_liquidity: float = 10_000) -> None:
+    def __init__(self, max_spread: float = 0.05, min_liquidity: float | None = None) -> None:
         self.max_spread = max_spread
-        self.min_liquidity = min_liquidity
+        configured_min_liquidity = (
+            getattr(settings, "min_trade_liquidity", 10_000.0)
+            if min_liquidity is None
+            else min_liquidity
+        )
+        self.min_liquidity = max(float(configured_min_liquidity), 0.0)
 
     def evaluate(
         self,
