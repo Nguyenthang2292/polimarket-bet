@@ -37,3 +37,5 @@ small_pdf_helpers/aws/aws_config.json
 
 # Local deployment archives
 headless.tar.gz
+headless-deploy-src.tar
+headless.tar

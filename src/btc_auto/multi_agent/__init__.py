@@ -17,9 +17,7 @@ _ALIASES = (
     "agents.reader_agent",
     "agents.sniper_agent",
     "agents.whale_agent",
-    "base_agent",
     "capital_tracker",
-    "ensemble_voter",
     "execution_gateway",
     "event_bus",
     "gemini_client",
@@ -34,5 +32,12 @@ _ALIASES = (
 
 for alias in _ALIASES:
     sys.modules[f"{__name__}.{alias}"] = importlib.import_module(f"{_TARGET_PACKAGE}.{alias}")
+
+# Local compatibility shims keep btc_auto behavior stable even when src.multi_agent evolves.
+from .base_agent import BaseAgent  # noqa: E402
+from .ensemble_voter import EnsembleVoter  # noqa: E402
+
+globals()["BaseAgent"] = BaseAgent
+globals()["EnsembleVoter"] = EnsembleVoter
 
 __all__ = list(getattr(_target, "__all__", ()))

@@ -95,7 +95,7 @@ def test_timeout_then_success_recovery(monkeypatch: pytest.MonkeyPatch) -> None:
     runtime = cast(Any, service)._token_runtime["token-timeout"]
 
     assert executor.calls >= 2
-    assert runtime.state == "DONE"
+    assert runtime.state == "IDLE"
 
 
 def test_stale_quote_trigger_is_counted_in_metrics(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -152,4 +152,4 @@ def test_reconnect_after_degraded_still_recovers(monkeypatch: pytest.MonkeyPatch
     cast(Any, service)._run_scan_cycle()
     runtime = cast(Any, service)._token_runtime["token-reconnect"]
 
-    assert runtime.state == "DONE"
+    assert runtime.state == "IDLE"

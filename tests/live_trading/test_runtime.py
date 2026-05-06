@@ -11,6 +11,7 @@ import pytest
 from src.config import settings
 from src.db.models import RiskProfileConfig
 from src.events.schemas import EnrichedSignalEvent, ExecutionResultEvent, MarketCandidateEvent
+from src.execution.nash_equilibrium import NashPolicyAssignment
 from src.execution.trade_executor import ExecutionQuote
 from src.gui.event_bus import AppEventBus
 from src.enrichment.provider_circuit import ProviderCircuitBreaker
@@ -96,6 +97,7 @@ def _enriched(market_id: str = "mkt-001") -> EnrichedSignalEvent:
         enrichment_status="success",
         agreement_ratio=0.82,
         confidence_score=0.79,
+        predicted_yes_probability=0.67,
         source_quality=0.88,
     )
 
@@ -158,6 +160,38 @@ def _profile() -> RiskProfileConfig:
     )
 
 
+def _nash_skip_assignment(reason: str = "nash_contrarian_budget_exhausted") -> NashPolicyAssignment:
+    return NashPolicyAssignment(
+        action="SKIP",
+        execution_role=None,
+        execution_order_type=None,
+        market_category="sports",
+        target_maker_ratio=0.65,
+        observed_maker_ratio=0.80,
+        observed_taker_ratio=0.20,
+        observed_contrarian_ratio=0.40,
+        contrarian=True,
+        crowd_regime="neutral",
+        reason=reason,
+    )
+
+
+def _nash_enter_taker_assignment() -> NashPolicyAssignment:
+    return NashPolicyAssignment(
+        action="ENTER",
+        execution_role="TAKER",
+        execution_order_type="FAK",
+        market_category="sports",
+        target_maker_ratio=0.65,
+        observed_maker_ratio=0.70,
+        observed_taker_ratio=0.30,
+        observed_contrarian_ratio=0.20,
+        contrarian=False,
+        crowd_regime="neutral",
+        reason="nash role=TAKER",
+    )
+
+
 def test_run_cycle_places_order_when_decision_is_enter(monkeypatch) -> None:
     monkeypatch.setattr(settings, "paper_mode", False)
     monkeypatch.setattr(settings, "iching_filter_enabled", False)
@@ -200,6 +234,7 @@ def test_run_cycle_places_order_when_decision_is_enter(monkeypatch) -> None:
     assert any(event.get("phase") == "EXECUTED" for event in live_events)
     assert any(event.get("success") is True for event in live_events)
     assert any(event.get("confidence_score") == 0.79 for event in live_events)
+    assert any(event.get("effective_yes_probability") is not None for event in live_events)
     assert any(event.get("agreement_ratio") == 0.82 for event in live_events)
     assert any(event.get("source_quality") == 0.88 for event in live_events)
     assert any(event.get("scan_state") == "SCANNING" for event in live_statuses)
@@ -1007,4 +1042,141 @@ def test_run_cycle_transient_cooldown_expires_then_retries(monkeypatch) -> None:
 
     assert enrichment_service.enrich_only.await_count == 2
     trade_executor.execute_enter.assert_called_once()
+
+
+def test_nash_is_not_called_when_iching_vetoes_candidate(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "paper_mode", False)
+    monkeypatch.setattr(settings, "iching_filter_enabled", True)
+
+    from src.live_trading.runtime import LiveTradingRuntime
+
+    runtime = LiveTradingRuntime(
+        bus=AppEventBus(),
+        dynamo_reader=_FakeDynamoReader(balance=500.0),
+        market_client=_FakeMarketClient([_candidate("mkt-001")]),
+        enrichment_service=_FakeEnrichmentService(),
+        trade_executor=MagicMock(execute_enter=AsyncMock()),
+        quote_resolver=_FakeQuoteResolver(),
+        profile_loader=lambda _name: _profile(),
+        market_limit=5,
+    )
+    runtime._iching_filter = _FakeIChingFilter(approved=False)
+    runtime._nash_policy.assign = MagicMock(return_value=_nash_skip_assignment())
+
+    asyncio.run(runtime.run_cycle())
+
+    runtime._nash_policy.assign.assert_not_called()
+    assert runtime._nash_state.snapshot("sports").total_count == 0
+
+
+def test_live_runtime_publishes_skip_event_when_nash_skips(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "paper_mode", False)
+    monkeypatch.setattr(settings, "iching_filter_enabled", False)
+
+    from src.live_trading.runtime import LiveTradingRuntime
+
+    bus = AppEventBus()
+    live_events: list[dict] = []
+    bus.subscribe("LIVE_SIGNAL_EVENT", lambda payload: live_events.append(payload))
+
+    runtime = LiveTradingRuntime(
+        bus=bus,
+        dynamo_reader=_FakeDynamoReader(balance=500.0),
+        market_client=_FakeMarketClient([_candidate("mkt-001")]),
+        enrichment_service=_FakeEnrichmentService(),
+        trade_executor=MagicMock(execute_enter=AsyncMock()),
+        quote_resolver=_FakeQuoteResolver(),
+        profile_loader=lambda _name: _profile(),
+        market_limit=5,
+    )
+    runtime._nash_policy.assign = MagicMock(return_value=_nash_skip_assignment())
+
+    asyncio.run(runtime.run_cycle())
+    bus.drain()
+
+    assert any(event.get("phase") == "SKIP" for event in live_events)
+    assert any(event.get("action") == "SKIP" for event in live_events)
+    assert any(event.get("nash_reason") == "nash_contrarian_budget_exhausted" for event in live_events)
+    assert any(event.get("nash_target_maker_ratio") == pytest.approx(0.65) for event in live_events)
+
+
+def test_live_runtime_records_nash_assignment_after_failed_execution_attempt(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "paper_mode", False)
+    monkeypatch.setattr(settings, "iching_filter_enabled", False)
+
+    from src.live_trading.runtime import LiveTradingRuntime
+
+    trade_executor = MagicMock()
+    trade_executor.execute_enter = AsyncMock(
+        return_value=ExecutionResultEvent(
+            market_id="mkt-001",
+            success=False,
+            error_message="simulated failure",
+        )
+    )
+
+    runtime = LiveTradingRuntime(
+        bus=AppEventBus(),
+        dynamo_reader=_FakeDynamoReader(balance=500.0),
+        market_client=_FakeMarketClient([_candidate("mkt-001")]),
+        enrichment_service=_FakeEnrichmentService(),
+        trade_executor=trade_executor,
+        quote_resolver=_FakeQuoteResolver(),
+        profile_loader=lambda _name: _profile(),
+        market_limit=5,
+    )
+    runtime._nash_policy.assign = MagicMock(return_value=_nash_enter_taker_assignment())
+
+    asyncio.run(runtime.run_cycle())
+
+    snapshot = runtime._nash_state.snapshot("sports")
+    assert snapshot.total_count == 1
+
+
+def test_live_runtime_records_actual_role_when_taker_falls_back_to_maker(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "paper_mode", False)
+    monkeypatch.setattr(settings, "iching_filter_enabled", False)
+
+    from src.live_trading.runtime import LiveTradingRuntime
+
+    class _FallbackQuoteResolver:
+        async def resolve(self, decision: object) -> ExecutionQuote:
+            _ = decision
+            return ExecutionQuote(
+                token_id="token-yes",
+                price=0.60,
+                execution_role="MAKER",
+                order_type="GTC",
+                post_only=True,
+                price_source="nash_taker_fallback_best_bid",
+            )
+
+    trade_executor = MagicMock()
+    trade_executor.execute_enter = AsyncMock(
+        return_value=ExecutionResultEvent(
+            market_id="mkt-001",
+            success=True,
+            order_id="ord-001",
+            order_status="LIVE",
+        )
+    )
+
+    runtime = LiveTradingRuntime(
+        bus=AppEventBus(),
+        dynamo_reader=_FakeDynamoReader(balance=500.0),
+        market_client=_FakeMarketClient([_candidate("mkt-001")]),
+        enrichment_service=_FakeEnrichmentService(),
+        trade_executor=trade_executor,
+        quote_resolver=_FallbackQuoteResolver(),
+        profile_loader=lambda _name: _profile(),
+        market_limit=5,
+    )
+    runtime._nash_policy.assign = MagicMock(return_value=_nash_enter_taker_assignment())
+
+    asyncio.run(runtime.run_cycle())
+
+    snapshot = runtime._nash_state.snapshot("sports")
+    assert snapshot.total_count == 1
+    assert snapshot.maker_count == 1
+    assert snapshot.taker_count == 0
 

@@ -2,13 +2,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from decimal import Decimal, ROUND_DOWN, ROUND_UP
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 import structlog
 
 from src.events.schemas import ExecutionResultEvent, TradeDecisionEvent
 from src.execution.clob_client import CLOBError
-from src.execution.order_builder import LimitOrderRequest, OrderBuilderError
+from src.execution.order_builder import LimitOrderRequest, MarketOrderRequest, OrderBuilderError
 
 logger = structlog.get_logger()
 
@@ -24,14 +24,24 @@ class ExecutionQuote:
     best_ask: float | None = None
     midpoint: float | None = None
     price_source: str = "unknown"
+    execution_role: Literal["MAKER", "TAKER"] = "MAKER"
+    order_type: Literal["GTC", "GTD", "FAK", "FOK"] = "GTC"
+    post_only: bool = True
 
 
 class _OrderBuilderLike(Protocol):
     def build_limit_order(self, request: LimitOrderRequest) -> Any: ...
+    def build_market_order(self, request: MarketOrderRequest) -> Any: ...
 
 
 class _CLOBClientLike(Protocol):
-    async def post_signed_order(self, signed_order: Any) -> Any: ...
+    async def post_signed_order(
+        self,
+        signed_order: Any,
+        order_type: str = "GTC",
+        post_only: bool = False,
+        idempotency_key: str | None = None,
+    ) -> Any: ...
 
 
 class _MakerExecutionManagerLike(Protocol):
@@ -80,6 +90,18 @@ class TradeExecutor:
                 success=False,
                 error_message="Invalid quote price.",
             )
+        if quote.execution_role == "MAKER" and quote.order_type not in {"GTC", "GTD"}:
+            return ExecutionResultEvent(
+                market_id=decision.market_id,
+                success=False,
+                error_message="Invalid maker order_type.",
+            )
+        if quote.execution_role == "TAKER" and quote.order_type not in {"FAK", "FOK"}:
+            return ExecutionResultEvent(
+                market_id=decision.market_id,
+                success=False,
+                error_message="Invalid taker order_type.",
+            )
 
         size, skip_reason = _resolve_buy_size_for_quote(
             stake_usdc=decision.stake_usdc,
@@ -93,7 +115,7 @@ class TradeExecutor:
                 error_message=skip_reason or "stake below minimum tradable size",
             )
 
-        if self.maker_execution_manager is not None:
+        if quote.execution_role == "MAKER" and self.maker_execution_manager is not None:
             return await self.maker_execution_manager.execute_enter(
                 decision=decision,
                 quote=quote,
@@ -104,17 +126,33 @@ class TradeExecutor:
 
         order_side = "BUY"
         try:
-            signed_order = self.order_builder.build_limit_order(
-                LimitOrderRequest(
-                    token_id=quote.token_id,
-                    side=order_side,
-                    price=quote.price,
-                    size=size,
-                    tick_size=quote.tick_size,
-                    neg_risk=quote.neg_risk,
-                ),
+            if quote.execution_role == "TAKER":
+                signed_order = self.order_builder.build_market_order(
+                    MarketOrderRequest(
+                        token_id=quote.token_id,
+                        side=order_side,
+                        amount_usdc=decision.stake_usdc,
+                        price=quote.price,
+                        tick_size=quote.tick_size,
+                        neg_risk=quote.neg_risk,
+                    ),
+                )
+            else:
+                signed_order = self.order_builder.build_limit_order(
+                    LimitOrderRequest(
+                        token_id=quote.token_id,
+                        side=order_side,
+                        price=quote.price,
+                        size=size,
+                        tick_size=quote.tick_size,
+                        neg_risk=quote.neg_risk,
+                    ),
+                )
+            result = await self.clob_client.post_signed_order(
+                signed_order,
+                order_type=quote.order_type,
+                post_only=quote.post_only,
             )
-            result = await self.clob_client.post_signed_order(signed_order)
         except (OrderBuilderError, CLOBError, Exception) as exc:
             logger.error(
                 "execution.enter_failed",

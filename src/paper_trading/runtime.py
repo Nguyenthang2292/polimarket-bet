@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from decimal import Decimal
 import threading
 from typing import Any, Protocol
@@ -18,14 +19,21 @@ from src.enrichment.grok_client import GrokClient
 from src.enrichment.pytrends_adapter import PyTrendsAdapter
 from src.enrichment.serp_client import SerpApiClient
 from src.enrichment.signal_extractor import SignalExtractor
-from src.events.schemas import EnrichedSignalEvent, MarketCandidateEvent
+from src.events.schemas import EnrichedSignalEvent, MarketCandidateEvent, TradeDecisionEvent, utc_now
 from src.execution.quote_resolver import PolymarketQuoteResolver, QuoteResolutionError
+from src.execution.nash_equilibrium import (
+    NashEquilibriumPolicy,
+    NashExecutionState,
+    apply_nash_assignment,
+    assignment_with_actual_quote_role,
+)
 from src.gui.event_bus import AppEventBus
 from src.ingestion.polymarket_client import PolymarketAPIError, PolymarketClient
 from src.paper_trading.event_helpers import publish_paper_log_line, publish_paper_status
 from src.paper_trading.executor import PaperTradeExecutor
 from src.paper_trading.repository import PaperRepository
 from src.paper_trading.session import PaperSessionManager
+from src.pipeline.bayesian_updater import BayesianStateStore, BayesianUpdater
 from src.pipeline.decision_engine import DecisionEngine
 from src.utils.signal_api_lock import evaluate_signal_api_lock
 
@@ -100,6 +108,23 @@ def _coerce_number(value: Any) -> float:
     if isinstance(value, Decimal):
         return float(value)
     return float(value)
+
+
+def _bayesian_updating_enabled() -> bool:
+    value = str(os.getenv("BAYESIAN_UPDATING_ENABLED", "true")).strip().lower()
+    if not value:
+        return True
+    return value in {"1", "true", "yes", "on"}
+
+
+def _bayes_state_ttl_sec() -> float:
+    raw = str(os.getenv("BAYES_STATE_TTL_SEC", "")).strip()
+    if not raw:
+        return 3600.0
+    try:
+        return max(float(raw), 1.0)
+    except ValueError:
+        return 3600.0
 
 
 def _default_profile_loader(profile_name: str) -> RiskProfileConfig:
@@ -191,6 +216,10 @@ class PaperTradingRuntime:
         self._quote_resolver = quote_resolver or PolymarketQuoteResolver()
         self._executor = executor or PaperTradeExecutor(repository=repository, session_manager=session_manager)
         self._profile_loader = profile_loader or _default_profile_loader
+        self._bayesian_state_store = BayesianStateStore()
+        self._bayesian_updater = BayesianUpdater(self._bayesian_state_store)
+        self._nash_state = NashExecutionState.create(int(getattr(settings, "nash_window_size", 100)))
+        self._nash_policy = NashEquilibriumPolicy(self._nash_state)
         self._poll_seconds = poll_seconds
         self._market_limit = market_limit
         self._stop_event = threading.Event()
@@ -449,6 +478,9 @@ class PaperTradingRuntime:
             )
             return
 
+        if _bayesian_updating_enabled():
+            self._bayesian_state_store.prune_stale(_bayes_state_ttl_sec())
+
         scanned = 0
         entered = 0
         for candidate in candidates:
@@ -481,6 +513,16 @@ class PaperTradingRuntime:
                     market_id=candidate.market_id,
                 )
                 continue
+
+            if _bayesian_updating_enabled():
+                try:
+                    signal = self._bayesian_updater.update_signal(candidate=candidate, signal=signal)
+                except Exception as exc:
+                    logger.warning(
+                        "bayesian_updater_failed_open",
+                        market_id=candidate.market_id,
+                        error=str(exc),
+                    )
 
             current_session = self._session_manager.get_active_session()
             current_open_positions = self._repository.list_open_positions(session_id=current_session.session_id)
@@ -550,11 +592,36 @@ class PaperTradingRuntime:
                     )
                     continue
 
+            assignment = self._nash_policy.assign(
+                candidate=candidate,
+                signal=signal,
+                decision=decision,
+            )
+            decision = apply_nash_assignment(decision, assignment)
+            if assignment.action == "SKIP":
+                self._publish_paper_signal_event(
+                    decision=decision,
+                    signal=signal,
+                    phase="SKIP",
+                    summary=", ".join(decision.reasons) or "decision: SKIP by Nash policy",
+                    success=False,
+                    error_message="decision: SKIP by Nash policy",
+                )
+                publish_paper_log_line(
+                    self._bus,
+                    source="paper-runtime",
+                    level="info",
+                    message=f"Nash policy: skip {candidate.market_id}",
+                    market_id=candidate.market_id,
+                )
+                continue
+
             try:
                 quote = await self._quote_resolver.resolve(decision)
                 result = await self._executor.execute_enter(
                     decision, quote, resolve_time=candidate.resolve_time
                 )
+                self._nash_state.record(assignment_with_actual_quote_role(assignment, quote))
             except QuoteResolutionError as exc:
                 logger.warning("paper.runtime_quote_resolution_failed", market_id=candidate.market_id, error=str(exc))
                 publish_paper_log_line(
@@ -628,6 +695,80 @@ class PaperTradingRuntime:
             source="paper-runtime",
             message=f"paper market scan completed scanned={scanned} entered={entered}",
             state="IDLE",
+        )
+
+    def _publish_paper_signal_event(
+        self,
+        *,
+        decision: TradeDecisionEvent,
+        signal: EnrichedSignalEvent | None,
+        phase: str,
+        summary: str,
+        success: bool,
+        error_message: str | None,
+    ) -> None:
+        self._bus.publish(
+            "PAPER_SIGNAL_EVENT",
+            {
+                "market_id": decision.market_id,
+                "phase": str(phase).upper(),
+                "action": decision.action,
+                "side": decision.side,
+                "stake_usdc": decision.stake_usdc,
+                "profile": decision.profile,
+                "sizing_mode": decision.sizing_mode,
+                "execution_role": decision.execution_role,
+                "execution_order_type": decision.execution_order_type,
+                "execution_price_mode": decision.execution_price_mode,
+                "market_category": decision.market_category,
+                "nash_target_maker_ratio": decision.nash_target_maker_ratio,
+                "nash_observed_maker_ratio": decision.nash_observed_maker_ratio,
+                "nash_observed_taker_ratio": decision.nash_observed_taker_ratio,
+                "nash_observed_contrarian_ratio": decision.nash_observed_contrarian_ratio,
+                "nash_contrarian": decision.nash_contrarian,
+                "nash_crowd_regime": decision.nash_crowd_regime,
+                "nash_reason": decision.nash_reason,
+                "model_yes_probability": decision.model_yes_probability,
+                "market_yes_probability": decision.market_yes_probability,
+                "edge_score": decision.edge_score,
+                "final_confidence": decision.final_confidence,
+                "confidence_score": signal.confidence_score if signal is not None else None,
+                "predicted_yes_probability": signal.predicted_yes_probability if signal is not None else None,
+                "effective_yes_probability": (
+                    signal.bayesian_posterior_yes_probability
+                    if signal is not None and signal.bayesian_posterior_yes_probability is not None
+                    else (signal.predicted_yes_probability if signal is not None else None)
+                ),
+                "base_predicted_yes_probability": signal.base_predicted_yes_probability if signal is not None else None,
+                "agreement_ratio": signal.agreement_ratio if signal is not None else None,
+                "source_quality": signal.source_quality if signal is not None else None,
+                "enrichment_status": signal.enrichment_status if signal is not None else None,
+                "enrichment_source": signal.enrichment_source if signal is not None else None,
+                "bayesian_prior_yes_probability": signal.bayesian_prior_yes_probability if signal is not None else None,
+                "bayesian_posterior_yes_probability": (
+                    signal.bayesian_posterior_yes_probability if signal is not None else None
+                ),
+                "bayesian_likelihood_ratio": signal.bayesian_likelihood_ratio if signal is not None else None,
+                "bayesian_adjusted_likelihood_ratio": (
+                    signal.bayesian_adjusted_likelihood_ratio if signal is not None else None
+                ),
+                "bayesian_reliability": signal.bayesian_reliability if signal is not None else None,
+                "bayesian_update_count": signal.bayesian_update_count if signal is not None else 0,
+                "bayesian_evidence_hash": signal.bayesian_evidence_hash if signal is not None else None,
+                "bayesian_duplicate_evidence": signal.bayesian_duplicate_evidence if signal is not None else False,
+                "bayesian_posterior_capped": signal.bayesian_posterior_capped if signal is not None else False,
+                "bayesian_market_anchor_gap": signal.bayesian_market_anchor_gap if signal is not None else None,
+                "degraded": signal.degraded if signal is not None else False,
+                "missing_sources": list(signal.missing_sources) if signal is not None else [],
+                "penalty_applied": signal.penalty_applied if signal is not None else 0.0,
+                "fallback_used": signal.fallback_used if signal is not None else False,
+                "reasons": list(decision.reasons),
+                "summary": summary,
+                "success": success,
+                "error_message": error_message,
+                "source": "paper_trading.runtime",
+                "timestamp": utc_now().isoformat(),
+            },
         )
 
     @staticmethod

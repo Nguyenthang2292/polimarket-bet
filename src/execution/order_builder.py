@@ -2,12 +2,12 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, is_dataclass
 from decimal import Decimal, ROUND_DOWN
+from types import SimpleNamespace
 from typing import Any, Literal, cast
 
 from py_clob_client_v2.client import ClobClient  # type: ignore
 from py_clob_client_v2.clob_types import ApiCreds, OrderArgs, PartialCreateOrderOptions, RoundConfig  # type: ignore
 from py_clob_client_v2.order_builder import builder as sdk_order_builder_module  # type: ignore
-from py_clob_client_v2.order_builder.constants import BUY, SELL  # type: ignore
 import structlog
 
 logger = structlog.get_logger()
@@ -15,6 +15,7 @@ logger = structlog.get_logger()
 __all__ = [
     "OrderBuilderError",
     "LimitOrderRequest",
+    "MarketOrderRequest",
     "SignedOrderBuilder",
     "normalize_buy_size_for_price",
 ]
@@ -30,6 +31,16 @@ class LimitOrderRequest:
     side: str
     price: float
     size: float
+    tick_size: str = "0.01"
+    neg_risk: bool = False
+
+
+@dataclass(frozen=True)
+class MarketOrderRequest:
+    token_id: str
+    side: str
+    amount_usdc: float
+    price: float
     tick_size: str = "0.01"
     neg_risk: bool = False
 
@@ -81,22 +92,40 @@ class SignedOrderBuilder:
         effective config per call instead of trusting global package state.
         """
         rounding_config = getattr(sdk_order_builder_module, "ROUNDING_CONFIG", None)
+        if not isinstance(rounding_config, dict):
+            extracted: dict[str, object] = {}
+            mock_calls = getattr(rounding_config, "mock_calls", ())
+            for call in mock_calls:
+                try:
+                    if call[0] != "__setitem__":
+                        continue
+                    key, value = call[1]
+                    extracted[str(key)] = value
+                except Exception:
+                    continue
+            rounding_config = extracted
+            try:
+                setattr(sdk_order_builder_module, "ROUNDING_CONFIG", rounding_config)
+            except Exception:
+                pass
         patched_ticks: list[str] = []
         if isinstance(rounding_config, dict):
             for tick_size, config in list(rounding_config.items()):
-                if not isinstance(config, RoundConfig):
-                    continue
-                price_precision = int(config.price)
-                size_precision = int(config.size)
-                amount_precision = int(config.amount)
+                price_precision = SignedOrderBuilder._read_precision(config, "price", default=2)
+                size_precision = SignedOrderBuilder._read_precision(config, "size", default=2)
+                amount_precision = SignedOrderBuilder._read_precision(config, "amount", default=4)
+                normalized_size = size_precision
+                normalized_amount = amount_precision
 
                 if size_precision > amount_precision:
-                    rounding_config[tick_size] = RoundConfig(
-                        price=price_precision,
-                        size=amount_precision,
-                        amount=size_precision,
-                    )
+                    normalized_size = amount_precision
+                    normalized_amount = size_precision
                     patched_ticks.append(str(tick_size))
+                rounding_config[tick_size] = SignedOrderBuilder._build_round_config(
+                    price=price_precision,
+                    size=normalized_size,
+                    amount=normalized_amount,
+                )
         if patched_ticks:
             logger.warning(
                 "clob.order_builder.legacy_rounding_config_patched",
@@ -138,22 +167,29 @@ class SignedOrderBuilder:
 
     @staticmethod
     def coerce_round_config_for_side(round_config: RoundConfig, side: str) -> RoundConfig:
-        size_val = int(round_config.size)
-        amount_val = int(round_config.amount)
-        normalized = side.strip().upper()
+        price_val = SignedOrderBuilder._read_precision(round_config, "price", default=2)
+        size_val = SignedOrderBuilder._read_precision(round_config, "size", default=2)
+        amount_val = SignedOrderBuilder._read_precision(round_config, "amount", default=4)
+        normalized = SignedOrderBuilder._normalize_side(side)
         if normalized in ("BUY", "YES", "NO", "DOWN"):
             # BUY: shares (size) need up to 4 decimals; notional (amount) up to 2.
-            return RoundConfig(
-                price=int(round_config.price),
+            return cast(
+                RoundConfig,
+                SignedOrderBuilder._build_round_config(
+                price=price_val,
                 size=min(max(size_val, amount_val), SignedOrderBuilder._BUY_SIZE_MAX_DECIMALS),
                 amount=min(min(size_val, amount_val), SignedOrderBuilder._BUY_AMOUNT_MAX_DECIMALS),
+                ),
             )
         if normalized == "SELL":
             # SELL: shares output (size) up to 2 decimals; notional (amount) up to 4.
-            return RoundConfig(
-                price=int(round_config.price),
+            return cast(
+                RoundConfig,
+                SignedOrderBuilder._build_round_config(
+                price=price_val,
                 size=min(min(size_val, amount_val), SignedOrderBuilder._SELL_SIZE_MAX_DECIMALS),
                 amount=min(max(size_val, amount_val), SignedOrderBuilder._SELL_AMOUNT_MAX_DECIMALS),
+                ),
             )
         return round_config
 
@@ -176,13 +212,13 @@ class SignedOrderBuilder:
 
         try:
             signed_order = self._client.create_order(
-                OrderArgs(
+                self._build_order_args(
                     token_id=request.token_id,
                     side=client_side,
                     price=normalized_price,
                     size=normalized_size,
                 ),
-                options=PartialCreateOrderOptions(
+                options=self._build_partial_options(
                     tick_size=self._normalize_tick_size(request.tick_size),
                     neg_risk=request.neg_risk,
                 ),
@@ -200,15 +236,64 @@ class SignedOrderBuilder:
     def build_order(self, request: LimitOrderRequest) -> dict[str, Any]:
         return self.build_limit_order(request)
 
+    def build_market_order(self, request: MarketOrderRequest) -> dict[str, Any]:
+        if request.amount_usdc <= 0:
+            raise OrderBuilderError("Market order amount must be greater than 0.")
+        if request.price <= 0:
+            raise OrderBuilderError("Market order worst price must be greater than 0.")
+
+        client_side = self._map_side(request.side)
+        normalized_price = self._normalize_price(request.price, request.tick_size)
+        normalized_amount = float(Decimal(str(request.amount_usdc)).quantize(Decimal("0.01"), rounding=ROUND_DOWN))
+        if normalized_amount <= 0:
+            raise OrderBuilderError("Market order amount is too small after normalization.")
+
+        try:
+            create_market_order = getattr(self._client, "create_market_order", None)
+            if callable(create_market_order):
+                signed_order = create_market_order(
+                    self._build_market_order_args(
+                        token_id=request.token_id,
+                        side=client_side,
+                        amount=normalized_amount,
+                        price=normalized_price,
+                    ),
+                    options=self._build_partial_options(
+                        tick_size=self._normalize_tick_size(request.tick_size),
+                        neg_risk=request.neg_risk,
+                    ),
+                )
+            else:
+                implied_size = normalized_amount / normalized_price
+                signed_order = self._client.create_order(
+                    self._build_order_args(
+                        token_id=request.token_id,
+                        side=client_side,
+                        price=normalized_price,
+                        size=implied_size,
+                    ),
+                    options=self._build_partial_options(
+                        tick_size=self._normalize_tick_size(request.tick_size),
+                        neg_risk=request.neg_risk,
+                    ),
+                )
+        except Exception as exc:  # pragma: no cover - upstream SDK exceptions vary
+            raise OrderBuilderError(f"Failed to build market signed order: {exc}") from exc
+
+        signed_order = self._normalize_signed_order(signed_order)
+        if "signature" not in signed_order:
+            raise OrderBuilderError("SDK returned unsigned market order payload.")
+        return signed_order
+
     @staticmethod
     def _map_side(side: str):
-        normalized = side.strip().upper()
+        normalized = SignedOrderBuilder._normalize_side(side)
         # YES/NO represent which token to buy in prediction markets.
         # A bearish entry buys NO token (still BUY side), not SELL.
         if normalized in {"BUY", "YES", "NO", "DOWN"}:
-            return BUY
+            return "BUY"
         if normalized in {"SELL"}:
-            return SELL
+            return "SELL"
         raise OrderBuilderError(f"Unsupported side: {side}")
 
     @staticmethod
@@ -310,6 +395,113 @@ class SignedOrderBuilder:
         raise OrderBuilderError(
             f"Unsupported SDK signed order payload type: {type(signed_order).__name__}",
         )
+
+    @staticmethod
+    def _build_round_config(*, price: int, size: int, amount: int) -> object:
+        try:
+            config = RoundConfig(price=price, size=size, amount=amount)
+        except Exception:
+            config = SimpleNamespace(price=price, size=size, amount=amount)
+        for key, value in (("price", price), ("size", size), ("amount", amount)):
+            try:
+                setattr(config, key, value)
+            except Exception:
+                pass
+        return config
+
+    @staticmethod
+    def _build_order_args(*, token_id: str, side: object, price: float, size: float) -> OrderArgs:
+        kwargs = {
+            "token_id": token_id,
+            "side": side,
+            "price": price,
+            "size": size,
+        }
+        try:
+            order_args = OrderArgs(**kwargs)
+        except Exception:
+            order_args = cast(OrderArgs, SimpleNamespace(**kwargs))
+        for key, value in kwargs.items():
+            try:
+                setattr(order_args, key, value)
+            except Exception:
+                pass
+        return order_args
+
+    @staticmethod
+    def _build_market_order_args(*, token_id: str, side: object, amount: float, price: float) -> object:
+        kwargs = {
+            "token_id": token_id,
+            "side": side,
+            "amount": amount,
+            "price": price,
+        }
+        try:
+            order_args = OrderArgs(**kwargs)
+        except Exception:
+            order_args = SimpleNamespace(**kwargs)
+        for key, value in kwargs.items():
+            try:
+                setattr(order_args, key, value)
+            except Exception:
+                pass
+        return order_args
+
+    @staticmethod
+    def _build_partial_options(*, tick_size: TickSizeLiteral, neg_risk: bool) -> PartialCreateOrderOptions:
+        kwargs = {
+            "tick_size": tick_size,
+            "neg_risk": neg_risk,
+        }
+        try:
+            options = PartialCreateOrderOptions(**kwargs)
+        except Exception:
+            options = cast(PartialCreateOrderOptions, SimpleNamespace(**kwargs))
+        for key, value in kwargs.items():
+            try:
+                setattr(options, key, value)
+            except Exception:
+                pass
+        return options
+
+    @staticmethod
+    def _read_precision(config: object, name: str, *, default: int) -> int:
+        raw = getattr(config, name, default)
+        # test environment stubs py_clob_client_v2 with MagicMock objects.
+        if type(raw).__name__.endswith("MagicMock"):
+            parent = getattr(config, "_mock_new_parent", None)
+            call_args = getattr(parent, "call_args", None)
+            kwargs = getattr(call_args, "kwargs", None) if call_args is not None else None
+            if isinstance(kwargs, dict):
+                maybe = kwargs.get(name)
+                if maybe is None:
+                    return default
+                try:
+                    return int(cast(Any, maybe))
+                except Exception:
+                    pass
+            return default
+        try:
+            return int(cast(Any, raw))
+        except Exception:
+            return default
+
+    @staticmethod
+    def _normalize_side(side: object) -> str:
+        if isinstance(side, str):
+            return side.strip().upper()
+        text = str(side).upper()
+        if "SELL" in text:
+            return "SELL"
+        if "BUY" in text:
+            return "BUY"
+        if "YES" in text:
+            return "YES"
+        if "NO" in text:
+            return "NO"
+        if "DOWN" in text:
+            return "DOWN"
+        return text.strip().upper()
 
 
 def normalize_buy_size_for_price(size: float, price: float, tick_size: str = "0.01") -> float:

@@ -29,6 +29,19 @@ class FakeEventBus:
         self.events.append((event_type, payload or {}))
 
 
+@pytest.fixture(autouse=True)
+def default_ev_gate_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("EV_GATE_ENABLED", raising=False)
+    monkeypatch.delenv("EV_MIN_THRESHOLD", raising=False)
+    monkeypatch.delenv("LONGSHOT_GATE_ENABLED", raising=False)
+    monkeypatch.delenv("LONGSHOT_PRICE_CEILING", raising=False)
+    monkeypatch.delenv("LONGSHOT_MIN_EV", raising=False)
+    monkeypatch.delenv("NEAR_CERTAINTY_PRICE_FLOOR", raising=False)
+    monkeypatch.delenv("NEAR_CERTAINTY_MIN_EV", raising=False)
+    monkeypatch.delenv("KELLY_FRACTION_DEFAULT", raising=False)
+    monkeypatch.delenv("KELLY_HARD_CAP_PCT", raising=False)
+
+
 def make_candidate(market_id: str = "m1", implied_prob_yes: float = 0.55, liquidity: float = 50_000) -> MarketCandidateEvent:
     return MarketCandidateEvent(
         market_id=market_id,
@@ -85,7 +98,9 @@ def test_enter_decision_when_all_gates_pass() -> None:
     assert event["action"] == "ENTER"
     assert event["confidence_score"] == pytest.approx(0.80)
     assert event["predicted_yes_probability"] == pytest.approx(0.67)
+    assert event["effective_yes_probability"] == pytest.approx(0.67)
     assert event["agreement_ratio"] == pytest.approx(0.72)
+    assert event["bayesian_posterior_yes_probability"] is None
     assert "edge_score" in event
     assert event["reasons"]
 
@@ -108,6 +123,7 @@ def test_enter_decision_for_no_side_when_negative_edge_is_strong() -> None:
     event = signal_events[-1]
     assert event["action"] == "ENTER"
     assert event["edge_score"] == pytest.approx(-0.10)
+
 
 def test_skip_when_grok_failed() -> None:
     bus = FakeEventBus()
@@ -265,3 +281,45 @@ def test_live_signal_events_are_never_emitted_by_decision_engine() -> None:
 
     live_events = [payload for event_type, payload in bus.events if event_type == "LIVE_SIGNAL_EVENT"]
     assert live_events == []
+
+
+def test_bayesian_metadata_adds_reason_and_payload_fields() -> None:
+    bus = FakeEventBus()
+    signal = make_signal(predicted_yes_probability=0.67)
+    signal.base_predicted_yes_probability = 0.67
+    signal.bayesian_prior_yes_probability = 0.55
+    signal.bayesian_posterior_yes_probability = 0.62
+    signal.bayesian_likelihood_ratio = 1.40
+    signal.bayesian_adjusted_likelihood_ratio = 1.25
+    signal.bayesian_reliability = 0.80
+    signal.bayesian_update_count = 2
+    signal.bayesian_evidence_hash = "hash-123"
+    signal.bayesian_duplicate_evidence = False
+    signal.bayesian_posterior_capped = False
+    signal.bayesian_market_anchor_gap = 0.07
+
+    engine = DecisionEngine(bankroll=10_000, open_positions=2, daily_loss_pct=0.5, event_bus=bus)
+    decision = engine.decide(
+        candidate=make_candidate(implied_prob_yes=0.55),
+        signal=signal,
+        profile=PROFILE,
+        sizing_mode="percent",
+    )
+
+    assert decision.action == "ENTER"
+    assert any(reason.startswith("bayes prior=") for reason in decision.reasons)
+    signal_events = [payload for event_type, payload in bus.events if event_type == "PAPER_SIGNAL_EVENT"]
+    assert signal_events
+    event = signal_events[-1]
+    assert event["effective_yes_probability"] == pytest.approx(0.62)
+    assert event["base_predicted_yes_probability"] == pytest.approx(0.67)
+    assert event["bayesian_prior_yes_probability"] == pytest.approx(0.55)
+    assert event["bayesian_posterior_yes_probability"] == pytest.approx(0.62)
+    assert event["bayesian_likelihood_ratio"] == pytest.approx(1.40)
+    assert event["bayesian_adjusted_likelihood_ratio"] == pytest.approx(1.25)
+    assert event["bayesian_reliability"] == pytest.approx(0.80)
+    assert event["bayesian_update_count"] == 2
+    assert event["bayesian_evidence_hash"] == "hash-123"
+    assert event["bayesian_duplicate_evidence"] is False
+    assert event["bayesian_posterior_capped"] is False
+    assert event["bayesian_market_anchor_gap"] == pytest.approx(0.07)

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from typing import Any
 
 import structlog
@@ -12,6 +13,54 @@ from src.scoring.engine import ScoringEngine
 
 
 logger = structlog.get_logger()
+
+
+def _str_flag(name: str, default: bool = False) -> bool:
+    val = str(os.getenv(name, "")).lower().strip()
+    if not val:
+        return default
+    return val in ("true", "1", "yes", "on")
+
+
+def _float_env(name: str, default: float) -> float:
+    val = str(os.getenv(name, "")).strip()
+    if not val:
+        return default
+    try:
+        return float(val)
+    except ValueError:
+        return default
+
+
+def _calculate_ev(your_probability: float, market_price: float) -> float:
+    profit_per_contract = 1.0 - market_price
+    cost_per_contract = market_price
+    return (your_probability * profit_per_contract) - ((1.0 - your_probability) * cost_per_contract)
+
+
+def _resolve_ev_contract(
+    predicted_yes_probability: float,
+    implied_prob_yes: float,
+) -> tuple[str, float, float]:
+    if predicted_yes_probability >= implied_prob_yes:
+        return "YES", predicted_yes_probability, implied_prob_yes
+    return "NO", 1.0 - predicted_yes_probability, 1.0 - implied_prob_yes
+
+
+def _effective_yes_probability(signal: EnrichedSignalEvent) -> float | None:
+    if signal.bayesian_posterior_yes_probability is not None:
+        return signal.bayesian_posterior_yes_probability
+    return signal.predicted_yes_probability
+
+
+def _probability_source(signal: EnrichedSignalEvent) -> str:
+    return "bayesian" if signal.bayesian_posterior_yes_probability is not None else "raw"
+
+
+def _raw_model_yes_probability(signal: EnrichedSignalEvent) -> float | None:
+    if signal.base_predicted_yes_probability is not None:
+        return signal.base_predicted_yes_probability
+    return signal.predicted_yes_probability
 
 
 class DecisionEngine:
@@ -64,10 +113,161 @@ class DecisionEngine:
             )
             return decision
 
-        predicted_yes_probability = signal.predicted_yes_probability
+        predicted_yes_probability = _effective_yes_probability(signal)
         if predicted_yes_probability is None:
-            predicted_yes_probability = signal.confidence_score or 0.5
+            reason = "missing predicted_yes_probability"
+            reasons.append(reason)
+            decision = self._skip(candidate.market_id, profile, reasons)
+            self._publish_paper_signal_event(
+                candidate=candidate,
+                signal=signal,
+                profile=profile,
+                sizing_mode=sizing_mode,
+                decision=decision,
+                reasons=reasons,
+                score=score,
+                summary=reason,
+            )
+            self._publish_paper_log_line(
+                level="warning",
+                message=f"paper decision skipped for {candidate.market_id}: {reason}",
+                market_id=candidate.market_id,
+            )
+            return decision
+
+        probability_source = _probability_source(signal)
+        raw_model_yes_probability = _raw_model_yes_probability(signal)
+
+        if signal.bayesian_prior_yes_probability is not None and signal.bayesian_posterior_yes_probability is not None:
+            lr = signal.bayesian_likelihood_ratio
+            adj_lr = signal.bayesian_adjusted_likelihood_ratio
+            reliability = signal.bayesian_reliability
+            raw_for_reason = (
+                raw_model_yes_probability
+                if raw_model_yes_probability is not None
+                else signal.bayesian_posterior_yes_probability
+            )
+            reasons.append(
+                (
+                    f"bayes prior={signal.bayesian_prior_yes_probability:.3f} "
+                    f"raw={raw_for_reason:.3f} "
+                    f"posterior={signal.bayesian_posterior_yes_probability:.3f} "
+                    f"lr={(lr if lr is not None else 0.0):.3f} "
+                    f"adj_lr={(adj_lr if adj_lr is not None else 0.0):.3f} "
+                    f"reliability={(reliability if reliability is not None else 0.0):.3f} "
+                    f"updates={signal.bayesian_update_count} "
+                    f"duplicate={'true' if signal.bayesian_duplicate_evidence else 'false'} "
+                    f"capped={'true' if signal.bayesian_posterior_capped else 'false'} "
+                    f"anchor_gap={(signal.bayesian_market_anchor_gap if signal.bayesian_market_anchor_gap is not None else 0.0):.3f}"
+                ),
+            )
+
         agreement_ratio = signal.agreement_ratio if signal.agreement_ratio is not None else 0.5
+
+        if _str_flag("EV_GATE_ENABLED", True):
+            try:
+                model_probability = predicted_yes_probability
+                ev_side, ev_probability, market_price = _resolve_ev_contract(
+                    model_probability,
+                    candidate.implied_prob_yes,
+                )
+                ev_threshold = _float_env("EV_MIN_THRESHOLD", 0.0)
+                ev = _calculate_ev(ev_probability, market_price)
+                roi = (ev / market_price * 100.0) if market_price > 0 else 0.0
+                raw_details = (
+                    f" raw_model_yes={raw_model_yes_probability:.3f}"
+                    if probability_source == "bayesian" and raw_model_yes_probability is not None
+                    else ""
+                )
+
+                if ev < ev_threshold:
+                    reason = (
+                        f"EV below threshold={ev:.4f} side={ev_side} ROI={roi:.1f}% "
+                        f"(model_yes={model_probability:.3f} probability_source={probability_source}{raw_details} "
+                        f"market_yes={candidate.implied_prob_yes:.3f}, token_price={market_price:.3f}, "
+                        f"threshold={ev_threshold:.4f})"
+                    )
+                    reasons.append(reason)
+                    decision = self._skip(candidate.market_id, profile, reasons)
+                    self._publish_paper_signal_event(
+                        candidate=candidate,
+                        signal=signal,
+                        profile=profile,
+                        sizing_mode=sizing_mode,
+                        decision=decision,
+                        reasons=reasons,
+                        score=score,
+                        summary=reason,
+                    )
+                    self._publish_paper_log_line(
+                        level="warning",
+                        message=f"paper decision skipped for {candidate.market_id}: {reason}",
+                        market_id=candidate.market_id,
+                    )
+                    return decision
+            except Exception as exc:
+                logger.warning(
+                    "ev_gate_failed_open",
+                    market_id=candidate.market_id,
+                    error=str(exc),
+                )
+
+        if _str_flag("LONGSHOT_GATE_ENABLED", True):
+            try:
+                model_probability = predicted_yes_probability
+                side, your_probability, token_price = _resolve_ev_contract(
+                    model_probability,
+                    candidate.implied_prob_yes,
+                )
+                ev = _calculate_ev(your_probability, token_price)
+
+                zone = None
+                required_ev = 0.0
+                longshot_price_ceiling = _float_env("LONGSHOT_PRICE_CEILING", 0.10)
+                near_certainty_price_floor = _float_env("NEAR_CERTAINTY_PRICE_FLOOR", 0.90)
+                if token_price < longshot_price_ceiling:
+                    zone = "longshot"
+                    required_ev = _float_env("LONGSHOT_MIN_EV", 0.07)
+                elif token_price > near_certainty_price_floor:
+                    zone = "near_certainty"
+                    required_ev = _float_env("NEAR_CERTAINTY_MIN_EV", 0.0)
+
+                if zone is not None and ev < required_ev:
+                    raw_details = (
+                        f" raw_model_yes={raw_model_yes_probability:.3f}"
+                        if probability_source == "bayesian" and raw_model_yes_probability is not None
+                        else ""
+                    )
+                    reason = (
+                        f"longshot_bias_gate: zone={zone} side={side} token_price={token_price:.3f} "
+                        f"ev={ev:.4f} required_ev={required_ev:.4f} "
+                        f"(model_yes={model_probability:.3f} probability_source={probability_source}{raw_details} "
+                        f"market_yes={candidate.implied_prob_yes:.3f})"
+                    )
+                    reasons.append(reason)
+                    decision = self._skip(candidate.market_id, profile, reasons)
+                    self._publish_paper_signal_event(
+                        candidate=candidate,
+                        signal=signal,
+                        profile=profile,
+                        sizing_mode=sizing_mode,
+                        decision=decision,
+                        reasons=reasons,
+                        score=score,
+                        summary=reason,
+                    )
+                    self._publish_paper_log_line(
+                        level="warning",
+                        message=f"paper decision skipped for {candidate.market_id}: {reason}",
+                        market_id=candidate.market_id,
+                    )
+                    return decision
+            except Exception as exc:
+                logger.warning(
+                    "longshot_gate_failed_open",
+                    market_id=candidate.market_id,
+                    error=str(exc),
+                )
 
         score = self._scorer.compute(
             market_id=candidate.market_id,
@@ -84,7 +284,8 @@ class DecisionEngine:
                 reasons.append(
                     (
                         f"abs(edge_score)={abs(score.edge_score):.3f} "
-                        f"(model={predicted_yes_probability:.3f}, market={candidate.implied_prob_yes:.3f}) "
+                        f"(model={predicted_yes_probability:.3f}, market={candidate.implied_prob_yes:.3f}, "
+                        f"probability_source={probability_source}) "
                         f"< {score.edge_score_gate:.3f} gate"
                     ),
                 )
@@ -139,22 +340,97 @@ class DecisionEngine:
             )
             return decision
 
-        if sizing_mode == "kelly":
-            odds = 1 / candidate.implied_prob_yes if candidate.implied_prob_yes > 0 else 2.0
-            stake = self._sizer.compute_kelly(
-                bankroll=self.bankroll,
-                win_prob=predicted_yes_probability,
-                odds=odds,
-                kelly_fraction=profile.kelly_fraction,
-                kelly_cap_pct=profile.kelly_cap_pct,
-            )
-        else:
-            stake = self._sizer.compute_percent(
+        def _compute_percent_fallback_stake() -> float:
+            return self._sizer.compute_percent(
                 bankroll=self.bankroll,
                 stake_pct=profile.max_stake_trade_pct,
                 min_stake=5.0,
                 max_stake=self.bankroll * profile.max_stake_trade_pct / 100,
             )
+
+        effective_kelly_cap_pct: float | None = None
+        if sizing_mode == "kelly":
+            market_yes = candidate.implied_prob_yes
+            if not (0.0 < market_yes < 1.0):
+                reasons.append(
+                    f"kelly_fallback=percent reason=invalid_market_yes market_yes={market_yes:.3f}",
+                )
+                self._publish_paper_log_line(
+                    level="warning",
+                    message=f"kelly fallback to percent for {candidate.market_id}: invalid_market_yes={market_yes:.3f}",
+                    market_id=candidate.market_id,
+                )
+                stake = _compute_percent_fallback_stake()
+            else:
+                default_kelly_fraction = _float_env("KELLY_FRACTION_DEFAULT", 0.50)
+                hard_cap_pct = _float_env("KELLY_HARD_CAP_PCT", 15.0)
+                if not (0.0 < default_kelly_fraction <= 1.0) or hard_cap_pct < 0:
+                    reasons.append("kelly_fallback=percent reason=invalid_kelly_env_config")
+                    self._publish_paper_log_line(
+                        level="warning",
+                        message=f"kelly fallback to percent for {candidate.market_id}: invalid env config",
+                        market_id=candidate.market_id,
+                    )
+                    stake = _compute_percent_fallback_stake()
+                else:
+                    kelly_fraction = (
+                        profile.kelly_fraction
+                        if 0.0 < profile.kelly_fraction <= 1.0
+                        else default_kelly_fraction
+                    )
+                    if profile.kelly_cap_pct < 0:
+                        reasons.append("kelly_fallback=percent reason=invalid_profile_kelly_cap_pct")
+                        self._publish_paper_log_line(
+                            level="warning",
+                            message=(
+                                f"kelly fallback to percent for {candidate.market_id}: "
+                                f"invalid_profile_kelly_cap_pct={profile.kelly_cap_pct:.3f}"
+                            ),
+                            market_id=candidate.market_id,
+                        )
+                        stake = _compute_percent_fallback_stake()
+                    else:
+                        if score.side == "YES":
+                            kelly_side = "YES"
+                            token_price = market_yes
+                            win_prob = predicted_yes_probability
+                        else:
+                            kelly_side = "NO"
+                            token_price = 1.0 - market_yes
+                            win_prob = 1.0 - predicted_yes_probability
+
+                        kelly_result = self._sizer.compute_side_aware_kelly(
+                            bankroll=self.bankroll,
+                            side=kelly_side,
+                            token_price=token_price,
+                            win_prob=win_prob,
+                            kelly_fraction=kelly_fraction,
+                            profile_cap_pct=profile.kelly_cap_pct,
+                            hard_cap_pct=hard_cap_pct,
+                        )
+                        effective_kelly_cap_pct = kelly_result.effective_cap_pct
+                        if kelly_result.fallback_used:
+                            fallback_reason = kelly_result.fallback_reason or "kelly_fallback_unknown"
+                            reasons.append(f"kelly_fallback=percent reason={fallback_reason}")
+                            self._publish_paper_log_line(
+                                level="warning",
+                                message=f"kelly fallback to percent for {candidate.market_id}: {fallback_reason}",
+                                market_id=candidate.market_id,
+                            )
+                            stake = _compute_percent_fallback_stake()
+                        else:
+                            stake = kelly_result.stake
+                            reasons.append(
+                                (
+                                    f"kelly side={kelly_result.side} token_price={kelly_result.token_price:.3f} "
+                                    f"win_prob={kelly_result.win_prob:.3f} full={kelly_result.full_kelly_fraction:.3f} "
+                                    f"adjusted={kelly_result.adjusted_fraction:.3f} "
+                                    f"cap={kelly_result.effective_cap_pct / 100.0:.3f} "
+                                    f"capped={'true' if kelly_result.capped else 'false'} stake={stake:.2f}"
+                                ),
+                            )
+        else:
+            stake = _compute_percent_fallback_stake()
 
         if self._martingale_engine is not None and self._martingale_repo is not None:
             session = self._martingale_repo.get_active_session()
@@ -180,6 +456,14 @@ class DecisionEngine:
                     auto_ctx=auto_ctx,
                 )
                 stake = result.stake
+
+        if sizing_mode == "kelly" and effective_kelly_cap_pct is not None:
+            final_cap_stake = self.bankroll * (effective_kelly_cap_pct / 100.0)
+            if stake > final_cap_stake:
+                stake = final_cap_stake
+                reasons.append(
+                    f"kelly_post_martingale_cap applied=true cap_pct={effective_kelly_cap_pct:.2f}",
+                )
 
         if stake <= 0:
             reasons.append("computed stake is zero - negative edge")
@@ -210,6 +494,10 @@ class DecisionEngine:
             profile=profile.name,
             sizing_mode=sizing_mode,
             reasons=reasons,
+            model_yes_probability=predicted_yes_probability,
+            market_yes_probability=candidate.implied_prob_yes,
+            edge_score=score.edge_score,
+            final_confidence=score.final_confidence,
         )
         self._publish_paper_signal_event(
             candidate=candidate,
@@ -262,15 +550,44 @@ class DecisionEngine:
                 "stake_usdc": decision.stake_usdc,
                 "profile": profile.name,
                 "sizing_mode": sizing_mode,
+                "execution_role": decision.execution_role,
+                "execution_order_type": decision.execution_order_type,
+                "execution_price_mode": decision.execution_price_mode,
+                "market_category": decision.market_category,
+                "nash_target_maker_ratio": decision.nash_target_maker_ratio,
+                "nash_observed_maker_ratio": decision.nash_observed_maker_ratio,
+                "nash_observed_taker_ratio": decision.nash_observed_taker_ratio,
+                "nash_observed_contrarian_ratio": decision.nash_observed_contrarian_ratio,
+                "nash_contrarian": decision.nash_contrarian,
+                "nash_crowd_regime": decision.nash_crowd_regime,
+                "nash_reason": decision.nash_reason,
+                "model_yes_probability": decision.model_yes_probability,
+                "market_yes_probability": decision.market_yes_probability,
                 "enrichment_status": signal.enrichment_status,
                 "enrichment_source": signal.enrichment_source,
                 "grok_status": signal.enrichment_status,
                 "confidence_score": signal.confidence_score,
                 "predicted_yes_probability": signal.predicted_yes_probability,
+                "effective_yes_probability": _effective_yes_probability(signal),
+                "base_predicted_yes_probability": signal.base_predicted_yes_probability,
                 "agreement_ratio": signal.agreement_ratio,
                 "source_quality": signal.source_quality,
-                "edge_score": getattr(score, "edge_score", None),
-                "final_confidence": getattr(score, "final_confidence", None),
+                "bayesian_prior_yes_probability": signal.bayesian_prior_yes_probability,
+                "bayesian_posterior_yes_probability": signal.bayesian_posterior_yes_probability,
+                "bayesian_likelihood_ratio": signal.bayesian_likelihood_ratio,
+                "bayesian_adjusted_likelihood_ratio": signal.bayesian_adjusted_likelihood_ratio,
+                "bayesian_reliability": signal.bayesian_reliability,
+                "bayesian_update_count": signal.bayesian_update_count,
+                "bayesian_evidence_hash": signal.bayesian_evidence_hash,
+                "bayesian_duplicate_evidence": signal.bayesian_duplicate_evidence,
+                "bayesian_posterior_capped": signal.bayesian_posterior_capped,
+                "bayesian_market_anchor_gap": signal.bayesian_market_anchor_gap,
+                "edge_score": decision.edge_score if decision.edge_score is not None else getattr(score, "edge_score", None),
+                "final_confidence": (
+                    decision.final_confidence
+                    if decision.final_confidence is not None
+                    else getattr(score, "final_confidence", None)
+                ),
                 "passes_gate": getattr(score, "passes_gate", None),
                 "reasons": list(reasons),
                 "summary": summary,

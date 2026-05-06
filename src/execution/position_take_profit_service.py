@@ -110,6 +110,8 @@ class PositionTakeProfitService(
         self._latency_samples_by_cycle: dict[str, _LatencySample] = {}
 
         self.__init_tiers__()
+        # Tiers are enabled by default in runtime and config-only modes.
+        self._tiers_active = True
 
         self.apply_config(
             enabled=enabled,

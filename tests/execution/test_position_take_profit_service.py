@@ -159,7 +159,7 @@ def test_scan_triggers_when_pnl_equals_target(monkeypatch: MonkeyPatch) -> None:
     seen_events: dict[str, object] = {}
     bus.subscribe("TP_POSITIONS_UPDATED", lambda payload: seen_events.__setitem__("positions", payload))
 
-    provider = StubProvider(positions=[_position(mark_price=0.55, best_bid=0.55, cost_usdc=5.0, net_qty=10.0)])
+    provider = StubProvider(positions=[_position(mark_price=0.6, best_bid=0.6, cost_usdc=5.0, net_qty=10.0)])
     executor = StubExecutor(PositionCloseResult(token_id="token-1", success=True, retry_count=1))
     service = PositionTakeProfitService(
         wallet_provider=provider,  # type: ignore[arg-type]
@@ -179,15 +179,24 @@ def test_scan_triggers_when_pnl_equals_target(monkeypatch: MonkeyPatch) -> None:
     assert rows and rows[0]["last_action"] == "CLOSED"
 
 
-def test_scan_without_tp_tiers_keeps_legacy_single_threshold(monkeypatch: MonkeyPatch) -> None:
+def test_scan_with_default_tiers_closes_first_partial_tier(monkeypatch: MonkeyPatch) -> None:
     monkeypatch.setattr("src.execution.position_take_profit_service.settings.paper_mode", False)
 
     bus = AppEventBus()
     seen_events: dict[str, object] = {}
     bus.subscribe("TP_POSITION_CLOSE_RESULT", lambda payload: seen_events.__setitem__("close", payload))
 
-    provider = StubProvider(positions=[_position(mark_price=0.55, best_bid=0.55, cost_usdc=5.0, net_qty=10.0)])
-    executor = StubExecutor(PositionCloseResult(token_id="token-1", success=True, retry_count=1))
+    provider = StubProvider(positions=[_position(mark_price=0.6, best_bid=0.6, cost_usdc=5.0, net_qty=10.0)])
+    executor = StubExecutor(
+        PositionCloseResult(
+            token_id="token-1",
+            success=True,
+            retry_count=1,
+            status="MATCHED",
+            fill_price=0.6,
+            fill_size=3.0,
+        )
+    )
     service = PositionTakeProfitService(
         wallet_provider=provider,  # type: ignore[arg-type]
         close_executor=executor,  # type: ignore[arg-type]
@@ -201,11 +210,12 @@ def test_scan_without_tp_tiers_keeps_legacy_single_threshold(monkeypatch: Monkey
     bus.drain()
 
     assert executor.calls == 1
-    assert executor.kwargs[0]["override_qty"] is None
-    assert cast(Any, service)._tiers_have_override() is False
+    _assert_close(executor.kwargs[0]["override_qty"], 3.0)
+    assert cast(Any, service)._tiers_have_override() is True
     close_payload = cast(dict[str, Any], seen_events["close"])
-    assert close_payload["total_tiers"] == 0
-    assert close_payload["next_tier_at_pct"] is None
+    assert close_payload["total_tiers"] == 3
+    _assert_close(close_payload["partial_close_pct"], 30.0)
+    assert close_payload["next_tier_at_pct"] == 30.0
 
 
 def test_partial_tp_first_scan_closes_configured_tier_qty_and_advances(monkeypatch: MonkeyPatch) -> None:
@@ -440,7 +450,7 @@ def test_effective_threshold_uses_override_and_trigger_logic(monkeypatch: Monkey
     seen_events: dict[str, object] = {}
     bus.subscribe("TP_POSITIONS_UPDATED", lambda payload: seen_events.__setitem__("positions", payload))
 
-    provider = StubProvider(positions=[_position(token_id="token-1", mark_price=0.55, best_bid=0.55, cost_usdc=5.0, net_qty=10.0)])
+    provider = StubProvider(positions=[_position(token_id="token-1", mark_price=0.6, best_bid=0.6, cost_usdc=5.0, net_qty=10.0)])
     executor = StubExecutor(PositionCloseResult(token_id="token-1", success=True, retry_count=1))
     service = PositionTakeProfitService(
         wallet_provider=provider,  # type: ignore[arg-type]
@@ -847,7 +857,7 @@ def test_trigger_event_includes_threshold_source_and_base(monkeypatch: MonkeyPat
     seen_events: dict[str, object] = {}
     bus.subscribe("TP_POSITION_TRIGGERED", lambda payload: seen_events.__setitem__("triggered", payload))
 
-    provider = StubProvider(positions=[_position(token_id="token-1", mark_price=0.55, best_bid=0.55, cost_usdc=5.0, net_qty=10.0)])
+    provider = StubProvider(positions=[_position(token_id="token-1", mark_price=0.6, best_bid=0.6, cost_usdc=5.0, net_qty=10.0)])
     service = PositionTakeProfitService(
         wallet_provider=provider,  # type: ignore[arg-type]
         close_executor=StubExecutor(PositionCloseResult(token_id="token-1", success=True, retry_count=1)),  # type: ignore[arg-type]

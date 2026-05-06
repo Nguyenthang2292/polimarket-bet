@@ -63,3 +63,25 @@ def test_trade_decision_event_valid() -> None:
         reasons=["agreement_ratio >= 0.60", "edge_score positive"],
     )
     assert event.action == "ENTER"
+
+
+def test_enriched_signal_event_rejects_non_positive_bayesian_ratio() -> None:
+    with pytest.raises(ValueError):
+        EnrichedSignalEvent(
+            market_id="mkt-001",
+            enrichment_status="success",
+            enrichment_source="serp",
+            predicted_yes_probability=0.6,
+            bayesian_likelihood_ratio=0.0,
+        )
+
+
+def test_enriched_signal_event_rejects_negative_bayesian_update_count() -> None:
+    with pytest.raises(ValueError):
+        EnrichedSignalEvent(
+            market_id="mkt-001",
+            enrichment_status="success",
+            enrichment_source="serp",
+            predicted_yes_probability=0.6,
+            bayesian_update_count=-1,
+        )

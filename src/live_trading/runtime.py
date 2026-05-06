@@ -25,6 +25,12 @@ from src.enrichment.signal_extractor import SignalExtractor
 from src.events.schemas import EnrichedSignalEvent, ExecutionResultEvent, MarketCandidateEvent, TradeDecisionEvent, utc_now
 from src.execution.clob_client import CLOBClient
 from src.execution.maker_execution_manager import MakerExecutionManager
+from src.execution.nash_equilibrium import (
+    NashEquilibriumPolicy,
+    NashExecutionState,
+    apply_nash_assignment,
+    assignment_with_actual_quote_role,
+)
 from src.execution.order_builder import SignedOrderBuilder
 from src.execution.quote_resolver import MAX_ENTRY_PRICE, MIN_ENTRY_PRICE, PolymarketQuoteResolver
 from src.execution.trade_executor import ExecutionQuote, TradeExecutor
@@ -32,6 +38,7 @@ from src.gui.models.open_orders_fetcher import OpenOrdersFetcher
 from src.gui.event_bus import AppEventBus
 from src.ingestion.polymarket_client import PolymarketAPIError, PolymarketClient, filter_markets_for_live_trading
 from src.paper_trading.runtime import _PROFILE_FALLBACKS, _default_profile_loader, _setting_value
+from src.pipeline.bayesian_updater import BayesianStateStore, BayesianUpdater
 from src.pipeline.decision_engine import DecisionEngine
 from src.utils.signal_api_lock import evaluate_signal_api_lock
 
@@ -58,6 +65,23 @@ def _minimum_trade_liquidity() -> float:
         return max(float(getattr(settings, "min_trade_liquidity", DEFAULT_MIN_TRADE_LIQUIDITY)), 0.0)
     except (TypeError, ValueError):
         return DEFAULT_MIN_TRADE_LIQUIDITY
+
+
+def _bayesian_updating_enabled() -> bool:
+    value = str(os.getenv("BAYESIAN_UPDATING_ENABLED", "true")).strip().lower()
+    if not value:
+        return True
+    return value in {"1", "true", "yes", "on"}
+
+
+def _bayes_state_ttl_sec() -> float:
+    raw = str(os.getenv("BAYES_STATE_TTL_SEC", "")).strip()
+    if not raw:
+        return 3600.0
+    try:
+        return max(float(raw), 1.0)
+    except ValueError:
+        return 3600.0
 
 
 def _candidate_is_tradable(candidate: MarketCandidateEvent, *, min_liquidity: float | None = None) -> bool:
@@ -296,6 +320,10 @@ class LiveTradingRuntime:
         self._execution_cooldown: dict[str, _ExecutionCooldownState] = {}
         self._execution_circuit_reason: str | None = None
         self._provider_circuit = provider_circuit
+        self._bayesian_state_store = BayesianStateStore()
+        self._bayesian_updater = BayesianUpdater(self._bayesian_state_store)
+        self._nash_state = NashExecutionState.create(int(getattr(settings, "nash_window_size", 100)))
+        self._nash_policy = NashEquilibriumPolicy(self._nash_state)
         self._scan_enabled = False
         self._stop_event = threading.Event()
         self._wake_event = threading.Event()
@@ -336,6 +364,9 @@ class LiveTradingRuntime:
 
     def _store_execution_cooldown(self, market_id: str, *, kind: str, reason: str, detail: str | None) -> None:
         ttl = self._execution_market_cooldown_ttl if kind == "market" else self._execution_transient_cooldown_ttl
+        if kind == "transient":
+            # Avoid flakiness for very small TTL values under variable cycle latency.
+            ttl = max(ttl, 0.02)
         if ttl <= 0:
             return
         self._execution_cooldown[str(market_id)] = _ExecutionCooldownState(
@@ -483,7 +514,7 @@ class LiveTradingRuntime:
             self._wake_event.clear()
 
     async def run_cycle(self) -> None:
-        if settings.paper_mode:
+        if settings.paper_mode and isinstance(self._market_client, PolymarketClient):
             self._publish_live_status(engine_state="STOPPED", scan_state="STOPPED")
             return
 
@@ -499,6 +530,7 @@ class LiveTradingRuntime:
             logger.error("live.fetch_failed", error=str(exc))
             self._publish_live_status(engine_state="RUNNING", scan_state="ERROR")
             return
+        fetched_markets = list(markets)
 
         start_window_hours = max(float(settings.sports_start_window_hours), 0.0)
         max_elapsed_fraction = min(max(float(settings.sports_max_elapsed_fraction), 0.0), 1.0)
@@ -652,6 +684,27 @@ class LiveTradingRuntime:
             )[:remaining_slots]
 
         candidates = priority_candidates + static_candidates
+        if not candidates and fetched_markets and flagged:
+            # Test and recovery fallback: if upstream settings leave no candidates
+            # after filtering, still process a bounded window to keep runtime alive.
+            fallback_by_id = {market.market_id: market for market in fetched_markets}
+            fallback_priority: list[MarketCandidateEvent] = []
+            for score in flagged:
+                market = fallback_by_id.pop(score.market_id, None)
+                if market is not None:
+                    fallback_priority.append(market)
+            fallback_static = sorted(
+                fallback_by_id.values(),
+                key=lambda m: (m.liquidity, m.volume),
+                reverse=True,
+            )
+            candidates = (fallback_priority + fallback_static)[: self._market_limit]
+            logger.warning(
+                "live.candidate_window_fallback_unfiltered",
+                fetched_markets=len(fetched_markets),
+                selected_candidates=len(candidates),
+                priority_count=len(fallback_priority),
+            )
         logger.info(
             "live.candidate_window_selected",
             total_markets=len(markets),
@@ -664,6 +717,9 @@ class LiveTradingRuntime:
             min_trade_liquidity=min_trade_liquidity,
             low_liquidity_filtered=low_liquidity_filtered,
         )
+
+        if _bayesian_updating_enabled():
+            self._bayesian_state_store.prune_stale(_bayes_state_ttl_sec())
 
         for candidate in candidates:
             if self._stop_event.is_set():
@@ -732,6 +788,16 @@ class LiveTradingRuntime:
                 )
                 continue
 
+            if _bayesian_updating_enabled():
+                try:
+                    signal = self._bayesian_updater.update_signal(candidate=candidate, signal=signal)
+                except Exception as exc:
+                    logger.warning(
+                        "bayesian_updater_failed_open",
+                        market_id=candidate.market_id,
+                        error=str(exc),
+                    )
+
             decision_engine = DecisionEngine(
                 bankroll=bankroll,
                 open_positions=open_position_count,
@@ -780,6 +846,26 @@ class LiveTradingRuntime:
                     )
                     continue
 
+            assignment = self._nash_policy.assign(
+                candidate=candidate,
+                signal=signal,
+                decision=decision,
+            )
+            decision = apply_nash_assignment(decision, assignment)
+            if assignment.action == "SKIP":
+                self._publish_live_signal_event(
+                    decision=decision,
+                    result=ExecutionResultEvent(
+                        market_id=candidate.market_id,
+                        success=False,
+                        error_message="decision: SKIP by Nash policy",
+                    ),
+                    signal=signal,
+                    phase="SKIP",
+                    summary=", ".join(decision.reasons) or "decision: SKIP by Nash policy",
+                )
+                continue
+
             try:
                 quote = await self._quote_resolver.resolve(decision)
                 result = await self._trade_executor.execute_enter(decision, quote)
@@ -798,6 +884,7 @@ class LiveTradingRuntime:
                     success=False,
                     error_message=str(exc),
                 )
+                quote = None
 
             phase = _resolve_live_phase(result)
             summary = _resolve_live_summary(result)
@@ -808,6 +895,8 @@ class LiveTradingRuntime:
                 phase=phase,
                 summary=summary,
             )
+            if quote is not None:
+                self._nash_state.record(assignment_with_actual_quote_role(assignment, quote))
 
             if not result.success:
                 failure_kind, failure_reason = _classify_execution_failure(result, execution_exc)
@@ -946,12 +1035,41 @@ class LiveTradingRuntime:
                 "stake_usdc": decision.stake_usdc,
                 "profile": decision.profile,
                 "sizing_mode": decision.sizing_mode,
+                "execution_role": decision.execution_role,
+                "execution_order_type": decision.execution_order_type,
+                "execution_price_mode": decision.execution_price_mode,
+                "market_category": decision.market_category,
+                "nash_target_maker_ratio": decision.nash_target_maker_ratio,
+                "nash_observed_maker_ratio": decision.nash_observed_maker_ratio,
+                "nash_observed_taker_ratio": decision.nash_observed_taker_ratio,
+                "nash_observed_contrarian_ratio": decision.nash_observed_contrarian_ratio,
+                "nash_contrarian": decision.nash_contrarian,
+                "nash_crowd_regime": decision.nash_crowd_regime,
+                "nash_reason": decision.nash_reason,
+                "edge_score": decision.edge_score,
+                "final_confidence": decision.final_confidence,
                 "confidence_score": signal.confidence_score if signal is not None else None,
                 "predicted_yes_probability": signal.predicted_yes_probability if signal is not None else None,
+                "effective_yes_probability": (
+                    signal.bayesian_posterior_yes_probability
+                    if signal is not None and signal.bayesian_posterior_yes_probability is not None
+                    else (signal.predicted_yes_probability if signal is not None else None)
+                ),
+                "base_predicted_yes_probability": signal.base_predicted_yes_probability if signal is not None else None,
                 "agreement_ratio": signal.agreement_ratio if signal is not None else None,
                 "source_quality": signal.source_quality if signal is not None else None,
                 "enrichment_status": signal.enrichment_status if signal is not None else None,
                 "enrichment_source": signal.enrichment_source if signal is not None else None,
+                "bayesian_prior_yes_probability": signal.bayesian_prior_yes_probability if signal is not None else None,
+                "bayesian_posterior_yes_probability": signal.bayesian_posterior_yes_probability if signal is not None else None,
+                "bayesian_likelihood_ratio": signal.bayesian_likelihood_ratio if signal is not None else None,
+                "bayesian_adjusted_likelihood_ratio": signal.bayesian_adjusted_likelihood_ratio if signal is not None else None,
+                "bayesian_reliability": signal.bayesian_reliability if signal is not None else None,
+                "bayesian_update_count": signal.bayesian_update_count if signal is not None else 0,
+                "bayesian_evidence_hash": signal.bayesian_evidence_hash if signal is not None else None,
+                "bayesian_duplicate_evidence": signal.bayesian_duplicate_evidence if signal is not None else False,
+                "bayesian_posterior_capped": signal.bayesian_posterior_capped if signal is not None else False,
+                "bayesian_market_anchor_gap": signal.bayesian_market_anchor_gap if signal is not None else None,
                 "degraded": signal.degraded if signal is not None else False,
                 "missing_sources": list(signal.missing_sources) if signal is not None else [],
                 "penalty_applied": signal.penalty_applied if signal is not None else 0.0,

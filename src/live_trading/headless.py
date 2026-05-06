@@ -521,13 +521,49 @@ def _log_signal(payload: dict[str, Any] | None) -> None:
         return
     logger.info(
         "headless.live_signal",
+        # core decision
         market_id=payload.get("market_id"),
         action=payload.get("action"),
         phase=payload.get("phase"),
-        confidence=payload.get("confidence_score"),
+        side=payload.get("side"),
+        stake_usdc=payload.get("stake_usdc"),
+        sizing_mode=payload.get("sizing_mode"),
+        # EV / mispricing
+        edge_score=payload.get("edge_score"),
+        final_confidence=payload.get("final_confidence"),
+        # signal probabilities
+        effective_yes_prob=payload.get("effective_yes_probability"),
+        predicted_yes_prob=payload.get("predicted_yes_probability"),
+        market_yes_prob=payload.get("market_yes_probability"),
         agreement=payload.get("agreement_ratio"),
-        summary=payload.get("summary"),
+        confidence=payload.get("confidence_score"),
+        # Bayesian
+        bayes_prior=payload.get("bayesian_prior_yes_probability"),
+        bayes_posterior=payload.get("bayesian_posterior_yes_probability"),
+        bayes_lr=payload.get("bayesian_likelihood_ratio"),
+        bayes_adj_lr=payload.get("bayesian_adjusted_likelihood_ratio"),
+        bayes_reliability=payload.get("bayesian_reliability"),
+        bayes_updates=payload.get("bayesian_update_count"),
+        bayes_duplicate=payload.get("bayesian_duplicate_evidence"),
+        bayes_capped=payload.get("bayesian_posterior_capped"),
+        # Nash
+        execution_role=payload.get("execution_role"),
+        market_category=payload.get("market_category"),
+        nash_crowd_regime=payload.get("nash_crowd_regime"),
+        nash_contrarian=payload.get("nash_contrarian"),
+        nash_target_maker=payload.get("nash_target_maker_ratio"),
+        nash_observed_maker=payload.get("nash_observed_maker_ratio"),
+        nash_reason=payload.get("nash_reason"),
+        # enrichment
+        enrichment_status=payload.get("enrichment_status"),
+        degraded=payload.get("degraded"),
+        fallback_used=payload.get("fallback_used"),
+        # execution result
         success=payload.get("success"),
+        order_id=payload.get("order_id"),
+        order_status=payload.get("order_status"),
+        error_message=payload.get("error_message"),
+        summary=payload.get("summary"),
     )
 
 

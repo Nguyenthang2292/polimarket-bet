@@ -126,11 +126,11 @@ def test_round_robin_scheduler_attempts_each_token_once_per_round(monkeypatch: p
 
     provider = StubProvider(
         positions=[
-            _position("token-1"),
-            _position("token-2"),
-            _position("token-3"),
-            _position("token-4"),
-            _position("token-5"),
+            _position("token-1", mark_price=0.6),
+            _position("token-2", mark_price=0.6),
+            _position("token-3", mark_price=0.6),
+            _position("token-4", mark_price=0.6),
+            _position("token-5", mark_price=0.6),
         ]
     )
     executor = RoundRobinExecutor()
