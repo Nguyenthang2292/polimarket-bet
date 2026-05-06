@@ -89,6 +89,7 @@ _POLYMARKET_SPORT_SLUGS: frozenset[str] = frozenset(
         "chess",
         "chi",
         "chi1",
+        "ccc",
         "cof",
         "col",
         "col1",

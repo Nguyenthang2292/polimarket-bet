@@ -137,6 +137,10 @@ class DecisionEngine:
 
         probability_source = _probability_source(signal)
         raw_model_yes_probability = _raw_model_yes_probability(signal)
+        # Use raw (pre-Bayesian) probability for edge scoring so the 5%-gate
+        # is calibrated against the model's original signal, not the dampened
+        # posterior that the Bayesian updater pulls toward the market price.
+        scoring_probability = raw_model_yes_probability if raw_model_yes_probability is not None else predicted_yes_probability
 
         if signal.bayesian_prior_yes_probability is not None and signal.bayesian_posterior_yes_probability is not None:
             lr = signal.bayesian_likelihood_ratio
@@ -272,7 +276,7 @@ class DecisionEngine:
         score = self._scorer.compute(
             market_id=candidate.market_id,
             implied_prob_market=candidate.implied_prob_yes,
-            implied_prob_grok=predicted_yes_probability,
+            implied_prob_grok=scoring_probability,
             agreement_ratio=agreement_ratio,
             source_quality=signal.source_quality or 0.5,
             signal_stability=signal.confidence_score or 0.5,
@@ -284,8 +288,8 @@ class DecisionEngine:
                 reasons.append(
                     (
                         f"abs(edge_score)={abs(score.edge_score):.3f} "
-                        f"(model={predicted_yes_probability:.3f}, market={candidate.implied_prob_yes:.3f}, "
-                        f"probability_source={probability_source}) "
+                        f"(scoring_model={scoring_probability:.3f}, effective_model={predicted_yes_probability:.3f}, "
+                        f"market={candidate.implied_prob_yes:.3f}, probability_source={probability_source}) "
                         f"< {score.edge_score_gate:.3f} gate"
                     ),
                 )

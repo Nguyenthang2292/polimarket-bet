@@ -194,7 +194,9 @@ def test_ev_gate_disabled_ignores_threshold_and_reaches_score_gate(
     assert captured["implied_prob_market"] == pytest.approx(0.20)
 
 
-def test_scoring_uses_bayesian_posterior_probability(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_scoring_uses_raw_probability_not_bayesian_posterior(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Fix 1: scoring engine must receive the raw (pre-Bayesian) model probability,
+    # not the dampened posterior.  Raw = 0.20, posterior = 0.16.
     captured: dict[str, Any] = {}
     original_compute = ScoringEngine.compute
 
@@ -221,7 +223,8 @@ def test_scoring_uses_bayesian_posterior_probability(monkeypatch: pytest.MonkeyP
     )
 
     assert decision.action == "ENTER"
-    assert captured["implied_prob_grok"] == pytest.approx(0.16)
+    # Scoring must use the RAW probability (0.20), not the Bayesian posterior (0.16).
+    assert captured["implied_prob_grok"] == pytest.approx(0.20)
 
 
 def test_missing_probability_returns_skip() -> None:

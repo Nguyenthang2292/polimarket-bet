@@ -43,6 +43,7 @@ async def test_full_pipeline_enter_path() -> None:
         agreement_ratio=0.75,
         confidence_score=0.82,
         source_quality=0.88,
+        predicted_yes_probability=0.62,  # market=0.52 → 10% raw edge
     )
 
     engine = DecisionEngine(bankroll=10_000, open_positions=2, daily_loss_pct=1.0)
