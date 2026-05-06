@@ -4,6 +4,7 @@
 !.env.example
 
 # Local agent configs
+.claude/worktrees/lucid-shannon-e51c80/
 
 # Python
 __pycache__/
