@@ -37,63 +37,6 @@ _DEFAULT_COOKIE_PATHS: dict[str, Path] = {
     "grok": Path(".cookies") / "grok.json",
     "gemini": Path(".cookies") / "gemini.json",
 }
-_HEADLESS_DISABLED_ESPORT_SLUGS: frozenset[str] = frozenset(
-    (
-        "call-of-duty",
-        "cod",
-        "codmw",
-        "counter-strike",
-        "counter-strike-2",
-        "cs2",
-        "dota",
-        "dota-2",
-        "dota2",
-        "e-sport",
-        "e-sports",
-        "ea-fc",
-        "ea-sports-fc",
-        "esport",
-        "esports",
-        "fifa",
-        "fifa-esports",
-        "hok",
-        "honor-of-kings",
-        "league-of-legends",
-        "lol",
-        "mobile-legends",
-        "mobile-legends-bang-bang",
-        "mlbb",
-        "modern-warfare",
-        "overwatch",
-        "overwatch-2",
-        "ow",
-        "pubg",
-        "r6-siege",
-        "r6siege",
-        "rainbow-six",
-        "rainbow-six-siege",
-        "rocket-league",
-        "rl",
-        "sc",
-        "sc2",
-        "starcraft",
-        "starcraft-2",
-        "starcraft-ii",
-        "val",
-        "valorant",
-        "vct",
-        "wild-rift",
-        "wildrift",
-    )
-)
-
-
-def _normalize_headless_market_sport(value: Any) -> str:
-    return str(value or "").strip().lower().replace("_", "-").replace(" ", "-")
-
-
-def _is_headless_esport_market(market: Any) -> bool:
-    return _normalize_headless_market_sport(getattr(market, "sport", "")) in _HEADLESS_DISABLED_ESPORT_SLUGS
 
 
 class _HeadlessSportsOnlyMarketClient:
@@ -211,6 +154,55 @@ def _load_control_config_payload() -> dict[str, Any]:
         except Exception as exc:
             logger.warning("headless.tp_config_load_failed", path=str(candidate), error=str(exc))
     return {}
+
+
+def _write_control_config_patch(patch: dict[str, Any]) -> bool:
+    import shutil
+    import yaml
+
+    candidates = [
+        Path(str(os.getenv("CONTROL_CONFIG_PATH", "")).strip()) if str(os.getenv("CONTROL_CONFIG_PATH", "")).strip() else None,
+        Path("control_config.yaml"),
+        Path(__file__).resolve().parents[2] / "control_config.yaml",
+    ]
+    target: Path | None = None
+    existing: dict[str, Any] = {}
+    first_existing: Path | None = None
+
+    for candidate in candidates:
+        if candidate is None:
+            continue
+        if candidate.exists():
+            if first_existing is None:
+                first_existing = candidate
+            try:
+                raw = yaml.safe_load(candidate.read_text(encoding="utf-8")) or {}
+                if isinstance(raw, dict):
+                    existing = raw
+                    target = candidate
+                    break
+            except Exception as exc:
+                logger.warning("headless.control_config_load_failed", path=str(candidate), error=str(exc))
+        elif target is None:
+            target = candidate
+
+    if target is None:
+        target = first_existing or Path("control_config.yaml")
+
+    merged = {**existing, **patch}
+    tmp = target.with_suffix(".yaml.tmp")
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp.write_text(yaml.safe_dump(merged, allow_unicode=True, sort_keys=False), encoding="utf-8")
+        shutil.move(str(tmp), str(target))
+        return True
+    except Exception as exc:
+        logger.warning("headless.control_config_write_failed", path=str(target), error=str(exc))
+        try:
+            tmp.unlink(missing_ok=True)
+        except Exception:
+            pass
+        return False
 
 
 def _resolve_take_profit_runtime_config() -> dict[str, bool | float | int]:
@@ -803,6 +795,8 @@ def _resolve_telegram_chat_id() -> int | None:
 
 
 def _build_live_command_handlers(runtime: Any) -> dict[str, Any]:
+    from src.config import settings
+
     def _format_usdc(value: Any) -> str:
         if value is None:
             return "-"
@@ -856,7 +850,7 @@ def _build_live_command_handlers(runtime: Any) -> dict[str, Any]:
     def _status(_args: list[str]) -> str:
         snapshot: Any = getattr(runtime, "_provider_circuit_snapshot", lambda: {})()
         lines = [
-            "[LIVE-BOT] Manual status",
+            "[LIVE-BOT] Status",
             f"Scan enabled: {bool(getattr(runtime, 'is_scan_enabled')())}",
         ]
         for provider in ("grok", "gemini"):
@@ -867,6 +861,15 @@ def _build_live_command_handlers(runtime: Any) -> dict[str, Any]:
             else:
                 lines.append(f"{provider.upper()}: IDLE")
         return "\n".join(lines)
+
+    def _status_full(_args: list[str]) -> str:
+        scan_section = _status([])
+        balance_section = _balance([])
+        balance_lines = balance_section.splitlines()
+        balance_body = "\n".join(balance_lines[1:]) if len(balance_lines) > 1 else ""
+        if not balance_body:
+            return scan_section
+        return "\n".join([scan_section, "", balance_body])
 
     def _scan_now(_args: list[str]) -> str:
         trigger = getattr(runtime, "trigger_scan_now")
@@ -921,8 +924,9 @@ def _build_live_command_handlers(runtime: Any) -> dict[str, Any]:
                 "[LIVE-BOT] Commands",
                 "/scan_now - reset provider circuits and wake the next scan immediately",
                 "/provider_reset [all|grok|gemini] - clear provider circuit state only",
-                "/live_status - show scan/provider circuit state",
-                "/balance - show account balance snapshot",
+                "/status - show scan state + account balance",
+                "/prefilter [on|off] - enable/disable FastScanner pre-filter",
+                "Aliases: /live_status (scan only), /balance (balance only)",
             ]
         )
 
@@ -949,11 +953,48 @@ def _build_live_command_handlers(runtime: Any) -> dict[str, Any]:
             ]
         )
 
+    def _prefilter(args: list[str]) -> str:
+        raw = str(args[0]).strip().lower() if args else ""
+        if raw not in {"on", "off"}:
+            current_cfg = _load_control_config_payload()
+            current_state = _coerce_bool(
+                current_cfg.get("fast_scan_enabled"),
+                default=bool(getattr(settings, "fast_scan_enabled", False)),
+            )
+            state_label = "on" if current_state else "off"
+            return "\n".join(
+                [
+                    "[LIVE-BOT] Pre-filter (FastScanner)",
+                    f"Current: {state_label}",
+                    "Usage: /prefilter on | /prefilter off",
+                ]
+            )
+
+        enabled = raw == "on"
+        persisted = _write_control_config_patch({"fast_scan_enabled": enabled})
+        if not persisted:
+            return "\n".join(
+                [
+                    "[LIVE-BOT] Pre-filter (FastScanner)",
+                    "Status: failed to persist control_config.yaml",
+                ]
+            )
+        logger.info("live.telegram_prefilter_toggle", enabled=enabled)
+        return "\n".join(
+            [
+                "[LIVE-BOT] Pre-filter (FastScanner)",
+                f"Set: {'on' if enabled else 'off'}",
+                "Change applies within 5 seconds.",
+            ]
+        )
+
     return {
         "scan_now": _scan_now,
         "provider_reset": _provider_reset,
+        "status": _status_full,
         "live_status": _status,
         "balance": _balance,
+        "prefilter": _prefilter,
         "help": _help,
     }
 
@@ -967,8 +1008,8 @@ def _maybe_set_live_bot_commands(notifier: TelegramNotifier, chat_id: int | None
             [
                 {"command": "scan_now", "description": "Reset provider circuits and scan now"},
                 {"command": "provider_reset", "description": "Clear Grok/Gemini provider circuit"},
-                {"command": "live_status", "description": "Show live scan/provider state"},
-                {"command": "balance", "description": "Show current account balance"},
+                {"command": "status", "description": "Show scan state + account balance"},
+                {"command": "prefilter", "description": "Enable/disable FastScanner pre-filter"},
             ],
             scope_chat_id=chat_id,
         )
@@ -1171,9 +1212,9 @@ async def main(
             min_liquidity=getattr(settings, "fast_scan_min_liquidity", 10_000.0),
         )
         try:
-            fast_scan_default_enabled = bool(getattr(settings, "fast_scan_enabled", True))
+            fast_scan_default_enabled = bool(getattr(settings, "fast_scan_enabled", False))
         except Exception:
-            fast_scan_default_enabled = True
+            fast_scan_default_enabled = False
         fast_scan_control_task = asyncio.create_task(
             _run_fast_scan_controller(
                 stop_event=stop_event,

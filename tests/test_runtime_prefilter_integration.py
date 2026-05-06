@@ -51,6 +51,8 @@ class MockEnrichment:
             missing_sources = []
             penalty_applied = 0.0
             fallback_used = False
+            def __getattr__(self, _name):
+                return None
         return Sig()
 
 

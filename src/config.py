@@ -157,7 +157,7 @@ class Settings(BaseSettings):
     hedge_judge_timeout_seconds: float = 60.0
 
     # Prefilter / Fast Scan (Tier 1)
-    fast_scan_enabled: bool = True
+    fast_scan_enabled: bool = False
     fast_scan_interval_sec: int = 60
     fast_scan_flag_threshold: float = 0.40
     fast_scan_urgent_threshold: float = 0.70

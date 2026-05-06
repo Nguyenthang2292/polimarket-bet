@@ -582,6 +582,73 @@ def test_live_balance_command_handles_unavailable_payload() -> None:
     assert "Status: unavailable" in reply
 
 
+def test_live_status_command_combines_scan_state_and_balance() -> None:
+    runtime = MagicMock()
+    runtime.is_scan_enabled.return_value = True
+    runtime._provider_circuit_snapshot.return_value = {
+        "grok": {"open": False},
+        "gemini": {"open": True, "reason": "rate_limited", "retry_after_sec": 600},
+    }
+    runtime._dynamo_reader.get_account_balance_allowance.return_value = {
+        "account_balance": 123.456,
+        "account_allowance": 1000.0,
+        "wallet_balance": 120.0,
+        "clob_balance": 80.0,
+    }
+
+    reply = _build_live_command_handlers(runtime)["status"]([])
+
+    assert "[LIVE-BOT] Status" in reply
+    assert "Scan enabled: True" in reply
+    assert "GROK: IDLE" in reply
+    assert "GEMINI: LOCKED rate_limited retry=10m" in reply
+    assert "Balance: 123.46 USDC" in reply
+    assert "Allowance: 1000.00 USDC" in reply
+    assert "Wallet: 120.00 USDC" in reply
+    assert "CLOB: 80.00 USDC" in reply
+    assert "[LIVE-BOT] Account balance" not in reply
+
+
+def test_live_prefilter_command_shows_current_state_when_no_args(monkeypatch: pytest.MonkeyPatch) -> None:
+    runtime = MagicMock()
+    monkeypatch.setattr(
+        "src.live_trading.headless._load_control_config_payload",
+        lambda: {"fast_scan_enabled": True},
+    )
+
+    reply = _build_live_command_handlers(runtime)["prefilter"]([])
+
+    assert "Pre-filter (FastScanner)" in reply
+    assert "Current: on" in reply
+    assert "Usage: /prefilter on | /prefilter off" in reply
+
+
+def test_live_prefilter_command_persists_toggle(monkeypatch: pytest.MonkeyPatch) -> None:
+    runtime = MagicMock()
+    captured: dict[str, object] = {}
+
+    def _write(payload: dict[str, object]) -> bool:
+        captured["payload"] = payload
+        return True
+
+    monkeypatch.setattr("src.live_trading.headless._write_control_config_patch", _write)
+
+    reply = _build_live_command_handlers(runtime)["prefilter"](["off"])
+
+    assert captured["payload"] == {"fast_scan_enabled": False}
+    assert "Set: off" in reply
+    assert "Change applies within 5 seconds." in reply
+
+
+def test_live_prefilter_command_reports_persist_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    runtime = MagicMock()
+    monkeypatch.setattr("src.live_trading.headless._write_control_config_patch", lambda _patch: False)
+
+    reply = _build_live_command_handlers(runtime)["prefilter"](["on"])
+
+    assert "failed to persist control_config.yaml" in reply
+
+
 def test_main_starts_and_stops_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
     for key in _REQUIRED_KEYS:
         monkeypatch.setenv(key, "dummy")
