@@ -8,7 +8,7 @@ from src.config import settings
 
 
 DEFAULT_CONFIDENCE_GATE = 0.60
-DEFAULT_EDGE_SCORE_GATE = 0.03   # minimum 3 % absolute edge versus market-implied probability
+DEFAULT_EDGE_SCORE_GATE = 0.05   # minimum 5 % absolute edge versus market-implied probability
 
 W_AGREEMENT = 0.35
 W_SOURCE_QUALITY = 0.25

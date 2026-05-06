@@ -8,13 +8,14 @@ import pytest
 from py_clob_client_v2.clob_types import RoundConfig  # pyright: ignore[reportMissingTypeStubs]
 
 import src.execution.order_builder as order_builder_module
-from src.execution.order_builder import LimitOrderRequest, OrderBuilderError, SignedOrderBuilder
+from src.execution.order_builder import LimitOrderRequest, MarketOrderRequest, OrderBuilderError, SignedOrderBuilder
 
 
 class FakeSDKClient:
     def __init__(self, **kwargs):
         self.kwargs = kwargs
         self.last_order_args = None
+        self.last_market_order_args = None
         self.last_options = None
 
     def create_order(self, order_args, options):
@@ -27,6 +28,18 @@ class FakeSDKClient:
             "tokenId": str(order_args.token_id),
             "price": str(order_args.price),
             "size": str(order_args.size),
+        }
+
+    def create_market_order(self, order_args, options):
+        self.last_market_order_args = order_args
+        self.last_options = options
+        return {
+            "signature": "0xmarketsig",
+            "timestamp": "1713398400000",
+            "builder": "0x" + "0" * 64,
+            "tokenId": str(order_args.token_id),
+            "price": str(order_args.price),
+            "amount": str(order_args.amount),
         }
 
 
@@ -287,15 +300,34 @@ def test_builder_patches_inverted_sdk_rounding_config(monkeypatch: pytest.Monkey
     assert int(patched.amount) == 4
 
 
-def test_builder_coerces_round_config_to_clob_buy_precision() -> None:
+def test_builder_coerces_round_config_to_clob_amount_precision() -> None:
     coerced = SignedOrderBuilder.coerce_round_config_for_side(
         RoundConfig(price=2, size=4, amount=2),
         "BUY",
     )
 
     assert int(coerced.price) == 2
-    assert int(coerced.size) == 4   # BUY: shares (size) gets high precision
-    assert int(coerced.amount) == 2  # BUY: notional (amount) gets low precision
+    assert int(coerced.size) == 2
+    assert int(coerced.amount) == 4
+
+
+def test_build_market_order_uses_market_order_args_with_builder_code(monkeypatch: pytest.MonkeyPatch) -> None:
+    builder, sdk_client = make_builder(monkeypatch)
+
+    signed = builder.build_market_order(
+        MarketOrderRequest(
+            token_id="123",
+            side="BUY",
+            amount_usdc=5.559,
+            price=0.77,
+        ),
+    )
+
+    assert signed["signature"] == "0xmarketsig"
+    assert sdk_client.last_market_order_args is not None
+    assert sdk_client.last_market_order_args.amount == pytest.approx(5.55)
+    assert hasattr(sdk_client.last_market_order_args, "builder_code")
+    assert hasattr(sdk_client.last_market_order_args, "metadata")
 
 
 def test_build_limit_order_v2_succeeds_without_fee_rate_bps(monkeypatch: pytest.MonkeyPatch) -> None:

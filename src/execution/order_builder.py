@@ -6,11 +6,13 @@ from types import SimpleNamespace
 from typing import Any, Literal, cast
 
 from py_clob_client_v2.client import ClobClient  # type: ignore
-from py_clob_client_v2.clob_types import ApiCreds, OrderArgs, PartialCreateOrderOptions, RoundConfig  # type: ignore
+from py_clob_client_v2.clob_types import ApiCreds, MarketOrderArgs, OrderArgs, PartialCreateOrderOptions, RoundConfig  # type: ignore
 from py_clob_client_v2.order_builder import builder as sdk_order_builder_module  # type: ignore
 import structlog
 
 logger = structlog.get_logger()
+
+_BYTES32_ZERO = "0x" + "0" * 64
 
 __all__ = [
     "OrderBuilderError",
@@ -167,31 +169,18 @@ class SignedOrderBuilder:
 
     @staticmethod
     def coerce_round_config_for_side(round_config: RoundConfig, side: str) -> RoundConfig:
+        _ = side
         price_val = SignedOrderBuilder._read_precision(round_config, "price", default=2)
         size_val = SignedOrderBuilder._read_precision(round_config, "size", default=2)
         amount_val = SignedOrderBuilder._read_precision(round_config, "amount", default=4)
-        normalized = SignedOrderBuilder._normalize_side(side)
-        if normalized in ("BUY", "YES", "NO", "DOWN"):
-            # BUY: shares (size) need up to 4 decimals; notional (amount) up to 2.
-            return cast(
-                RoundConfig,
-                SignedOrderBuilder._build_round_config(
+        return cast(
+            RoundConfig,
+            SignedOrderBuilder._build_round_config(
                 price=price_val,
-                size=min(max(size_val, amount_val), SignedOrderBuilder._BUY_SIZE_MAX_DECIMALS),
-                amount=min(min(size_val, amount_val), SignedOrderBuilder._BUY_AMOUNT_MAX_DECIMALS),
-                ),
-            )
-        if normalized == "SELL":
-            # SELL: shares output (size) up to 2 decimals; notional (amount) up to 4.
-            return cast(
-                RoundConfig,
-                SignedOrderBuilder._build_round_config(
-                price=price_val,
-                size=min(min(size_val, amount_val), SignedOrderBuilder._SELL_SIZE_MAX_DECIMALS),
+                size=min(size_val, amount_val, SignedOrderBuilder._SELL_SIZE_MAX_DECIMALS),
                 amount=min(max(size_val, amount_val), SignedOrderBuilder._SELL_AMOUNT_MAX_DECIMALS),
-                ),
-            )
-        return round_config
+            ),
+        )
 
     def build_limit_order(self, request: LimitOrderRequest) -> dict[str, Any]:
         if request.price <= 0:
@@ -435,9 +424,11 @@ class SignedOrderBuilder:
             "side": side,
             "amount": amount,
             "price": price,
+            "builder_code": _BYTES32_ZERO,
+            "metadata": _BYTES32_ZERO,
         }
         try:
-            order_args = OrderArgs(**kwargs)
+            order_args = MarketOrderArgs(**kwargs)
         except Exception:
             order_args = SimpleNamespace(**kwargs)
         for key, value in kwargs.items():

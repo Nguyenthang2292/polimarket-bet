@@ -794,7 +794,7 @@ def _resolve_telegram_chat_id() -> int | None:
         return None
 
 
-def _build_live_command_handlers(runtime: Any) -> dict[str, Any]:
+def _build_live_command_handlers(runtime: Any, tp_position_service: Any | None = None) -> dict[str, Any]:
     from src.config import settings
 
     def _format_usdc(value: Any) -> str:
@@ -926,6 +926,7 @@ def _build_live_command_handlers(runtime: Any) -> dict[str, Any]:
                 "/provider_reset [all|grok|gemini] - clear provider circuit state only",
                 "/status - show scan state + account balance",
                 "/prefilter [on|off] - enable/disable FastScanner pre-filter",
+                "/take_profit [on|off] - enable/disable take-profit scanner",
                 "Aliases: /live_status (scan only), /balance (balance only)",
             ]
         )
@@ -988,6 +989,64 @@ def _build_live_command_handlers(runtime: Any) -> dict[str, Any]:
             ]
         )
 
+    def _take_profit(args: list[str]) -> str:
+        raw = str(args[0]).strip().lower() if args else ""
+        if raw not in {"on", "off"}:
+            current_cfg = _load_control_config_payload()
+            current_state = _coerce_bool(
+                current_cfg.get("tp_pos_enabled"),
+                default=bool(getattr(settings, "tp_pos_enabled", False)),
+            )
+            service_state_getter = getattr(tp_position_service, "is_scan_enabled", None)
+            if callable(service_state_getter):
+                try:
+                    current_state = bool(service_state_getter())
+                except Exception as exc:
+                    logger.warning("live.telegram_take_profit_status_failed", error=str(exc))
+            state_label = "on" if current_state else "off"
+            return "\n".join(
+                [
+                    "[LIVE-BOT] Take profit",
+                    f"Current: {state_label}",
+                    "Usage: /take_profit on | /take_profit off",
+                    "Alias: /tp on | /tp off",
+                ]
+            )
+
+        enabled = raw == "on"
+        persisted = _write_control_config_patch({"tp_pos_enabled": enabled})
+        if not persisted:
+            return "\n".join(
+                [
+                    "[LIVE-BOT] Take profit",
+                    "Status: failed to persist control_config.yaml",
+                ]
+            )
+
+        runtime_status = "unavailable"
+        if tp_position_service is not None:
+            try:
+                apply_config = getattr(tp_position_service, "apply_config", None)
+                if callable(apply_config):
+                    apply_config({"enabled": enabled})
+                set_scan_enabled = getattr(tp_position_service, "set_scan_enabled", None)
+                if callable(set_scan_enabled):
+                    set_scan_enabled(enabled)
+                    runtime_status = "applied"
+            except Exception as exc:
+                logger.warning("live.telegram_take_profit_toggle_failed", enabled=enabled, error=str(exc))
+                runtime_status = "failed"
+
+        logger.info("live.telegram_take_profit_toggle", enabled=enabled, runtime_status=runtime_status)
+        return "\n".join(
+            [
+                "[LIVE-BOT] Take profit",
+                f"Set: {'on' if enabled else 'off'}",
+                f"Runtime: {runtime_status}",
+                "Change persists in control_config.yaml.",
+            ]
+        )
+
     return {
         "scan_now": _scan_now,
         "provider_reset": _provider_reset,
@@ -995,6 +1054,8 @@ def _build_live_command_handlers(runtime: Any) -> dict[str, Any]:
         "live_status": _status,
         "balance": _balance,
         "prefilter": _prefilter,
+        "take_profit": _take_profit,
+        "tp": _take_profit,
         "help": _help,
     }
 
@@ -1010,6 +1071,7 @@ def _maybe_set_live_bot_commands(notifier: TelegramNotifier, chat_id: int | None
                 {"command": "provider_reset", "description": "Clear Grok/Gemini provider circuit"},
                 {"command": "status", "description": "Show scan state + account balance"},
                 {"command": "prefilter", "description": "Enable/disable FastScanner pre-filter"},
+                {"command": "take_profit", "description": "Enable/disable take-profit scanner"},
             ],
             scope_chat_id=chat_id,
         )
@@ -1173,7 +1235,7 @@ async def main(
                     bot_token=bot_token,
                     authorized_chat_id=chat_id,
                     notifier=notifier,
-                    command_handlers=_build_live_command_handlers(runtime),
+                    command_handlers=_build_live_command_handlers(runtime, tp_position_service=tp_position_service),
                 )
                 command_task = asyncio.create_task(listener.run(stop_event), name="live-telegram-commands")
                 logger.info("live_headless_command_listener_started")

@@ -29,6 +29,7 @@ def _default_live_runtime_settings(monkeypatch):
     monkeypatch.setattr(settings, "maker_repost_timeout_sec", 60)
     monkeypatch.setattr(settings, "maker_reprice_ticks", 2)
     monkeypatch.setattr(settings, "skip_new_enrichment_when_open_orders", True)
+    monkeypatch.setattr(settings, "max_concurrent_live_orders", 5)
 
 
 def _candidate(
@@ -281,7 +282,20 @@ def test_run_cycle_skips_when_signal_fails(monkeypatch) -> None:
     assert any("enrichment signal unavailable" in " ".join(event.get("reasons", [])) for event in live_events)
 
 
-def test_run_cycle_skips_enrichment_when_signal_api_lock_is_active(monkeypatch) -> None:
+def test_resolve_live_phase_treats_canceled_no_repost_as_skip() -> None:
+    from src.live_trading.runtime import _resolve_live_phase
+
+    result = ExecutionResultEvent(
+        market_id="mkt-001",
+        success=False,
+        order_status="CANCELED",
+        error_message="maker timeout reached; order canceled but no safe repost price available",
+    )
+
+    assert _resolve_live_phase(result) == "SKIP"
+
+
+def test_run_cycle_skips_enrichment_when_open_orders_reach_max_concurrent_limit(monkeypatch) -> None:
     monkeypatch.setattr(settings, "paper_mode", False)
     monkeypatch.setattr(settings, "iching_filter_enabled", False)
     monkeypatch.setattr(settings, "signal_api_lock_enabled", True)
@@ -300,7 +314,7 @@ def test_run_cycle_skips_enrichment_when_signal_api_lock_is_active(monkeypatch) 
 
     runtime = LiveTradingRuntime(
         bus=bus,
-        dynamo_reader=_FakeDynamoReader(balance=500.0, positions=1),
+        dynamo_reader=_FakeDynamoReader(balance=500.0, positions=5),
         market_client=_FakeMarketClient([_candidate("mkt-001")]),
         enrichment_service=enrichment_service,
         trade_executor=trade_executor,
@@ -317,6 +331,85 @@ def test_run_cycle_skips_enrichment_when_signal_api_lock_is_active(monkeypatch) 
     assert any(payload.get("enrichment_paused_reason") == "active_open_orders" for payload in live_statuses)
     assert any(payload.get("grok_status") == "IDLE" for payload in live_statuses)
     assert any(payload.get("gemini_status") == "IDLE" for payload in live_statuses)
+
+
+def test_run_cycle_allows_new_order_below_max_concurrent_limit(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "paper_mode", False)
+    monkeypatch.setattr(settings, "iching_filter_enabled", False)
+    monkeypatch.setattr(settings, "signal_api_lock_enabled", True)
+
+    from src.live_trading.runtime import LiveTradingRuntime
+
+    enrichment_service = MagicMock()
+    enrichment_service.enrich_only = AsyncMock(return_value=_enriched("mkt-001"))
+
+    trade_executor = MagicMock()
+    trade_executor.execute_enter = AsyncMock(
+        return_value=ExecutionResultEvent(
+            market_id="mkt-001",
+            success=True,
+            order_id="ord-001",
+            order_status="LIVE",
+            fill_price=0.60,
+            fill_size=10.0,
+        )
+    )
+
+    runtime = LiveTradingRuntime(
+        bus=AppEventBus(),
+        dynamo_reader=_FakeDynamoReader(balance=500.0, positions=4),
+        market_client=_FakeMarketClient([_candidate("mkt-001")]),
+        enrichment_service=enrichment_service,
+        trade_executor=trade_executor,
+        quote_resolver=_FakeQuoteResolver(),
+        profile_loader=lambda _name: _profile(),
+        market_limit=5,
+    )
+
+    asyncio.run(runtime.run_cycle())
+
+    enrichment_service.enrich_only.assert_awaited_once()
+    trade_executor.execute_enter.assert_awaited_once()
+
+
+def test_run_cycle_stops_after_filling_last_concurrent_order_slot(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "paper_mode", False)
+    monkeypatch.setattr(settings, "iching_filter_enabled", False)
+    monkeypatch.setattr(settings, "signal_api_lock_enabled", True)
+
+    from src.live_trading.runtime import LiveTradingRuntime
+
+    enrichment_service = MagicMock()
+    enrichment_service.enrich_only = AsyncMock(side_effect=lambda event: _enriched(event.market_id))
+
+    trade_executor = MagicMock()
+    trade_executor.execute_enter = AsyncMock(
+        return_value=ExecutionResultEvent(
+            market_id="mkt-001",
+            success=True,
+            order_id="ord-001",
+            order_status="LIVE",
+            fill_price=0.60,
+            fill_size=10.0,
+        )
+    )
+
+    runtime = LiveTradingRuntime(
+        bus=AppEventBus(),
+        dynamo_reader=_FakeDynamoReader(balance=500.0, positions=0),
+        market_client=_FakeMarketClient([_candidate("mkt-001"), _candidate("mkt-002")]),
+        enrichment_service=enrichment_service,
+        trade_executor=trade_executor,
+        quote_resolver=_FakeQuoteResolver(),
+        profile_loader=lambda _name: _profile(),
+        open_position_counter=lambda: 4,
+        market_limit=5,
+    )
+
+    asyncio.run(runtime.run_cycle())
+
+    enrichment_service.enrich_only.assert_awaited_once()
+    trade_executor.execute_enter.assert_awaited_once()
 
 
 def test_run_cycle_open_order_gate_disabled_keeps_existing_behavior(monkeypatch) -> None:

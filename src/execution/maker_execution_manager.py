@@ -134,7 +134,23 @@ class MakerExecutionManager:
 
         repost_price = self._compute_repost_price(quote=quote, reprice_ticks=config.reprice_ticks)
         if repost_price is None:
-            return _to_execution_result(decision.market_id, result)
+            reason = "maker timeout reached; order canceled but no safe repost price available"
+            logger.info(
+                "execution.maker_canceled_no_repost_price",
+                market_id=decision.market_id,
+                order_id=result.order_id,
+                price=quote.price,
+                best_bid=quote.best_bid,
+                best_ask=quote.best_ask,
+                reprice_ticks=config.reprice_ticks,
+            )
+            return ExecutionResultEvent(
+                market_id=decision.market_id,
+                success=False,
+                order_id=result.order_id,
+                order_status="CANCELED",
+                error_message=reason,
+            )
 
         try:
             repost_signed_order = order_builder.build_limit_order(

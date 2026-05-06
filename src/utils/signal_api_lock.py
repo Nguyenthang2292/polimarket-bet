@@ -20,20 +20,34 @@ class SignalApiLockState:
     enabled: bool
     locked: bool
     open_positions: int
+    max_open_positions: int
     reason: str
+
+
+def _resolve_max_open_positions(value: int | None = None) -> int:
+    raw = value
+    if raw is None:
+        raw = getattr(settings, "max_concurrent_live_orders", 1)
+    try:
+        return max(int(raw), 1)
+    except (TypeError, ValueError):
+        return 1
 
 
 def evaluate_signal_api_lock(
     *,
     open_position_count: int | None = None,
     counter: OpenPositionCounter | None = None,
+    max_open_positions: int | None = None,
 ) -> SignalApiLockState:
+    limit = _resolve_max_open_positions(max_open_positions)
     enabled = bool(getattr(settings, "signal_api_lock_enabled", False))
     if not enabled:
         return SignalApiLockState(
             enabled=False,
             locked=False,
             open_positions=max(int(open_position_count or 0), 0),
+            max_open_positions=limit,
             reason="signal api lock disabled",
         )
 
@@ -44,15 +58,16 @@ def evaluate_signal_api_lock(
         except Exception as exc:
             logger.warning("signal_api_lock.counter_failed", error=str(exc))
 
-    locked = count > 0
+    locked = count >= limit
     if locked:
-        reason = f"signal api lock active: open_positions={count}"
+        reason = f"signal api lock active: open_positions={count} max_open_positions={limit}"
     else:
-        reason = "signal api lock idle"
+        reason = f"signal api lock idle: open_positions={count} max_open_positions={limit}"
     return SignalApiLockState(
         enabled=True,
         locked=locked,
         open_positions=count,
+        max_open_positions=limit,
         reason=reason,
     )
 

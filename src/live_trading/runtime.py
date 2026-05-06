@@ -45,9 +45,16 @@ from src.utils.signal_api_lock import evaluate_signal_api_lock
 logger = structlog.get_logger()
 
 DEFAULT_CYCLE_SECONDS = 300.0
-DEFAULT_MARKET_LIMIT = 5
+DEFAULT_MARKET_LIMIT = 30
 _LIVE_STATUS_SOURCE = "live_trading.runtime"
 DEFAULT_MIN_TRADE_LIQUIDITY = 10_000.0
+
+
+def _max_concurrent_live_orders() -> int:
+    try:
+        return max(int(getattr(settings, "max_concurrent_live_orders", 5)), 1)
+    except (TypeError, ValueError):
+        return 5
 
 
 def _enrich_only_timeout_sec() -> float:
@@ -583,15 +590,19 @@ class LiveTradingRuntime:
                 open_orders_count = max(open_orders_count, max(int(self._open_position_counter()), 0))
             except Exception as exc:
                 logger.warning("live.open_orders_counter_failed", error=str(exc))
+        open_position_count = open_orders_count
+        max_live_orders = min(max(int(profile.max_open_positions), 1), _max_concurrent_live_orders())
 
         lock_state = evaluate_signal_api_lock(
             open_position_count=open_orders_count,
             counter=None,
+            max_open_positions=max_live_orders,
         )
-        if self._skip_new_enrichment_due_to_open_orders(open_orders_count):
+        if self._skip_new_enrichment_due_to_open_orders(open_orders_count, max_open_orders=max_live_orders):
             logger.info(
                 "live.enrichment_skipped_open_orders",
                 open_orders_count=open_orders_count,
+                max_live_orders=max_live_orders,
                 reason="active_open_orders",
             )
             self._publish_live_status(
@@ -927,6 +938,7 @@ class LiveTradingRuntime:
 
             if result.success:
                 open_position_count += 1
+                open_orders_count = max(open_orders_count, open_position_count)
                 logger.info(
                     "live.order_placed",
                     market_id=candidate.market_id,
@@ -935,15 +947,17 @@ class LiveTradingRuntime:
                     order_id=result.order_id,
                     order_status=result.order_status,
                 )
-                if lock_state.enabled:
+                if lock_state.enabled and open_position_count >= max_live_orders:
                     logger.info(
                         "live.signal_api_lock_armed",
                         market_id=candidate.market_id,
-                        reason="first order executed in cycle",
+                        open_orders_count=open_position_count,
+                        max_live_orders=max_live_orders,
+                        reason="max concurrent live orders reached",
                     )
                     break
 
-            if open_position_count >= profile.max_open_positions:
+            if open_position_count >= max_live_orders:
                 break
 
         self._publish_live_status(
@@ -964,10 +978,11 @@ class LiveTradingRuntime:
         return "LOCKED"
 
     @staticmethod
-    def _skip_new_enrichment_due_to_open_orders(open_orders_count: int) -> bool:
+    def _skip_new_enrichment_due_to_open_orders(open_orders_count: int, *, max_open_orders: int | None = None) -> bool:
         if not bool(settings.skip_new_enrichment_when_open_orders):
             return False
-        return max(int(open_orders_count), 0) > 0
+        limit = _max_concurrent_live_orders() if max_open_orders is None else max(int(max_open_orders), 1)
+        return max(int(open_orders_count), 0) >= limit
 
     def _provider_circuit_snapshot(self) -> dict[str, dict[str, Any]]:
         snapshot: dict[str, dict[str, Any]] = {}
@@ -1090,6 +1105,8 @@ class LiveTradingRuntime:
 def _resolve_live_phase(result: ExecutionResultEvent) -> str:
     status = str(result.order_status or "").strip().upper()
     if status == "SKIPPED":
+        return "SKIP"
+    if status == "CANCELED":
         return "SKIP"
     if not result.success:
         return "ERROR"

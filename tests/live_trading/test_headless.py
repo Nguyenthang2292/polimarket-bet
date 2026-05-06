@@ -198,6 +198,19 @@ def test_resolve_take_profit_runtime_config_prefers_control_store(monkeypatch: p
     assert settings.tp_pos_target_pct == 88.0
 
 
+def test_resolve_take_profit_runtime_config_defaults_disabled(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "tp_pos_enabled", False)
+    monkeypatch.setattr(
+        "src.live_trading.headless._load_control_config_payload",
+        lambda: {},
+    )
+
+    config = _resolve_take_profit_runtime_config()
+
+    assert config["enabled"] is False
+    assert settings.tp_pos_enabled is False
+
+
 def test_resolve_fast_scan_enabled_prefers_control_config(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         "src.live_trading.headless._load_control_config_payload",
@@ -646,6 +659,51 @@ def test_live_prefilter_command_reports_persist_failure(monkeypatch: pytest.Monk
 
     reply = _build_live_command_handlers(runtime)["prefilter"](["on"])
 
+    assert "failed to persist control_config.yaml" in reply
+
+
+def test_live_take_profit_command_shows_current_state_when_no_args(monkeypatch: pytest.MonkeyPatch) -> None:
+    runtime = MagicMock()
+    monkeypatch.setattr(
+        "src.live_trading.headless._load_control_config_payload",
+        lambda: {"tp_pos_enabled": False},
+    )
+
+    reply = _build_live_command_handlers(runtime)["take_profit"]([])
+
+    assert "Take profit" in reply
+    assert "Current: off" in reply
+    assert "Usage: /take_profit on | /take_profit off" in reply
+
+
+def test_live_take_profit_command_persists_and_applies_toggle(monkeypatch: pytest.MonkeyPatch) -> None:
+    runtime = MagicMock()
+    tp_service = MagicMock()
+    captured: dict[str, object] = {}
+
+    def _write(payload: dict[str, object]) -> bool:
+        captured["payload"] = payload
+        return True
+
+    monkeypatch.setattr("src.live_trading.headless._write_control_config_patch", _write)
+
+    reply = _build_live_command_handlers(runtime, tp_position_service=tp_service)["tp"](["on"])
+
+    assert captured["payload"] == {"tp_pos_enabled": True}
+    tp_service.apply_config.assert_called_once_with({"enabled": True})
+    tp_service.set_scan_enabled.assert_called_once_with(True)
+    assert "Set: on" in reply
+    assert "Runtime: applied" in reply
+
+
+def test_live_take_profit_command_reports_persist_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    runtime = MagicMock()
+    tp_service = MagicMock()
+    monkeypatch.setattr("src.live_trading.headless._write_control_config_patch", lambda _patch: False)
+
+    reply = _build_live_command_handlers(runtime, tp_position_service=tp_service)["take_profit"](["off"])
+
+    tp_service.set_scan_enabled.assert_not_called()
     assert "failed to persist control_config.yaml" in reply
 
 

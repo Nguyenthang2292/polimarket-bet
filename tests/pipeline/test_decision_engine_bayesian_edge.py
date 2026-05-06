@@ -7,7 +7,7 @@ Without this fix, the Bayesian updater pulls the effective probability
 toward the market price, causing the dampened edge to fall below the
 gate even when the raw model edge is well above it.
 
-Fix 2 guarantee: The default edge_score_gate is 0.03, not 0.05.
+Fix 2 guarantee: The default edge_score_gate is 0.05.
 """
 
 from datetime import datetime
@@ -89,10 +89,10 @@ def test_edge_scoring_uses_raw_probability_not_bayesian_posterior(
     Market: 0.55, raw model: 0.65, Bayesian posterior (dampened): 0.575.
 
     Raw edge = 10 %, posterior edge = 2.5 %.
-    With the old behaviour (posterior used for scoring) the edge gate at 3 %
+    With the old behaviour (posterior used for scoring) the edge gate at 5 %
     would block this trade.  With the fix (raw used for scoring) it passes.
     """
-    monkeypatch.setattr("src.config.settings.edge_score_gate", 0.03)
+    monkeypatch.setattr("src.config.settings.edge_score_gate", 0.05)
 
     candidate = _candidate(implied_prob_yes=0.55)
     signal = _signal(
@@ -104,7 +104,7 @@ def test_edge_scoring_uses_raw_probability_not_bayesian_posterior(
     decision = engine.decide(candidate=candidate, signal=signal, profile=PROFILE, sizing_mode="percent")
 
     assert decision.action == "ENTER", (
-        "Should ENTER: raw edge (10%) >> gate (3%). "
+        "Should ENTER: raw edge (10%) >> gate (5%). "
         f"Got SKIP with reasons: {decision.reasons}"
     )
 
@@ -125,7 +125,7 @@ def test_bayesian_posterior_still_used_for_ev_not_scoring(
     """
     monkeypatch.setenv("EV_GATE_ENABLED", "true")
     monkeypatch.setenv("EV_MIN_THRESHOLD", "0.06")
-    monkeypatch.setattr("src.config.settings.edge_score_gate", 0.03)
+    monkeypatch.setattr("src.config.settings.edge_score_gate", 0.05)
 
     candidate = _candidate(implied_prob_yes=0.55)
     signal = _signal(
@@ -153,7 +153,7 @@ def test_no_bayesian_posterior_falls_back_to_raw_for_both_scoring_and_ev(
     probability should be used for both edge scoring and EV gating, preserving
     the pre-Bayesian behaviour.
     """
-    monkeypatch.setattr("src.config.settings.edge_score_gate", 0.03)
+    monkeypatch.setattr("src.config.settings.edge_score_gate", 0.05)
 
     # Raw edge = 12 %, no posterior → should ENTER.
     candidate = _candidate(implied_prob_yes=0.50)
@@ -170,10 +170,10 @@ def test_bayesian_posterior_dampened_edge_below_raw_gate_would_have_blocked(
 ) -> None:
     """
     Regression: before Fix 1, the posterior (2 % edge) was used for scoring,
-    which failed the old 5 % gate.  With Fix 1 the raw (8 % edge) is used and
-    passes the 3 % gate.
+    which fails the 5 % gate.  With Fix 1 the raw (8 % edge) is used and
+    passes the gate.
     """
-    monkeypatch.setattr("src.config.settings.edge_score_gate", 0.03)
+    monkeypatch.setattr("src.config.settings.edge_score_gate", 0.05)
 
     # Market 0.50, raw model 0.58, posterior 0.52 (dampened heavily).
     # Posterior edge: 2 %, raw edge: 8 %.
@@ -187,66 +187,66 @@ def test_bayesian_posterior_dampened_edge_below_raw_gate_would_have_blocked(
     decision = engine.decide(candidate=candidate, signal=signal, profile=PROFILE, sizing_mode="percent")
 
     assert decision.action == "ENTER", (
-        "Raw edge (8 %) should pass gate (3 %). "
+        "Raw edge (8 %) should pass gate (5 %). "
         f"Got SKIP: {decision.reasons}"
     )
 
 
 # ---------------------------------------------------------------------------
-# Fix 2: default edge_score_gate is 0.03
+# Fix 2: default edge_score_gate is 0.05
 # ---------------------------------------------------------------------------
 
-def test_default_edge_score_gate_is_0_03() -> None:
+def test_default_edge_score_gate_is_0_05() -> None:
     """
     Confirms the module-level constant and the Settings class field default
-    are both 0.03.  We check the Pydantic model field directly because the
+    are both 0.05.  We check the Pydantic model field directly because the
     live `settings` singleton may have an env-var override in CI.
     """
     from src.config import Settings
 
-    assert DEFAULT_EDGE_SCORE_GATE == pytest.approx(0.03), (
-        f"DEFAULT_EDGE_SCORE_GATE should be 0.03, got {DEFAULT_EDGE_SCORE_GATE}"
+    assert DEFAULT_EDGE_SCORE_GATE == pytest.approx(0.05), (
+        f"DEFAULT_EDGE_SCORE_GATE should be 0.05, got {DEFAULT_EDGE_SCORE_GATE}"
     )
     field_default = Settings.model_fields["edge_score_gate"].default
-    assert float(field_default) == pytest.approx(0.03), (
-        f"Settings.edge_score_gate field default should be 0.03, got {field_default}"
+    assert float(field_default) == pytest.approx(0.05), (
+        f"Settings.edge_score_gate field default should be 0.05, got {field_default}"
     )
 
 
-def test_scoring_engine_default_gate_is_0_03(monkeypatch: pytest.MonkeyPatch) -> None:
-    """ScoringEngine constructed with no arguments picks up the 0.03 default."""
-    monkeypatch.setattr("src.config.settings.edge_score_gate", 0.03)
+def test_scoring_engine_default_gate_is_0_05(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ScoringEngine constructed with no arguments picks up the 0.05 default."""
+    monkeypatch.setattr("src.config.settings.edge_score_gate", 0.05)
     engine = ScoringEngine()
-    assert engine.edge_score_gate == pytest.approx(0.03)
+    assert engine.edge_score_gate == pytest.approx(0.05)
 
 
-def test_market_with_3_pct_raw_edge_passes_new_gate(
+def test_market_with_5_pct_raw_edge_passes_default_gate(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """
-    A 3 % raw edge passes the new 0.03 gate but would have failed the old 0.05.
+    A 5 % raw edge passes the default 0.05 gate.
     """
-    monkeypatch.setattr("src.config.settings.edge_score_gate", 0.03)
+    monkeypatch.setattr("src.config.settings.edge_score_gate", 0.05)
 
     candidate = _candidate(implied_prob_yes=0.50)
-    signal = _signal(predicted_yes_probability=0.53, bayesian_posterior=None)
+    signal = _signal(predicted_yes_probability=0.55, bayesian_posterior=None)
 
     engine = DecisionEngine(bankroll=10_000, open_positions=0, daily_loss_pct=0.0)
     decision = engine.decide(candidate=candidate, signal=signal, profile=PROFILE, sizing_mode="percent")
 
     assert decision.action == "ENTER", (
-        f"3 % edge should pass 0.03 gate. Reasons: {decision.reasons}"
+        f"5 % edge should pass 0.05 gate. Reasons: {decision.reasons}"
     )
 
 
-def test_market_with_2_pct_raw_edge_fails_new_gate(
+def test_market_with_3_pct_raw_edge_fails_default_gate(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A 2 % raw edge is below the 0.03 gate and must still be rejected."""
-    monkeypatch.setattr("src.config.settings.edge_score_gate", 0.03)
+    """A 3 % raw edge is below the 0.05 gate and must be rejected."""
+    monkeypatch.setattr("src.config.settings.edge_score_gate", 0.05)
 
     candidate = _candidate(implied_prob_yes=0.50)
-    signal = _signal(predicted_yes_probability=0.52, bayesian_posterior=None)
+    signal = _signal(predicted_yes_probability=0.53, bayesian_posterior=None)
 
     engine = DecisionEngine(bankroll=10_000, open_positions=0, daily_loss_pct=0.0)
     decision = engine.decide(candidate=candidate, signal=signal, profile=PROFILE, sizing_mode="percent")
@@ -265,7 +265,7 @@ def test_scoring_engine_uses_passed_probability_not_internal_effective() -> None
     Callers are responsible for passing the right probability.  Confirm the
     arithmetic is correct so we can trust DecisionEngine's routing.
     """
-    engine = ScoringEngine(edge_score_gate=0.03)
+    engine = ScoringEngine(edge_score_gate=0.05)
     score = engine.compute(
         market_id="m1",
         implied_prob_market=0.55,
@@ -297,11 +297,11 @@ def test_scoring_engine_dampened_prob_fails_old_05_gate() -> None:
     assert score.meets_edge_gate is False
 
 
-def test_scoring_engine_raw_prob_passes_new_03_gate() -> None:
+def test_scoring_engine_raw_prob_passes_default_05_gate() -> None:
     """
-    Fix 1 + Fix 2 combined: raw probability (8 % edge) passes the 0.03 gate.
+    Fix 1 + Fix 2 combined: raw probability (8 % edge) passes the 0.05 gate.
     """
-    engine = ScoringEngine(edge_score_gate=0.03)
+    engine = ScoringEngine(edge_score_gate=0.05)
     score = engine.compute(
         market_id="m1",
         implied_prob_market=0.55,

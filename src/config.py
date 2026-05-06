@@ -113,7 +113,7 @@ class Settings(BaseSettings):
     risk_profile: RiskProfile = RiskProfile.AGGRESSIVE
     sizing_mode: SizingMode = SizingMode.PERCENT
     confidence_threshold: float = 0.60
-    edge_score_gate: float = 0.03
+    edge_score_gate: float = 0.05
     min_trade_liquidity: float = 10_000.0
     sports_start_window_hours: float = 2.0
     sports_max_elapsed_fraction: float = 1.0 / 3
@@ -191,7 +191,7 @@ class Settings(BaseSettings):
     paper_mode: bool = False
     paper_starting_bankroll: float = 1000.0
     scan_interval_sec: int = 30
-    scan_market_limit: int = 5
+    scan_market_limit: int = 30
     signal_cache_ttl_sec: float = 300.0
     enrichment_backoff_ttl_sec: float = 120.0
     execution_market_cooldown_ttl_sec: float = 300.0
@@ -200,6 +200,7 @@ class Settings(BaseSettings):
     paper_data_ttl_days: int = 90
     iching_filter_enabled: bool = True
     signal_api_lock_enabled: bool = True
+    max_concurrent_live_orders: int = 5
     position_sync_interval_sec: int = 60
 
     # DynamoDB

@@ -32,7 +32,7 @@ class _StubCLOBClient:
     async def post_signed_order(self, signed_order: dict, post_only: bool = False):
         self._counter += 1
         self.calls.append({"signed_order": signed_order, "post_only": post_only})
-        return OrderResult(order_id=f"ord-{self._counter}", success=True)
+        return OrderResult(order_id=f"ord-{self._counter}", success=True, status="LIVE")
 
 
 class _StubCLOBClientCrossFirst:
@@ -147,12 +147,13 @@ async def test_maker_manager_repost_price_respects_tick_size(monkeypatch) -> Non
 
 
 @pytest.mark.asyncio
-async def test_maker_manager_does_not_repost_across_best_ask(monkeypatch) -> None:
+async def test_maker_manager_reports_canceled_when_no_safe_repost_price(monkeypatch) -> None:
     monkeypatch.setattr(settings, "maker_repost_timeout_sec", 0.1)
     monkeypatch.setattr(settings, "maker_reprice_ticks", 2)
     monkeypatch.setattr("src.execution.maker_execution_manager.asyncio.sleep", AsyncMock(return_value=None))
 
-    manager = MakerExecutionManager(open_orders_fetcher=_StubOpenOrdersFetcher(is_live=True, cancel_ok=True))
+    fetcher = _StubOpenOrdersFetcher(is_live=True, cancel_ok=True)
+    manager = MakerExecutionManager(open_orders_fetcher=fetcher)
     builder = _StubOrderBuilder()
     clob = _StubCLOBClient()
 
@@ -174,8 +175,12 @@ async def test_maker_manager_does_not_repost_across_best_ask(monkeypatch) -> Non
 
     assert builder.prices == [0.50]
     assert [call["post_only"] for call in clob.calls] == [True]
-    assert result.success is True
+    assert fetcher.cancelled == ["ord-1"]
+    assert result.success is False
     assert result.order_id == "ord-1"
+    assert result.order_status == "CANCELED"
+    assert result.error_message is not None
+    assert "no safe repost price" in result.error_message
 
 
 @pytest.mark.asyncio

@@ -43,7 +43,7 @@ async def test_run_enrichment_cycle_skips_when_signal_api_lock_active(monkeypatc
         consumer=consumer,
         service=service,
         event_bus=event_bus,
-        open_position_counter=lambda: 1,
+        open_position_counter=lambda: 5,
     )
 
     assert processed == 0

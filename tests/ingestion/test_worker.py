@@ -115,7 +115,7 @@ async def test_run_ingestion_cycle_skips_when_signal_api_lock_active(monkeypatch
         publisher=publisher,
         client=cast(Any, StubClient()),
         event_bus=event_bus,
-        open_position_counter=lambda: 2,
+        open_position_counter=lambda: 5,
     )
 
     assert published == 0
