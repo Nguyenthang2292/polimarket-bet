@@ -20,11 +20,29 @@ EC2_TARGET="$EC2_USER@$EC2_HOST"
 APP_DIR="${HEADLESS_APP_DIR:-/home/ec2-user/headless}"
 CONTAINER_NAME="${HEADLESS_CONTAINER_NAME:-headless}"
 
-echo "[fast-deploy] syncing src/ -> $EC2_TARGET:$APP_DIR/src/"
-rsync -av --delete -e "ssh -i \"$EC2_SSH_KEY\"" "$ROOT_DIR/src/" "$EC2_TARGET:$APP_DIR/src/"
+# Convert Windows-style key path (C:\...) to Unix path (/c/...) for Git Bash / MSYS2
+if [[ "$EC2_SSH_KEY" =~ ^[A-Za-z]:\\ ]]; then
+  drive="${EC2_SSH_KEY:0:1}"
+  rest="${EC2_SSH_KEY:2}"
+  EC2_SSH_KEY="/${drive,,}${rest//\\//}"
+fi
 
-echo "[fast-deploy] syncing control_config.yaml -> $EC2_TARGET:$APP_DIR/control_config.yaml"
-rsync -av -e "ssh -i \"$EC2_SSH_KEY\"" "$ROOT_DIR/control_config.yaml" "$EC2_TARGET:$APP_DIR/control_config.yaml"
+if command -v rsync &>/dev/null; then
+  echo "[fast-deploy] syncing src/ -> $EC2_TARGET:$APP_DIR/src/ (rsync)"
+  rsync -av --delete -e "ssh -i \"$EC2_SSH_KEY\"" "$ROOT_DIR/src/" "$EC2_TARGET:$APP_DIR/src/"
+  echo "[fast-deploy] syncing control_config.yaml"
+  rsync -av -e "ssh -i \"$EC2_SSH_KEY\"" "$ROOT_DIR/control_config.yaml" "$EC2_TARGET:$APP_DIR/control_config.yaml"
+else
+  # rsync not available (Git Bash on Windows) — use tar + scp
+  echo "[fast-deploy] rsync not found; falling back to tar+scp"
+  ARCHIVE="/tmp/headless_deploy_$$.tar.gz"
+  tar -czf "$ARCHIVE" -C "$ROOT_DIR" src/ control_config.yaml
+  scp -i "$EC2_SSH_KEY" "$ARCHIVE" "$EC2_TARGET:/tmp/headless_deploy_$$.tar.gz"
+  ssh -i "$EC2_SSH_KEY" "$EC2_TARGET" \
+    "cd $APP_DIR && tar -xzf /tmp/headless_deploy_$$.tar.gz && rm /tmp/headless_deploy_$$.tar.gz"
+  rm -f "$ARCHIVE"
+  echo "[fast-deploy] sync complete"
+fi
 
 echo "[fast-deploy] restarting container: $CONTAINER_NAME"
 ssh -i "$EC2_SSH_KEY" "$EC2_TARGET" "docker restart $CONTAINER_NAME"
