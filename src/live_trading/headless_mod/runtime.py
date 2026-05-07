@@ -18,6 +18,7 @@ logger = structlog.get_logger()
 class HeadlessRuntimeContext:
     bus: AppEventBus | None = None
     enrichment_service: Any | None = None
+    sentiment_service: Any | None = None
     stop_event: asyncio.Event | None = None
     drain_task: asyncio.Task[None] | None = None
     bridge: Any | None = None
@@ -36,6 +37,7 @@ class HeadlessRuntimeDeps:
     log_signal: Callable[[dict[str, Any] | None], None]
     log_status: Callable[[dict[str, Any] | None], None]
     build_enrichment_service: Callable[[], Any]
+    build_sentiment_service: Callable[[], Any | None]
     build_dynamo_reader: Callable[[], Any]
     build_open_orders_fetcher: Callable[[], Any]
     resolve_take_profit_runtime_config: Callable[[], dict[str, bool | float | int]]
@@ -75,6 +77,7 @@ async def run_headless_main(
         context.bus.subscribe("LIVE_STATUS", deps.log_status)
 
         context.enrichment_service = deps.build_enrichment_service()
+        context.sentiment_service = deps.build_sentiment_service()
         dynamo_reader = deps.build_dynamo_reader()
         open_orders_fetcher = deps.build_open_orders_fetcher()
         open_position_counter = (
@@ -94,6 +97,8 @@ async def run_headless_main(
         context.drain_task = asyncio.create_task(deps.drain_bus_loop(context.bus, context.stop_event))
 
         await context.enrichment_service.astart()
+        if context.sentiment_service is not None:
+            await context.sentiment_service.astart()
         scan_interval = deps.resolve_scan_interval()
 
         from src.live_trading.fast_scanner import FastScanner
@@ -123,6 +128,7 @@ async def run_headless_main(
             execution_market_cooldown_ttl_sec=settings.execution_market_cooldown_ttl_sec,
             execution_transient_cooldown_ttl_sec=settings.execution_transient_cooldown_ttl_sec,
             provider_circuit=getattr(context.enrichment_service, "provider_circuit", None),
+            sentiment_service=context.sentiment_service,
             prefilter_queue=prefilter_queue,
         )
         if notifier is not None and notifier.enabled:
@@ -225,6 +231,11 @@ async def run_headless_main(
                 await context.enrichment_service.aclose()
             except Exception as exc:
                 logger.warning("live_headless_enrichment_aclose_failed", error=str(exc))
+        if context.sentiment_service is not None:
+            try:
+                await context.sentiment_service.aclose()
+            except Exception as exc:
+                logger.warning("live_headless_sentiment_aclose_failed", error=str(exc))
 
         if context.stop_event is not None:
             context.stop_event.set()

@@ -146,8 +146,36 @@ def test_skip_when_grok_failed() -> None:
     assert not live_events
     event = signal_events[-1]
     assert event["action"] == "SKIP"
-    assert event["summary"] == "enrichment signal unavailable or failed"
+    assert event["summary"] == "enrichment failed: status=error; source=serp"
     assert event["confidence_score"] is None
+
+
+def test_skip_when_enrichment_error_includes_diagnostic_details() -> None:
+    bus = FakeEventBus()
+    engine = DecisionEngine(bankroll=10_000, open_positions=2, daily_loss_pct=0.5, event_bus=bus)
+    signal = EnrichedSignalEvent(
+        market_id="m1",
+        enrichment_status="error",
+        raw_analysis="provider circuits active; grok=auth_required retry_after=300.0s; gemini=rate_limited retry_after=120.0s",
+        degraded=True,
+        missing_sources=["grok_operator_circuit", "gemini_operator_circuit"],
+        fallback_used=True,
+    )
+
+    decision = engine.decide(
+        candidate=make_candidate(),
+        signal=signal,
+        profile=PROFILE,
+        sizing_mode="percent",
+    )
+
+    assert decision.action == "SKIP"
+    reason = decision.reasons[0]
+    assert "enrichment failed: status=error" in reason
+    assert "missing=grok_operator_circuit,gemini_operator_circuit" in reason
+    assert "degraded=true" in reason
+    assert "fallback=true" in reason
+    assert "provider circuits active" in reason
 
 
 def test_low_agreement_can_enter_when_support_metrics_and_edge_pass() -> None:

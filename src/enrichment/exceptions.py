@@ -90,5 +90,33 @@ class GrokCaptchaError(GrokBrowserAuthError):
     """Raised when Grok presents a CAPTCHA or bot challenge."""
 
 
+class TwitterAPIError(Exception):
+    """Base class for Twitter/X failures."""
+
+
+class TwitterAuthError(TwitterAPIError):
+    """Raised when Twitter credentials are invalid or unauthorized."""
+
+
+class TwitterBrowserError(TwitterAPIError):
+    """Raised for non-operator Twitter browser automation failures."""
+
+
+class TwitterBrowserAuthError(TwitterAuthError):
+    """Raised when Twitter browser auth fails outside session-expired/CAPTCHA cases."""
+
+
+class TwitterBrowserRateLimitError(TwitterAPIError):
+    """Raised when Twitter browser usage is rate limited."""
+
+
+class TwitterSessionExpiredError(TwitterBrowserAuthError):
+    """Raised when the Twitter browser session is missing/expired."""
+
+
+class TwitterCaptchaError(TwitterBrowserAuthError):
+    """Raised when Twitter presents a CAPTCHA or bot challenge."""
+
+
 class DataGatheringError(Exception):
     """Raised when all enrichment data sources fail."""

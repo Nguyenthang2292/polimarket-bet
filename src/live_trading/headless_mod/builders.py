@@ -13,6 +13,8 @@ from src.live_trading.headless_config import (
     _resolve_grok_extract_timeout_sec,
     _resolve_profile_dir,
     _resolve_web_client_headless,
+    _sentiment_pipeline_enabled,
+    _use_headless_twitter,
     _use_headless_gemini,
     _use_headless_grok,
 )
@@ -146,6 +148,88 @@ def _build_enrichment_service():
         signal_cache_ttl_sec=settings.signal_cache_ttl_sec,
         enrichment_backoff_ttl_sec=settings.enrichment_backoff_ttl_sec,
         provider_circuit=provider_circuit,
+    )
+
+
+def _build_sentiment_service():
+    from src.config import settings
+    from src.enrichment.provider_breaker_instances import build_circuit_breaker
+    from src.enrichment.gemini_text_client import GeminiTextClient
+    from src.enrichment.gemini_web_client import GeminiWebClient
+    from src.enrichment.web_session_manager import WebSessionManager
+    from src.sentiment.comprehend_client import ComprehendClient
+    from src.sentiment.reddit_api_client import RedditAPIClient
+    from src.sentiment.rss_feed_client import RSSFeedClient
+    from src.sentiment.sentiment_data_gatherer import SentimentDataGatherer
+    from src.sentiment.sentiment_enrichment_service import SentimentEnrichmentService
+    from src.sentiment.sentiment_signal_extractor import SentimentSignalExtractor
+    from src.sentiment.twitter_web_client import TwitterWebClient
+
+    if not _sentiment_pipeline_enabled():
+        return None
+
+    gemini_key_string = _resolve_gemini_key_string()
+    if _use_headless_gemini():
+        gemini_session = WebSessionManager(
+            provider="gemini",
+            cookie_path=_resolve_cookie_path("gemini"),
+            profile_dir=_resolve_profile_dir("gemini"),
+            base_url="https://gemini.google.com",
+            headless=_resolve_web_client_headless(),
+            stealth=True,
+            conv_cleanup_every_n=_int_env("CONV_CLEANUP_EVERY_N", 20),
+            conv_keep_last_n=_int_env("CONV_KEEP_LAST_N", 3),
+        )
+        gemini_client = GeminiWebClient(
+            session_manager=gemini_session,
+            fallback_client=None,
+            response_timeout_sec=_float_env("WEB_CLIENT_TIMEOUT_SEC", 90.0),
+        )
+    else:
+        gemini_client = GeminiTextClient(
+            api_key=gemini_key_string,
+            model=str(settings.gemini_text_model),
+        )
+
+    provider_circuit = build_circuit_breaker() if settings.provider_circuit_enabled else None
+    twitter_client = None
+    if _use_headless_twitter():
+        twitter_session = WebSessionManager(
+            provider="twitter",
+            cookie_path=_resolve_cookie_path("twitter"),
+            profile_dir=_resolve_profile_dir("twitter"),
+            base_url="https://twitter.com",
+            headless=_resolve_web_client_headless(),
+            stealth=True,
+            conv_cleanup_every_n=_int_env("CONV_CLEANUP_EVERY_N", 20),
+            conv_keep_last_n=_int_env("CONV_KEEP_LAST_N", 3),
+        )
+        twitter_client = TwitterWebClient(
+            session_manager=twitter_session,
+            response_timeout_sec=_float_env("WEB_CLIENT_TIMEOUT_SEC", 90.0),
+            provider_circuit=provider_circuit,
+        )
+
+    data_gatherer = SentimentDataGatherer(
+        twitter_client=twitter_client,
+        reddit_client=RedditAPIClient(provider_circuit=provider_circuit),
+        rss_client=RSSFeedClient(provider_circuit=provider_circuit),
+        max_texts_total=getattr(settings, "sentiment_max_texts_total", 40),
+    )
+    comprehend_client = ComprehendClient(
+        region=str(getattr(settings, "aws_region", "ap-southeast-1")),
+        language_code=str(getattr(settings, "comprehend_language_code", "en")),
+        provider_circuit=provider_circuit,
+    )
+    extractor = SentimentSignalExtractor(
+        comprehend_client=comprehend_client,
+        gemini_client=gemini_client,
+    )
+    return SentimentEnrichmentService(
+        data_gatherer=data_gatherer,
+        extractor=extractor,
+        provider_circuit=provider_circuit,
+        signal_cache_ttl_sec=getattr(settings, "signal_cache_ttl_sec", 300.0),
     )
 
 

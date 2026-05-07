@@ -63,6 +63,38 @@ def _raw_model_yes_probability(signal: EnrichedSignalEvent) -> float | None:
     return signal.predicted_yes_probability
 
 
+def _compact_text(value: str | None, *, max_len: int = 220) -> str | None:
+    if value is None:
+        return None
+    text = " ".join(str(value).split())
+    if not text:
+        return None
+    if len(text) <= max_len:
+        return text
+    return f"{text[: max_len - 3].rstrip()}..."
+
+
+def _describe_enrichment_failure(signal: EnrichedSignalEvent) -> str:
+    details: list[str] = [f"status={signal.enrichment_status}"]
+
+    if signal.enrichment_source:
+        details.append(f"source={signal.enrichment_source}")
+    if signal.missing_sources:
+        details.append(f"missing={','.join(signal.missing_sources)}")
+    if signal.degraded:
+        details.append("degraded=true")
+    if signal.fallback_used:
+        details.append("fallback=true")
+    if signal.penalty_applied > 0:
+        details.append(f"penalty={signal.penalty_applied:.2f}")
+
+    raw_detail = _compact_text(signal.raw_analysis)
+    if raw_detail:
+        details.append(f"detail={raw_detail}")
+
+    return "enrichment failed: " + "; ".join(details)
+
+
 class DecisionEngine:
     def __init__(
         self,
@@ -94,7 +126,8 @@ class DecisionEngine:
         score = None
 
         if signal.enrichment_status != "success":
-            reasons.append("enrichment signal unavailable or failed")
+            reason = _describe_enrichment_failure(signal)
+            reasons.append(reason)
             decision = self._skip(candidate.market_id, profile, reasons)
             self._publish_paper_signal_event(
                 candidate=candidate,
@@ -104,11 +137,11 @@ class DecisionEngine:
                 decision=decision,
                 reasons=reasons,
                 score=score,
-                summary="enrichment signal unavailable or failed",
+                summary=reason,
             )
             self._publish_paper_log_line(
                 level="warning",
-                message=f"paper decision skipped for {candidate.market_id}: enrichment signal unavailable or failed",
+                message=f"paper decision skipped for {candidate.market_id}: {reason}",
                 market_id=candidate.market_id,
             )
             return decision

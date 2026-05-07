@@ -10,50 +10,27 @@ from src.multi_agent.bootstrap import (
 from src.notifications import TelegramNotifier
 from src.observability.logging_setup import configure_logging
 
-from src.live_trading.headless_builders import (
+from src.live_trading.headless_mod.builders import (
     _build_dynamo_reader,
     _build_enrichment_service,
+    _build_sentiment_service,
     _build_open_orders_fetcher,
-    _resolve_polymarket_l2_auth_address,
 )
-from src.live_trading.headless_commands import (
+from src.live_trading.headless_mod.commands import (
     _build_live_command_handlers,
     _maybe_set_live_bot_commands,
 )
-from src.live_trading.headless_config import (
-    _DEFAULT_COOKIE_PATHS,
-    _DEFAULT_PROFILE_DIRS,
-    _POLYMARKET_REQUIRED_KEYS,
-    _REQUIRED_KEYS,
-    _coerce_bool,
-    _float_env,
-    _gemini_api_fallback_enabled,
-    _grok_api_fallback_enabled,
-    _int_env,
-    _load_control_config_payload,
-    _normalize_float,
-    _normalize_int,
-    _resolve_cookie_path,
-    _resolve_fast_scan_enabled,
-    _resolve_gemini_key_string,
-    _resolve_gemini_search_timeout_sec,
-    _resolve_grok_extract_timeout_sec,
-    _resolve_order_cap_from_control_config,
-    _resolve_profile_dir,
+from src.live_trading.headless_mod.config import (
     _resolve_scan_interval,
     _resolve_take_profit_runtime_config,
     _resolve_telegram_chat_id,
-    _resolve_web_client_headless,
-    _str_flag,
     _telegram_command_listener_enabled,
     _use_headless_gemini,
     _use_headless_grok,
     _validate_env,
-    _write_control_config_patch,
 )
-from src.live_trading.headless_runtime import HeadlessRuntimeDeps, run_headless_main
-from src.live_trading.headless_runtime_helpers import (
-    _cancel_fast_scan_task,
+from src.live_trading.headless_mod.runtime import HeadlessRuntimeDeps, run_headless_main
+from src.live_trading.headless_mod.runtime_helpers import (
     _drain_bus_loop,
     _install_signal_handlers,
     _log_signal,
@@ -82,6 +59,7 @@ async def main(
         log_signal=_log_signal,
         log_status=_log_status,
         build_enrichment_service=_build_enrichment_service,
+        build_sentiment_service=_build_sentiment_service,
         build_dynamo_reader=_build_dynamo_reader,
         build_open_orders_fetcher=_build_open_orders_fetcher,
         resolve_take_profit_runtime_config=_resolve_take_profit_runtime_config,

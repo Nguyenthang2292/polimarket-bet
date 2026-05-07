@@ -20,10 +20,12 @@ _REQUIRED_KEYS: tuple[str, ...] = _POLYMARKET_REQUIRED_KEYS
 _DEFAULT_PROFILE_DIRS: dict[str, Path] = {
     "grok": Path("browser-profiles") / "grok",
     "gemini": Path("browser-profiles") / "gemini",
+    "twitter": Path("browser-profiles") / "twitter",
 }
 _DEFAULT_COOKIE_PATHS: dict[str, Path] = {
     "grok": Path(".cookies") / "grok.json",
     "gemini": Path(".cookies") / "gemini.json",
+    "twitter": Path(".cookies") / "twitter.json",
 }
 
 
@@ -40,6 +42,14 @@ def _use_headless_grok() -> bool:
 
 def _use_headless_gemini() -> bool:
     return _str_flag("USE_HEADLESS_GEMINI", False)
+
+
+def _use_headless_twitter() -> bool:
+    return _str_flag("USE_HEADLESS_TWITTER", False)
+
+
+def _sentiment_pipeline_enabled() -> bool:
+    return _str_flag("SENTIMENT_PIPELINE_ENABLED", False)
 
 
 def _grok_api_fallback_enabled() -> bool:

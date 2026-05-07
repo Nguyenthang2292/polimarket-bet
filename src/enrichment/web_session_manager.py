@@ -4,7 +4,7 @@ import asyncio
 import json
 import os
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 import structlog
 from playwright.async_api import Browser, BrowserContext, Page, async_playwright
@@ -16,11 +16,14 @@ from src.enrichment.exceptions import (
     GrokBrowserRateLimitError,
     GrokCaptchaError,
     GrokSessionExpiredError,
+    TwitterBrowserRateLimitError,
+    TwitterCaptchaError,
+    TwitterSessionExpiredError,
 )
 
 logger = structlog.get_logger()
 
-Provider = Literal["grok", "gemini"]
+Provider = Literal["grok", "gemini", "twitter"]
 
 _AUTH_SELECTORS: dict[Provider, tuple[str, ...]] = {
     "grok": (
@@ -32,6 +35,13 @@ _AUTH_SELECTORS: dict[Provider, tuple[str, ...]] = {
     "gemini": (
         "text=Sign in",
         "a[href*='signin']",
+        "button:has-text('Sign in')",
+    ),
+    "twitter": (
+        "text=Sign in to X",
+        "text=Sign in to Twitter",
+        "a[href*='login']",
+        "a[href*='i/flow/login']",
         "button:has-text('Sign in')",
     ),
 }
@@ -53,6 +63,13 @@ _CAPTCHA_SELECTORS: dict[Provider, tuple[str, ...]] = {
         "text=Verify you are human",
         "text=unusual traffic",
     ),
+    "twitter": (
+        "iframe[src*='captcha']",
+        "iframe[src*='challenge']",
+        "text=Verify you are human",
+        "text=unusual activity",
+        "text=Suspicious activity",
+    ),
 }
 
 _RATE_LIMIT_SELECTORS: dict[Provider, tuple[str, ...]] = {
@@ -71,6 +88,13 @@ _RATE_LIMIT_SELECTORS: dict[Provider, tuple[str, ...]] = {
         "text=try again later",
         "text=too many requests",
         "text=limit reached",
+    ),
+    "twitter": (
+        "text=rate limit",
+        "text=try again later",
+        "text=too many requests",
+        "text=You are rate limited",
+        "text=This request looks like it might be automated",
     ),
 }
 
@@ -216,9 +240,13 @@ class WebSessionManager:
             assert self.cookie_path is not None
             self._browser = await self._playwright.chromium.launch(headless=self.headless, args=launch_args)
             self._last_cookie_mtime = self.cookie_path.stat().st_mtime
-            self._context = await self._browser.new_context(storage_state=str(self.cookie_path))
+            browser = self._browser
+            assert browser is not None
+            self._context = await browser.new_context(storage_state=str(self.cookie_path))
 
-        self._page = await self._context.new_page()
+        context = self._context
+        assert context is not None
+        self._page = await context.new_page()
         if self.stealth:
             await self._page.add_init_script(
                 "Object.defineProperty(navigator, 'webdriver', {get: () => undefined})",
@@ -272,6 +300,8 @@ class WebSessionManager:
         if self._page is None:
             return
 
+        provider = cast(Provider, self.provider)
+
         url = self._page.url.lower()
         if "login" in url or "signin" in url or "sign-in" in url:
             logger.error(
@@ -282,7 +312,7 @@ class WebSessionManager:
             )
             self._raise_auth_error(f"Redirected to login page: {self._page.url}")
 
-        if await self._any_visible(_AUTH_SELECTORS[self.provider]):
+        if await self._any_visible(_AUTH_SELECTORS[provider]):
             logger.error(
                 "web_session_manager.auth_failed",
                 provider=self.provider,
@@ -290,7 +320,7 @@ class WebSessionManager:
                 error="sign_in_prompt_detected",
             )
             self._raise_auth_error(f"{self.provider} sign-in prompt detected")
-        if await self._any_visible(_CAPTCHA_SELECTORS[self.provider]):
+        if await self._any_visible(_CAPTCHA_SELECTORS[provider]):
             logger.error(
                 "web_session_manager.captcha_detected",
                 provider=self.provider,
@@ -298,7 +328,7 @@ class WebSessionManager:
                 error="captcha_detected",
             )
             self._raise_captcha_error("CAPTCHA detected")
-        if await self._any_visible(_RATE_LIMIT_SELECTORS[self.provider]):
+        if await self._any_visible(_RATE_LIMIT_SELECTORS[provider]):
             logger.error(
                 "web_session_manager.rate_limit_detected",
                 provider=self.provider,
@@ -326,16 +356,22 @@ class WebSessionManager:
     def _raise_auth_error(self, message: str) -> None:
         if self.provider == "grok":
             raise GrokSessionExpiredError(message)
+        if self.provider == "twitter":
+            raise TwitterSessionExpiredError(message)
         raise GeminiSessionExpiredError(message)
 
     def _raise_captcha_error(self, message: str) -> None:
         if self.provider == "grok":
             raise GrokCaptchaError(message)
+        if self.provider == "twitter":
+            raise TwitterCaptchaError(message)
         raise GeminiCaptchaError(message)
 
     def _raise_rate_limit_error(self, message: str) -> None:
         if self.provider == "grok":
             raise GrokBrowserRateLimitError(message)
+        if self.provider == "twitter":
+            raise TwitterBrowserRateLimitError(message)
         raise GeminiBrowserRateLimitError(message)
 
     async def maybe_reload_cookies(self) -> None:
@@ -364,7 +400,9 @@ class WebSessionManager:
         if self.provider == "gemini" and "gemini.google.com" in page.url.lower():
             await self.ensure_auth()
             return
-        wait_until = "commit" if self.provider == "gemini" else "domcontentloaded"
+        wait_until: Literal["commit", "domcontentloaded"] = (
+            "commit" if self.provider == "gemini" else "domcontentloaded"
+        )
         await page.goto(
             self.base_url if self.provider == "grok" else f"{self.base_url.rstrip('/')}/app",
             wait_until=wait_until,
@@ -423,7 +461,8 @@ class WebSessionManager:
         )
 
     async def _conversation_rows(self, page: Page) -> list[Any]:
-        for selector in _CONVERSATION_SELECTORS[self.provider]:
+        provider = cast(Provider, self.provider)
+        for selector in _CONVERSATION_SELECTORS[provider]:
             try:
                 locator = page.locator(selector)
                 count = await locator.count()
@@ -459,7 +498,8 @@ class WebSessionManager:
                 return
         except Exception:
             pass
-        for selector in _SIDEBAR_TOGGLE_SELECTORS[self.provider]:
+        provider = cast(Provider, self.provider)
+        for selector in _SIDEBAR_TOGGLE_SELECTORS[provider]:
             try:
                 toggle = page.locator(selector).first
                 if await toggle.is_visible(timeout=500):
@@ -470,7 +510,8 @@ class WebSessionManager:
                 continue
 
     async def _visible_conversation_count(self, page: Page) -> int:
-        for selector in _CONVERSATION_SELECTORS[self.provider]:
+        provider = cast(Provider, self.provider)
+        for selector in _CONVERSATION_SELECTORS[provider]:
             locator = page.locator(selector)
             count = await locator.count()
             visible = 0
@@ -501,7 +542,8 @@ class WebSessionManager:
             pass
 
         # 2. Try direct delete from within the row
-        for selector in _DELETE_SELECTORS[self.provider]:
+        provider = cast(Provider, self.provider)
+        for selector in _DELETE_SELECTORS[provider]:
             try:
                 button = row.locator(selector).first
                 if await button.is_visible(timeout=500):
@@ -513,7 +555,7 @@ class WebSessionManager:
 
         # 3. Try to open menu then delete from page (menus are often portals)
         if await self._open_row_menu(row=row, row_text=row_text):
-            for delete_selector in _DELETE_SELECTORS[self.provider]:
+            for delete_selector in _DELETE_SELECTORS[provider]:
                 try:
                     # Search in the whole page because menu is likely outside row DOM
                     delete_button = page.locator(delete_selector).first
@@ -532,7 +574,8 @@ class WebSessionManager:
         if page is None:
             return False
 
-        for menu_selector in _MENU_SELECTORS[self.provider]:
+        provider = cast(Provider, self.provider)
+        for menu_selector in _MENU_SELECTORS[provider]:
             try:
                 menu_button = row.locator(menu_selector).first
                 if await menu_button.is_visible(timeout=500):
@@ -542,7 +585,7 @@ class WebSessionManager:
             except Exception:
                 continue
 
-        if self.provider == "gemini":
+        if provider == "gemini":
             try:
                 opened = await row.evaluate(
                     """el => {
@@ -562,14 +605,14 @@ class WebSessionManager:
                 pass
 
         row_label = row_text[:40].strip()
-        for menu_selector in _MENU_SELECTORS[self.provider]:
+        for menu_selector in _MENU_SELECTORS[provider]:
             try:
                 buttons = page.locator(menu_selector)
                 count = await buttons.count()
                 for index in range(count):
                     button = buttons.nth(index)
                     aria = (await button.get_attribute("aria-label")) or ""
-                    if self.provider == "gemini" and not aria.startswith("Lựa chọn khác cho"):
+                    if provider == "gemini" and not aria.startswith("Lựa chọn khác cho"):
                         continue
                     if row_label and row_label not in aria:
                         continue

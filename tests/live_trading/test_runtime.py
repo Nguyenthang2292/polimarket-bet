@@ -279,7 +279,10 @@ def test_run_cycle_skips_when_signal_fails(monkeypatch) -> None:
 
     trade_executor.execute_enter.assert_not_called()
     assert any(event.get("phase") == "SKIP" for event in live_events)
-    assert any("enrichment signal unavailable" in " ".join(event.get("reasons", [])) for event in live_events)
+    assert any(
+        "enrichment failed: status=error" in " ".join(event.get("reasons", []))
+        for event in live_events
+    )
 
 
 def test_resolve_live_phase_treats_canceled_no_repost_as_skip() -> None:

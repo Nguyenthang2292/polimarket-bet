@@ -16,7 +16,7 @@ from src.enrichment.dual_signal_extractor import DualSignalExtractor
 from src.enrichment.enrichment_service import EnrichmentService
 from src.enrichment.gemini_text_client import GeminiTextClient
 from src.enrichment.grok_client import GrokClient
-from src.live_trading.prefilter_queue import PrefilterPriorityQueue
+from src.live_trading.prefilter.prefilter_queue import PrefilterPriorityQueue
 from src.enrichment.provider_breaker_instances import build_circuit_breaker
 from src.enrichment.provider_circuit import ProviderCircuitBreaker, ProviderName
 from src.enrichment.pytrends_adapter import PyTrendsAdapter
@@ -299,6 +299,7 @@ class LiveTradingRuntime:
         dynamo_reader: DynamoReaderLike | None = None,
         market_client: MarketClientLike | None = None,
         enrichment_service: EnrichmentServiceLike | None = None,
+        sentiment_service: EnrichmentServiceLike | None = None,
         trade_executor: TradeExecutorLike | None = None,
         quote_resolver: QuoteResolverLike | None = None,
         profile_loader: Any | None = None,
@@ -313,6 +314,7 @@ class LiveTradingRuntime:
         self._dynamo_reader = dynamo_reader
         self._market_client = market_client or PolymarketClient()
         self._enrichment_service = enrichment_service or _build_default_enrichment_service()
+        self._sentiment_service = sentiment_service
         self._trade_executor = trade_executor or _build_default_trade_executor()
         self._quote_resolver = quote_resolver or PolymarketQuoteResolver()
         self._iching_filter = iching_filter
@@ -358,6 +360,64 @@ class LiveTradingRuntime:
             except Exception:
                 return False
         return False
+
+    @staticmethod
+    def _dedup_signals(signals: list[EnrichedSignalEvent]) -> EnrichedSignalEvent:
+        if not signals:
+            raise ValueError("No signals to deduplicate")
+
+        def _score(signal: EnrichedSignalEvent) -> tuple[float, float, float]:
+            confidence = signal.confidence_score if signal.confidence_score is not None else -1.0
+            source_quality = signal.source_quality if signal.source_quality is not None else -1.0
+            probability = signal.predicted_yes_probability if signal.predicted_yes_probability is not None else -1.0
+            return (confidence, source_quality, probability)
+
+        return max(signals, key=_score)
+
+    async def _enrich_candidate(self, candidate: MarketCandidateEvent) -> EnrichedSignalEvent:
+        timeout_sec = _enrich_only_timeout_sec()
+        task_entries: list[tuple[str, asyncio.Task[EnrichedSignalEvent]]] = [
+            (
+                "primary",
+                asyncio.create_task(
+                    asyncio.wait_for(self._enrichment_service.enrich_only(candidate), timeout=timeout_sec)
+                ),
+            )
+        ]
+        if self._sentiment_service is not None:
+            task_entries.append(
+                (
+                    "sentiment",
+                    asyncio.create_task(
+                        asyncio.wait_for(self._sentiment_service.enrich_only(candidate), timeout=timeout_sec)
+                    ),
+                )
+            )
+
+        results = await asyncio.gather(*(task for _, task in task_entries), return_exceptions=True)
+        successful_signals: list[EnrichedSignalEvent] = []
+        failures: list[str] = []
+        for (source_name, _), result in zip(task_entries, results):
+            if isinstance(result, BaseException):
+                logger.warning(
+                    "live.enrichment_source_failed",
+                    market_id=candidate.market_id,
+                    source=source_name,
+                    error=str(result),
+                )
+                failures.append(f"{source_name}: {result}")
+                continue
+            if result.enrichment_status == "success":
+                successful_signals.append(result)
+                continue
+            failures.append(
+                f"{source_name}: {result.raw_analysis or result.enrichment_status or 'enrichment failed'}"
+            )
+
+        if successful_signals:
+            return self._dedup_signals(successful_signals)
+
+        raise RuntimeError("; ".join(failures) or "all enrichment sources failed")
 
     def _get_execution_cooldown(self, market_id: str) -> _ExecutionCooldownState | None:
         state = self._execution_cooldown.get(str(market_id))
@@ -645,7 +705,8 @@ class LiveTradingRuntime:
         remaining_slots = max(self._market_limit - len(priority_candidates), 0)
         _countdown_enabled = bool(getattr(settings, "countdown_priority_enabled", False))
         if _countdown_enabled and remaining_slots > 0 and tradable_by_id:
-            from src.live_trading.countdown_prioritizer import CountdownPrioritizer, combined_score as _combined_score
+            # Import concrete implementation to satisfy static type checkers
+            from src.live_trading.prefilter.countdown_prioritizer import CountdownPrioritizer, combined_score as _combined_score
             from datetime import datetime as _dt, timezone as _tz
 
             _now = _dt.now(_tz.utc)
@@ -750,34 +811,7 @@ class LiveTradingRuntime:
                 continue
 
             try:
-                signal = await asyncio.wait_for(
-                    self._enrichment_service.enrich_only(candidate),
-                    timeout=_enrich_only_timeout_sec(),
-                )
-            except asyncio.TimeoutError:
-                logger.error(
-                    "live.enrichment_timeout",
-                    market_id=candidate.market_id,
-                    timeout_sec=_enrich_only_timeout_sec(),
-                )
-                self._publish_live_signal_event(
-                    decision=TradeDecisionEvent(
-                        market_id=candidate.market_id,
-                        action="SKIP",
-                        profile=profile.name,
-                        sizing_mode=_setting_value(settings.sizing_mode),
-                        reasons=["enrichment timed out"],
-                    ),
-                    result=ExecutionResultEvent(
-                        market_id=candidate.market_id,
-                        success=False,
-                        error_message=f"enrichment timed out after {_enrich_only_timeout_sec()}s",
-                    ),
-                    signal=None,
-                    phase="ERROR",
-                    summary=f"timed out after {_enrich_only_timeout_sec()}s",
-                )
-                continue
+                signal = await self._enrich_candidate(candidate)
             except Exception as exc:
                 logger.error("live.enrichment_failed", market_id=candidate.market_id, error=str(exc))
                 self._publish_live_signal_event(

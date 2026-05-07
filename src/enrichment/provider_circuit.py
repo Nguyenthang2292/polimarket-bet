@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from threading import RLock
 from typing import Literal
 
-ProviderName = Literal["grok", "gemini"]
+ProviderName = Literal["grok", "gemini", "twitter", "reddit", "comprehend"]
 CircuitKind = Literal["operator", "transient"]
 
 _PROVIDER_OPERATOR_MARKERS = (
@@ -166,13 +166,23 @@ def classify_provider_operator_reason(exc: BaseException) -> str:
 
     if exc_name in ("GeminiSessionExpiredError", "GrokSessionExpiredError"):
         return "web_session_expired"
+    if exc_name in ("TwitterSessionExpiredError",):
+        return "web_session_expired"
     if exc_name in ("GeminiCaptchaError", "GrokCaptchaError"):
+        return "web_captcha"
+    if exc_name in ("TwitterCaptchaError",):
         return "web_captcha"
     if exc_name in ("GeminiBrowserAuthError", "GrokBrowserAuthError"):
         return "web_auth"
+    if exc_name in ("TwitterBrowserAuthError",):
+        return "web_auth"
     if exc_name in ("GeminiBrowserRateLimitError", "GrokBrowserRateLimitError"):
         return "web_rate_limit"
+    if exc_name in ("TwitterBrowserRateLimitError",):
+        return "web_rate_limit"
     if exc_name in ("GeminiAuthError", "GrokAuthError"):
+        return "api_auth"
+    if exc_name in ("TwitterAuthError",):
         return "api_auth"
     if exc_name in ("GeminiRateLimitError", "GrokRateLimitError"):
         return "api_rate_limit"
@@ -225,6 +235,12 @@ def is_provider_operator_error(exc: BaseException) -> bool:
         "GrokCaptchaError",
         "GrokBrowserAuthError",
         "GrokBrowserRateLimitError",
+        "TwitterAuthError",
+        "TwitterRateLimitError",
+        "TwitterSessionExpiredError",
+        "TwitterCaptchaError",
+        "TwitterBrowserAuthError",
+        "TwitterBrowserRateLimitError",
     ):
         return True
 

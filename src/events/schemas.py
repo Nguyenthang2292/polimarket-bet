@@ -50,7 +50,14 @@ class EnrichedSignalEvent(BaseModel):
     bayesian_duplicate_evidence: bool = False
     bayesian_posterior_capped: bool = False
     bayesian_market_anchor_gap: float | None = None
-    enrichment_source: Literal["serp", "grok", "gemini_search", "pytrends_only", "serp_gemini"] | None = None
+    enrichment_source: Literal[
+        "serp",
+        "grok",
+        "gemini_search",
+        "pytrends_only",
+        "serp_gemini",
+        "sentiment",
+    ] | None = None
     raw_analysis: str | None = None
     raw_payload_ref: str | None = None
     degraded: bool = False

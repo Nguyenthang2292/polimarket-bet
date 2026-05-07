@@ -148,10 +148,10 @@ VaR(95%) within daily limit
 
 ### Medium Impact
 
-3. **Step 3 - XGBoost**: Cần quyết định có integrate không, hay giữ LLM-only approach.
+1. **Step 3 - XGBoost**: Cần quyết định có integrate không, hay giữ LLM-only approach.
 2. **Step 4 - VaR(95%)**: Statistical VaR thay cho percentage-based daily loss cap.
 
 ### Lower Impact
 
-5. **Step 2 - Parallel research**: Concurrent enrichment thay vì sequential.
+1. **Step 2 - Parallel research**: Concurrent enrichment thay vì sequential.
 2. **Step 2 - Direct Twitter/Reddit**: Grok search-grounded đã cover gián tiếp.
