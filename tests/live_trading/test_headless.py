@@ -168,8 +168,6 @@ def test_resolve_take_profit_runtime_config_prefers_control_store(monkeypatch: p
     monkeypatch.setattr(settings, "tp_pos_degraded_alert_sec", 60.0)
     monkeypatch.setattr(settings, "tp_pos_allow_stale_quote_close", True)
 
-    import src.live_trading.headless as h
-
     payload = {
         "tp_pos_enabled": True,
         "tp_pos_target_pct": 88.0,
@@ -182,8 +180,8 @@ def test_resolve_take_profit_runtime_config_prefers_control_store(monkeypatch: p
         "tp_pos_allow_stale_quote_close": False,
     }
 
-    with patch.object(h, "_load_control_config_payload", return_value=payload):
-        config = h._resolve_take_profit_runtime_config()
+    with patch("src.live_trading.headless_config._load_control_config_payload", return_value=payload):
+        config = _resolve_take_profit_runtime_config()
 
     assert config["enabled"] is True
     assert config["target_pct"] == 88.0
@@ -201,7 +199,7 @@ def test_resolve_take_profit_runtime_config_prefers_control_store(monkeypatch: p
 def test_resolve_take_profit_runtime_config_defaults_disabled(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "tp_pos_enabled", False)
     monkeypatch.setattr(
-        "src.live_trading.headless._load_control_config_payload",
+        "src.live_trading.headless_config._load_control_config_payload",
         lambda: {},
     )
 
@@ -213,7 +211,7 @@ def test_resolve_take_profit_runtime_config_defaults_disabled(monkeypatch: pytes
 
 def test_resolve_fast_scan_enabled_prefers_control_config(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
-        "src.live_trading.headless._load_control_config_payload",
+        "src.live_trading.headless_config._load_control_config_payload",
         lambda: {"fast_scan_enabled": False},
     )
     enabled, from_control = _resolve_fast_scan_enabled(True)
@@ -272,7 +270,7 @@ def test_run_fast_scan_controller_toggles_scanner(monkeypatch: pytest.MonkeyPatc
             return states[pos]
         return states[-1]
 
-    monkeypatch.setattr("src.live_trading.headless._resolve_fast_scan_enabled", _resolve)
+    monkeypatch.setattr("src.live_trading.headless_runtime_helpers._resolve_fast_scan_enabled", _resolve)
 
     async def _run() -> _DummyFastScanner:
         scanner = _DummyFastScanner()
@@ -356,6 +354,8 @@ def test_build_enrichment_service_api_only_uses_api_clients(monkeypatch: pytest.
     monkeypatch.setenv("USE_HEADLESS_GEMINI", "false")
     monkeypatch.setenv("GROK_API_FALLBACK_ENABLED", "false")
     monkeypatch.setenv("GEMINI_API_FALLBACK_ENABLED", "false")
+    monkeypatch.delenv("GEMINI_API_KEYS", raising=False)
+    monkeypatch.delenv("GEMINI_TEXT_API_KEYS", raising=False)
     monkeypatch.setenv("GEMINI_TEXT_API_KEY", "single")
 
     stack, mocks = _factory_patch_context()
@@ -625,7 +625,7 @@ def test_live_status_command_combines_scan_state_and_balance() -> None:
 def test_live_prefilter_command_shows_current_state_when_no_args(monkeypatch: pytest.MonkeyPatch) -> None:
     runtime = MagicMock()
     monkeypatch.setattr(
-        "src.live_trading.headless._load_control_config_payload",
+        "src.live_trading.headless_commands._load_control_config_payload",
         lambda: {"fast_scan_enabled": True},
     )
 
@@ -644,7 +644,7 @@ def test_live_prefilter_command_persists_toggle(monkeypatch: pytest.MonkeyPatch)
         captured["payload"] = payload
         return True
 
-    monkeypatch.setattr("src.live_trading.headless._write_control_config_patch", _write)
+    monkeypatch.setattr("src.live_trading.headless_commands._write_control_config_patch", _write)
 
     reply = _build_live_command_handlers(runtime)["prefilter"](["off"])
 
@@ -655,7 +655,7 @@ def test_live_prefilter_command_persists_toggle(monkeypatch: pytest.MonkeyPatch)
 
 def test_live_prefilter_command_reports_persist_failure(monkeypatch: pytest.MonkeyPatch) -> None:
     runtime = MagicMock()
-    monkeypatch.setattr("src.live_trading.headless._write_control_config_patch", lambda _patch: False)
+    monkeypatch.setattr("src.live_trading.headless_commands._write_control_config_patch", lambda _patch: False)
 
     reply = _build_live_command_handlers(runtime)["prefilter"](["on"])
 
@@ -665,7 +665,7 @@ def test_live_prefilter_command_reports_persist_failure(monkeypatch: pytest.Monk
 def test_live_take_profit_command_shows_current_state_when_no_args(monkeypatch: pytest.MonkeyPatch) -> None:
     runtime = MagicMock()
     monkeypatch.setattr(
-        "src.live_trading.headless._load_control_config_payload",
+        "src.live_trading.headless_commands._load_control_config_payload",
         lambda: {"tp_pos_enabled": False},
     )
 
@@ -685,7 +685,7 @@ def test_live_take_profit_command_persists_and_applies_toggle(monkeypatch: pytes
         captured["payload"] = payload
         return True
 
-    monkeypatch.setattr("src.live_trading.headless._write_control_config_patch", _write)
+    monkeypatch.setattr("src.live_trading.headless_commands._write_control_config_patch", _write)
 
     reply = _build_live_command_handlers(runtime, tp_position_service=tp_service)["tp"](["on"])
 
@@ -699,7 +699,7 @@ def test_live_take_profit_command_persists_and_applies_toggle(monkeypatch: pytes
 def test_live_take_profit_command_reports_persist_failure(monkeypatch: pytest.MonkeyPatch) -> None:
     runtime = MagicMock()
     tp_service = MagicMock()
-    monkeypatch.setattr("src.live_trading.headless._write_control_config_patch", lambda _patch: False)
+    monkeypatch.setattr("src.live_trading.headless_commands._write_control_config_patch", lambda _patch: False)
 
     reply = _build_live_command_handlers(runtime, tp_position_service=tp_service)["take_profit"](["off"])
 
@@ -728,7 +728,7 @@ def test_main_starts_and_stops_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
             patch.object(h, "_build_dynamo_reader", return_value=None),
             patch.object(h, "_build_open_orders_fetcher", return_value=None),
             patch.object(h, "_install_signal_handlers"),
-            patch.object(h.asyncio, "Event", side_effect=[stop_event]),
+            patch("src.live_trading.headless_runtime.asyncio.Event", side_effect=[stop_event]),
             patch("src.live_trading.runtime.LiveTradingRuntime", return_value=mock_runtime),
         ):
             await h.main()
@@ -797,7 +797,7 @@ def test_main_wires_tp_service_into_runtime(monkeypatch: pytest.MonkeyPatch) -> 
             patch.object(h, "_build_open_orders_fetcher", return_value=open_orders_fetcher),
             patch.object(h, "_resolve_take_profit_runtime_config", return_value=tp_config),
             patch.object(h, "_install_signal_handlers"),
-            patch.object(h.asyncio, "Event", side_effect=[stop_event]),
+            patch("src.live_trading.headless_runtime.asyncio.Event", side_effect=[stop_event]),
             patch("src.execution.trades_reader.TradesReader.from_open_orders_fetcher", return_value=object()),
             patch("src.execution.positions_api_provider.PositionsApiProvider", return_value=object()),
             patch("src.execution.clob_client.CLOBClient", return_value=object()) as clob_ctor,

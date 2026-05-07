@@ -7,7 +7,16 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from src.enrichment.data_gatherer import DataGatherer
-from src.enrichment.exceptions import DataGatheringError, GrokAPIError, GrokRateLimitError, SerpAPIQuotaError
+from src.enrichment.exceptions import (
+    DataGatheringError,
+    GrokAPIError,
+    GrokAuthError,
+    GrokCaptchaError,
+    GrokRateLimitError,
+    GrokSessionExpiredError,
+    GrokTimeoutError,
+    SerpAPIQuotaError,
+)
 from src.enrichment.provider_circuit import ProviderCircuitBreaker
 from src.enrichment.pytrends_adapter import TrendContext
 from src.enrichment.serp_client import SerpResult
@@ -213,7 +222,7 @@ async def test_gather_gemini_search_timeout_fail_fast_blocks_serp_fallback() -> 
     )
 
     with patch("src.enrichment.data_gatherer.logger.error") as error_mock:
-        with pytest.raises(DataGatheringError, match="Gemini web client failed"):
+        with pytest.raises(DataGatheringError, match="Gemini web client timed out"):
             await gatherer.gather(make_event())
 
     serp_client.search_news.assert_not_awaited()
@@ -493,3 +502,200 @@ def test_build_keywords_excludes_market_question_when_enough_terms() -> None:
     keywords = DataGatherer._build_keywords(event)
     first_three = keywords[:3]
     assert not any("Will" in kw for kw in first_three)
+
+
+# ---------------------------------------------------------------------------
+# Task 5: Grok timeout classification tests
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_grok_timeout_logs_enrichment_grok_timeout() -> None:
+    serp_client = MagicMock()
+    serp_client.search_news = AsyncMock(side_effect=SerpAPIQuotaError("quota"))
+    grok_client = MagicMock()
+    grok_client.get_latest_model = AsyncMock(return_value="grok-4")
+    grok_client.chat_complete_with_tools = AsyncMock(side_effect=GrokTimeoutError("timed out"))
+    pytrends_adapter = MagicMock()
+    pytrends_adapter.get_trend_context = AsyncMock(return_value=make_trend_context(is_empty=False))
+
+    gatherer = DataGatherer(
+        serp_client=serp_client,
+        grok_client=grok_client,
+        pytrends_adapter=pytrends_adapter,
+        serp_min_results_for_primary=0,
+        serp_min_relevance_for_primary=0.0,
+    )
+
+    with patch("src.enrichment.data_gatherer.logger.warning") as warning_mock:
+        await gatherer.gather(make_event())
+
+    timeout_calls = [call for call in warning_mock.call_args_list
+                     if call.args[0] == "enrichment.grok_timeout"]
+    assert len(timeout_calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_grok_timeout_not_classified_as_auth_or_captcha() -> None:
+    serp_client = MagicMock()
+    serp_client.search_news = AsyncMock(side_effect=SerpAPIQuotaError("quota"))
+    grok_client = MagicMock()
+    grok_client.get_latest_model = AsyncMock(return_value="grok-4")
+    grok_client.chat_complete_with_tools = AsyncMock(side_effect=GrokTimeoutError("timed out"))
+    pytrends_adapter = MagicMock()
+    pytrends_adapter.get_trend_context = AsyncMock(return_value=make_trend_context(is_empty=False))
+
+    circuit = ProviderCircuitBreaker(operator_ttl_sec=3600.0, transient_ttl_sec=120.0)
+
+    gatherer = DataGatherer(
+        serp_client=serp_client,
+        grok_client=grok_client,
+        pytrends_adapter=pytrends_adapter,
+        provider_circuit=circuit,
+        serp_min_results_for_primary=0,
+        serp_min_relevance_for_primary=0.0,
+    )
+
+    with patch("src.enrichment.data_gatherer.logger.warning") as warning_mock:
+        await gatherer.gather(make_event())
+
+    assert not circuit.is_open("grok")
+
+    auth_calls = [call for call in warning_mock.call_args_list
+                  if call.args[0] == "enrichment.grok_auth_error"]
+    assert len(auth_calls) == 0
+
+
+@pytest.mark.asyncio
+async def test_grok_timeout_fail_fast_raises_with_timeout_wording_not_login_refresh() -> None:
+    serp_client = MagicMock()
+    serp_client.search_news = AsyncMock(side_effect=SerpAPIQuotaError("quota"))
+    grok_client = MagicMock()
+    grok_client.get_latest_model = AsyncMock(return_value="grok-4")
+    grok_client.chat_complete_with_tools = AsyncMock(side_effect=GrokTimeoutError("timed out"))
+    pytrends_adapter = MagicMock()
+    pytrends_adapter.get_trend_context = AsyncMock(return_value=make_trend_context(is_empty=False))
+
+    gatherer = DataGatherer(
+        serp_client=serp_client,
+        grok_client=grok_client,
+        pytrends_adapter=pytrends_adapter,
+        grok_fallback_fail_fast=True,
+        serp_min_results_for_primary=0,
+        serp_min_relevance_for_primary=0.0,
+    )
+
+    with patch("src.enrichment.data_gatherer.logger.error") as error_mock:
+        with pytest.raises(DataGatheringError, match="retry or check diagnostics"):
+            await gatherer.gather(make_event())
+
+    assert error_mock.call_args is not None
+    error_text = str(error_mock.call_args.args)
+    assert "refresh" not in error_text.lower() and "novnc" not in error_text.lower()
+
+
+@pytest.mark.asyncio
+async def test_grok_auth_error_fail_fast_raises_with_operator_wording() -> None:
+    serp_client = MagicMock()
+    serp_client.search_news = AsyncMock(side_effect=SerpAPIQuotaError("quota"))
+    grok_client = MagicMock()
+    grok_client.get_latest_model = AsyncMock(return_value="grok-4")
+    grok_client.chat_complete_with_tools = AsyncMock(side_effect=GrokAuthError("unauthorized"))
+    pytrends_adapter = MagicMock()
+    pytrends_adapter.get_trend_context = AsyncMock(return_value=make_trend_context(is_empty=False))
+
+    gatherer = DataGatherer(
+        serp_client=serp_client,
+        grok_client=grok_client,
+        pytrends_adapter=pytrends_adapter,
+        grok_fallback_fail_fast=True,
+        serp_min_results_for_primary=0,
+        serp_min_relevance_for_primary=0.0,
+    )
+
+    with patch("src.enrichment.data_gatherer.logger.error") as error_mock:
+        with pytest.raises(DataGatheringError, match="operator action required"):
+            await gatherer.gather(make_event())
+
+    auth_calls = [call for call in error_mock.call_args_list
+                  if call.args[0] == "enrichment.grok_auth_error"]
+    action_calls = [call for call in error_mock.call_args_list
+                    if call.args[0] == "enrichment.web_client_action_required"]
+    assert len(auth_calls) == 1
+    assert len(action_calls) == 1
+    auth_error = str(auth_calls[0].kwargs.get("error", "")).lower()
+    action_error = str(action_calls[0].kwargs.get("error", "")).lower()
+    assert "unauthorized" in auth_error
+    assert "refresh" in action_error
+    assert "novnc" in action_error
+
+
+@pytest.mark.asyncio
+async def test_grok_auth_still_triggers_operator_action() -> None:
+    serp_client = MagicMock()
+    serp_client.search_news = AsyncMock(side_effect=SerpAPIQuotaError("quota"))
+    grok_client = MagicMock()
+    grok_client.get_latest_model = AsyncMock(return_value="grok-4")
+    grok_client.chat_complete_with_tools = AsyncMock(side_effect=GrokSessionExpiredError("session expired"))
+    pytrends_adapter = MagicMock()
+    pytrends_adapter.get_trend_context = AsyncMock(return_value=make_trend_context(is_empty=False))
+
+    gatherer = DataGatherer(
+        serp_client=serp_client,
+        grok_client=grok_client,
+        pytrends_adapter=pytrends_adapter,
+        grok_fallback_fail_fast=True,
+        serp_min_results_for_primary=0,
+        serp_min_relevance_for_primary=0.0,
+    )
+
+    with pytest.raises(DataGatheringError, match="operator action required"):
+        await gatherer.gather(make_event())
+
+
+@pytest.mark.asyncio
+async def test_grok_captcha_still_triggers_operator_action() -> None:
+    serp_client = MagicMock()
+    serp_client.search_news = AsyncMock(side_effect=SerpAPIQuotaError("quota"))
+    grok_client = MagicMock()
+    grok_client.get_latest_model = AsyncMock(return_value="grok-4")
+    grok_client.chat_complete_with_tools = AsyncMock(side_effect=GrokCaptchaError("CAPTCHA detected"))
+    pytrends_adapter = MagicMock()
+    pytrends_adapter.get_trend_context = AsyncMock(return_value=make_trend_context(is_empty=False))
+
+    gatherer = DataGatherer(
+        serp_client=serp_client,
+        grok_client=grok_client,
+        pytrends_adapter=pytrends_adapter,
+        grok_fallback_fail_fast=True,
+        serp_min_results_for_primary=0,
+        serp_min_relevance_for_primary=0.0,
+    )
+
+    with pytest.raises(DataGatheringError, match="operator action required"):
+        await gatherer.gather(make_event())
+
+
+@pytest.mark.asyncio
+async def test_grok_timeout_fail_fast_has_different_error_message_than_auth() -> None:
+    from src.enrichment.data_gatherer import _web_client_action_error
+
+    timeout_msg = _web_client_action_error(
+        provider="Grok",
+        detail="timed out after 150.0s",
+        timeout=True,
+    )
+    auth_msg = _web_client_action_error(
+        provider="Grok",
+        detail="unauthorized",
+        timeout=False,
+    )
+
+    assert timeout_msg != auth_msg
+    assert "retry" in timeout_msg.lower()
+    assert "refresh" in auth_msg.lower()
+    assert "novnc" in auth_msg.lower()
+    assert "diagnostics" in timeout_msg.lower()
+
+    assert "refresh" not in timeout_msg.lower()
+    assert "novnc" not in timeout_msg.lower()

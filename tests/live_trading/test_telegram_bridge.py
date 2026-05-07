@@ -455,3 +455,96 @@ def test_summary_counters_reset_after_send() -> None:
     assert "Bus errors: 0" in summaries[1]
     assert "Lock events: 0" in summaries[1]
 
+
+def test_timeout_error_does_not_contain_refresh_login_wording() -> None:
+    notifier = _DummyNotifier()
+    bridge = TelegramBridge(notifier=notifier, summary_interval_sec=900.0)
+
+    record = logging.LogRecord(
+        name="src.enrichment.data_gatherer",
+        level=logging.WARNING,
+        pathname=__file__,
+        lineno=1,
+        msg={
+            "event": "enrichment.grok_timeout",
+            "market_id": "mkt-to-1",
+            "error": "timed out after 150.0s",
+            "timeout_sec": 150.0,
+        },
+        args=(),
+        exc_info=None,
+    )
+
+    bridge.handle_log_record(record)
+
+    alerts = [text for text, _ in notifier.calls]
+    assert len(alerts) >= 1
+    combined = " ".join(alerts)
+    assert "refresh" not in combined.lower() and "novnc" not in combined.lower()
+
+
+def test_auth_error_contains_refresh_login_wording() -> None:
+    notifier = _DummyNotifier()
+    bridge = TelegramBridge(notifier=notifier, summary_interval_sec=900.0)
+
+    record = logging.LogRecord(
+        name="src.enrichment.data_gatherer",
+        level=logging.ERROR,
+        pathname=__file__,
+        lineno=1,
+        msg={
+            "event": "enrichment.grok_auth_error",
+            "market_id": "mkt-auth",
+            "error": "Grok web client failed: unauthorized. Action: refresh Grok login on the Europe EC2 via noVNC.",
+        },
+        args=(),
+        exc_info=None,
+    )
+
+    bridge.handle_log_record(record)
+
+    alerts = [text for text, _ in notifier.calls]
+    assert len(alerts) >= 1
+    assert any("refresh" in text.lower() or "novnc" in text.lower() for text in alerts)
+
+
+def test_web_client_action_required_timeout_error_does_not_say_refresh_login() -> None:
+    from src.enrichment.data_gatherer import _web_client_action_error
+
+    timeout_msg = _web_client_action_error(
+        provider="Grok",
+        detail="timed out after 150.0s",
+        timeout=True,
+    )
+    assert "refresh" not in timeout_msg.lower()
+    assert "novnc" not in timeout_msg.lower()
+    assert "retry" in timeout_msg.lower()
+    assert "diagnostics" in timeout_msg.lower()
+    assert "timeout" in timeout_msg.lower() or "timed out" in timeout_msg.lower()
+
+
+def test_web_client_action_required_auth_error_contains_refresh_login() -> None:
+    from src.enrichment.data_gatherer import _web_client_action_error
+
+    auth_msg = _web_client_action_error(
+        provider="Grok",
+        detail="unauthorized",
+        timeout=False,
+    )
+    assert "refresh" in auth_msg.lower()
+    assert "novnc" in auth_msg.lower()
+    assert "Action: refresh Grok login" in auth_msg
+
+
+def test_web_client_action_required_grok_auth_error_contains_operator_action() -> None:
+    from src.enrichment.data_gatherer import _web_client_action_error
+
+    captcha_msg = _web_client_action_error(
+        provider="Grok",
+        detail="CAPTCHA detected",
+        timeout=False,
+    )
+    assert "Action:" in captcha_msg
+    assert "refresh" in captcha_msg.lower()
+    assert "novnc" in captcha_msg.lower()
+

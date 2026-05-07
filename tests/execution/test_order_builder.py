@@ -300,15 +300,15 @@ def test_builder_patches_inverted_sdk_rounding_config(monkeypatch: pytest.Monkey
     assert int(patched.amount) == 4
 
 
-def test_builder_coerces_round_config_to_clob_amount_precision() -> None:
+def test_builder_coerces_round_config_to_side_aware_buy_precision() -> None:
     coerced = SignedOrderBuilder.coerce_round_config_for_side(
         RoundConfig(price=2, size=4, amount=2),
         "BUY",
     )
 
     assert int(coerced.price) == 2
-    assert int(coerced.size) == 2
-    assert int(coerced.amount) == 4
+    assert int(coerced.size) == 4
+    assert int(coerced.amount) == 2
 
 
 def test_build_market_order_uses_market_order_args_with_builder_code(monkeypatch: pytest.MonkeyPatch) -> None:

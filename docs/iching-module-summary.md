@@ -27,6 +27,7 @@ Module `src/iching` là hệ thống **tự động hóa bói Lục Hào** (I Ch
 ```
 
 > **Thay đổi quan trọng so với phiên bản cũ:**
+>
 > - Selenium → **Playwright** (async, headless Chromium)
 > - Gemini AI **không còn là đường chính** — chỉ là fallback khi site render ảnh thay bảng HTML
 > - Thêm `IChingDomParser` (BeautifulSoup) để parse trực tiếp từ DOM
@@ -106,6 +107,7 @@ result = await client.fetch_result(line_info)  # line_info: List[{is_solid, is_r
 ```
 
 Flow nội bộ:
+
 1. `page.goto(url)` → tick `#IsTietKhi` nếu có
 2. Loop 6 hào: `select_option(#HaoN, "1"/"0")` + `check(#HaoDongN)` nếu động
 3. `click([name='submitsearch'])` → `wait_for_selector(div.ketqualapque)`
@@ -128,18 +130,22 @@ Chỉ kích hoạt khi site trả về ảnh thay vì bảng HTML. Yêu cầu en
 ## Knowledge Base — Hệ thống Can Chi
 
 ### Ngũ hành (Five Elements)
+
 - **5 hành**: Kim, Mộc, Thủy, Hỏa, Thổ
 - **Tương sinh**: Thủy→Mộc→Hỏa→Thổ→Kim→Thủy (vòng tròn)
 - **Tương khắc**: Thủy khắc Hỏa, Hỏa khắc Kim, Kim khắc Mộc, Mộc khắc Thổ, Thổ khắc Thủy
 
 ### 12 Địa Chi (`DiaChi`)
+
 Tý, Sửu, Dần, Mão, Thìn, Tỵ, Ngọ, Mùi, Thân, Dậu, Tuất, Hợi — mỗi chi có:
+
 - Âm/Dương và Ngũ hành
 - **Lục hợp**: 6 cặp có lợi (Tý-Sửu, Dần-Hợi, Mão-Tuất, Thìn-Dậu, Tỵ-Thân, Ngọ-Mùi)
 - **Lục xung**: 6 cặp xung khắc (Tý-Ngọ, Sửu-Mùi, Dần-Thân, Mão-Dậu, Thìn-Tuất, Tỵ-Hợi)
 - Method `calculate_score(chi_list)`: +1/cặp hợp, -1/cặp xung
 
 ### 10 Thiên Can (`ThienCan`)
+
 Giáp, Ất, Bính, Đinh, Mậu, Kỷ, Canh, Tân, Nhâm, Quý — mỗi can có Âm/Dương và Ngũ hành.
 
 ---

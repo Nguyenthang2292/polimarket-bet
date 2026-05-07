@@ -169,15 +169,31 @@ class SignedOrderBuilder:
 
     @staticmethod
     def coerce_round_config_for_side(round_config: RoundConfig, side: str) -> RoundConfig:
-        _ = side
+        normalized_side = SignedOrderBuilder._normalize_side(side)
+        if normalized_side not in {"BUY", "SELL"}:
+            return round_config
+
         price_val = SignedOrderBuilder._read_precision(round_config, "price", default=2)
         size_val = SignedOrderBuilder._read_precision(round_config, "size", default=2)
         amount_val = SignedOrderBuilder._read_precision(round_config, "amount", default=4)
+
+        if normalized_side == "BUY":
+            # BUY path: shares(size) needs higher precision than notional(amount).
+            return cast(
+                RoundConfig,
+                SignedOrderBuilder._build_round_config(
+                    price=price_val,
+                    size=min(max(size_val, amount_val), SignedOrderBuilder._BUY_SIZE_MAX_DECIMALS),
+                    amount=min(min(size_val, amount_val), SignedOrderBuilder._BUY_AMOUNT_MAX_DECIMALS),
+                ),
+            )
+
+        # SELL path: shares(size) uses lower precision while notional(amount) keeps higher precision.
         return cast(
             RoundConfig,
             SignedOrderBuilder._build_round_config(
                 price=price_val,
-                size=min(size_val, amount_val, SignedOrderBuilder._SELL_SIZE_MAX_DECIMALS),
+                size=min(min(size_val, amount_val), SignedOrderBuilder._SELL_SIZE_MAX_DECIMALS),
                 amount=min(max(size_val, amount_val), SignedOrderBuilder._SELL_AMOUNT_MAX_DECIMALS),
             ),
         )

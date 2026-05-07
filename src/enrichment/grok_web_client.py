@@ -4,6 +4,8 @@ import asyncio
 import json
 import os
 import re
+import time
+from pathlib import Path
 from typing import Any, Awaitable, Callable
 
 import structlog
@@ -171,10 +173,42 @@ class GrokWebClient:
         if tools:
             prompt += "\n\nInstructions: Use available web search if needed to answer accurately."
 
+        page_url = page.url if hasattr(page, "url") else "unavailable"
+        logger.info(
+            "grok_web_client.request_started",
+            prompt_chars=len(prompt),
+            page_url=page_url,
+        )
+
         before = await page.locator("body").inner_text(timeout=10_000)
         await self._submit_prompt(page, prompt)
+        logger.info(
+            "grok_web_client.prompt_submitted",
+            prompt_chars=len(prompt),
+        )
 
-        last_response = await self._wait_for_response(page, before=before, prompt=prompt)
+        elapsed_start = time.monotonic()
+        try:
+            last_response = await self._wait_for_response(page, before=before, prompt=prompt)
+        except GrokAPIError as exc:
+            elapsed = time.monotonic() - elapsed_start
+            logger.error(
+                "grok_web_client.response_timeout",
+                prompt_chars=len(prompt),
+                elapsed_sec=round(elapsed, 1),
+                timeout_sec=self.response_timeout_sec,
+                page_url=page_url,
+                error=str(exc),
+            )
+            raise
+
+        elapsed = time.monotonic() - elapsed_start
+        logger.info(
+            "grok_web_client.response_detected",
+            prompt_chars=len(prompt),
+            response_chars=len(last_response),
+            elapsed_sec=round(elapsed, 1),
+        )
         
         await self.session_manager.maybe_cleanup()
         return last_response
@@ -294,12 +328,123 @@ class GrokWebClient:
     def reset_pin(self) -> None:
         self._pin_to_api = False
 
+    async def capture_timeout_diagnostics(
+        self,
+        *,
+        market_id: str,
+        timeout_sec: float,
+        elapsed_sec: float,
+        prompt: str = "",
+        is_extraction_prompt: bool = False,
+    ) -> dict[str, Any] | None:
+        diagnostics: dict[str, Any] = {
+            "market_id": market_id,
+            "provider": "grok",
+            "elapsed_sec": round(elapsed_sec, 1),
+            "timeout_sec": timeout_sec,
+            "prompt_chars": len(prompt),
+            "is_extraction_prompt": is_extraction_prompt,
+            "page_url": None,
+            "page_title": None,
+            "body_text_length": None,
+            "body_text_preview": None,
+            "screenshot_path": None,
+        }
+        screenshot_path = None
+        try:
+            page = await self.session_manager.get_page()
+            if hasattr(page, "url"):
+                diagnostics["page_url"] = str(page.url)
+            if hasattr(page, "title"):
+                try:
+                    diagnostics["page_title"] = await page.title()
+                except Exception:
+                    pass
+            try:
+                body_text = await page.locator("body").inner_text(timeout=5_000)
+                diagnostics["body_text_length"] = len(body_text)
+                diagnostics["body_text_preview"] = body_text[-500:] if len(body_text) > 500 else body_text
+            except Exception:
+                pass
+
+            screenshot_dir = Path("logs")
+            screenshot_dir.mkdir(parents=True, exist_ok=True)
+            ts = int(time.time())
+            screenshot_path = screenshot_dir / f"grok_timeout_{market_id}_{ts}.png"
+            try:
+                await page.screenshot(path=str(screenshot_path), full_page=False)
+                diagnostics["screenshot_path"] = str(screenshot_path)
+            except Exception:
+                pass
+        except Exception:
+            pass
+
+        json_dir = Path("logs")
+        json_dir.mkdir(parents=True, exist_ok=True)
+        ts = int(time.time())
+        json_path = json_dir / f"grok_timeout_{market_id}_{ts}.json"
+        safe_diagnostics = _sanitize_timeout_diagnostics(diagnostics)
+        try:
+            json_path.write_text(json.dumps(safe_diagnostics, indent=2, default=str))
+        except Exception:
+            pass
+
+        return safe_diagnostics
+
 
 def _str_flag(name: str, default: bool) -> bool:
     value = str(os.getenv(name, "")).strip().lower()
     if not value:
         return default
     return value in {"1", "true", "yes", "on"}
+
+
+_SENSITIVE_PATTERNS = (
+    "api_key",
+    "api-key",
+    "password",
+    "secret",
+    "token",
+    "cookie",
+    "cookies",
+    "session",
+    "credential",
+    "private",
+    ".env",
+)
+
+_SENSITIVE_VALUE_PATTERNS = (
+    re.compile(r"(?i)\b(bearer\s+)[a-z0-9._\-]+"),
+    re.compile(r"(?i)\b(set-cookie|cookie)\s*:\s*[^\n]+"),
+    re.compile(r"(?i)\b(api[_-]?key|token|secret|password|session|authorization)\b\s*[:=]\s*([^\s,;]+)"),
+    re.compile(r'(?i)"(api[_-]?key|token|secret|password|cookie|session|authorization)"\s*:\s*"[^"]*"'),
+)
+
+
+def _sanitize_timeout_diagnostics(diagnostics: dict[str, Any]) -> dict[str, Any]:
+    safe: dict[str, Any] = {}
+    for key, value in diagnostics.items():
+        key_lower = key.lower()
+        if any(pattern in key_lower for pattern in _SENSITIVE_PATTERNS):
+            safe[key] = "[REDACTED]"
+        elif isinstance(value, str):
+            redacted = _redact_sensitive_text(value)
+            if len(redacted) > 2000:
+                safe[key] = redacted[:2000] + "...[truncated]"
+            else:
+                safe[key] = redacted
+        else:
+            safe[key] = value
+    return safe
+
+
+def _redact_sensitive_text(text: str) -> str:
+    redacted = text
+    redacted = _SENSITIVE_VALUE_PATTERNS[0].sub(r"\1[REDACTED]", redacted)
+    redacted = _SENSITIVE_VALUE_PATTERNS[1].sub(lambda m: f"{m.group(1)}: [REDACTED]", redacted)
+    redacted = _SENSITIVE_VALUE_PATTERNS[2].sub(lambda m: f"{m.group(1)}=[REDACTED]", redacted)
+    redacted = _SENSITIVE_VALUE_PATTERNS[3].sub(lambda m: f"\"{m.group(1)}\":\"[REDACTED]\"", redacted)
+    return redacted
 
 
 def _is_signal_extraction_prompt(prompt: str) -> bool:

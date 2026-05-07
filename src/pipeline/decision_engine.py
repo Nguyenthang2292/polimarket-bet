@@ -137,7 +137,7 @@ class DecisionEngine:
 
         probability_source = _probability_source(signal)
         raw_model_yes_probability = _raw_model_yes_probability(signal)
-        # Use raw (pre-Bayesian) probability for edge scoring so the 5%-gate
+        # Use raw (pre-Bayesian) probability for edge scoring so the edge gate
         # is calibrated against the model's original signal, not the dampened
         # posterior that the Bayesian updater pulls toward the market price.
         scoring_probability = raw_model_yes_probability if raw_model_yes_probability is not None else predicted_yes_probability
@@ -468,6 +468,12 @@ class DecisionEngine:
                 reasons.append(
                     f"kelly_post_martingale_cap applied=true cap_pct={effective_kelly_cap_pct:.2f}",
                 )
+
+        from src.config import settings as _settings
+        order_max_usdc = float(getattr(_settings, "order_max_usdc", 500.0))
+        if order_max_usdc > 0 and stake > order_max_usdc:
+            reasons.append(f"order_max_usdc_cap stake={stake:.2f}->{order_max_usdc:.2f}")
+            stake = order_max_usdc
 
         if stake <= 0:
             reasons.append("computed stake is zero - negative edge")

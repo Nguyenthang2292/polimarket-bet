@@ -9,8 +9,12 @@ IMAGE_TAG="${HEADLESS_IMAGE_TAG:-headless:latest}"
 STARTUP_TIMEOUT_SEC="${HEADLESS_STARTUP_TIMEOUT_SEC:-30}"
 HOST_COOKIES_DIR="${HEADLESS_COOKIES_DIR:-$APP_DIR/.cookies}"
 HOST_BROWSER_PROFILES_DIR="${HEADLESS_BROWSER_PROFILES_DIR:-$APP_DIR/browser-profiles}"
+HOST_SRC_DIR="${HEADLESS_SRC_DIR:-$APP_DIR/src}"
+HOST_CONTROL_CONFIG="${HEADLESS_CONTROL_CONFIG:-$APP_DIR/control_config.yaml}"
 CONTAINER_COOKIES_DIR="${HEADLESS_CONTAINER_COOKIES_DIR:-/app/.cookies}"
 CONTAINER_BROWSER_PROFILES_DIR="${HEADLESS_CONTAINER_BROWSER_PROFILES_DIR:-/app/browser-profiles}"
+CONTAINER_SRC_DIR="${HEADLESS_CONTAINER_SRC_DIR:-/app/src}"
+CONTAINER_CONTROL_CONFIG="${HEADLESS_CONTAINER_CONTROL_CONFIG:-/app/control_config.yaml}"
 GROK_PROFILE_DIR="${GROK_PROFILE_DIR:-$CONTAINER_BROWSER_PROFILES_DIR/grok}"
 GEMINI_PROFILE_DIR="${GEMINI_PROFILE_DIR:-$CONTAINER_BROWSER_PROFILES_DIR/gemini}"
 
@@ -26,6 +30,16 @@ fi
 
 if [[ ! -f "$ARCHIVE_PATH" ]]; then
   echo "[deploy] image archive not found: $ARCHIVE_PATH" >&2
+  exit 1
+fi
+
+if [[ ! -d "$HOST_SRC_DIR" ]]; then
+  echo "[deploy] src directory not found: $HOST_SRC_DIR" >&2
+  exit 1
+fi
+
+if [[ ! -f "$HOST_CONTROL_CONFIG" ]]; then
+  echo "[deploy] control config not found: $HOST_CONTROL_CONFIG" >&2
   exit 1
 fi
 
@@ -52,6 +66,8 @@ docker_run_headless() {
     --mount "type=bind,source=$HOST_COOKIES_DIR,target=$CONTAINER_COOKIES_DIR" \
     --mount "type=bind,source=$HOST_BROWSER_PROFILES_DIR/grok,target=$GROK_PROFILE_DIR" \
     --mount "type=bind,source=$HOST_BROWSER_PROFILES_DIR/gemini,target=$GEMINI_PROFILE_DIR" \
+    --mount "type=bind,source=$HOST_SRC_DIR,target=$CONTAINER_SRC_DIR,readonly" \
+    --mount "type=bind,source=$HOST_CONTROL_CONFIG,target=$CONTAINER_CONTROL_CONFIG,readonly" \
     --log-opt max-size=10m \
     --log-opt max-file=3 \
     "$image" >"$output_path"
@@ -70,6 +86,8 @@ echo "[deploy] starting container: $CONTAINER_NAME"
 echo "[deploy] cookies mount: $HOST_COOKIES_DIR -> $CONTAINER_COOKIES_DIR"
 echo "[deploy] grok profile mount: $HOST_BROWSER_PROFILES_DIR/grok -> $GROK_PROFILE_DIR"
 echo "[deploy] gemini profile mount: $HOST_BROWSER_PROFILES_DIR/gemini -> $GEMINI_PROFILE_DIR"
+echo "[deploy] src mount: $HOST_SRC_DIR -> $CONTAINER_SRC_DIR"
+echo "[deploy] control config mount: $HOST_CONTROL_CONFIG -> $CONTAINER_CONTROL_CONFIG"
 docker_run_headless "$IMAGE_TAG" /tmp/headless-container-id.txt
 
 container_id="$(cat /tmp/headless-container-id.txt)"

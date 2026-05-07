@@ -201,6 +201,9 @@ class DataGatherer:
             market_id=event.market_id,
             reason=reason,
         )
+        request_started_at = time.monotonic()
+        prompt_for_diagnostics = ""
+        is_extraction_prompt = False
         try:
             # Handle transport pinning if client supports it
             reset_pin = getattr(self.grok_client, "reset_pin", None)
@@ -212,6 +215,8 @@ class DataGatherer:
                 event=event,
                 max_search_results=self.grok_search_max_results,
             )
+            prompt_for_diagnostics = _flatten_prompt_messages(messages)
+            is_extraction_prompt = _is_signal_extraction_prompt_text(prompt_for_diagnostics)
             return await _await_with_optional_timeout(
                 self.grok_client.chat_complete_with_tools(
                     model=model,
@@ -263,7 +268,8 @@ class DataGatherer:
                         retry_after_sec=max(state.retry_at - time.monotonic(), 0.0),
                         error=str(exc),
                     )
-            elif isinstance(exc, (TimeoutError, GrokTimeoutError)):
+            is_timeout = isinstance(exc, (TimeoutError, GrokTimeoutError))
+            if is_timeout:
                 logger.warning(
                     "enrichment.grok_timeout",
                     market_id=event.market_id,
@@ -277,14 +283,29 @@ class DataGatherer:
                     error=str(exc),
                 )
             if self.grok_fallback_fail_fast:
+                error_msg = _web_client_action_error(
+                    provider="Grok",
+                    detail=str(exc) or f"timed out after {self.grok_fallback_timeout_sec}s",
+                    timeout=is_timeout,
+                )
                 _log_web_client_action_required(
                     provider="grok",
                     market_id=event.market_id,
-                    error=_web_client_action_error(
-                        provider="Grok",
-                        detail=str(exc) or f"timed out after {self.grok_fallback_timeout_sec}s",
-                    ),
+                    error=error_msg,
                 )
+                if is_timeout:
+                    elapsed_sec = max(time.monotonic() - request_started_at, 0.0)
+                    await _capture_grok_timeout_diagnostics(
+                        grok_client=self.grok_client,
+                        market_id=event.market_id,
+                        timeout_sec=self.grok_fallback_timeout_sec,
+                        elapsed_sec=elapsed_sec,
+                        prompt=prompt_for_diagnostics,
+                        is_extraction_prompt=is_extraction_prompt,
+                    )
+                    raise DataGatheringError(
+                        f"Grok web client timed out after {self.grok_fallback_timeout_sec:.0f}s; retry or check diagnostics"
+                    ) from exc
                 raise DataGatheringError("Grok web client failed; operator action required") from exc
             return None
         finally:
@@ -331,15 +352,19 @@ class DataGatherer:
                 timeout_sec=self.gemini_search_timeout_sec,
             )
             if self.gemini_search_fail_fast:
+                error_msg = _web_client_action_error(
+                    provider="Gemini",
+                    detail=f"timed out after {self.gemini_search_timeout_sec}s",
+                    timeout=True,
+                )
                 _log_web_client_action_required(
                     provider="gemini",
                     market_id=event.market_id,
-                    error=_web_client_action_error(
-                        provider="Gemini",
-                        detail=f"timed out after {self.gemini_search_timeout_sec}s",
-                    ),
+                    error=error_msg,
                 )
-                raise DataGatheringError("Gemini web client failed; operator action required") from exc
+                raise DataGatheringError(
+                    f"Gemini web client timed out after {self.gemini_search_timeout_sec:.0f}s; retry or check diagnostics"
+                ) from exc
             return None
         except Exception as exc:
             if is_provider_operator_error(exc):
@@ -515,8 +540,15 @@ async def _await_with_optional_timeout(awaitable: Awaitable[T], *, timeout_sec: 
     return await asyncio.wait_for(awaitable, timeout=timeout_sec)
 
 
-def _web_client_action_error(*, provider: str, detail: str) -> str:
+def _web_client_action_error(*, provider: str, detail: str, timeout: bool = False) -> str:
     detail_text = detail.strip() or "web client failed"
+    if timeout:
+        return (
+            f"{provider} web client timed out: {detail_text}. "
+            f"Action: retry, check diagnostics, or adjust "
+            f"headless provider timeout / circuit policy. "
+            "Automatic API/Serp fallback is disabled for live web-client failures."
+        )
     return (
         f"{provider} web client failed: {detail_text}. "
         f"Action: refresh {provider} login on the Europe EC2 via noVNC, "
@@ -532,3 +564,41 @@ def _log_web_client_action_required(*, provider: str, market_id: str, error: str
         market_id=market_id,
         error=error,
     )
+
+
+async def _capture_grok_timeout_diagnostics(
+    *,
+    grok_client: object,
+    market_id: str,
+    timeout_sec: float | None,
+    elapsed_sec: float,
+    prompt: str = "",
+    is_extraction_prompt: bool = False,
+) -> None:
+    capture = getattr(grok_client, "capture_timeout_diagnostics", None)
+    if not callable(capture):
+        return
+    try:
+        await capture(
+            market_id=market_id,
+            timeout_sec=float(timeout_sec or 0),
+            elapsed_sec=max(float(elapsed_sec), 0.0),
+            prompt=prompt,
+            is_extraction_prompt=is_extraction_prompt,
+        )
+    except Exception:
+        logger.exception("enrichment.grok_timeout_diagnostics_capture_failed", market_id=market_id)
+
+
+def _flatten_prompt_messages(messages: list[dict[str, object]]) -> str:
+    lines: list[str] = []
+    for message in messages:
+        role = str(message.get("role", "user"))
+        content = message.get("content", "")
+        lines.append(f"{role}: {content}")
+    return "\n\n".join(lines)
+
+
+def _is_signal_extraction_prompt_text(prompt: str) -> bool:
+    normalized = prompt.lower()
+    return "return valid json only" in normalized and "agreement_ratio" in normalized

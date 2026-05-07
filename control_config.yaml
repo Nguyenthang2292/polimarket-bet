@@ -8,6 +8,8 @@ live_orders_refresh_sec: 5
 maker_repost_timeout_sec: 60
 maker_reprice_ticks: 2
 fast_scan_enabled: false
+# Hard dollar ceiling per order (USDC). 0 = disabled.
+order_max_usdc: 500.0
 tp_pos_enabled: false
 tp_pos_target_pct: 15.0
 tp_pos_slippage_pct: 5.0

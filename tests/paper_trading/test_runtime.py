@@ -211,6 +211,7 @@ def test_runtime_cycle_uses_iching_filter_and_skips_no(monkeypatch) -> None:
 def test_runtime_cycle_stops_api_calls_after_first_open_position_when_lock_enabled(monkeypatch) -> None:
     monkeypatch.setattr(settings, "paper_mode", True)
     monkeypatch.setattr(settings, "signal_api_lock_enabled", True)
+    monkeypatch.setattr(settings, "max_concurrent_live_orders", 1)
 
     ensure_tables_exist(prefix="test-bot")
     repository = PaperRepository(prefix="test-bot")

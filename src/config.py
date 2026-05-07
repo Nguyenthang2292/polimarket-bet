@@ -113,7 +113,7 @@ class Settings(BaseSettings):
     risk_profile: RiskProfile = RiskProfile.AGGRESSIVE
     sizing_mode: SizingMode = SizingMode.PERCENT
     confidence_threshold: float = 0.60
-    edge_score_gate: float = 0.05
+    edge_score_gate: float = 0.035
     min_trade_liquidity: float = 10_000.0
     sports_start_window_hours: float = 2.0
     sports_max_elapsed_fraction: float = 1.0 / 3
@@ -169,6 +169,9 @@ class Settings(BaseSettings):
     fast_scan_price_delta_ceiling: float = 0.10
     fast_scan_volume_spike_factor: float = 1.0
     fast_scan_min_liquidity: float = 10_000.0
+
+    # Order size hard cap (absolute USDC ceiling per trade, 0 = disabled)
+    order_max_usdc: float = 500.0
 
     # Direction B: Event Countdown Prioritization
     countdown_priority_enabled: bool = True

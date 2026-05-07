@@ -7,6 +7,7 @@
 ## Team Objective
 
 Implement full scope from `live-trading-fixes-plan.md` with:
+
 - strict task ownership per agent
 - parallel execution where dependencies allow
 - mandatory 2-stage review after each implementation task
@@ -27,28 +28,34 @@ Implement full scope from `live-trading-fixes-plan.md` with:
 ### 1) Orchestrator Agent
 
 Role:
+
 - Owns sequencing, dependency gates, merge order, and issue triage.
 
 Responsibilities:
+
 - dispatch task prompts to implementer agents
 - enforce "spec review -> quality review -> done"
 - block downstream tasks if upstream contract not met
 - keep task status synced with plan checklist
 
 Primary files:
+
 - `docs/live-trading-fixes-plan.md`
 - `docs/live-trading-fixes-agents-team.md`
 
 ### 2) Agent A - Config and UI Controls
 
 Role:
+
 - Implements GUI config and control surface for new live policy settings.
 
 Assigned tasks:
+
 - Task 1
 - Task 2
 
 Primary files:
+
 - `src/gui/models/config_store.py`
 - `src/gui/models/control_proxy.py`
 - `src/config.py`
@@ -58,14 +65,17 @@ Primary files:
 ### 3) Agent B - Live Exposure Data and Main Table
 
 Role:
+
 - Makes GUI main table reflect live open orders + open positions in one unified view.
 
 Assigned tasks:
+
 - Task 3
 - Task 4
 - Task 5
 
 Primary files:
+
 - `src/gui/models/live_exposure_view.py` (new)
 - `src/gui/models/open_orders_fetcher.py`
 - `src/gui/poller.py`
@@ -75,25 +85,31 @@ Primary files:
 ### 4) Agent C - Market Window Policy
 
 Role:
+
 - Enforces short-horizon sports market selection in live runtime.
 
 Assigned tasks:
+
 - Task 6
 
 Primary files:
+
 - `src/ingestion/polymarket_client.py`
 - `src/live_trading/runtime.py`
 
 ### 5) Agent D - Maker Execution Lifecycle
 
 Role:
+
 - Refactors quote/execution path for maker policy and cancel/repost lifecycle.
 
 Assigned tasks:
+
 - Task 7
 - Task 8
 
 Primary files:
+
 - `src/execution/quote_resolver.py`
 - `src/execution/trade_executor.py`
 - `src/execution/maker_execution_manager.py` (new)
@@ -103,13 +119,16 @@ Primary files:
 ### 6) Agent E - QA and Live Verification
 
 Role:
+
 - Owns test coverage expansion and live-mode validation evidence.
 
 Assigned tasks:
+
 - Task 9
 - Task 10
 
 Primary files:
+
 - `tests/gui/...`
 - `tests/live_trading/...`
 - `tests/execution/...`
@@ -118,17 +137,21 @@ Primary files:
 ### 7) Agent R1 - Spec Compliance Reviewer
 
 Role:
+
 - Checks implementation vs task contract exactly.
 
 Gate rule:
+
 - Must approve before code-quality review starts.
 
 ### 8) Agent R2 - Code Quality Reviewer
 
 Role:
+
 - Checks maintainability, risk, regressions, missing tests.
 
 Gate rule:
+
 - Must approve before task can be marked done.
 
 ## File Ownership Map
@@ -155,6 +178,7 @@ Gate rule:
 - Agent D: Task 7
 
 Gate:
+
 - Both tasks pass R1 and R2.
 
 ### Wave 2 - Parallel Build
@@ -165,6 +189,7 @@ Gate:
 - Agent D: Task 8 (depends on Task 7)
 
 Gate:
+
 - All four tasks pass R1 and R2.
 
 ### Wave 3 - Integration for GUI Main Table
@@ -173,6 +198,7 @@ Gate:
 - Agent B: Task 5 (depends Task 4)
 
 Gate:
+
 - Task 5 passes R1 and R2.
 
 ### Wave 4 - QA and Validation
@@ -181,6 +207,7 @@ Gate:
 - Agent E: Task 10
 
 Gate:
+
 - Done criteria in plan fully satisfied.
 
 ## Review Protocol per Task
@@ -213,6 +240,7 @@ Gate:
 ## Completion Criteria
 
 Team is complete only when:
+
 - all Task 1-10 are checked done in `docs/live-trading-fixes-plan.md`
 - R1 and R2 approval exists for every implemented task
 - Task 10 verification evidence exists and confirms all 3 user pain points are resolved

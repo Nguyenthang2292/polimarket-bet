@@ -4,6 +4,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from src.config import settings
 from src.db.models import RiskProfileConfig
 from src.events.schemas import EnrichedSignalEvent, MarketCandidateEvent
 from src.martingale.strategies.base import StepResult
@@ -31,6 +32,7 @@ def default_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("NEAR_CERTAINTY_MIN_EV", raising=False)
     monkeypatch.delenv("KELLY_FRACTION_DEFAULT", raising=False)
     monkeypatch.delenv("KELLY_HARD_CAP_PCT", raising=False)
+    monkeypatch.setattr(settings, "order_max_usdc", 0.0)
 
 
 def make_candidate(market_id: str = "m1", implied_prob_yes: float = 0.80, liquidity: float = 50_000) -> MarketCandidateEvent:
