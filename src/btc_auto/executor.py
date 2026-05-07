@@ -12,6 +12,8 @@ from typing import Any, Literal, Protocol, cast
 import httpx
 
 from src.btc_auto import BTCAutoConfig, SignalResult
+from src.btc_auto.candidate_selector import ArbOpportunity, DCAOpportunity
+from src.btc_auto.ev_engine import calculate_kelly_size, route_execution_mode
 from src.execution.order_builder import LimitOrderRequest, OrderBuilderError
 from src.db.engine import get_table
 
@@ -94,6 +96,7 @@ class BTCExecutor:
         order_builder: _OrderBuilderLike | None = None,
         table_prefix: str | None = None,
         trades_table: Any | None = None,
+        dca_table: Any | None = None,
         gamma_base_url: str = "https://gamma-api.polymarket.com",
         timeout: float = 10.0,
     ) -> None:
@@ -101,11 +104,16 @@ class BTCExecutor:
         self._clob_client = clob_client
         self._order_builder = order_builder
         self._trades_table = trades_table or get_table("btc_auto_trades", prefix=table_prefix)
+        self._dca_table = dca_table
+        self._table_prefix = table_prefix
         self._trades_storage_available = True
+        self._dca_storage_available = True
         self._gamma_base = gamma_base_url.rstrip("/")
         self._timeout = timeout
         self._fallback_order_idx = 0
         self._last_skip_info: dict[str, Any] = {}
+        self._tick_size_cache: dict[str, str] = {}
+        self._clob_market_info_cache: dict[str, dict[str, Any]] = {}
 
     def update_config(self, config: BTCAutoConfig) -> None:
         self._config = config
@@ -134,18 +142,42 @@ class BTCExecutor:
         if raw_entry_price <= 0:
             raise RuntimeError("Invalid entry price for BTC auto order")
 
+        if self._config.nash.enabled:
+            nash = route_execution_mode(
+                entry_price=raw_entry_price,
+                maker_zone_min=self._config.nash.maker_zone_min,
+                maker_zone_max=self._config.nash.maker_zone_max,
+                config_override=self._config.nash.force_mode,
+            )
+            effective_mode = nash.recommended_mode
+            _LOGGER.info(
+                "[BTCA][NASH] price=%.4f mode=%s reason=%s",
+                raw_entry_price,
+                nash.recommended_mode,
+                nash.reason,
+            )
+        else:
+            effective_mode = self._config.entry.execution_mode
+
         outcome: Literal["YES", "NO"] = "YES" if signal.direction == "UP" else "NO"
         token_id = market.yes_token if outcome == "YES" else market.no_token
-        if self._is_market_like_enabled():
+        if self._is_market_like_enabled(effective_mode):
             raw_entry_price = await self._resolve_market_like_price(
                 token_id=token_id,
                 fallback_price=raw_entry_price,
             )
+        clob_market_info = await self._fetch_clob_market_info(market)
+        tick_size = await self._resolve_tick_size(
+            market=market,
+            token_id=token_id,
+            clob_market_info=clob_market_info,
+        )
+        neg_risk = self._resolve_neg_risk(market=market, clob_market_info=clob_market_info)
 
         # Keep sizing consistent with the exact executable price sent to CLOB.
         # OrderBuilder rounds down to 0.01 tick; if we size on raw price and then
         # round price down, notional can slip below $1 (exchange rejects BUY).
-        entry_price = self._normalize_order_price(raw_entry_price)
+        entry_price = self._normalize_order_price(raw_entry_price, tick_size=tick_size)
         if entry_price <= 0:
             raise RuntimeError("Invalid normalized entry price for BTC auto order")
 
@@ -163,7 +195,7 @@ class BTCExecutor:
         # Ensure our effective rounded payload still satisfies min $1 after
         # SDK/CLOB style truncation (size 4dp, maker amount 2dp).
         size_shares = self._ensure_min_marketable_buy_size(size_shares=size_shares, price=entry_price)
-        min_shares = self._resolve_min_shares(market)
+        min_shares = self._resolve_min_shares(market, clob_market_info=clob_market_info)
         if min_shares > 0.0 and size_shares < min_shares:
             market_id = str(getattr(market, "market_id", ""))
             self._set_skip_info(
@@ -196,11 +228,14 @@ class BTCExecutor:
                 size_shares=size_shares,
                 price=entry_price,
                 token_id=token_id,
+                execution_mode=effective_mode,
+                tick_size=tick_size,
+                neg_risk=neg_risk,
             )
         except Exception as exc:
             min_size_required = self._extract_min_size_from_error(exc)
             if min_size_required is None or size_shares >= min_size_required:
-                if self._is_market_like_enabled():
+                if self._is_market_like_enabled(effective_mode):
                     market_id = str(getattr(market, "market_id", ""))
                     code, message, log_template = self._classify_market_like_skip_error(str(exc))
                     self._set_skip_info(
@@ -249,6 +284,9 @@ class BTCExecutor:
                 size_shares=size_shares,
                 price=entry_price,
                 token_id=token_id,
+                execution_mode=effective_mode,
+                tick_size=tick_size,
+                neg_risk=neg_risk,
             )
         # Fix 2: Initial status is PENDING — not MATCHED — until settlement is confirmed.
         position = Position(
@@ -259,6 +297,143 @@ class BTCExecutor:
             closes_at=market.closes_at,
             order_id=order_id,
             status="PENDING",
+        )
+        session_id = str(getattr(session, "session_id", "") or "")
+        self._persist_trade(position=position, signal=signal, status="PENDING", session_id=session_id)
+        return position
+
+    async def place_arb_order(
+        self,
+        opportunity: ArbOpportunity,
+        session: Any,
+    ) -> tuple[Position | None, Position | None]:
+        self._last_skip_info = {}
+        market = opportunity.market
+        amount = self._compute_arb_leg_amount(session)
+        if amount <= 0.0:
+            raise RuntimeError("Computed arb leg amount is not positive")
+
+        yes_task = self._place_single_leg(
+            market=market,
+            outcome="YES",
+            price=float(opportunity.yes_price),
+            amount=amount,
+            token_id=market.yes_token,
+            session=session,
+            signal_score=99,
+            signal_direction="UP",
+        )
+        no_task = self._place_single_leg(
+            market=market,
+            outcome="NO",
+            price=float(opportunity.no_price),
+            amount=amount,
+            token_id=market.no_token,
+            session=session,
+            signal_score=99,
+            signal_direction="DOWN",
+        )
+        yes_pos, no_pos = await asyncio.gather(yes_task, no_task, return_exceptions=True)
+
+        if isinstance(yes_pos, Exception) or isinstance(no_pos, Exception):
+            _LOGGER.warning("[BTCA][ARB] partial fill: yes=%s no=%s", yes_pos, no_pos)
+        return (
+            yes_pos if not isinstance(yes_pos, Exception) else None,
+            no_pos if not isinstance(no_pos, Exception) else None,
+        )
+
+    async def place_dca_order(self, opportunity: DCAOpportunity, session: Any) -> Position | None:
+        direction: Literal["UP", "DOWN"] = "UP" if opportunity.side == "YES" else "DOWN"
+        signal = SignalResult(
+            direction=direction,
+            score=99,
+            breakdown={
+                "strategy": "dca",
+                "dca_existing_entries": float(opportunity.existing_entries),
+                "dca_current_avg_cost": float(opportunity.current_avg_cost),
+                "fee_rate": float(opportunity.fee_rate),
+            },
+            timestamp=_utc_now(),
+        )
+        position = await self.place_order(
+            market=opportunity.market,
+            signal=signal,
+            sizing_mode=str(self._config.sizing.mode),
+            session=session,
+        )
+        if position is None:
+            return None
+
+        entry_size = position.amount_usdc / max(position.entry_price, 1e-9)
+        await self._write_dca_state(
+            market_id=position.market_id,
+            side=position.outcome,
+            entry_price=position.entry_price,
+            entry_size=entry_size,
+            closes_at=position.closes_at,
+        )
+        return position
+
+    def _compute_arb_leg_amount(self, session: Any) -> float:
+        capital = max(0.0, float(getattr(session, "capital_current", 0.0) or 0.0))
+        return min(
+            max(1.0, float(self._config.sizing.fixed_amount_usdc)),
+            float(self._config.sizing.max_single_bet_usdc),
+            capital / 2.0,
+        )
+
+    async def _place_single_leg(
+        self,
+        *,
+        market: Any,
+        outcome: Literal["YES", "NO"],
+        price: float,
+        amount: float,
+        token_id: str | None,
+        session: Any,
+        signal_score: int,
+        signal_direction: Literal["UP", "DOWN"],
+    ) -> Position:
+        if price <= 0.0:
+            raise RuntimeError("Invalid arb/DCA entry price")
+        clob_market_info = await self._fetch_clob_market_info(market)
+        tick_size = await self._resolve_tick_size(
+            market=market,
+            token_id=token_id,
+            clob_market_info=clob_market_info,
+        )
+        neg_risk = self._resolve_neg_risk(market=market, clob_market_info=clob_market_info)
+        entry_price = self._normalize_order_price(price, tick_size=tick_size)
+        if entry_price <= 0.0:
+            raise RuntimeError("Invalid normalized arb/DCA entry price")
+
+        size_shares = amount / max(entry_price, 1e-9)
+        size_shares = self._ensure_min_marketable_buy_size(size_shares=size_shares, price=entry_price)
+        order_notional_usdc = float(size_shares * entry_price)
+        order_id = await self._submit_order(
+            market_id=str(market.market_id),
+            outcome=outcome,
+            size_shares=size_shares,
+            price=entry_price,
+            token_id=token_id,
+            execution_mode=self._config.entry.execution_mode,
+            tick_size=tick_size,
+            neg_risk=neg_risk,
+        )
+        position = Position(
+            market_id=str(market.market_id),
+            outcome=outcome,
+            amount_usdc=order_notional_usdc,
+            entry_price=entry_price,
+            closes_at=market.closes_at,
+            order_id=order_id,
+            status="PENDING",
+        )
+        signal = SignalResult(
+            direction=signal_direction,
+            score=signal_score,
+            breakdown={"strategy": "arb" if signal_score == 99 else "dca"},
+            timestamp=_utc_now(),
         )
         session_id = str(getattr(session, "session_id", "") or "")
         self._persist_trade(position=position, signal=signal, status="PENDING", session_id=session_id)
@@ -292,22 +467,52 @@ class BTCExecutor:
         session_capital: float,
         entry_price: float,
     ) -> float:
+        threshold = float(self._config.sizing.low_balance_threshold_usdc)
+        if session_capital < threshold:
+            safe = max(1.0, float(self._config.sizing.low_balance_fixed_usdc))
+            _LOGGER.info(
+                "[BTCA][SIZING] mode=low_balance_guard balance=%.2f threshold=%.2f bet=%.2f",
+                session_capital,
+                threshold,
+                safe,
+            )
+            return safe
+
         if sizing_mode == "kelly":
-            p = max(0.0, min(1.0, signal.score / 100.0))
-            q = 1.0 - p
-            b = (1.0 - entry_price) / max(entry_price, 1e-9)
-            if b <= 0:
-                return float(self._config.sizing.fixed_amount_usdc)
-            kelly_full = ((b * p) - q) / b
-            kelly_fraction = kelly_full * float(self._config.sizing.kelly_fraction)
-            if kelly_fraction <= 0:
-                return float(self._config.sizing.fixed_amount_usdc)
-            amount = kelly_fraction * max(0.0, session_capital)
-            amount = min(amount, float(self._config.sizing.max_single_bet_usdc))
-            return max(1.0, amount)
+            breakdown = signal.breakdown if isinstance(signal.breakdown, dict) else {}
+            probability = None
+            probability_source = "fixed_amount"
+            for key in ("posterior_probability", "ml_probability"):
+                value = breakdown.get(key)
+                if value is not None:
+                    probability = float(value)
+                    probability_source = key
+                    break
+            if probability is None:
+                probability = float(signal.score) / 100.0
+                probability_source = "signal_score"
+
+            kelly = calculate_kelly_size(
+                probability=probability,
+                probability_source=probability_source,
+                entry_price=entry_price,
+                bankroll=session_capital,
+                kelly_fraction=float(self._config.sizing.kelly_fraction),
+                max_single_bet_usdc=float(self._config.sizing.max_single_bet_usdc),
+                fallback_amount=float(self._config.sizing.fixed_amount_usdc),
+            )
+            _LOGGER.info(
+                "[BTCA][KELLY] prob_source=%s p=%.4f kelly_full=%.6f kelly_adj=%.6f bet=%.4f",
+                kelly.probability_source,
+                float(kelly.probability),
+                float(kelly.kelly_full),
+                float(kelly.kelly_adjusted),
+                float(kelly.amount),
+            )
+            return float(kelly.amount)
         return max(1.0, float(self._config.sizing.fixed_amount_usdc))
 
-    def _resolve_min_shares(self, market: Any) -> float:
+    def _resolve_min_shares(self, market: Any, clob_market_info: dict[str, Any] | None = None) -> float:
         raw_candidates = [
             getattr(market, "min_shares", None),
             getattr(market, "min_size", None),
@@ -315,14 +520,119 @@ class BTCExecutor:
             getattr(market, "order_min_size", None),
             getattr(market, "minimum_order_size", None),
         ]
+        if clob_market_info:
+            raw_candidates.extend(
+                [
+                    clob_market_info.get("minimum_order_size"),
+                    clob_market_info.get("minimumOrderSize"),
+                    clob_market_info.get("min_size"),
+                ]
+            )
         for raw in raw_candidates:
             value = self._coerce_float(raw, default=-1.0)
             if value > 0:
                 return value
         return float(self._DEFAULT_MIN_SHARES)
 
-    def _is_market_like_enabled(self) -> bool:
-        return str(self._config.entry.execution_mode).strip().lower() == "market_like_fok"
+    async def _resolve_tick_size(
+        self,
+        *,
+        market: Any,
+        token_id: str | None,
+        clob_market_info: dict[str, Any] | None = None,
+    ) -> str:
+        raw_candidates = [
+            getattr(market, "minimum_tick_size", None),
+            getattr(market, "tick_size", None),
+            getattr(market, "minimumTickSize", None),
+        ]
+        if clob_market_info:
+            raw_candidates.extend(
+                [
+                    clob_market_info.get("minimum_tick_size"),
+                    clob_market_info.get("minimumTickSize"),
+                    clob_market_info.get("tick_size"),
+                ]
+            )
+        for raw in raw_candidates:
+            tick = self._normalize_tick_size_value(raw)
+            if tick is not None:
+                return tick
+
+        fetched = await self._fetch_tick_size(token_id=token_id)
+        return fetched or "0.01"
+
+    def _resolve_neg_risk(self, *, market: Any, clob_market_info: dict[str, Any] | None = None) -> bool:
+        raw = getattr(market, "neg_risk", None)
+        if bool(raw):
+            return True
+        if clob_market_info is not None:
+            return bool(clob_market_info.get("neg_risk") or clob_market_info.get("negRisk") or False)
+        return False
+
+    async def _fetch_tick_size(self, *, token_id: str | None) -> str | None:
+        token = str(token_id or "").strip()
+        if not token:
+            return None
+        if token in self._tick_size_cache:
+            return self._tick_size_cache[token]
+        clob_client = self._clob_client
+        host = str(getattr(clob_client, "host", "") or "").rstrip("/") if clob_client is not None else ""
+        if not host:
+            return None
+        try:
+            async with httpx.AsyncClient(timeout=self._timeout) as client:
+                response = await client.get(f"{host}/tick-size", params={"token_id": token})
+            if response.status_code != 200:
+                return None
+            payload = response.json()
+        except Exception:
+            return None
+        if not isinstance(payload, dict):
+            return None
+        tick = self._normalize_tick_size_value(payload.get("minimum_tick_size") or payload.get("minimumTickSize"))
+        if tick is not None:
+            self._tick_size_cache[token] = tick
+        return tick
+
+    async def _fetch_clob_market_info(self, market: Any) -> dict[str, Any] | None:
+        condition_id = str(getattr(market, "condition_id", "") or "").strip()
+        if not condition_id:
+            return None
+        if condition_id in self._clob_market_info_cache:
+            return self._clob_market_info_cache[condition_id]
+        clob_client = self._clob_client
+        host = str(getattr(clob_client, "host", "") or "").rstrip("/") if clob_client is not None else ""
+        if not host:
+            return None
+        try:
+            async with httpx.AsyncClient(timeout=self._timeout) as client:
+                response = await client.get(f"{host}/markets/{condition_id}")
+            if response.status_code != 200:
+                return None
+            payload = response.json()
+        except Exception:
+            return None
+        if not isinstance(payload, dict):
+            return None
+        info = cast(dict[str, Any], payload)
+        self._clob_market_info_cache[condition_id] = info
+        return info
+
+    @staticmethod
+    def _normalize_tick_size_value(value: Any) -> str | None:
+        try:
+            number = Decimal(str(value))
+        except Exception:
+            return None
+        allowed = {Decimal("0.1"), Decimal("0.01"), Decimal("0.001"), Decimal("0.0001")}
+        if number in allowed:
+            return format(number, "f")
+        return None
+
+    def _is_market_like_enabled(self, execution_mode: str | None = None) -> bool:
+        mode = str(execution_mode or self._config.entry.execution_mode).strip().lower()
+        return mode == "market_like_fok"
 
     async def _resolve_market_like_price(self, *, token_id: str | None, fallback_price: float) -> float:
         best_ask = await self._fetch_best_ask(token_id=token_id)
@@ -474,6 +784,9 @@ class BTCExecutor:
         size_shares: float,
         price: float,
         token_id: str | None,
+        execution_mode: str | None = None,
+        tick_size: str = "0.01",
+        neg_risk: bool = False,
     ) -> str:
         # Fix 1: No CLOB client → return a local fallback ID (dev/test mode).
         if self._clob_client is None:
@@ -489,7 +802,7 @@ class BTCExecutor:
             )
 
         token = token_id or ""
-        use_market_like = self._is_market_like_enabled()
+        use_market_like = self._is_market_like_enabled(execution_mode)
         max_attempts = max(1, int(self._config.entry.market_like_fok_retry_attempts)) if use_market_like else 1
         retry_delay_sec = (
             max(0.0, float(self._config.entry.market_like_fok_retry_delay_ms) / 1000.0)
@@ -505,10 +818,12 @@ class BTCExecutor:
                 signed_order = await asyncio.to_thread(
                     self._order_builder.build_limit_order,
                     LimitOrderRequest(
-                        token_id=token,
-                        side=outcome,  # "YES" → BUY YES token, "NO" → BUY NO token
-                        price=price,
-                        size=size_shares,
+                        token,
+                        outcome,  # "YES" → BUY YES token, "NO" → BUY NO token
+                        price,
+                        size_shares,
+                        tick_size,
+                        neg_risk,
                     ),
                 )
             except OrderBuilderError as exc:
@@ -577,6 +892,69 @@ class BTCExecutor:
             if no_price >= 0.99:
                 return "NO"
         return None
+
+    async def _read_dca_state(self, market_id: str, side: str) -> dict[str, Any] | None:
+        if not self._dca_storage_available:
+            return None
+        try:
+            table = self._resolve_dca_table()
+            response = table.get_item(Key={"pk": f"DCA#{market_id}#{side}", "sk": "STATE"})
+            item = response.get("Item") if isinstance(response, dict) else None
+            return cast(dict[str, Any], item) if isinstance(item, dict) else None
+        except Exception as exc:
+            self._dca_storage_available = False
+            if "ResourceNotFoundException" in str(exc):
+                return None
+            return None
+
+    async def _write_dca_state(
+        self,
+        market_id: str,
+        side: str,
+        entry_price: float,
+        entry_size: float,
+        closes_at: datetime,
+    ) -> None:
+        if not self._dca_storage_available:
+            return
+
+        pk = f"DCA#{market_id}#{side}"
+        existing = await self._read_dca_state(market_id, side) or {
+            "entries": 0,
+            "total_cost": 0.0,
+            "total_size": 0.0,
+        }
+        entries = int(self._coerce_float(existing.get("entries"), default=0.0))
+        total_cost = self._coerce_float(existing.get("total_cost"), default=0.0)
+        total_size = self._coerce_float(existing.get("total_size"), default=0.0)
+        close_dt = closes_at
+        if close_dt.tzinfo is None:
+            close_dt = close_dt.replace(tzinfo=timezone.utc)
+
+        new_state: dict[str, object] = {
+            "pk": pk,
+            "sk": "STATE",
+            "market_id": str(market_id),
+            "side": str(side),
+            "entries": entries + 1,
+            "total_cost": total_cost + (float(entry_price) * float(entry_size)),
+            "total_size": total_size + float(entry_size),
+            "last_entry_at": _utc_now().isoformat(),
+            "ttl": int(close_dt.timestamp()),
+        }
+        try:
+            table = self._resolve_dca_table()
+            table.put_item(Item={key: _to_decimal(value) for key, value in new_state.items()})
+        except Exception as exc:
+            self._dca_storage_available = False
+            if "ResourceNotFoundException" in str(exc):
+                return
+            return
+
+    def _resolve_dca_table(self) -> Any:
+        if self._dca_table is None:
+            self._dca_table = get_table("btc_auto_dca_state", prefix=self._table_prefix)
+        return self._dca_table
 
     def _persist_trade(
         self,

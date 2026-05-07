@@ -9,7 +9,10 @@ from typing import Any, Callable
 import structlog
 
 from src.gui.event_bus import AppEventBus
-from src.live_trading.headless_tp import _build_tp_position_service
+from src.live_trading.headless_mod.tp import _build_tp_position_service
+from src.live_trading.comms.telegram_bridge import TelegramBridge
+from src.live_trading.prefilter.fast_scanner import FastScanner
+from src.live_trading.prefilter.market_snapshot_store import MarketSnapshotStore
 
 logger = structlog.get_logger()
 
@@ -67,8 +70,6 @@ async def run_headless_main(
 
     from src.config import settings
     from src.ingestion.polymarket_client import PolymarketClient
-    from src.live_trading.runtime import LiveTradingRuntime
-    from src.live_trading.telegram_bridge import TelegramBridge
 
     context = HeadlessRuntimeContext()
     try:
@@ -96,22 +97,26 @@ async def run_headless_main(
         deps.install_signal_handlers(context.stop_event)
         context.drain_task = asyncio.create_task(deps.drain_bus_loop(context.bus, context.stop_event))
 
-        await context.enrichment_service.astart()
-        if context.sentiment_service is not None:
-            await context.sentiment_service.astart()
+        enrichment_service = context.enrichment_service
+        if enrichment_service is None:
+            raise RuntimeError("enrichment service was not built")
+        await enrichment_service.astart()
+
+        sentiment_service = context.sentiment_service
+        if sentiment_service is not None:
+            await sentiment_service.astart()
         scan_interval = deps.resolve_scan_interval()
 
-        from src.live_trading.fast_scanner import FastScanner
-        from src.live_trading.market_snapshot_store import MarketSnapshotStore
-        from src.live_trading.prefilter_queue import PrefilterPriorityQueue
+        from src.live_trading.prefilter.prefilter_queue import PrefilterPriorityQueue
 
         prefilter_queue = PrefilterPriorityQueue()
         snapshot_store = MarketSnapshotStore(
             max_snapshots_per_market=getattr(settings, "fast_scan_snapshot_window", 10),
         )
         market_client = sports_only_market_client_factory(PolymarketClient())
+        from src.live_trading import runtime as live_runtime
 
-        context.runtime = LiveTradingRuntime(
+        runtime = live_runtime.LiveTradingRuntime(
             bus=context.bus,
             tp_cancelling=(
                 context.tp_position_service.is_market_cancelling
@@ -131,16 +136,18 @@ async def run_headless_main(
             sentiment_service=context.sentiment_service,
             prefilter_queue=prefilter_queue,
         )
+        context.runtime = runtime
         if notifier is not None and notifier.enabled:
-            context.bridge = TelegramBridge(
+            bridge = TelegramBridge(
                 notifier=notifier,
                 summary_interval_sec=float(os.getenv("TELEGRAM_SUMMARY_INTERVAL_SEC", "900")),
                 dynamo_reader=dynamo_reader,
                 provider_circuit_alert_ttl_sec=settings.provider_circuit_alert_ttl_sec,
             )
-            context.bridge.attach(context.bus)
-            context.bridge.install_log_handler()
-            context.summary_task = asyncio.create_task(context.bridge.run_summary_loop(context.stop_event))
+            bridge.attach(context.bus)
+            bridge.install_log_handler()
+            context.bridge = bridge
+            context.summary_task = asyncio.create_task(bridge.run_summary_loop(context.stop_event))
             bot_token = str(os.getenv("TELEGRAM_BOT_TOKEN") or "").strip()
             chat_id = deps.resolve_telegram_chat_id()
             if bot_token and chat_id is not None and deps.telegram_command_listener_enabled():
@@ -172,13 +179,13 @@ async def run_headless_main(
             use_headless_grok=deps.use_headless_grok(),
             use_headless_gemini=deps.use_headless_gemini(),
         )
-        context.runtime.start()
-        context.runtime.set_scan_enabled(True)
+        runtime.start()
+        runtime.set_scan_enabled(True)
         fast_scanner = FastScanner(
-            market_client=context.runtime._market_client,
+            market_client=runtime._market_client,
             snapshot_store=snapshot_store,
             priority_queue=prefilter_queue,
-            wake_deep_scan=lambda: getattr(context.runtime, "_wake_event", threading.Event()).set(),
+            wake_deep_scan=lambda: getattr(runtime, "_wake_event", threading.Event()).set(),
             interval_sec=getattr(settings, "fast_scan_interval_sec", 60),
             flag_threshold=getattr(settings, "fast_scan_flag_threshold", 0.40),
             urgent_threshold=getattr(settings, "fast_scan_urgent_threshold", 0.70),

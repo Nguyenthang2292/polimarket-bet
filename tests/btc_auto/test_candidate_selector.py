@@ -4,8 +4,10 @@ import asyncio
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
+import pytest
+
 from src.btc_auto import BTCAutoConfig, SignalResult
-from src.btc_auto.candidate_selector import CandidateSelector
+from src.btc_auto.candidate_selector import ArbOpportunity, CandidateSelector, DCAOpportunity, TradeOpportunity
 from src.btc_auto.market_finder import Market
 
 
@@ -37,7 +39,7 @@ def _signal(score: int, direction: str = "UP") -> SignalResult:
     return SignalResult(
         direction=direction,  # type: ignore[arg-type]
         score=score,
-        breakdown={"raw": 0.5},
+        breakdown={"raw": 0.5, "ml_probability": 0.99},
         timestamp=datetime.now(timezone.utc),
     )
 
@@ -52,6 +54,13 @@ class _Engine:
             raise self._error
         assert self._result is not None
         return self._result
+
+    def latest_candles(self) -> list[list[float]]:
+        direction = str(getattr(self._result, "direction", "UP") if self._result is not None else "UP").upper()
+        closes = [100.0 * (1.01**idx) for idx in range(6)]
+        if direction == "DOWN":
+            closes = list(reversed(closes))
+        return [[float(idx), close, close, close, close, 10.0] for idx, close in enumerate(closes)]
 
 
 def test_select_highest_score_candidate() -> None:
@@ -261,7 +270,7 @@ def test_last_engines_excludes_failed_symbol() -> None:
 
 def test_selector_does_not_apply_ratio_gate() -> None:
     selector = CandidateSelector(
-        BTCAutoConfig(),
+        BTCAutoConfig.from_mapping({"brownian_gate": {"enabled": False}}),
         signal_engine_factory=lambda _symbol: _Engine(_signal(75, "UP")),
     )
     # yes_ratio_pct outside usual gate is still returned by selector.
@@ -271,3 +280,210 @@ def test_selector_does_not_apply_ratio_gate() -> None:
 
     assert best is not None
     assert best.market.yes_ratio_pct == 95.0
+
+
+def test_bm_as_primary_when_ml_cold_start() -> None:
+    cold_signal = SignalResult(
+        direction="UP",
+        score=75,
+        breakdown={"raw": 0.75},
+        timestamp=datetime.now(timezone.utc),
+    )
+    selector = CandidateSelector(
+        BTCAutoConfig.from_mapping(
+            {
+                "arb": {"enabled": False},
+                "dca": {"enabled": False},
+                "brownian_gate": {
+                    "enabled": True,
+                    "min_bm_probability": 0.65,
+                    "margin_of_safety": 0.85,
+                    "min_btc_delta_pct": 0.001,
+                },
+            }
+        ),
+        signal_engine_factory=lambda _symbol: _Engine(cold_signal),
+    )
+    market = _market("BTC/USDT", market_id="m_bm", closes_in_sec=300, liquidity=120.0, yes_ratio_pct=60.0)
+
+    best = asyncio.run(selector.select_best_opportunity([market]))
+
+    assert isinstance(best, TradeOpportunity)
+    assert best.signal.breakdown["probability_source"] == "brownian_motion"
+    assert best.signal.breakdown["ml_probability"] == best.signal.breakdown["bm_probability"]
+    assert best.signal.breakdown["bm_passes"] == 1.0
+
+
+def test_bm_gate_blocks_misaligned_signal() -> None:
+    down_candles_signal = SignalResult(
+        direction="UP",
+        score=75,
+        breakdown={"raw": 0.75, "ml_probability": 0.99},
+        timestamp=datetime.now(timezone.utc),
+    )
+
+    class _DownCandlesEngine(_Engine):
+        def latest_candles(self) -> list[list[float]]:
+            closes = [105.0, 104.0, 103.0, 102.0, 101.0, 100.0]
+            return [[float(idx), close, close, close, close, 10.0] for idx, close in enumerate(closes)]
+
+    selector = CandidateSelector(
+        BTCAutoConfig.from_mapping({"arb": {"enabled": False}, "dca": {"enabled": False}}),
+        signal_engine_factory=lambda _symbol: _DownCandlesEngine(down_candles_signal),
+    )
+    market = _market("BTC/USDT", market_id="m_bm_block", closes_in_sec=300, liquidity=120.0, yes_ratio_pct=60.0)
+
+    best = asyncio.run(selector.select_best_opportunity([market]))
+
+    assert best is None
+
+
+def test_check_arb_fires_when_combined_below_threshold() -> None:
+    selector = CandidateSelector(
+        BTCAutoConfig.from_mapping({"arb": {"max_combined_price": 0.97, "min_edge_usdc": 0.01}}),
+        signal_engine_factory=lambda _symbol: _Engine(_signal(70, "UP")),
+    )
+    market = _market("BTC/USDT", market_id="m_arb", closes_in_sec=240, liquidity=120.0, yes_ratio_pct=44.0)
+    market.no_price = 0.46
+
+    arb = asyncio.run(selector._check_arb(market, fee_rate=0.01))
+
+    assert arb is not None
+    assert arb.combined_price == 0.90
+    assert abs(arb.expected_profit_usdc - 0.08) < 1e-9
+
+
+def test_check_arb_blocked_when_combined_at_threshold() -> None:
+    selector = CandidateSelector(
+        BTCAutoConfig.from_mapping({"arb": {"max_combined_price": 0.97}}),
+        signal_engine_factory=lambda _symbol: _Engine(_signal(70, "UP")),
+    )
+    market = _market("BTC/USDT", market_id="m_arb", closes_in_sec=240, liquidity=120.0, yes_ratio_pct=50.0)
+    market.no_price = 0.47
+
+    assert asyncio.run(selector._check_arb(market, fee_rate=0.0)) is None
+
+
+def test_check_arb_blocked_when_profit_below_min_edge() -> None:
+    selector = CandidateSelector(
+        BTCAutoConfig.from_mapping({"arb": {"max_combined_price": 0.97, "min_edge_usdc": 0.05}}),
+        signal_engine_factory=lambda _symbol: _Engine(_signal(70, "UP")),
+    )
+    market = _market("BTC/USDT", market_id="m_arb", closes_in_sec=240, liquidity=120.0, yes_ratio_pct=47.0)
+    market.no_price = 0.49
+
+    assert asyncio.run(selector._check_arb(market, fee_rate=0.01)) is None
+
+
+def test_check_arb_blocked_when_disabled() -> None:
+    selector = CandidateSelector(
+        BTCAutoConfig.from_mapping({"arb": {"enabled": False}}),
+        signal_engine_factory=lambda _symbol: _Engine(_signal(70, "UP")),
+    )
+    market = _market("BTC/USDT", market_id="m_arb", closes_in_sec=240, liquidity=120.0, yes_ratio_pct=44.0)
+    market.no_price = 0.46
+
+    assert asyncio.run(selector._check_arb(market, fee_rate=0.0)) is None
+
+
+def test_check_arb_uses_clob_base_fee_formula() -> None:
+    selector = CandidateSelector(
+        BTCAutoConfig.from_mapping({"arb": {"max_combined_price": 0.97, "min_edge_usdc": 0.0}}),
+        signal_engine_factory=lambda _symbol: _Engine(_signal(70, "UP")),
+    )
+    market = _market("BTC/USDT", market_id="m_arb_fee", closes_in_sec=240, liquidity=120.0, yes_ratio_pct=45.0)
+    market.no_price = 0.45
+
+    arb = asyncio.run(selector._check_arb(market, fee_rate=1000))
+
+    assert arb is not None
+    assert arb.expected_profit_usdc == pytest.approx(0.0505)
+
+
+def test_check_dca_fires_when_yes_price_below_threshold() -> None:
+    selector = CandidateSelector(
+        BTCAutoConfig.from_mapping({"dca": {"entry_price_threshold": 0.35}}),
+        signal_engine_factory=lambda _symbol: _Engine(_signal(70, "UP")),
+    )
+    selector._read_dca_state = lambda _market_id, _side: _async_value(None)  # type: ignore[method-assign]
+    market = _market("BTC/USDT", market_id="m_dca", closes_in_sec=240, liquidity=120.0, yes_ratio_pct=30.0)
+
+    dca = asyncio.run(selector._check_dca(market, fee_rate=0.02))
+
+    assert dca is not None
+    assert dca.side == "YES"
+    assert dca.current_price == 0.30
+    assert dca.existing_entries == 0
+
+
+def test_check_dca_blocked_when_max_entries_reached() -> None:
+    selector = CandidateSelector(
+        BTCAutoConfig.from_mapping({"dca": {"entry_price_threshold": 0.35, "max_entries": 2}}),
+        signal_engine_factory=lambda _symbol: _Engine(_signal(70, "UP")),
+    )
+    selector._read_dca_state = lambda _market_id, _side: _async_value(  # type: ignore[method-assign]
+        {"entries": 2, "total_cost": 0.6, "total_size": 2.0}
+    )
+    market = _market("BTC/USDT", market_id="m_dca", closes_in_sec=240, liquidity=120.0, yes_ratio_pct=30.0)
+
+    assert asyncio.run(selector._check_dca(market, fee_rate=0.02)) is None
+
+
+def test_check_dca_blocked_when_avg_cost_exceeds_limit() -> None:
+    selector = CandidateSelector(
+        BTCAutoConfig.from_mapping({"dca": {"entry_price_threshold": 0.35, "max_avg_cost": 0.50}}),
+        signal_engine_factory=lambda _symbol: _Engine(_signal(70, "UP")),
+    )
+    selector._read_dca_state = lambda _market_id, _side: _async_value(  # type: ignore[method-assign]
+        {"entries": 1, "total_cost": 0.6, "total_size": 1.0}
+    )
+    market = _market("BTC/USDT", market_id="m_dca", closes_in_sec=240, liquidity=120.0, yes_ratio_pct=30.0)
+
+    assert asyncio.run(selector._check_dca(market, fee_rate=0.02)) is None
+
+
+def test_check_dca_blocked_when_disabled() -> None:
+    selector = CandidateSelector(
+        BTCAutoConfig.from_mapping({"dca": {"enabled": False}}),
+        signal_engine_factory=lambda _symbol: _Engine(_signal(70, "UP")),
+    )
+    market = _market("BTC/USDT", market_id="m_dca", closes_in_sec=240, liquidity=120.0, yes_ratio_pct=30.0)
+
+    assert asyncio.run(selector._check_dca(market, fee_rate=0.02)) is None
+
+
+def test_ranker_prefers_arb_over_dca_and_momentum() -> None:
+    selector = CandidateSelector(BTCAutoConfig(), signal_engine_factory=lambda _symbol: _Engine(_signal(70, "UP")))
+    market = _market("BTC/USDT", market_id="m_rank", closes_in_sec=240, liquidity=120.0)
+    arb = ArbOpportunity(market, 0.45, 0.45, 0.90, 0.01, 0.08)
+    dca = DCAOpportunity(market, "YES", 0.30, 0, 0.0, 0.02)
+    momentum = TradeOpportunity("BTC/USDT", market, _signal(80, "UP"), 80)
+
+    assert selector._rank_all([arb], [dca], [momentum]) is arb
+
+
+def test_ranker_prefers_dca_over_momentum() -> None:
+    selector = CandidateSelector(BTCAutoConfig(), signal_engine_factory=lambda _symbol: _Engine(_signal(70, "UP")))
+    market = _market("BTC/USDT", market_id="m_rank", closes_in_sec=240, liquidity=120.0)
+    dca = DCAOpportunity(market, "YES", 0.30, 0, 0.0, 0.02)
+    momentum = TradeOpportunity("BTC/USDT", market, _signal(80, "UP"), 80)
+
+    assert selector._rank_all([], [dca], [momentum]) is dca
+
+
+def test_ranker_falls_back_to_momentum() -> None:
+    selector = CandidateSelector(BTCAutoConfig(), signal_engine_factory=lambda _symbol: _Engine(_signal(70, "UP")))
+    market = _market("BTC/USDT", market_id="m_rank", closes_in_sec=240, liquidity=120.0)
+    momentum = TradeOpportunity("BTC/USDT", market, _signal(80, "UP"), 80)
+
+    assert selector._rank_all([], [], [momentum]) is momentum
+
+
+def test_ranker_returns_none_when_empty() -> None:
+    selector = CandidateSelector(BTCAutoConfig(), signal_engine_factory=lambda _symbol: _Engine(_signal(70, "UP")))
+
+    assert selector._rank_all([], [], []) is None
+
+
+async def _async_value(value):
+    return value

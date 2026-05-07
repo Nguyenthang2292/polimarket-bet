@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 
 from src.btc_auto import BTCAutoConfig, SignalResult
+from src.btc_auto.candidate_selector import ArbOpportunity, DCAOpportunity
 from src.btc_auto.executor import BTCExecutor, Position
 from src.btc_auto.market_finder import Market
 from src.execution.order_builder import OrderBuilderError
@@ -19,6 +20,19 @@ class _FakeTradesTable:
         return {}
 
     def update_item(self, **_kwargs):
+        return {}
+
+
+class _FakeDcaTable:
+    def __init__(self) -> None:
+        self.items: dict[tuple[str, str], dict[str, Any]] = {}
+
+    def get_item(self, *, Key: dict[str, str]):
+        item = self.items.get((Key["pk"], Key["sk"]))
+        return {"Item": item} if item is not None else {}
+
+    def put_item(self, *, Item: dict[str, Any]):
+        self.items[(str(Item["pk"]), str(Item["sk"]))] = Item
         return {}
 
 
@@ -524,6 +538,7 @@ def test_market_like_mode_uses_fok_with_configured_retry_window() -> None:
                 "market_like_fok_retry_attempts": 5,
                 "market_like_fok_retry_delay_ms": 0,
             },
+            "nash": {"force_mode": "market_like_fok"},
             "sizing": {"mode": "fixed", "fixed_amount_usdc": 1.0},
         }
     )
@@ -560,6 +575,7 @@ def test_market_like_mode_prices_from_best_ask_plus_buffer() -> None:
                 "market_like_fok_retry_attempts": 1,
                 "market_like_fok_retry_delay_ms": 0,
             },
+            "nash": {"force_mode": "market_like_fok"},
             "sizing": {"mode": "fixed", "fixed_amount_usdc": 1.0},
         }
     )
@@ -653,6 +669,7 @@ def test_skip_info_for_market_like_no_match_after_retries() -> None:
                 "market_like_fok_retry_attempts": 5,
                 "market_like_fok_retry_delay_ms": 0,
             },
+            "nash": {"force_mode": "market_like_fok"},
             "sizing": {"mode": "fixed", "fixed_amount_usdc": 1.0},
         }
     )
@@ -716,6 +733,7 @@ def test_skip_info_for_market_like_invalid_amounts_error() -> None:
                 "market_like_fok_retry_attempts": 5,
                 "market_like_fok_retry_delay_ms": 0,
             },
+            "nash": {"force_mode": "market_like_fok"},
             "sizing": {"mode": "fixed", "fixed_amount_usdc": 1.0},
         }
     )
@@ -776,6 +794,7 @@ def test_skip_info_for_market_like_unknown_failure_uses_fallback_code() -> None:
                 "market_like_fok_retry_attempts": 5,
                 "market_like_fok_retry_delay_ms": 0,
             },
+            "nash": {"force_mode": "market_like_fok"},
             "sizing": {"mode": "fixed", "fixed_amount_usdc": 1.0},
         }
     )
@@ -825,7 +844,7 @@ def test_place_order_rejects_invalid_entry_price() -> None:
 
 def test_place_order_rejects_non_positive_normalized_price(monkeypatch: pytest.MonkeyPatch) -> None:
     executor = BTCExecutor(config=BTCAutoConfig(), trades_table=_FakeTradesTable())
-    monkeypatch.setattr(executor, "_normalize_order_price", lambda _price: 0.0)
+    monkeypatch.setattr(executor, "_normalize_order_price", lambda _price, **_kwargs: 0.0)
     session = SimpleNamespace(capital_current=100.0)
 
     with pytest.raises(RuntimeError, match="Invalid normalized entry price"):
@@ -853,6 +872,173 @@ def test_place_order_rejects_non_positive_amount(monkeypatch: pytest.MonkeyPatch
                 session=session,
             )
         )
+
+
+# ── Low-balance guard ─────────────────────────────────────────────────────────
+
+
+def _signal(score: int = 70) -> SignalResult:
+    return SignalResult(direction="UP", score=score, breakdown={}, timestamp=datetime.now(timezone.utc))
+
+
+def _kelly_config(
+    *,
+    threshold: float = 20.0,
+    safe_amount: float = 1.0,
+    fixed_fallback: float = 1.0,
+    max_bet: float = 100.0,
+) -> BTCAutoConfig:
+    return BTCAutoConfig.from_mapping(
+        {
+            "sizing": {
+                "mode": "kelly",
+                "fixed_amount_usdc": fixed_fallback,
+                "kelly_fraction": 0.5,
+                "max_single_bet_usdc": max_bet,
+                "low_balance_threshold_usdc": threshold,
+                "low_balance_fixed_usdc": safe_amount,
+            }
+        }
+    )
+
+
+def test_low_balance_guard_fires_for_kelly_below_threshold() -> None:
+    """Kelly mode: balance below threshold → guard returns safe amount."""
+    config = _kelly_config(threshold=20.0, safe_amount=1.0)
+    executor = BTCExecutor(config=config, trades_table=_FakeTradesTable())
+    amount = executor._compute_order_amount(
+        sizing_mode="kelly",
+        signal=_signal(score=80),
+        session_capital=15.0,
+        entry_price=0.55,
+    )
+    assert amount == 1.0
+
+
+def test_low_balance_guard_fires_for_fixed_mode_above_safe_amount() -> None:
+    """Fixed mode with amount > safe: balance below threshold → guard wins."""
+    config = BTCAutoConfig.from_mapping(
+        {
+            "sizing": {
+                "mode": "fixed",
+                "fixed_amount_usdc": 5.0,
+                "low_balance_threshold_usdc": 20.0,
+                "low_balance_fixed_usdc": 1.0,
+            }
+        }
+    )
+    executor = BTCExecutor(config=config, trades_table=_FakeTradesTable())
+    amount = executor._compute_order_amount(
+        sizing_mode="fixed",
+        signal=_signal(),
+        session_capital=10.0,
+        entry_price=0.55,
+    )
+    assert amount == 1.0
+
+
+def test_low_balance_guard_does_not_fire_at_exact_threshold() -> None:
+    """Guard is strict-less-than: balance == threshold → normal kelly runs."""
+    config = _kelly_config(threshold=20.0, safe_amount=1.0, fixed_fallback=1.0, max_bet=500.0)
+    executor = BTCExecutor(config=config, trades_table=_FakeTradesTable())
+    amount = executor._compute_order_amount(
+        sizing_mode="kelly",
+        signal=SignalResult(
+            direction="UP",
+            score=80,
+            breakdown={"posterior_probability": 0.72},
+            timestamp=datetime.now(timezone.utc),
+        ),
+        session_capital=20.0,
+        entry_price=0.45,
+    )
+    # Kelly with p=0.72, price=0.45, capital=20 produces > 1$
+    assert amount > 1.0
+
+
+def test_low_balance_guard_does_not_fire_above_threshold() -> None:
+    """Balance above threshold → normal kelly is used, not the safe amount."""
+    config = _kelly_config(threshold=20.0, safe_amount=1.0, fixed_fallback=1.0, max_bet=500.0)
+    executor = BTCExecutor(config=config, trades_table=_FakeTradesTable())
+    amount = executor._compute_order_amount(
+        sizing_mode="kelly",
+        signal=SignalResult(
+            direction="UP",
+            score=80,
+            breakdown={"posterior_probability": 0.72},
+            timestamp=datetime.now(timezone.utc),
+        ),
+        session_capital=200.0,
+        entry_price=0.45,
+    )
+    assert amount > 1.0
+
+
+def test_low_balance_guard_uses_configurable_safe_amount() -> None:
+    """safe_amount is respected when configured to a non-default value."""
+    config = _kelly_config(threshold=50.0, safe_amount=2.5)
+    executor = BTCExecutor(config=config, trades_table=_FakeTradesTable())
+    amount = executor._compute_order_amount(
+        sizing_mode="kelly",
+        signal=_signal(),
+        session_capital=30.0,
+        entry_price=0.55,
+    )
+    assert amount == 2.5
+
+
+def test_default_max_single_bet_usdc_is_50() -> None:
+    """Default max_single_bet_usdc changed from 100 to 50."""
+    config = BTCAutoConfig.from_mapping({})
+    assert config.sizing.max_single_bet_usdc == 50.0
+
+
+def test_sizing_config_new_fields_parse_from_mapping() -> None:
+    """low_balance_threshold_usdc and low_balance_fixed_usdc parse correctly."""
+    config = BTCAutoConfig.from_mapping(
+        {
+            "sizing": {
+                "low_balance_threshold_usdc": 30.0,
+                "low_balance_fixed_usdc": 2.0,
+            }
+        }
+    )
+    assert config.sizing.low_balance_threshold_usdc == 30.0
+    assert config.sizing.low_balance_fixed_usdc == 2.0
+
+
+def test_sizing_config_new_fields_clamp_invalid() -> None:
+    """Negative threshold clamps to 0; sub-1 safe amount clamps to 1."""
+    config = BTCAutoConfig.from_mapping(
+        {
+            "sizing": {
+                "low_balance_threshold_usdc": -5.0,
+                "low_balance_fixed_usdc": 0.1,
+            }
+        }
+    )
+    assert config.sizing.low_balance_threshold_usdc == 0.0
+    assert config.sizing.low_balance_fixed_usdc == 1.0
+
+
+def test_sizing_config_new_fields_round_trip_as_dict() -> None:
+    """New fields survive as_dict → from_mapping round-trip."""
+    original = BTCAutoConfig.from_mapping(
+        {
+            "sizing": {
+                "low_balance_threshold_usdc": 25.0,
+                "low_balance_fixed_usdc": 1.5,
+                "max_single_bet_usdc": 50.0,
+            }
+        }
+    )
+    reloaded = BTCAutoConfig.from_mapping(original.as_dict())
+    assert reloaded.sizing.low_balance_threshold_usdc == 25.0
+    assert reloaded.sizing.low_balance_fixed_usdc == 1.5
+    assert reloaded.sizing.max_single_bet_usdc == 50.0
+
+
+# ── Original tests ─────────────────────────────────────────────────────────────
 
 
 def test_place_order_skips_when_capital_below_exchange_min_size() -> None:
@@ -1119,3 +1305,149 @@ def test_persist_trade_and_settlement_disable_storage_after_errors() -> None:
 def test_cancel_all_is_noop_without_clob_client() -> None:
     executor = BTCExecutor(config=BTCAutoConfig(), trades_table=_FakeTradesTable())
     asyncio.run(executor.cancel_all())
+
+
+def test_place_arb_order_places_two_legs() -> None:
+    config = BTCAutoConfig.from_mapping({"sizing": {"fixed_amount_usdc": 10.0, "max_single_bet_usdc": 50.0}})
+    fake_clob = _FakeCLOBClient()
+    executor = BTCExecutor(
+        config=config,
+        clob_client=fake_clob,
+        order_builder=_FakeOrderBuilder(),  # type: ignore[arg-type]
+        trades_table=_FakeTradesTable(),
+    )
+    market = _make_market()
+    opportunity = ArbOpportunity(
+        market=market,
+        yes_price=market.yes_price,
+        no_price=market.no_price,
+        combined_price=1.0,
+        fee_rate=0.02,
+        expected_profit_usdc=0.0,
+    )
+
+    yes_pos, no_pos = asyncio.run(executor.place_arb_order(opportunity, SimpleNamespace(capital_current=100.0)))
+
+    assert yes_pos is not None
+    assert no_pos is not None
+    assert {call["side"] for call in fake_clob.calls} == {"YES", "NO"}
+
+
+def test_place_arb_order_caps_each_leg_at_max_bet() -> None:
+    config = BTCAutoConfig.from_mapping({"sizing": {"fixed_amount_usdc": 100.0, "max_single_bet_usdc": 20.0}})
+    executor = BTCExecutor(config=config, trades_table=_FakeTradesTable())
+
+    amount = executor._compute_arb_leg_amount(SimpleNamespace(capital_current=1_000.0))
+
+    assert amount == 20.0
+
+
+def test_place_arb_order_caps_each_leg_at_half_capital() -> None:
+    config = BTCAutoConfig.from_mapping({"sizing": {"fixed_amount_usdc": 100.0, "max_single_bet_usdc": 100.0}})
+    executor = BTCExecutor(config=config, trades_table=_FakeTradesTable())
+
+    amount = executor._compute_arb_leg_amount(SimpleNamespace(capital_current=30.0))
+
+    assert amount == 15.0
+
+
+def test_place_arb_order_partial_fill_returns_available_positions(monkeypatch: pytest.MonkeyPatch) -> None:
+    executor = BTCExecutor(config=BTCAutoConfig(), trades_table=_FakeTradesTable())
+    market = _make_market()
+    opportunity = ArbOpportunity(market, 0.58, 0.42, 1.0, 0.02, 0.0)
+    no_position = Position(
+        market_id=market.market_id,
+        outcome="NO",
+        amount_usdc=1.0,
+        entry_price=0.42,
+        closes_at=market.closes_at,
+        order_id="no-1",
+        status="PENDING",
+    )
+
+    async def _single_leg(**kwargs):  # noqa: ANN003
+        if kwargs["outcome"] == "YES":
+            raise RuntimeError("yes failed")
+        return no_position
+
+    monkeypatch.setattr(executor, "_place_single_leg", _single_leg)
+
+    yes_pos, no_pos = asyncio.run(executor.place_arb_order(opportunity, SimpleNamespace(capital_current=100.0)))
+
+    assert yes_pos is None
+    assert no_pos is no_position
+
+
+def test_write_dca_state_increments_entries() -> None:
+    dca_table = _FakeDcaTable()
+    executor = BTCExecutor(config=BTCAutoConfig(), trades_table=_FakeTradesTable(), dca_table=dca_table)
+    closes_at = datetime.now(timezone.utc) + timedelta(minutes=5)
+
+    asyncio.run(executor._write_dca_state("m1", "YES", 0.30, 2.0, closes_at))
+    asyncio.run(executor._write_dca_state("m1", "YES", 0.20, 3.0, closes_at))
+
+    state = asyncio.run(executor._read_dca_state("m1", "YES"))
+    assert state is not None
+    assert int(state["entries"]) == 2
+
+
+def test_write_dca_state_updates_avg_cost() -> None:
+    dca_table = _FakeDcaTable()
+    executor = BTCExecutor(config=BTCAutoConfig(), trades_table=_FakeTradesTable(), dca_table=dca_table)
+    closes_at = datetime.now(timezone.utc) + timedelta(minutes=5)
+
+    asyncio.run(executor._write_dca_state("m1", "YES", 0.30, 2.0, closes_at))
+    asyncio.run(executor._write_dca_state("m1", "YES", 0.20, 3.0, closes_at))
+
+    state = asyncio.run(executor._read_dca_state("m1", "YES"))
+    assert state is not None
+    avg_cost = float(state["total_cost"]) / float(state["total_size"])
+    assert avg_cost == pytest.approx(0.24)
+
+
+def test_write_dca_state_sets_ttl_from_closes_at() -> None:
+    dca_table = _FakeDcaTable()
+    executor = BTCExecutor(config=BTCAutoConfig(), trades_table=_FakeTradesTable(), dca_table=dca_table)
+    closes_at = datetime.now(timezone.utc) + timedelta(minutes=5)
+
+    asyncio.run(executor._write_dca_state("m1", "YES", 0.30, 2.0, closes_at))
+
+    state = asyncio.run(executor._read_dca_state("m1", "YES"))
+    assert state is not None
+    assert int(state["ttl"]) == int(closes_at.timestamp())
+
+
+def test_read_dca_state_returns_none_on_missing() -> None:
+    executor = BTCExecutor(config=BTCAutoConfig(), trades_table=_FakeTradesTable(), dca_table=_FakeDcaTable())
+
+    assert asyncio.run(executor._read_dca_state("missing", "YES")) is None
+
+
+def test_place_dca_order_writes_state() -> None:
+    config = BTCAutoConfig.from_mapping({"sizing": {"mode": "fixed", "fixed_amount_usdc": 2.0}})
+    dca_table = _FakeDcaTable()
+    fake_clob = _FakeCLOBClient()
+    executor = BTCExecutor(
+        config=config,
+        clob_client=fake_clob,
+        order_builder=_FakeOrderBuilder(),  # type: ignore[arg-type]
+        trades_table=_FakeTradesTable(),
+        dca_table=dca_table,
+    )
+    market = _make_market()
+    market.yes_price = 0.30
+    opportunity = DCAOpportunity(
+        market=market,
+        side="YES",
+        current_price=0.30,
+        existing_entries=0,
+        current_avg_cost=0.0,
+        fee_rate=0.02,
+    )
+
+    position = asyncio.run(executor.place_dca_order(opportunity, SimpleNamespace(capital_current=100.0)))
+
+    assert position is not None
+    state = asyncio.run(executor._read_dca_state(market.market_id, "YES"))
+    assert state is not None
+    assert int(state["entries"]) == 1

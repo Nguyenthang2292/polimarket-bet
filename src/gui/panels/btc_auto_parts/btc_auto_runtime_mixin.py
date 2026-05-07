@@ -7,7 +7,7 @@ from datetime import timedelta
 from typing import TYPE_CHECKING, Any, cast
 
 from src.btc_auto import BTCAutoConfig
-from src.btc_auto.candidate_selector import TradeOpportunity
+from src.btc_auto.candidate_selector import ArbOpportunity, DCAOpportunity, Opportunity, TradeOpportunity
 from src.btc_auto.executor import Position
 from src.gui.panels.btc_auto_parts.btc_auto_constants import (
     ML_PREDICT_EVENT as _ML_PREDICT_EVENT,
@@ -316,7 +316,7 @@ class BTCAutoRuntimeMixin:
             )
             return
 
-        best: TradeOpportunity | None = await self._candidate_selector.select_best_opportunity(markets)
+        best: Opportunity | None = await self._candidate_selector.select_best_opportunity(markets)
         if best is None:
             self._emit_runtime(
                 {
@@ -325,6 +325,76 @@ class BTCAutoRuntimeMixin:
                     "candidate_count": len(markets),
                     "ccxt_errors": int(self._candidate_selector.last_ccxt_errors),
                     "symbol_signals": list(self._candidate_selector.last_symbol_signals),
+                }
+            )
+            return
+
+        if isinstance(best, ArbOpportunity):
+            positions = await self._executor.place_arb_order(best, state)
+            filled_positions = [position for position in positions if position is not None]
+            if not filled_positions:
+                self._emit_runtime(
+                    {
+                        "type": "SKIP",
+                        "message": "arb entry skipped",
+                        "candidate_count": len(markets),
+                        "skip_code": "ARB_ORDER_FAILED",
+                    }
+                )
+                return
+            tracked_position = filled_positions[0]
+            symbol_text = str(best.market.ccxt_symbol or best.market.asset_code or "")
+            position_dict = self._position_to_dict(tracked_position, symbol=symbol_text or None)
+            for extra_position in filled_positions[1:]:
+                extra_payload = self._position_to_dict(extra_position, symbol=symbol_text or None)
+                self._session_manager.append_unresolved_position(
+                    self._build_unresolved_record(extra_payload),
+                    max_queue=int(self._config.unresolved.max_queue),
+                )
+            self._session_manager.set_active_position(position_dict)
+            self._emit_runtime(
+                {
+                    "type": "ENTRY",
+                    "symbol": symbol_text,
+                    "position": position_dict,
+                    "market_id": best.market.market_id,
+                    "entry_outcome": "ARB",
+                    "entry_ratio_pct": best.combined_price * 100.0,
+                    "yes_ratio_pct": best.market.yes_ratio_pct,
+                    "strategy": "arb",
+                    "filled_legs": len(filled_positions),
+                    "expected_profit_usdc": float(best.expected_profit_usdc),
+                }
+            )
+            return
+
+        if isinstance(best, DCAOpportunity):
+            position = await self._executor.place_dca_order(best, state)
+            if position is None:
+                self._emit_runtime(
+                    {
+                        "type": "SKIP",
+                        "message": "dca entry skipped",
+                        "candidate_count": len(markets),
+                        "skip_code": "DCA_ORDER_SKIPPED",
+                    }
+                )
+                return
+            symbol_text = str(best.market.ccxt_symbol or best.market.asset_code or "")
+            position_dict = self._position_to_dict(position, symbol=symbol_text or None)
+            self._session_manager.set_active_position(position_dict)
+            self._emit_runtime(
+                {
+                    "type": "ENTRY",
+                    "symbol": symbol_text,
+                    "position": position_dict,
+                    "market_id": best.market.market_id,
+                    "entry_outcome": best.side,
+                    "entry_ratio_pct": best.current_price * 100.0,
+                    "yes_ratio_pct": best.market.yes_ratio_pct,
+                    "strategy": "dca",
+                    "existing_entries": int(best.existing_entries),
+                    "current_avg_cost": float(best.current_avg_cost),
                 }
             )
             return

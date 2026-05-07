@@ -34,7 +34,7 @@ class MarketCandidateEvent(BaseModel):
 class EnrichedSignalEvent(BaseModel):
     event_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     market_id: str
-    enrichment_status: Literal["success", "error"]
+    enrichment_status: Literal["success", "error", "failed", "degraded"]
     agreement_ratio: float | None = None
     confidence_score: float | None = None
     predicted_yes_probability: float | None = None

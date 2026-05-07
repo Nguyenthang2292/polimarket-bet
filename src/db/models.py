@@ -234,6 +234,7 @@ TABLE_DEFINITIONS: dict[str, DynamoTableDefinition] = {
             ),
         ),
     ),
+    "btc_auto_dca_state": DynamoTableDefinition(logical_name="btc_auto_dca_state"),
     "wallet_profiles": DynamoTableDefinition(
         logical_name="wallet_profiles",
         partition_key="address",

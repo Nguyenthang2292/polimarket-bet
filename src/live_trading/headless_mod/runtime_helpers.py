@@ -10,7 +10,10 @@ from src.gui.event_bus import AppEventBus
 from src.multi_agent.bootstrap import install_signal_handlers as _bootstrap_install_signal_handlers
 from src.notifications import TelegramNotifier
 
-from src.live_trading.headless_config import _resolve_fast_scan_enabled, _resolve_order_cap_from_control_config
+from src.live_trading.headless_mod.config import (
+    _resolve_fast_scan_enabled,
+    _resolve_order_cap_from_control_config,
+)
 
 logger = structlog.get_logger()
 

@@ -121,7 +121,9 @@ class BTCSizingConfig:
     mode: Literal["fixed", "kelly"] = "fixed"
     fixed_amount_usdc: float = 1.0
     kelly_fraction: float = 0.5
-    max_single_bet_usdc: float = 100.0
+    max_single_bet_usdc: float = 50.0
+    low_balance_threshold_usdc: float = 20.0
+    low_balance_fixed_usdc: float = 1.0
 
 
 @dataclass(slots=True)
@@ -191,6 +193,63 @@ class BTCVisionFilterConfig:
 
 
 @dataclass(slots=True)
+class EVGateConfig:
+    enabled: bool = True
+    min_ev_threshold: float = 0.0
+
+
+@dataclass(slots=True)
+class LongshotConfig:
+    enabled: bool = True
+    longshot_max_price: float = 0.10
+    nearcertainty_min_price: float = 0.90
+
+
+@dataclass(slots=True)
+class ArbConfig:
+    enabled: bool = True
+    max_combined_price: float = 0.97
+    min_edge_usdc: float = 0.02
+
+
+@dataclass(slots=True)
+class DCAConfig:
+    enabled: bool = True
+    entry_price_threshold: float = 0.35
+    max_entries: int = 3
+    max_avg_cost: float = 0.99
+
+
+@dataclass(slots=True)
+class BrownianGateConfig:
+    enabled: bool = True
+    min_bm_probability: float = 0.65
+    margin_of_safety: float = 0.85
+    min_btc_delta_pct: float = 0.005
+    realized_vol_window: int = 20
+    reference_vol: float = 0.12
+
+
+@dataclass(slots=True)
+class NashConfig:
+    enabled: bool = True
+    maker_zone_min: float = 0.40
+    maker_zone_max: float = 0.60
+    force_mode: str | None = None
+
+
+@dataclass(slots=True)
+class BayesianGateConfig:
+    enabled: bool = True
+    lr_market_consensus_support: float = 2.5
+    lr_market_consensus_against: float = 0.4
+    lr_volume_spike_support: float = 1.8
+    lr_volume_spike_against: float = 0.6
+    lr_rsi_alignment: float = 1.5
+    lr_rsi_divergence: float = 0.7
+
+
+@dataclass(slots=True)
 class BTCAutoConfig:
     enabled: bool = False
     signal: BTCSignalConfig = field(default_factory=BTCSignalConfig)
@@ -201,6 +260,13 @@ class BTCAutoConfig:
     unresolved: BTCUnresolvedConfig = field(default_factory=BTCUnresolvedConfig)
     ml: MLConfig = field(default_factory=MLConfig)
     vision_filter: BTCVisionFilterConfig = field(default_factory=BTCVisionFilterConfig)
+    ev_gate: EVGateConfig = field(default_factory=EVGateConfig)
+    longshot: LongshotConfig = field(default_factory=LongshotConfig)
+    arb: ArbConfig = field(default_factory=ArbConfig)
+    dca: DCAConfig = field(default_factory=DCAConfig)
+    brownian_gate: BrownianGateConfig = field(default_factory=BrownianGateConfig)
+    nash: NashConfig = field(default_factory=NashConfig)
+    bayesian_gate: BayesianGateConfig = field(default_factory=BayesianGateConfig)
 
     @classmethod
     def from_mapping(cls, raw: dict[str, Any] | None) -> "BTCAutoConfig":
@@ -213,6 +279,13 @@ class BTCAutoConfig:
         unresolved_raw = _as_mapping(payload.get("unresolved"))
         ml_raw = _as_mapping(payload.get("ml"))
         vision_filter_raw = _as_mapping(payload.get("vision_filter"))
+        ev_gate_raw = _as_mapping(payload.get("ev_gate"))
+        longshot_raw = _as_mapping(payload.get("longshot"))
+        arb_raw = _as_mapping(payload.get("arb"))
+        dca_raw = _as_mapping(payload.get("dca"))
+        brownian_gate_raw = _as_mapping(payload.get("brownian_gate"))
+        nash_raw = _as_mapping(payload.get("nash"))
+        bayesian_gate_raw = _as_mapping(payload.get("bayesian_gate"))
 
         profile = str(signal_raw.get("preset_profile", "momentum")).strip().lower() or "momentum"
         if profile not in PRESET_WEIGHTS and profile != "custom":
@@ -276,7 +349,9 @@ class BTCAutoConfig:
             mode=sizing_mode,
             fixed_amount_usdc=max(1.0, _coerce_float(sizing_raw.get("fixed_amount_usdc"), 1.0)),
             kelly_fraction=max(0.0, min(1.0, _coerce_float(sizing_raw.get("kelly_fraction"), 0.5))),
-            max_single_bet_usdc=max(1.0, _coerce_float(sizing_raw.get("max_single_bet_usdc"), 100.0)),
+            max_single_bet_usdc=max(1.0, _coerce_float(sizing_raw.get("max_single_bet_usdc"), 50.0)),
+            low_balance_threshold_usdc=max(0.0, _coerce_float(sizing_raw.get("low_balance_threshold_usdc"), 20.0)),
+            low_balance_fixed_usdc=max(1.0, _coerce_float(sizing_raw.get("low_balance_fixed_usdc"), 1.0)),
         )
         session = BTCSessionConfig(
             tp_pct=max(0.1, _coerce_float(session_raw.get("tp_pct"), 30.0)),
@@ -347,6 +422,84 @@ class BTCAutoConfig:
             or "runtime/btc_auto/vision",
             keep_latest_only=_coerce_bool(vision_filter_raw.get("keep_latest_only", True), True),
         )
+        ev_gate = EVGateConfig(
+            enabled=_coerce_bool(ev_gate_raw.get("enabled", True), True),
+            min_ev_threshold=max(0.0, _coerce_float(ev_gate_raw.get("min_ev_threshold"), 0.0)),
+        )
+        longshot = LongshotConfig(
+            enabled=_coerce_bool(longshot_raw.get("enabled", True), True),
+            longshot_max_price=max(0.0, min(1.0, _coerce_float(longshot_raw.get("longshot_max_price"), 0.10))),
+            nearcertainty_min_price=max(
+                0.0,
+                min(1.0, _coerce_float(longshot_raw.get("nearcertainty_min_price"), 0.90)),
+            ),
+        )
+        arb = ArbConfig(
+            enabled=_coerce_bool(arb_raw.get("enabled", True), True),
+            max_combined_price=max(
+                0.0,
+                min(1.0, _coerce_float(arb_raw.get("max_combined_price"), 0.97)),
+            ),
+            min_edge_usdc=max(0.0, _coerce_float(arb_raw.get("min_edge_usdc"), 0.02)),
+        )
+        dca = DCAConfig(
+            enabled=_coerce_bool(dca_raw.get("enabled", True), True),
+            entry_price_threshold=max(
+                0.0,
+                min(1.0, _coerce_float(dca_raw.get("entry_price_threshold"), 0.35)),
+            ),
+            max_entries=max(1, _coerce_int(dca_raw.get("max_entries"), 3)),
+            max_avg_cost=max(0.0, min(1.0, _coerce_float(dca_raw.get("max_avg_cost"), 0.99))),
+        )
+        brownian_gate = BrownianGateConfig(
+            enabled=_coerce_bool(brownian_gate_raw.get("enabled", True), True),
+            min_bm_probability=max(
+                0.0,
+                min(1.0, _coerce_float(brownian_gate_raw.get("min_bm_probability"), 0.65)),
+            ),
+            margin_of_safety=max(
+                0.0,
+                min(1.0, _coerce_float(brownian_gate_raw.get("margin_of_safety"), 0.85)),
+            ),
+            min_btc_delta_pct=max(
+                0.0,
+                _coerce_float(brownian_gate_raw.get("min_btc_delta_pct"), 0.005),
+            ),
+            realized_vol_window=max(2, _coerce_int(brownian_gate_raw.get("realized_vol_window"), 20)),
+            reference_vol=max(0.0001, _coerce_float(brownian_gate_raw.get("reference_vol"), 0.12)),
+        )
+        nash_force_mode = str(nash_raw.get("force_mode", "")).strip().lower()
+        if nash_force_mode not in {"limit_gtc", "market_like_fok"}:
+            nash_force_mode = ""
+        nash = NashConfig(
+            enabled=_coerce_bool(nash_raw.get("enabled", True), True),
+            maker_zone_min=max(0.0, min(1.0, _coerce_float(nash_raw.get("maker_zone_min"), 0.40))),
+            maker_zone_max=max(0.0, min(1.0, _coerce_float(nash_raw.get("maker_zone_max"), 0.60))),
+            force_mode=nash_force_mode or None,
+        )
+        if nash.maker_zone_min > nash.maker_zone_max:
+            nash.maker_zone_min, nash.maker_zone_max = nash.maker_zone_max, nash.maker_zone_min
+        bayesian_gate = BayesianGateConfig(
+            enabled=_coerce_bool(bayesian_gate_raw.get("enabled", True), True),
+            lr_market_consensus_support=max(
+                0.01,
+                _coerce_float(bayesian_gate_raw.get("lr_market_consensus_support"), 2.5),
+            ),
+            lr_market_consensus_against=max(
+                0.01,
+                _coerce_float(bayesian_gate_raw.get("lr_market_consensus_against"), 0.4),
+            ),
+            lr_volume_spike_support=max(
+                0.01,
+                _coerce_float(bayesian_gate_raw.get("lr_volume_spike_support"), 1.8),
+            ),
+            lr_volume_spike_against=max(
+                0.01,
+                _coerce_float(bayesian_gate_raw.get("lr_volume_spike_against"), 0.6),
+            ),
+            lr_rsi_alignment=max(0.01, _coerce_float(bayesian_gate_raw.get("lr_rsi_alignment"), 1.5)),
+            lr_rsi_divergence=max(0.01, _coerce_float(bayesian_gate_raw.get("lr_rsi_divergence"), 0.7)),
+        )
         return cls(
             enabled=bool(payload.get("enabled", False)),
             signal=signal,
@@ -357,6 +510,13 @@ class BTCAutoConfig:
             unresolved=unresolved,
             ml=ml,
             vision_filter=vision_filter,
+            ev_gate=ev_gate,
+            longshot=longshot,
+            arb=arb,
+            dca=dca,
+            brownian_gate=brownian_gate,
+            nash=nash,
+            bayesian_gate=bayesian_gate,
         )
 
     def as_dict(self) -> dict[str, Any]:
@@ -392,6 +552,8 @@ class BTCAutoConfig:
                 "fixed_amount_usdc": self.sizing.fixed_amount_usdc,
                 "kelly_fraction": self.sizing.kelly_fraction,
                 "max_single_bet_usdc": self.sizing.max_single_bet_usdc,
+                "low_balance_threshold_usdc": self.sizing.low_balance_threshold_usdc,
+                "low_balance_fixed_usdc": self.sizing.low_balance_fixed_usdc,
             },
             "session": {
                 "tp_pct": self.session.tp_pct,
@@ -435,6 +597,49 @@ class BTCAutoConfig:
                 "image_dir": self.vision_filter.image_dir,
                 "keep_latest_only": self.vision_filter.keep_latest_only,
             },
+            "ev_gate": {
+                "enabled": self.ev_gate.enabled,
+                "min_ev_threshold": self.ev_gate.min_ev_threshold,
+            },
+            "longshot": {
+                "enabled": self.longshot.enabled,
+                "longshot_max_price": self.longshot.longshot_max_price,
+                "nearcertainty_min_price": self.longshot.nearcertainty_min_price,
+            },
+            "arb": {
+                "enabled": self.arb.enabled,
+                "max_combined_price": self.arb.max_combined_price,
+                "min_edge_usdc": self.arb.min_edge_usdc,
+            },
+            "dca": {
+                "enabled": self.dca.enabled,
+                "entry_price_threshold": self.dca.entry_price_threshold,
+                "max_entries": self.dca.max_entries,
+                "max_avg_cost": self.dca.max_avg_cost,
+            },
+            "brownian_gate": {
+                "enabled": self.brownian_gate.enabled,
+                "min_bm_probability": self.brownian_gate.min_bm_probability,
+                "margin_of_safety": self.brownian_gate.margin_of_safety,
+                "min_btc_delta_pct": self.brownian_gate.min_btc_delta_pct,
+                "realized_vol_window": self.brownian_gate.realized_vol_window,
+                "reference_vol": self.brownian_gate.reference_vol,
+            },
+            "nash": {
+                "enabled": self.nash.enabled,
+                "maker_zone_min": self.nash.maker_zone_min,
+                "maker_zone_max": self.nash.maker_zone_max,
+                "force_mode": self.nash.force_mode,
+            },
+            "bayesian_gate": {
+                "enabled": self.bayesian_gate.enabled,
+                "lr_market_consensus_support": self.bayesian_gate.lr_market_consensus_support,
+                "lr_market_consensus_against": self.bayesian_gate.lr_market_consensus_against,
+                "lr_volume_spike_support": self.bayesian_gate.lr_volume_spike_support,
+                "lr_volume_spike_against": self.bayesian_gate.lr_volume_spike_against,
+                "lr_rsi_alignment": self.bayesian_gate.lr_rsi_alignment,
+                "lr_rsi_divergence": self.bayesian_gate.lr_rsi_divergence,
+            },
         }
 
 
@@ -442,5 +647,5 @@ class BTCAutoConfig:
 class SignalResult:
     direction: Literal["UP", "DOWN", "NEUTRAL"]
     score: int
-    breakdown: dict[str, float]
+    breakdown: dict[str, Any]
     timestamp: datetime

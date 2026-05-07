@@ -415,7 +415,14 @@ class LiveTradingRuntime:
             )
 
         if successful_signals:
-            return self._dedup_signals(successful_signals)
+            winner = self._dedup_signals(successful_signals)
+            logger.info(
+                "live.signal_source_selected",
+                market_id=candidate.market_id,
+                source=winner.enrichment_source,
+                candidate_count=len(successful_signals),
+            )
+            return winner
 
         raise RuntimeError("; ".join(failures) or "all enrichment sources failed")
 
@@ -813,6 +820,11 @@ class LiveTradingRuntime:
             try:
                 signal = await self._enrich_candidate(candidate)
             except Exception as exc:
+                failure_detail = str(exc)
+                if failure_detail.startswith("primary: "):
+                    failure_detail = failure_detail[len("primary: ") :]
+                if failure_detail in {"success", "error"}:
+                    failure_detail = f"status={failure_detail}"
                 logger.error("live.enrichment_failed", market_id=candidate.market_id, error=str(exc))
                 self._publish_live_signal_event(
                     decision=TradeDecisionEvent(
@@ -820,7 +832,7 @@ class LiveTradingRuntime:
                         action="SKIP",
                         profile=profile.name,
                         sizing_mode=_setting_value(settings.sizing_mode),
-                        reasons=["enrichment failed"],
+                        reasons=[f"enrichment failed: {failure_detail}"],
                     ),
                     result=ExecutionResultEvent(
                         market_id=candidate.market_id,
@@ -828,7 +840,7 @@ class LiveTradingRuntime:
                         error_message=str(exc),
                     ),
                     signal=None,
-                    phase="ERROR",
+                    phase="SKIP",
                     summary=str(exc),
                 )
                 continue
@@ -1020,7 +1032,7 @@ class LiveTradingRuntime:
 
     def _provider_circuit_snapshot(self) -> dict[str, dict[str, Any]]:
         snapshot: dict[str, dict[str, Any]] = {}
-        for provider in ("grok", "gemini"):
+        for provider in ("grok", "gemini", "twitter", "reddit", "comprehend"):
             state = self._provider_circuit.get(provider) if self._provider_circuit is not None else None  # type: ignore[arg-type]
             if state is None:
                 snapshot[provider] = {"open": False}

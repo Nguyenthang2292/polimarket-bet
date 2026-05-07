@@ -1,9 +1,8 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from email.utils import parsedate_to_datetime
-from xml.etree import ElementTree as ET
 
+import feedparser
 import httpx
 import structlog
 
@@ -33,7 +32,10 @@ class RSSFeedClient:
         self.timeout = max(float(timeout), 1.0)
         self.max_age_hours = max(float(max_age_hours), 0.0)
         self.provider_circuit = provider_circuit
-        self._client = httpx.AsyncClient(timeout=self.timeout, headers={"User-Agent": "polymarket-sentiment-bot/1.0"})
+        self._client = httpx.AsyncClient(
+            timeout=self.timeout,
+            headers={"User-Agent": "polymarket-sentiment-bot/1.0"},
+        )
 
     async def astart(self) -> None:
         return None
@@ -51,47 +53,44 @@ class RSSFeedClient:
         now = datetime.now(timezone.utc)
         keywords = [token for token in _tokenize_query(query_text) if token]
 
-        for feed in self.feeds:
+        for feed_url in self.feeds:
             try:
-                response = await self._client.get(feed)
+                response = await self._client.get(feed_url)
                 response.raise_for_status()
-                root = ET.fromstring(response.text)
+                # feedparser handles RSS 1/2, Atom, and malformed XML gracefully
+                parsed = feedparser.parse(response.text)
             except Exception as exc:
-                logger.warning("sentiment.rss_feed_failed", feed=feed, error=str(exc))
+                logger.warning("sentiment.rss_feed_failed", feed=feed_url, error=str(exc))
                 continue
 
-            items = list(root.findall(".//item"))[: self.max_items_per_feed]
-            for item in items:
-                title = _safe_text(item, "title")
-                summary = _safe_text(item, "description")
+            for entry in parsed.entries[: self.max_items_per_feed]:
+                title = str(getattr(entry, "title", "") or "").strip()
+                summary = str(getattr(entry, "summary", "") or "").strip()
                 text = " \n".join(part for part in (title, summary) if part).strip()
                 if not text:
                     continue
-                if keywords and not any(keyword in text.lower() for keyword in keywords):
+
+                # keyword relevance filter
+                if keywords and not any(kw in text.lower() for kw in keywords):
                     continue
-                pub_date = _safe_text(item, "pubDate")
-                if self.max_age_hours > 0 and pub_date:
-                    try:
-                        published = parsedate_to_datetime(pub_date)
-                        if published.tzinfo is None:
-                            published = published.replace(tzinfo=timezone.utc)
-                        age_hours = (now - published.astimezone(timezone.utc)).total_seconds() / 3600.0
-                        if age_hours > self.max_age_hours:
-                            continue
-                    except Exception:
-                        pass
+
+                # freshness filter using feedparser's parsed_time struct
+                if self.max_age_hours > 0:
+                    published_parsed = getattr(entry, "published_parsed", None)
+                    if published_parsed is not None:
+                        try:
+                            published = datetime(*published_parsed[:6], tzinfo=timezone.utc)
+                            age_hours = (now - published).total_seconds() / 3600.0
+                            if age_hours > self.max_age_hours:
+                                continue
+                        except Exception:
+                            pass  # malformed date → include item (safe default)
+
                 results.append(text)
                 if len(results) >= limit:
                     return results[:limit]
 
         return results[:limit]
-
-
-def _safe_text(item: ET.Element, tag: str) -> str:
-    node = item.find(tag)
-    if node is None or node.text is None:
-        return ""
-    return node.text.strip()
 
 
 def _tokenize_query(query: str) -> list[str]:

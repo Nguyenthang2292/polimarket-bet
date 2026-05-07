@@ -4,7 +4,7 @@ from typing import cast
 
 import structlog
 
-from src.live_trading.headless_config import (
+from src.live_trading.headless_mod.config import (
     _float_env,
     _int_env,
     _resolve_cookie_path,
@@ -156,6 +156,7 @@ def _build_sentiment_service():
     from src.enrichment.provider_breaker_instances import build_circuit_breaker
     from src.enrichment.gemini_text_client import GeminiTextClient
     from src.enrichment.gemini_web_client import GeminiWebClient
+    from src.enrichment.rotating_gemini_client import RotatingGeminiClient
     from src.enrichment.web_session_manager import WebSessionManager
     from src.sentiment.comprehend_client import ComprehendClient
     from src.sentiment.reddit_api_client import RedditAPIClient
@@ -186,9 +187,16 @@ def _build_sentiment_service():
             response_timeout_sec=_float_env("WEB_CLIENT_TIMEOUT_SEC", 90.0),
         )
     else:
-        gemini_client = GeminiTextClient(
-            api_key=gemini_key_string,
-            model=str(settings.gemini_text_model),
+        gemini_client = (
+            RotatingGeminiClient.from_key_string(
+                gemini_key_string,
+                model=str(settings.gemini_text_model),
+            )
+            if "," in gemini_key_string
+            else GeminiTextClient(
+                api_key=gemini_key_string,
+                model=str(settings.gemini_text_model),
+            )
         )
 
     provider_circuit = build_circuit_breaker() if settings.provider_circuit_enabled else None
@@ -217,7 +225,7 @@ def _build_sentiment_service():
         max_texts_total=getattr(settings, "sentiment_max_texts_total", 40),
     )
     comprehend_client = ComprehendClient(
-        region=str(getattr(settings, "aws_region", "ap-southeast-1")),
+        region=str(getattr(settings, "aws_region", "us-west-2")),
         language_code=str(getattr(settings, "comprehend_language_code", "en")),
         provider_circuit=provider_circuit,
     )

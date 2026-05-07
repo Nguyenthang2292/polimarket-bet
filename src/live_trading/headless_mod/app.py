@@ -15,12 +15,16 @@ from src.live_trading.headless_mod.builders import (
     _build_enrichment_service,
     _build_sentiment_service,
     _build_open_orders_fetcher,
+    _resolve_polymarket_l2_auth_address,
 )
 from src.live_trading.headless_mod.commands import (
     _build_live_command_handlers,
     _maybe_set_live_bot_commands,
 )
 from src.live_trading.headless_mod.config import (
+    _REQUIRED_KEYS,
+    _resolve_fast_scan_enabled,
+    _resolve_gemini_key_string,
     _resolve_scan_interval,
     _resolve_take_profit_runtime_config,
     _resolve_telegram_chat_id,

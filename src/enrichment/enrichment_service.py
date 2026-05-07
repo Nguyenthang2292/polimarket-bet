@@ -296,7 +296,7 @@ class EnrichmentService:
     def _non_clean_reason(enriched: EnrichedSignalEvent) -> str | None:
         if EnrichmentService._is_cacheable_signal(enriched):
             return None
-        if enriched.enrichment_status == "error":
+        if enriched.enrichment_status in {"error", "failed", "degraded"}:
             return "error_status"
         if enriched.degraded:
             return "degraded"

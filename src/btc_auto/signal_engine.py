@@ -68,6 +68,7 @@ class BTCSignalEngine:
         self._feature_builder = _FeatureBuilder(config.ml.sequence_length) if _FeatureBuilder is not None else None
         self._latest_feature_vector: Any | None = None
         self._latest_ml_result: Any | None = None
+        self._latest_candles: list[list[float]] = []
 
     def update_weights(self, weights: dict[str, float]) -> None:
         merged: dict[IndicatorKey, float] = self._weights.copy()
@@ -84,6 +85,7 @@ class BTCSignalEngine:
 
     async def get_signal(self) -> SignalResult:
         candles = await self._fetch_ohlcv()
+        self._latest_candles = [list(row) for row in candles]
         return self.get_signal_from_candles(candles)
 
     def get_signal_from_candles(self, candles: list[list[float]]) -> SignalResult:
@@ -194,6 +196,9 @@ class BTCSignalEngine:
 
     def latest_ml_result(self) -> Any | None:
         return self._latest_ml_result
+
+    def latest_candles(self) -> list[list[float]]:
+        return [list(row) for row in self._latest_candles]
 
     def on_trade_result(self, won: bool, signal_direction: str) -> None:
         if self._ml_signal_engine is None or self._latest_feature_vector is None:

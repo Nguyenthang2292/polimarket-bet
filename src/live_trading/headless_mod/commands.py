@@ -4,7 +4,7 @@ from typing import Any
 
 import structlog
 
-from src.live_trading.headless_config import (
+from src.live_trading.headless_mod.config import (
     _coerce_bool,
     _load_control_config_payload,
     _normalize_float,

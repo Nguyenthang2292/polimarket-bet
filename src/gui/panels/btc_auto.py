@@ -219,6 +219,9 @@ class BTCAutoPanel(BTCAutoUIMixin, BTCAutoRuntimeMixin, BTCAutoTPMixin, BTCAutoM
         return CandidateSelector(
             config=self._config,
             signal_engine_factory=lambda symbol: self._make_signal_engine(symbol),
+            gamma_base_url="https://gamma-api.polymarket.com",
+            clob_base_url=settings.polymarket_host,
+            table_prefix=settings.dynamodb_table_prefix,
         )
 
     def _build_vision_filter(self, config: BTCAutoConfig) -> VisionOrderFilter:

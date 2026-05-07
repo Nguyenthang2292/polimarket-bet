@@ -32,6 +32,10 @@ class Market:
     no_token: str | None = None
     asset_code: str | None = None
     ccxt_symbol: str | None = None
+    condition_id: str | None = None
+    minimum_order_size: float | None = None
+    minimum_tick_size: float | None = None
+    neg_risk: bool = False
 
 
 class BTCMarketFinder:
@@ -214,6 +218,7 @@ class BTCMarketFinder:
         no_price = min(max(1.0 - yes_price, 0.0), 1.0)
         return {
             "id": market.market_id,
+            "conditionId": market.condition_id,
             "question": market.question,
             "endDate": market.closes_at.isoformat(),
             "liquidity": market.liquidity,
@@ -291,6 +296,14 @@ class BTCMarketFinder:
             no_token=no_token,
             asset_code=asset_code,
             ccxt_symbol=ccxt_symbol,
+            condition_id=str(payload.get("conditionId") or payload.get("condition_id") or "").strip() or None,
+            minimum_order_size=self._optional_positive_float(
+                payload.get("minimum_order_size", payload.get("minimumOrderSize"))
+            ),
+            minimum_tick_size=self._optional_positive_float(
+                payload.get("minimum_tick_size", payload.get("minimumTickSize"))
+            ),
+            neg_risk=bool(payload.get("negRisk") or payload.get("neg_risk") or False),
         )
 
     def _is_supported_up_down_market(self, text: str) -> bool:
@@ -378,3 +391,11 @@ class BTCMarketFinder:
             return float(value)
         except (TypeError, ValueError):
             return float(default)
+
+    @staticmethod
+    def _optional_positive_float(value: Any) -> float | None:
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            return None
+        return number if number > 0.0 else None

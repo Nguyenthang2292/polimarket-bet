@@ -54,6 +54,17 @@ class SentimentSignalExtractor:
 
         sentiment_results = await asyncio.to_thread(self.comprehend_client.analyze_sentiment_batch, raw_texts)
         aggregated = self.comprehend_client.aggregate(sentiment_results, market_side="YES")
+        if not sentiment_results:
+            return SentimentSignalResult(
+                predicted_yes_probability=None,
+                confidence_score=None,
+                bullish_ratio=aggregated.bullish_ratio,
+                source_count=aggregated.source_count,
+                enrichment_status="failed",
+                fallback_used=True,
+                reasoning="comprehend returned no sentiment results",
+                raw_analysis=None,
+            )
         prompt = self._build_prompt(market_question, implied_prob_yes, raw_texts, aggregated)
 
         try:

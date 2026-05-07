@@ -48,6 +48,22 @@ def test_score_normalization_range_0_100(monkeypatch) -> None:
     assert 0 <= result.score <= 100
 
 
+def test_get_signal_exposes_latest_candles(monkeypatch) -> None:
+    config = BTCAutoConfig()
+    engine = BTCSignalEngine(config=config, exchange_factory=lambda _name: None)
+    candles = _fake_candles()
+
+    async def _fake_fetch() -> list[list[float]]:
+        return candles
+
+    monkeypatch.setattr(engine, "_fetch_ohlcv", _fake_fetch)
+
+    asyncio.run(engine.get_signal())
+
+    assert engine.latest_candles() == candles
+    assert engine.latest_candles() is not candles
+
+
 def test_direction_mapping_up_down_neutral(monkeypatch) -> None:
     config = BTCAutoConfig.from_mapping({"signal": {"score_threshold": 65}})
     engine = BTCSignalEngine(config=config, exchange_factory=lambda _name: None)

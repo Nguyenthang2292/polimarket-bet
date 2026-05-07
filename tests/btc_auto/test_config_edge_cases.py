@@ -159,6 +159,89 @@ def test_as_dict_exposes_unresolved_legacy_keys_and_weight_percentages() -> None
     assert pytest.approx(sum(payload["signal"]["weights"].values()), rel=1e-6) == 100.0
 
 
+def test_arb_config_default_values() -> None:
+    cfg = BTCAutoConfig.from_mapping({})
+
+    assert cfg.arb.enabled is True
+    assert cfg.arb.max_combined_price == 0.97
+    assert cfg.arb.min_edge_usdc == 0.02
+
+
+def test_arb_config_clamps_combined_price() -> None:
+    cfg = BTCAutoConfig.from_mapping({"arb": {"max_combined_price": 3.0, "min_edge_usdc": -1.0}})
+
+    assert cfg.arb.max_combined_price == 1.0
+    assert cfg.arb.min_edge_usdc == 0.0
+
+
+def test_dca_config_default_values() -> None:
+    cfg = BTCAutoConfig.from_mapping({})
+
+    assert cfg.dca.enabled is True
+    assert cfg.dca.entry_price_threshold == 0.35
+    assert cfg.dca.max_entries == 3
+    assert cfg.dca.max_avg_cost == 0.99
+
+
+def test_dca_config_clamps_entry_threshold() -> None:
+    cfg = BTCAutoConfig.from_mapping(
+        {"dca": {"entry_price_threshold": -0.5, "max_entries": 0, "max_avg_cost": 2.0}}
+    )
+
+    assert cfg.dca.entry_price_threshold == 0.0
+    assert cfg.dca.max_entries == 1
+    assert cfg.dca.max_avg_cost == 1.0
+
+
+def test_arb_dca_config_round_trip_as_dict() -> None:
+    original = BTCAutoConfig.from_mapping(
+        {
+            "arb": {"enabled": False, "max_combined_price": 0.96, "min_edge_usdc": 0.03},
+            "dca": {"enabled": False, "entry_price_threshold": 0.25, "max_entries": 2, "max_avg_cost": 0.80},
+        }
+    )
+    reloaded = BTCAutoConfig.from_mapping(original.as_dict())
+
+    assert reloaded.arb.enabled is False
+    assert reloaded.arb.max_combined_price == 0.96
+    assert reloaded.arb.min_edge_usdc == 0.03
+    assert reloaded.dca.enabled is False
+    assert reloaded.dca.entry_price_threshold == 0.25
+    assert reloaded.dca.max_entries == 2
+    assert reloaded.dca.max_avg_cost == 0.80
+
+
+def test_brownian_gate_config_default_values() -> None:
+    cfg = BTCAutoConfig.from_mapping({})
+
+    assert cfg.brownian_gate.enabled is True
+    assert cfg.brownian_gate.min_bm_probability == 0.65
+    assert cfg.brownian_gate.margin_of_safety == 0.85
+    assert cfg.brownian_gate.min_btc_delta_pct == 0.005
+    assert cfg.brownian_gate.realized_vol_window == 20
+    assert cfg.brownian_gate.reference_vol == 0.12
+
+
+def test_brownian_gate_config_clamps_values() -> None:
+    cfg = BTCAutoConfig.from_mapping(
+        {
+            "brownian_gate": {
+                "min_bm_probability": 3.0,
+                "margin_of_safety": -1.0,
+                "min_btc_delta_pct": -0.1,
+                "realized_vol_window": 1,
+                "reference_vol": 0.0,
+            }
+        }
+    )
+
+    assert cfg.brownian_gate.min_bm_probability == 1.0
+    assert cfg.brownian_gate.margin_of_safety == 0.0
+    assert cfg.brownian_gate.min_btc_delta_pct == 0.0
+    assert cfg.brownian_gate.realized_vol_window == 2
+    assert cfg.brownian_gate.reference_vol == 0.0001
+
+
 _Key = TypeVar("_Key")
 
 

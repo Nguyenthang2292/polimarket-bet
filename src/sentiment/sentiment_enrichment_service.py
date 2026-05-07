@@ -73,9 +73,13 @@ class SentimentEnrichmentService:
         if result.source_count > 0:
             source_quality = min(result.source_count / 20.0, 1.0)
         if result.enrichment_status != "success" or result.predicted_yes_probability is None or result.confidence_score is None:
+            # "degraded": có data từ fallback sources (Reddit+RSS) nhưng thiếu Twitter hoặc
+            #             Gemini/Comprehend partial fail — signal có thể vẫn có giá trị
+            # "failed": không thu thập được data nào (0 sources), signal hoàn toàn vô dụng
+            effective_status = "degraded" if gathered.fallback_used and result.source_count > 0 else "failed"
             return EnrichedSignalEvent(
                 market_id=market_id,
-                enrichment_status="error",
+                enrichment_status=effective_status,
                 enrichment_source="sentiment",
                 agreement_ratio=result.bullish_ratio,
                 confidence_score=None,
@@ -127,7 +131,7 @@ class SentimentEnrichmentService:
     def _make_error_event(self, market_id: str, *, reason: str) -> EnrichedSignalEvent:
         return EnrichedSignalEvent(
             market_id=market_id,
-            enrichment_status="error",
+            enrichment_status="failed",
             enrichment_source="sentiment",
             agreement_ratio=None,
             confidence_score=None,
