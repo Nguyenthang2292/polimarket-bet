@@ -7,7 +7,13 @@ from datetime import timedelta
 from typing import TYPE_CHECKING, Any, cast
 
 from src.btc_auto import BTCAutoConfig
-from src.btc_auto.candidate_selector import ArbOpportunity, DCAOpportunity, Opportunity, TradeOpportunity
+from src.btc_auto.candidate_selector import (
+    ArbOpportunity,
+    DCAOpportunity,
+    Opportunity,
+    StrategyOpportunity,
+    TradeOpportunity,
+)
 from src.btc_auto.executor import Position
 from src.gui.panels.btc_auto_parts.btc_auto_constants import (
     ML_PREDICT_EVENT as _ML_PREDICT_EVENT,
@@ -282,6 +288,14 @@ class BTCAutoRuntimeMixin:
                     return
                 reason = self._session_manager.on_trade_result(pnl)
                 self._signal_engine.on_trade_result(won=float(pnl) >= 0.0, signal_direction=position.outcome)
+                pnl_recorder = getattr(self._candidate_selector, "record_realized_pnl", None)
+                if callable(pnl_recorder):
+                    pnl_recorder(
+                        market_id=str(state.active_position.get("market_id") or position.market_id),
+                        condition_id=str(state.active_position.get("condition_id") or ""),
+                        strategy=str(state.active_position.get("strategy") or ""),
+                        pnl_usdc=float(pnl),
+                    )
                 self._ml_live_trade_count += 1
                 self._bus.publish(
                     _ML_UPDATED_EVENT,
@@ -332,6 +346,9 @@ class BTCAutoRuntimeMixin:
         if isinstance(best, ArbOpportunity):
             positions = await self._executor.place_arb_order(best, state)
             filled_positions = [position for position in positions if position is not None]
+            arb_recorder = getattr(self._candidate_selector, "record_arb_fills", None)
+            if callable(arb_recorder):
+                arb_recorder(best, filled_positions)
             if not filled_positions:
                 self._emit_runtime(
                     {
@@ -345,8 +362,12 @@ class BTCAutoRuntimeMixin:
             tracked_position = filled_positions[0]
             symbol_text = str(best.market.ccxt_symbol or best.market.asset_code or "")
             position_dict = self._position_to_dict(tracked_position, symbol=symbol_text or None)
+            position_dict["strategy"] = "parallax_arb"
+            position_dict["condition_id"] = str(getattr(best.market, "condition_id", "") or "")
             for extra_position in filled_positions[1:]:
                 extra_payload = self._position_to_dict(extra_position, symbol=symbol_text or None)
+                extra_payload["strategy"] = "parallax_arb"
+                extra_payload["condition_id"] = str(getattr(best.market, "condition_id", "") or "")
                 self._session_manager.append_unresolved_position(
                     self._build_unresolved_record(extra_payload),
                     max_queue=int(self._config.unresolved.max_queue),
@@ -382,6 +403,8 @@ class BTCAutoRuntimeMixin:
                 return
             symbol_text = str(best.market.ccxt_symbol or best.market.asset_code or "")
             position_dict = self._position_to_dict(position, symbol=symbol_text or None)
+            position_dict["strategy"] = "dca"
+            position_dict["condition_id"] = str(getattr(best.market, "condition_id", "") or "")
             self._session_manager.set_active_position(position_dict)
             self._emit_runtime(
                 {
@@ -395,6 +418,47 @@ class BTCAutoRuntimeMixin:
                     "strategy": "dca",
                     "existing_entries": int(best.existing_entries),
                     "current_avg_cost": float(best.current_avg_cost),
+                }
+            )
+            return
+
+        if isinstance(best, StrategyOpportunity):
+            position = await self._executor.place_strategy_order(best, state)
+            if position is None:
+                self._emit_runtime(
+                    {
+                        "type": "SKIP",
+                        "message": "strategy entry skipped",
+                        "candidate_count": len(markets),
+                        "skip_code": "STRATEGY_ORDER_SKIPPED",
+                        "strategy": str(best.decision.strategy),
+                        "strategy_reason": str(best.decision.reason),
+                    }
+                )
+                return
+
+            recorder = getattr(self._candidate_selector, "record_strategy_fill", None)
+            if callable(recorder):
+                recorder(best, position)
+
+            symbol_text = str(best.market.ccxt_symbol or best.market.asset_code or "")
+            position_dict = self._position_to_dict(position, symbol=symbol_text or None)
+            position_dict["strategy"] = str(best.decision.strategy)
+            position_dict["condition_id"] = str(getattr(best.market, "condition_id", "") or "")
+            self._session_manager.set_active_position(position_dict)
+            self._emit_runtime(
+                {
+                    "type": "ENTRY",
+                    "symbol": symbol_text,
+                    "position": position_dict,
+                    "market_id": best.market.market_id,
+                    "entry_outcome": str(best.decision.outcome or ""),
+                    "entry_ratio_pct": float(best.decision.price) * 100.0,
+                    "yes_ratio_pct": best.market.yes_ratio_pct,
+                    "strategy": str(best.decision.strategy),
+                    "strategy_score": int(best.decision.score),
+                    "strategy_confidence": float(best.decision.confidence),
+                    "strategy_reason": str(best.decision.reason),
                 }
             )
             return
@@ -513,6 +577,8 @@ class BTCAutoRuntimeMixin:
             )
             return
         position_dict = self._position_to_dict(entry_position, symbol=selected_symbol)
+        position_dict["strategy"] = "momentum"
+        position_dict["condition_id"] = str(getattr(market, "condition_id", "") or "")
         self._session_manager.set_active_position(position_dict)
         self._emit_runtime(
             {
@@ -553,6 +619,14 @@ class BTCAutoRuntimeMixin:
             queue_changed = True
             reason = self._session_manager.on_trade_result(pnl)
             self._signal_engine.on_trade_result(won=float(pnl) >= 0.0, signal_direction=position.outcome)
+            pnl_recorder = getattr(self._candidate_selector, "record_realized_pnl", None)
+            if callable(pnl_recorder):
+                pnl_recorder(
+                    market_id=str(position_payload.get("market_id") or position.market_id),
+                    condition_id=str(position_payload.get("condition_id") or ""),
+                    strategy=str(position_payload.get("strategy") or ""),
+                    pnl_usdc=float(pnl),
+                )
             self._ml_live_trade_count += 1
             self._bus.publish(
                 _ML_UPDATED_EVENT,

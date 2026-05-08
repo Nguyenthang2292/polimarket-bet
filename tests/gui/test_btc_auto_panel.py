@@ -288,7 +288,7 @@ class _FakeTPService:
         return True
 
 
-def _make_panel(*, proxy=None, tp_service=None):
+def _make_panel(*, proxy=None, tp_service=None, config: dict[str, Any] | None = None):
     _install_dpg_stub()
     module: Any = importlib.import_module("src.gui.panels.btc_auto")
     fake_dpg = FakeDPG()
@@ -304,7 +304,7 @@ def _make_panel(*, proxy=None, tp_service=None):
 
     with tempfile.TemporaryDirectory() as tmp:
         cfg_path = Path(tmp) / "control_config.yaml"
-        cfg_path.write_text(yaml.safe_dump({"btc_auto": {"enabled": False}}), encoding="utf-8")
+        cfg_path.write_text(yaml.safe_dump(config or {"btc_auto": {"enabled": False}}), encoding="utf-8")
         panel = module.BTCAutoPanel(
             module.AppEventBus(),
             control_config_path=cfg_path,
@@ -327,6 +327,23 @@ def test_panel_wires_market_signal_layer_into_candidate_selector() -> None:
     _, panel, _fake_dpg = _make_panel()
 
     assert panel._candidate_selector._market_signal_layer is not None
+
+
+def test_panel_wires_strategy_modules_into_candidate_selector_when_enabled() -> None:
+    _, panel, _fake_dpg = _make_panel(
+        config={
+            "btc_auto": {
+                "enabled": False,
+                "realtime_feed": {"enabled": True},
+                "pair_accumulator": {"enabled": True},
+                "smart_ape": {"enabled": True, "mode": "active"},
+            }
+        }
+    )
+
+    assert panel._candidate_selector._realtime_feed is not None
+    assert panel._candidate_selector._pair_accumulator is not None
+    assert panel._candidate_selector._smart_ape_strategy is not None
 
 
 def test_start_stop_button_state() -> None:
@@ -917,6 +934,90 @@ def test_tick_skips_when_vision_filter_rejects() -> None:
     asyncio.run(panel._tick())
 
     assert any(item.get("skip_code") == "GEMINI_DIRECTION_MISMATCH" for item in emitted)
+
+
+def test_tick_executes_strategy_opportunity_without_trade_fields() -> None:
+    from src.btc_auto.candidate_selector import StrategyOpportunity
+    from src.btc_auto.executor import Position
+    from src.btc_auto.strategies.models import StrategyDecision
+
+    _, panel, _fake_dpg = _make_panel()
+    state = panel._session_manager.get_state()
+    state.status = "RUNNING"
+    state.capital_current = 100.0
+
+    emitted: list[dict[str, object]] = []
+    panel._emit_runtime = lambda payload: emitted.append(dict(payload))
+
+    market = SimpleNamespace(
+        market_id="m-strategy",
+        yes_price=0.42,
+        no_price=0.33,
+        yes_ratio_pct=42.0,
+        closes_at=datetime.now(timezone.utc) + timedelta(minutes=5),
+        liquidity=100.0,
+        ccxt_symbol="BTC/USDT",
+        asset_code="BTC",
+    )
+    decision = StrategyDecision(
+        strategy="pair_accumulator",
+        direction="NEUTRAL",
+        outcome="NO",
+        token_id="no-token",
+        price=0.33,
+        amount_usdc=7.0,
+        score=80,
+        confidence=0.2,
+        priority=2,
+        reason="pair state",
+    )
+    opportunity = StrategyOpportunity(market=market, decision=decision, fee_rate=0.02)
+
+    class _Selector:
+        last_ccxt_errors = 0
+        last_symbol_signals: list[dict[str, object]] = []
+
+        def __init__(self) -> None:
+            self.record_calls = 0
+
+        async def select_best_opportunity(self, _markets):
+            return opportunity
+
+        def record_strategy_fill(self, _opportunity, _position) -> None:
+            self.record_calls += 1
+
+    class _Executor:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def place_strategy_order(self, _opportunity, _state):
+            self.calls += 1
+            return Position(
+                market_id="m-strategy",
+                outcome="NO",
+                amount_usdc=7.0,
+                entry_price=0.33,
+                closes_at=market.closes_at,
+                order_id="strategy-order-1",
+                status="PENDING",
+            )
+
+    selector = _Selector()
+    executor = _Executor()
+    panel._market_finder = SimpleNamespace(
+        last_cycle_stats={"gamma_markets": 1, "parsed_markets": 1, "reject_counts": {}},
+        find_symbol_candidates=lambda: asyncio.sleep(0, result=[market]),
+    )
+    panel._candidate_selector = selector
+    panel._executor = executor
+
+    asyncio.run(panel._tick())
+
+    assert executor.calls == 1
+    assert selector.record_calls == 1
+    assert state.active_position is not None
+    assert state.active_position["outcome"] == "NO"
+    assert any(item.get("type") == "ENTRY" and item.get("strategy") == "pair_accumulator" for item in emitted)
 
 
 def test_tick_uses_selected_outcome_ratio_for_down_signal_gate() -> None:

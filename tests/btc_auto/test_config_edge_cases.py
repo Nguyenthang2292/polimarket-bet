@@ -211,6 +211,40 @@ def test_arb_dca_config_round_trip_as_dict() -> None:
     assert reloaded.dca.max_avg_cost == 0.80
 
 
+def test_parallax_config_round_trip_as_dict() -> None:
+    original = BTCAutoConfig.from_mapping(
+        {
+            "parallax": {
+                "window": {
+                    "enabled": True,
+                    "market_window_seconds": 300,
+                },
+                "arb": {
+                    "enabled": True,
+                    "mode": "taker",
+                    "ladder_levels": [0.44, 0.48, 0.52],
+                },
+                "copy_trade": {
+                    "enabled": True,
+                    "targets": ["0xabc", "0xdef"],
+                    "size_mode": "mirror",
+                    "dry_run": False,
+                },
+            }
+        }
+    )
+    reloaded = BTCAutoConfig.from_mapping(original.as_dict())
+
+    assert reloaded.parallax.window.enabled is True
+    assert reloaded.parallax.arb.enabled is True
+    assert reloaded.parallax.arb.mode == "taker"
+    assert reloaded.parallax.arb.ladder_levels == [0.44, 0.48, 0.52]
+    assert reloaded.parallax.copy_trade.enabled is True
+    assert reloaded.parallax.copy_trade.targets == ("0xabc", "0xdef")
+    assert reloaded.parallax.copy_trade.size_mode == "mirror"
+    assert reloaded.parallax.copy_trade.dry_run is False
+
+
 def test_brownian_gate_config_default_values() -> None:
     cfg = BTCAutoConfig.from_mapping({})
 

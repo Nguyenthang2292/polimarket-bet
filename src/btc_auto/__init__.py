@@ -67,6 +67,18 @@ def _as_mapping(value: Any) -> dict[str, Any]:
     return {str(key): inner for key, inner in mapping.items()}
 
 
+def _coerce_float_list(value: Any, default: list[float]) -> list[float]:
+    if not isinstance(value, list):
+        return list(default)
+    result: list[float] = []
+    for item in value:
+        try:
+            result.append(float(item))
+        except (TypeError, ValueError):
+            continue
+    return result or list(default)
+
+
 def _normalize_weights(raw: dict[str, Any] | None, profile: str) -> dict[IndicatorKey, float]:
     base = PRESET_WEIGHTS.get(profile, PRESET_WEIGHTS["momentum"])
     merged: dict[IndicatorKey, float] = dict(base)
@@ -357,6 +369,128 @@ class FearGreedSignalConfig:
 
 
 @dataclass(slots=True)
+class RealtimeFeedConfig:
+    enabled: bool = False
+    ws_url: str = "wss://ws-subscriptions-clob.polymarket.com/ws/market"
+    clob_base_url: str = "https://clob.polymarket.com"
+    rest_timeout_sec: float = 2.0
+    max_reconnect_attempts: int = 3
+    stale_after_sec: float = 5.0
+    subscribe_batch_delay_ms: int = 20
+
+
+@dataclass(slots=True)
+class ParallaxWindowConfig:
+    enabled: bool = False
+    market_window_seconds: int = 300
+    fetch_before_open_sec: int = 30
+    start_after_open_sec: int = 2
+    stop_buying_before_close_sec: int = 15
+
+
+@dataclass(slots=True)
+class ParallaxArbConfig:
+    enabled: bool = False
+    mode: Literal["shadow", "taker", "ladder"] = "shadow"
+    target_edge: float = 0.02
+    max_spend_per_market_usdc: float = 25.0
+    max_taker_fill_usdc: float = 5.0
+    max_loss_per_hour_usdc: float = 100.0
+    max_inventory_imbalance_usdc: float = 10.0
+    combined_ask_stop: float = 1.02
+    ladder_levels: list[float] = field(default_factory=lambda: [0.45, 0.48, 0.50, 0.52, 0.55])
+    ladder_size_per_level_usdc: float = 1.0
+
+
+@dataclass(slots=True)
+class ParallaxCopyTradeConfig:
+    enabled: bool = False
+    targets: tuple[str, ...] = ()
+    poll_ms: int = 1000
+    dedup_cache_size: int = 5000
+    size_mode: Literal["fixed", "ratio", "mirror"] = "fixed"
+    fixed_usdc: float = 1.0
+    ratio: float = 0.10
+    max_usdc_per_trade: float = 5.0
+    max_usdc_per_market: float = 20.0
+    max_usdc_per_hour: float = 50.0
+    max_usdc_total: float = 100.0
+    max_slippage: float = 0.03
+    min_price: float = 0.02
+    max_price: float = 0.97
+    stale_ms: int = 8000
+    dry_run: bool = True
+
+
+@dataclass(slots=True)
+class ParallaxSettlementConfig:
+    enabled: bool = False
+    merge_enabled: bool = False
+    redeem_enabled: bool = False
+    merge_threshold_usdc: float = 15.0
+    redeem_delay_after_close_sec: int = 320
+
+
+@dataclass(slots=True)
+class ParallaxConfig:
+    window: ParallaxWindowConfig = field(default_factory=ParallaxWindowConfig)
+    arb: ParallaxArbConfig = field(default_factory=ParallaxArbConfig)
+    copy_trade: ParallaxCopyTradeConfig = field(default_factory=ParallaxCopyTradeConfig)
+    settlement: ParallaxSettlementConfig = field(default_factory=ParallaxSettlementConfig)
+
+
+@dataclass(slots=True)
+class PairAccumulatorConfig:
+    enabled: bool = False
+    max_pair_cost: float = 0.975
+    min_improvement: float = 0.001
+    balance_ratio_threshold: float = 1.30
+    max_position_usdc: float = 500.0
+    kill_switch_minutes: int = 15
+    trend_filter_enabled: bool = True
+
+
+@dataclass(slots=True)
+class SmartApeConfig:
+    enabled: bool = False
+    mode: Literal["shadow", "confirm", "active"] = "shadow"
+    window_minutes: int = 2
+    min_payout_ratio: float = 1.50
+    max_position_usdc: float = 200.0
+    asymmetry_cap: float = 1.50
+    require_primary_confirmation: bool = True
+
+
+@dataclass(slots=True)
+class AdaptiveOptimizerConfig:
+    enabled: bool = False
+    mode: Literal["shadow", "semi_auto", "full_auto"] = "shadow"
+    interval_seconds: float = 30.0
+    max_param_change_pct: float = 10.0
+
+
+@dataclass(slots=True)
+class HistoricalKellyConfig:
+    enabled: bool = False
+    min_sample_size: int = 10
+    lookback_trades: int = 50
+    max_size_multiplier: float = 2.0
+    min_edge: float = 0.02
+
+
+@dataclass(slots=True)
+class ResilienceConfig:
+    enabled: bool = False
+    max_order_usdc: float = 500.0
+    min_order_usdc: float = 1.0
+    max_slippage_pct: float = 2.0
+    max_position_usdc: float = 1000.0
+    circuit_failure_threshold: int = 5
+    circuit_success_threshold: int = 2
+    circuit_timeout_sec: float = 30.0
+
+
+@dataclass(slots=True)
 class MarketSignalLayerConfig:
     enabled: bool = True
     mode: Literal["shadow", "confirm", "fusion"] = "shadow"
@@ -394,6 +528,13 @@ class BTCAutoConfig:
     nash: NashConfig = field(default_factory=NashConfig)
     bayesian_gate: BayesianGateConfig = field(default_factory=BayesianGateConfig)
     market_signal_layer: MarketSignalLayerConfig = field(default_factory=MarketSignalLayerConfig)
+    realtime_feed: RealtimeFeedConfig = field(default_factory=RealtimeFeedConfig)
+    pair_accumulator: PairAccumulatorConfig = field(default_factory=PairAccumulatorConfig)
+    smart_ape: SmartApeConfig = field(default_factory=SmartApeConfig)
+    adaptive_optimizer: AdaptiveOptimizerConfig = field(default_factory=AdaptiveOptimizerConfig)
+    historical_kelly: HistoricalKellyConfig = field(default_factory=HistoricalKellyConfig)
+    resilience: ResilienceConfig = field(default_factory=ResilienceConfig)
+    parallax: ParallaxConfig = field(default_factory=ParallaxConfig)
 
     @classmethod
     def from_mapping(cls, raw: dict[str, Any] | None) -> "BTCAutoConfig":
@@ -415,6 +556,17 @@ class BTCAutoConfig:
         nash_raw = _as_mapping(payload.get("nash"))
         bayesian_gate_raw = _as_mapping(payload.get("bayesian_gate"))
         market_signal_layer_raw = _as_mapping(payload.get("market_signal_layer"))
+        realtime_feed_raw = _as_mapping(payload.get("realtime_feed"))
+        pair_accumulator_raw = _as_mapping(payload.get("pair_accumulator"))
+        smart_ape_raw = _as_mapping(payload.get("smart_ape"))
+        adaptive_optimizer_raw = _as_mapping(payload.get("adaptive_optimizer"))
+        historical_kelly_raw = _as_mapping(payload.get("historical_kelly"))
+        resilience_raw = _as_mapping(payload.get("resilience"))
+        parallax_raw = _as_mapping(payload.get("parallax"))
+        parallax_window_raw = _as_mapping(parallax_raw.get("window"))
+        parallax_arb_raw = _as_mapping(parallax_raw.get("arb"))
+        parallax_copy_trade_raw = _as_mapping(parallax_raw.get("copy_trade"))
+        parallax_settlement_raw = _as_mapping(parallax_raw.get("settlement"))
 
         profile = str(signal_raw.get("preset_profile", "momentum")).strip().lower() or "momentum"
         if profile not in PRESET_WEIGHTS and profile != "custom":
@@ -836,6 +988,145 @@ class BTCAutoConfig:
             deribit_pcr=deribit_pcr,
             fear_greed=fear_greed,
         )
+        realtime_feed = RealtimeFeedConfig(
+            enabled=_coerce_bool(realtime_feed_raw.get("enabled", False), False),
+            ws_url=str(realtime_feed_raw.get("ws_url", "wss://ws-subscriptions-clob.polymarket.com/ws/market")),
+            clob_base_url=str(realtime_feed_raw.get("clob_base_url", "https://clob.polymarket.com")).strip()
+            or "https://clob.polymarket.com",
+            rest_timeout_sec=max(0.2, _coerce_float(realtime_feed_raw.get("rest_timeout_sec"), 2.0)),
+            max_reconnect_attempts=max(1, _coerce_int(realtime_feed_raw.get("max_reconnect_attempts"), 3)),
+            stale_after_sec=max(1.0, _coerce_float(realtime_feed_raw.get("stale_after_sec"), 5.0)),
+            subscribe_batch_delay_ms=max(1, _coerce_int(realtime_feed_raw.get("subscribe_batch_delay_ms"), 20)),
+        )
+        pair_accumulator = PairAccumulatorConfig(
+            enabled=_coerce_bool(pair_accumulator_raw.get("enabled", False), False),
+            max_pair_cost=max(0.0, min(1.0, _coerce_float(pair_accumulator_raw.get("max_pair_cost"), 0.975))),
+            min_improvement=max(0.0, _coerce_float(pair_accumulator_raw.get("min_improvement"), 0.001)),
+            balance_ratio_threshold=max(1.0, _coerce_float(pair_accumulator_raw.get("balance_ratio_threshold"), 1.30)),
+            max_position_usdc=max(1.0, _coerce_float(pair_accumulator_raw.get("max_position_usdc"), 500.0)),
+            kill_switch_minutes=max(1, _coerce_int(pair_accumulator_raw.get("kill_switch_minutes"), 15)),
+            trend_filter_enabled=_coerce_bool(pair_accumulator_raw.get("trend_filter_enabled", True), True),
+        )
+        smart_ape_mode = str(smart_ape_raw.get("mode", "shadow")).strip().lower()
+        if smart_ape_mode not in {"shadow", "confirm", "active"}:
+            smart_ape_mode = "shadow"
+        smart_ape = SmartApeConfig(
+            enabled=_coerce_bool(smart_ape_raw.get("enabled", False), False),
+            mode=cast(Literal["shadow", "confirm", "active"], smart_ape_mode),
+            window_minutes=max(1, _coerce_int(smart_ape_raw.get("window_minutes"), 2)),
+            min_payout_ratio=max(1.0, _coerce_float(smart_ape_raw.get("min_payout_ratio"), 1.50)),
+            max_position_usdc=max(1.0, _coerce_float(smart_ape_raw.get("max_position_usdc"), 200.0)),
+            asymmetry_cap=max(1.0, _coerce_float(smart_ape_raw.get("asymmetry_cap"), 1.50)),
+            require_primary_confirmation=_coerce_bool(smart_ape_raw.get("require_primary_confirmation", True), True),
+        )
+        adaptive_optimizer_mode = str(adaptive_optimizer_raw.get("mode", "shadow")).strip().lower()
+        if adaptive_optimizer_mode not in {"shadow", "semi_auto", "full_auto"}:
+            adaptive_optimizer_mode = "shadow"
+        adaptive_optimizer = AdaptiveOptimizerConfig(
+            enabled=_coerce_bool(adaptive_optimizer_raw.get("enabled", False), False),
+            mode=cast(Literal["shadow", "semi_auto", "full_auto"], adaptive_optimizer_mode),
+            interval_seconds=max(5.0, _coerce_float(adaptive_optimizer_raw.get("interval_seconds"), 30.0)),
+            max_param_change_pct=max(1.0, _coerce_float(adaptive_optimizer_raw.get("max_param_change_pct"), 10.0)),
+        )
+        historical_kelly = HistoricalKellyConfig(
+            enabled=_coerce_bool(historical_kelly_raw.get("enabled", False), False),
+            min_sample_size=max(2, _coerce_int(historical_kelly_raw.get("min_sample_size"), 10)),
+            lookback_trades=max(10, _coerce_int(historical_kelly_raw.get("lookback_trades"), 50)),
+            max_size_multiplier=max(1.0, _coerce_float(historical_kelly_raw.get("max_size_multiplier"), 2.0)),
+            min_edge=max(0.0, _coerce_float(historical_kelly_raw.get("min_edge"), 0.02)),
+        )
+        resilience = ResilienceConfig(
+            enabled=_coerce_bool(resilience_raw.get("enabled", False), False),
+            max_order_usdc=max(1.0, _coerce_float(resilience_raw.get("max_order_usdc"), 500.0)),
+            min_order_usdc=max(0.0, _coerce_float(resilience_raw.get("min_order_usdc"), 1.0)),
+            max_slippage_pct=max(0.0, _coerce_float(resilience_raw.get("max_slippage_pct"), 2.0)),
+            max_position_usdc=max(1.0, _coerce_float(resilience_raw.get("max_position_usdc"), 1000.0)),
+            circuit_failure_threshold=max(1, _coerce_int(resilience_raw.get("circuit_failure_threshold"), 5)),
+            circuit_success_threshold=max(1, _coerce_int(resilience_raw.get("circuit_success_threshold"), 2)),
+            circuit_timeout_sec=max(1.0, _coerce_float(resilience_raw.get("circuit_timeout_sec"), 30.0)),
+        )
+        parallax_window = ParallaxWindowConfig(
+            enabled=_coerce_bool(parallax_window_raw.get("enabled", False), False),
+            market_window_seconds=max(60, _coerce_int(parallax_window_raw.get("market_window_seconds"), 300)),
+            fetch_before_open_sec=max(0, _coerce_int(parallax_window_raw.get("fetch_before_open_sec"), 30)),
+            start_after_open_sec=max(0, _coerce_int(parallax_window_raw.get("start_after_open_sec"), 2)),
+            stop_buying_before_close_sec=max(
+                0,
+                _coerce_int(parallax_window_raw.get("stop_buying_before_close_sec"), 15),
+            ),
+        )
+        parallax_arb_mode = str(parallax_arb_raw.get("mode", "shadow")).strip().lower()
+        if parallax_arb_mode not in {"shadow", "taker", "ladder"}:
+            parallax_arb_mode = "shadow"
+        parallax_arb = ParallaxArbConfig(
+            enabled=_coerce_bool(parallax_arb_raw.get("enabled", False), False),
+            mode=cast(Literal["shadow", "taker", "ladder"], parallax_arb_mode),
+            target_edge=max(0.0, _coerce_float(parallax_arb_raw.get("target_edge"), 0.02)),
+            max_spend_per_market_usdc=max(
+                0.0,
+                _coerce_float(parallax_arb_raw.get("max_spend_per_market_usdc"), 25.0),
+            ),
+            max_taker_fill_usdc=max(0.0, _coerce_float(parallax_arb_raw.get("max_taker_fill_usdc"), 5.0)),
+            max_loss_per_hour_usdc=max(0.0, _coerce_float(parallax_arb_raw.get("max_loss_per_hour_usdc"), 100.0)),
+            max_inventory_imbalance_usdc=max(
+                0.0,
+                _coerce_float(parallax_arb_raw.get("max_inventory_imbalance_usdc"), 10.0),
+            ),
+            combined_ask_stop=max(0.0, _coerce_float(parallax_arb_raw.get("combined_ask_stop"), 1.02)),
+            ladder_levels=_coerce_float_list(parallax_arb_raw.get("ladder_levels"), [0.45, 0.48, 0.50, 0.52, 0.55]),
+            ladder_size_per_level_usdc=max(
+                0.0,
+                _coerce_float(parallax_arb_raw.get("ladder_size_per_level_usdc"), 1.0),
+            ),
+        )
+        copy_trade_targets_raw = parallax_copy_trade_raw.get("targets")
+        copy_trade_targets = tuple(
+            str(item).strip()
+            for item in copy_trade_targets_raw
+            if str(item).strip()
+        ) if isinstance(copy_trade_targets_raw, list) else ()
+        parallax_copy_trade = ParallaxCopyTradeConfig(
+            enabled=_coerce_bool(parallax_copy_trade_raw.get("enabled", False), False),
+            targets=copy_trade_targets,
+            poll_ms=max(100, _coerce_int(parallax_copy_trade_raw.get("poll_ms"), 1000)),
+            dedup_cache_size=max(100, _coerce_int(parallax_copy_trade_raw.get("dedup_cache_size"), 5000)),
+            size_mode=cast(
+                Literal["fixed", "ratio", "mirror"],
+                str(parallax_copy_trade_raw.get("size_mode", "fixed")).strip().lower()
+                if str(parallax_copy_trade_raw.get("size_mode", "fixed")).strip().lower() in {"fixed", "ratio", "mirror"}
+                else "fixed",
+            ),
+            fixed_usdc=max(0.0, _coerce_float(parallax_copy_trade_raw.get("fixed_usdc"), 1.0)),
+            ratio=max(0.0, _coerce_float(parallax_copy_trade_raw.get("ratio"), 0.10)),
+            max_usdc_per_trade=max(0.0, _coerce_float(parallax_copy_trade_raw.get("max_usdc_per_trade"), 5.0)),
+            max_usdc_per_market=max(0.0, _coerce_float(parallax_copy_trade_raw.get("max_usdc_per_market"), 20.0)),
+            max_usdc_per_hour=max(0.0, _coerce_float(parallax_copy_trade_raw.get("max_usdc_per_hour"), 50.0)),
+            max_usdc_total=max(0.0, _coerce_float(parallax_copy_trade_raw.get("max_usdc_total"), 100.0)),
+            max_slippage=max(0.0, _coerce_float(parallax_copy_trade_raw.get("max_slippage"), 0.03)),
+            min_price=max(0.0, _coerce_float(parallax_copy_trade_raw.get("min_price"), 0.02)),
+            max_price=max(0.0, _coerce_float(parallax_copy_trade_raw.get("max_price"), 0.97)),
+            stale_ms=max(0, _coerce_int(parallax_copy_trade_raw.get("stale_ms"), 8000)),
+            dry_run=_coerce_bool(parallax_copy_trade_raw.get("dry_run", True), True),
+        )
+        parallax_settlement = ParallaxSettlementConfig(
+            enabled=_coerce_bool(parallax_settlement_raw.get("enabled", False), False),
+            merge_enabled=_coerce_bool(parallax_settlement_raw.get("merge_enabled", False), False),
+            redeem_enabled=_coerce_bool(parallax_settlement_raw.get("redeem_enabled", False), False),
+            merge_threshold_usdc=max(
+                0.0,
+                _coerce_float(parallax_settlement_raw.get("merge_threshold_usdc"), 15.0),
+            ),
+            redeem_delay_after_close_sec=max(
+                0,
+                _coerce_int(parallax_settlement_raw.get("redeem_delay_after_close_sec"), 320),
+            ),
+        )
+        parallax = ParallaxConfig(
+            window=parallax_window,
+            arb=parallax_arb,
+            copy_trade=parallax_copy_trade,
+            settlement=parallax_settlement,
+        )
         return cls(
             enabled=bool(payload.get("enabled", False)),
             signal=signal,
@@ -855,6 +1146,13 @@ class BTCAutoConfig:
             nash=nash,
             bayesian_gate=bayesian_gate,
             market_signal_layer=market_signal_layer,
+            realtime_feed=realtime_feed,
+            pair_accumulator=pair_accumulator,
+            smart_ape=smart_ape,
+            adaptive_optimizer=adaptive_optimizer,
+            historical_kelly=historical_kelly,
+            resilience=resilience,
+            parallax=parallax,
         )
 
     def as_dict(self) -> dict[str, Any]:
@@ -1076,6 +1374,102 @@ class BTCAutoConfig:
                     "extreme_fear_threshold": self.market_signal_layer.fear_greed.extreme_fear_threshold,
                     "extreme_greed_threshold": self.market_signal_layer.fear_greed.extreme_greed_threshold,
                     "min_confidence": self.market_signal_layer.fear_greed.min_confidence,
+                },
+            },
+            "realtime_feed": {
+                "enabled": self.realtime_feed.enabled,
+                "ws_url": self.realtime_feed.ws_url,
+                "clob_base_url": self.realtime_feed.clob_base_url,
+                "rest_timeout_sec": self.realtime_feed.rest_timeout_sec,
+                "max_reconnect_attempts": self.realtime_feed.max_reconnect_attempts,
+                "stale_after_sec": self.realtime_feed.stale_after_sec,
+                "subscribe_batch_delay_ms": self.realtime_feed.subscribe_batch_delay_ms,
+            },
+            "pair_accumulator": {
+                "enabled": self.pair_accumulator.enabled,
+                "max_pair_cost": self.pair_accumulator.max_pair_cost,
+                "min_improvement": self.pair_accumulator.min_improvement,
+                "balance_ratio_threshold": self.pair_accumulator.balance_ratio_threshold,
+                "max_position_usdc": self.pair_accumulator.max_position_usdc,
+                "kill_switch_minutes": self.pair_accumulator.kill_switch_minutes,
+                "trend_filter_enabled": self.pair_accumulator.trend_filter_enabled,
+            },
+            "smart_ape": {
+                "enabled": self.smart_ape.enabled,
+                "mode": self.smart_ape.mode,
+                "window_minutes": self.smart_ape.window_minutes,
+                "min_payout_ratio": self.smart_ape.min_payout_ratio,
+                "max_position_usdc": self.smart_ape.max_position_usdc,
+                "asymmetry_cap": self.smart_ape.asymmetry_cap,
+                "require_primary_confirmation": self.smart_ape.require_primary_confirmation,
+            },
+            "adaptive_optimizer": {
+                "enabled": self.adaptive_optimizer.enabled,
+                "mode": self.adaptive_optimizer.mode,
+                "interval_seconds": self.adaptive_optimizer.interval_seconds,
+                "max_param_change_pct": self.adaptive_optimizer.max_param_change_pct,
+            },
+            "historical_kelly": {
+                "enabled": self.historical_kelly.enabled,
+                "min_sample_size": self.historical_kelly.min_sample_size,
+                "lookback_trades": self.historical_kelly.lookback_trades,
+                "max_size_multiplier": self.historical_kelly.max_size_multiplier,
+                "min_edge": self.historical_kelly.min_edge,
+            },
+            "resilience": {
+                "enabled": self.resilience.enabled,
+                "max_order_usdc": self.resilience.max_order_usdc,
+                "min_order_usdc": self.resilience.min_order_usdc,
+                "max_slippage_pct": self.resilience.max_slippage_pct,
+                "max_position_usdc": self.resilience.max_position_usdc,
+                "circuit_failure_threshold": self.resilience.circuit_failure_threshold,
+                "circuit_success_threshold": self.resilience.circuit_success_threshold,
+                "circuit_timeout_sec": self.resilience.circuit_timeout_sec,
+            },
+            "parallax": {
+                "window": {
+                    "enabled": self.parallax.window.enabled,
+                    "market_window_seconds": self.parallax.window.market_window_seconds,
+                    "fetch_before_open_sec": self.parallax.window.fetch_before_open_sec,
+                    "start_after_open_sec": self.parallax.window.start_after_open_sec,
+                    "stop_buying_before_close_sec": self.parallax.window.stop_buying_before_close_sec,
+                },
+                "arb": {
+                    "enabled": self.parallax.arb.enabled,
+                    "mode": self.parallax.arb.mode,
+                    "target_edge": self.parallax.arb.target_edge,
+                    "max_spend_per_market_usdc": self.parallax.arb.max_spend_per_market_usdc,
+                    "max_taker_fill_usdc": self.parallax.arb.max_taker_fill_usdc,
+                    "max_loss_per_hour_usdc": self.parallax.arb.max_loss_per_hour_usdc,
+                    "max_inventory_imbalance_usdc": self.parallax.arb.max_inventory_imbalance_usdc,
+                    "combined_ask_stop": self.parallax.arb.combined_ask_stop,
+                    "ladder_levels": list(self.parallax.arb.ladder_levels),
+                    "ladder_size_per_level_usdc": self.parallax.arb.ladder_size_per_level_usdc,
+                },
+                "copy_trade": {
+                    "enabled": self.parallax.copy_trade.enabled,
+                    "targets": list(self.parallax.copy_trade.targets),
+                    "poll_ms": self.parallax.copy_trade.poll_ms,
+                    "dedup_cache_size": self.parallax.copy_trade.dedup_cache_size,
+                    "size_mode": self.parallax.copy_trade.size_mode,
+                    "fixed_usdc": self.parallax.copy_trade.fixed_usdc,
+                    "ratio": self.parallax.copy_trade.ratio,
+                    "max_usdc_per_trade": self.parallax.copy_trade.max_usdc_per_trade,
+                    "max_usdc_per_market": self.parallax.copy_trade.max_usdc_per_market,
+                    "max_usdc_per_hour": self.parallax.copy_trade.max_usdc_per_hour,
+                    "max_usdc_total": self.parallax.copy_trade.max_usdc_total,
+                    "max_slippage": self.parallax.copy_trade.max_slippage,
+                    "min_price": self.parallax.copy_trade.min_price,
+                    "max_price": self.parallax.copy_trade.max_price,
+                    "stale_ms": self.parallax.copy_trade.stale_ms,
+                    "dry_run": self.parallax.copy_trade.dry_run,
+                },
+                "settlement": {
+                    "enabled": self.parallax.settlement.enabled,
+                    "merge_enabled": self.parallax.settlement.merge_enabled,
+                    "redeem_enabled": self.parallax.settlement.redeem_enabled,
+                    "merge_threshold_usdc": self.parallax.settlement.merge_threshold_usdc,
+                    "redeem_delay_after_close_sec": self.parallax.settlement.redeem_delay_after_close_sec,
                 },
             },
         }

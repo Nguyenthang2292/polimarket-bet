@@ -555,7 +555,7 @@ def test_ranker_prefers_arb_over_dca_and_momentum() -> None:
     dca = DCAOpportunity(market, "YES", 0.30, 0, 0.0, 0.02)
     momentum = TradeOpportunity("BTC/USDT", market, _signal(80, "UP"), 80)
 
-    assert selector._rank_all([arb], [dca], [momentum]) is arb
+    assert selector._rank_all([arb], [dca], [], [momentum]) is arb
 
 
 def test_ranker_prefers_dca_over_momentum() -> None:
@@ -564,7 +564,7 @@ def test_ranker_prefers_dca_over_momentum() -> None:
     dca = DCAOpportunity(market, "YES", 0.30, 0, 0.0, 0.02)
     momentum = TradeOpportunity("BTC/USDT", market, _signal(80, "UP"), 80)
 
-    assert selector._rank_all([], [dca], [momentum]) is dca
+    assert selector._rank_all([], [dca], [], [momentum]) is dca
 
 
 def test_ranker_falls_back_to_momentum() -> None:
@@ -572,13 +572,163 @@ def test_ranker_falls_back_to_momentum() -> None:
     market = _market("BTC/USDT", market_id="m_rank", closes_in_sec=240, liquidity=120.0)
     momentum = TradeOpportunity("BTC/USDT", market, _signal(80, "UP"), 80)
 
-    assert selector._rank_all([], [], [momentum]) is momentum
+    assert selector._rank_all([], [], [], [momentum]) is momentum
 
 
 def test_ranker_returns_none_when_empty() -> None:
     selector = CandidateSelector(BTCAutoConfig(), signal_engine_factory=lambda _symbol: _Engine(_signal(70, "UP")))
 
-    assert selector._rank_all([], [], []) is None
+    assert selector._rank_all([], [], [], []) is None
+
+
+def test_parallax_arb_spend_cap_applies_after_confirmed_fill() -> None:
+    class _RealtimeFeed:
+        async def get_snapshot(self, *_args: Any, **_kwargs: Any) -> Any:
+            return SimpleNamespace(
+                best_ask_yes=0.45,
+                best_ask_no=0.45,
+                top_ask_depth_yes=10.0,
+                top_ask_depth_no=10.0,
+            )
+
+    cfg = BTCAutoConfig.from_mapping(
+        {
+            "arb": {"enabled": True, "max_combined_price": 0.98, "min_edge_usdc": 0.0},
+            "parallax": {
+                "window": {"market_window_seconds": 300},
+                "arb": {
+                    "enabled": True,
+                    "target_edge": 0.01,
+                    "max_spend_per_market_usdc": 2.0,
+                    "max_taker_fill_usdc": 5.0,
+                    "combined_ask_stop": 1.02,
+                },
+            },
+        }
+    )
+    selector = CandidateSelector(cfg, signal_engine_factory=lambda _symbol: _Engine(_signal(70, "UP")), realtime_feed=_RealtimeFeed())  # type: ignore[arg-type]
+    market = _market("BTC/USDT", market_id="m_spend_cap", closes_in_sec=240, liquidity=120.0, yes_ratio_pct=44.0)
+    market.no_price = 0.46
+
+    first = asyncio.run(selector._check_arb(market, fee_rate=0.0))
+    assert first is not None
+    selector.record_arb_fills(first, [SimpleNamespace(amount_usdc=2.0)])
+
+    second = asyncio.run(selector._check_arb(market, fee_rate=0.0))
+    assert second is None
+
+
+def test_parallax_arb_hourly_loss_breaker_blocks_new_entries() -> None:
+    class _RealtimeFeed:
+        async def get_snapshot(self, *_args: Any, **_kwargs: Any) -> Any:
+            return SimpleNamespace(
+                best_ask_yes=0.45,
+                best_ask_no=0.45,
+                top_ask_depth_yes=2.0,
+                top_ask_depth_no=2.0,
+            )
+
+    cfg = BTCAutoConfig.from_mapping(
+        {
+            "arb": {"enabled": True, "max_combined_price": 0.98, "min_edge_usdc": 0.0},
+            "parallax": {
+                "arb": {
+                    "enabled": True,
+                    "target_edge": 0.01,
+                    "max_loss_per_hour_usdc": 1.0,
+                    "max_spend_per_market_usdc": 25.0,
+                    "max_taker_fill_usdc": 5.0,
+                }
+            },
+        }
+    )
+    selector = CandidateSelector(cfg, signal_engine_factory=lambda _symbol: _Engine(_signal(70, "UP")), realtime_feed=_RealtimeFeed())  # type: ignore[arg-type]
+    selector.record_realized_pnl(
+        market_id="m_loss",
+        condition_id="cond_loss",
+        strategy="parallax_arb",
+        pnl_usdc=-2.0,
+    )
+    market = _market("BTC/USDT", market_id="m_loss", closes_in_sec=240, liquidity=120.0, yes_ratio_pct=44.0)
+    market.no_price = 0.46
+
+    assert asyncio.run(selector._check_arb(market, fee_rate=0.0)) is None
+
+
+def test_parallax_halted_market_resets_on_new_window() -> None:
+    class _RealtimeFeed:
+        def __init__(self) -> None:
+            self._calls = 0
+
+        async def get_snapshot(self, *_args: Any, **_kwargs: Any) -> Any:
+            self._calls += 1
+            if self._calls == 1:
+                return SimpleNamespace(
+                    best_ask_yes=0.60,
+                    best_ask_no=0.60,
+                    top_ask_depth_yes=2.0,
+                    top_ask_depth_no=2.0,
+                )
+            return SimpleNamespace(
+                best_ask_yes=0.45,
+                best_ask_no=0.45,
+                top_ask_depth_yes=2.0,
+                top_ask_depth_no=2.0,
+            )
+
+    cfg = BTCAutoConfig.from_mapping(
+        {
+            "arb": {"enabled": True, "max_combined_price": 0.98, "min_edge_usdc": 0.0},
+            "parallax": {
+                "window": {"market_window_seconds": 300},
+                "arb": {"enabled": True, "combined_ask_stop": 1.02, "target_edge": 0.01},
+            },
+        }
+    )
+    selector = CandidateSelector(cfg, signal_engine_factory=lambda _symbol: _Engine(_signal(70, "UP")), realtime_feed=_RealtimeFeed())  # type: ignore[arg-type]
+    market = _market("BTC/USDT", market_id="m_halted", closes_in_sec=240, liquidity=120.0, yes_ratio_pct=44.0)
+    market.no_price = 0.46
+
+    first = asyncio.run(selector._check_arb(market, fee_rate=0.0))
+    assert first is None
+    assert "m_halted" in selector._parallax_halted_markets
+
+    selector._refresh_parallax_window_state(datetime.now(timezone.utc) + timedelta(seconds=301))
+    second = asyncio.run(selector._check_arb(market, fee_rate=0.0))
+    assert second is not None
+
+
+def test_parallax_expected_profit_uses_depth_capped_shares() -> None:
+    class _RealtimeFeed:
+        async def get_snapshot(self, *_args: Any, **_kwargs: Any) -> Any:
+            return SimpleNamespace(
+                best_ask_yes=0.45,
+                best_ask_no=0.45,
+                top_ask_depth_yes=2.0,
+                top_ask_depth_no=2.0,
+            )
+
+    cfg = BTCAutoConfig.from_mapping(
+        {
+            "arb": {"enabled": True, "max_combined_price": 0.98, "min_edge_usdc": 0.0},
+            "parallax": {
+                "arb": {
+                    "enabled": True,
+                    "target_edge": 0.01,
+                    "max_spend_per_market_usdc": 100.0,
+                    "max_taker_fill_usdc": 100.0,
+                }
+            },
+        }
+    )
+    selector = CandidateSelector(cfg, signal_engine_factory=lambda _symbol: _Engine(_signal(70, "UP")), realtime_feed=_RealtimeFeed())  # type: ignore[arg-type]
+    market = _market("BTC/USDT", market_id="m_profit_depth", closes_in_sec=240, liquidity=120.0, yes_ratio_pct=44.0)
+    market.no_price = 0.46
+
+    arb = asyncio.run(selector._check_arb(market, fee_rate=0.0))
+    assert arb is not None
+    assert arb.max_shares == pytest.approx(2.0)
+    assert arb.expected_profit_usdc == pytest.approx(0.2)
 
 
 async def _async_value(value):

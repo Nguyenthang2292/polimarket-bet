@@ -9,6 +9,7 @@ from typing import Any, Literal, Protocol, TypedDict, cast
 import httpx
 
 from src.btc_auto import BTCAutoConfig, SignalResult
+from src.btc_auto.parallax_activity_feed import ParallaxActivityFeed
 from src.btc_auto.ev_engine import (
     BayesianResult,
     calculate_clob_fee_per_share,
@@ -19,11 +20,17 @@ from src.btc_auto.ev_engine import (
 )
 from src.btc_auto.market_finder import Market
 from src.btc_auto.market_signal_layer import MarketSignalLayer
+from src.btc_auto.parallax_models import ParallaxPnLEvent, ParallaxRollingPnL
 from src.btc_auto.primary_probability import (
     PrimaryProbabilityEngine,
     PrimaryProbabilityInput,
     build_observations_from_candles,
 )
+from src.btc_auto.realtime_feed import RealtimeMarketFeed
+from src.btc_auto.strategies.copy_trade import CopyTradeStrategy
+from src.btc_auto.strategies.models import StrategyDecision
+from src.btc_auto.strategies.pair_accumulator import PairAccumulatorStrategy
+from src.btc_auto.strategies.smart_ape import SmartApeStrategy
 from src.db.engine import get_table
 
 _LOGGER = logging.getLogger(__name__)
@@ -63,6 +70,7 @@ class ArbOpportunity:
     combined_price: float
     fee_rate: float
     expected_profit_usdc: float
+    max_shares: float | None = None
 
 
 @dataclass(slots=True)
@@ -75,7 +83,16 @@ class DCAOpportunity:
     fee_rate: float
 
 
-Opportunity = ArbOpportunity | DCAOpportunity | TradeOpportunity
+@dataclass(slots=True)
+class StrategyOpportunity:
+    """Wraps a StrategyDecision into the Opportunity union."""
+    market: Market
+    decision: StrategyDecision
+    fee_rate: float = 0.0
+    candles: list[list[float]] = field(default_factory=list)
+
+
+Opportunity = ArbOpportunity | DCAOpportunity | TradeOpportunity | StrategyOpportunity
 
 
 class CandidateSelector:
@@ -91,6 +108,11 @@ class CandidateSelector:
         table_prefix: str | None = None,
         primary_engine: PrimaryProbabilityEngine | None = None,
         market_signal_layer: MarketSignalLayer | None = None,
+        realtime_feed: RealtimeMarketFeed | None = None,
+        pair_accumulator: PairAccumulatorStrategy | None = None,
+        smart_ape_strategy: SmartApeStrategy | None = None,
+        copy_trade_feed: ParallaxActivityFeed | None = None,
+        copy_trade_strategy: CopyTradeStrategy | None = None,
     ) -> None:
         self._config = config
         self._signal_engine_factory = signal_engine_factory
@@ -101,8 +123,17 @@ class CandidateSelector:
         self._table_prefix = table_prefix
         self._primary_engine = primary_engine or PrimaryProbabilityEngine(self._config.primary_probability)
         self._market_signal_layer = market_signal_layer
+        self._realtime_feed = realtime_feed
+        self._pair_accumulator = pair_accumulator
+        self._smart_ape_strategy = smart_ape_strategy
+        self._copy_trade_feed = copy_trade_feed
+        self._copy_trade_strategy = copy_trade_strategy
         self._fee_cache: dict[str, float] = {}
         self._entry_price_cache: dict[str, float] = {}
+        self._parallax_spend_by_market: dict[str, float] = {}
+        self._parallax_halted_markets: set[str] = set()
+        self._parallax_window_open_ts: int | None = None
+        self._parallax_pnl = ParallaxRollingPnL(window_seconds=3600)
         self.last_ccxt_errors: int = 0
         self.last_evaluated_symbols: list[str] = []
         self.last_symbol_signals: list[SymbolSignalSnapshot] = []
@@ -114,6 +145,7 @@ class CandidateSelector:
     async def select_best_opportunity(self, markets: list[Market]) -> Opportunity | None:
         arb_opportunities: list[ArbOpportunity] = []
         dca_opportunities: list[DCAOpportunity] = []
+        strategy_opportunities: list[StrategyOpportunity] = []
         momentum_opportunities: list[TradeOpportunity] = []
         self.last_ccxt_errors = 0
         self.last_evaluated_symbols = []
@@ -121,6 +153,14 @@ class CandidateSelector:
         self.last_engines = {}
         self._fee_cache = {}
         self._entry_price_cache = {}
+        self._refresh_parallax_window_state()
+
+        if self._copy_trade_feed is not None and self._copy_trade_strategy is not None:
+            try:
+                for event in await self._copy_trade_feed.poll_once():
+                    self._copy_trade_strategy.ingest(event)
+            except Exception as exc:
+                _LOGGER.warning("[BTCA][COPY] feed poll failed: %s", exc)
 
         gates_enabled = bool(
             self._config.ev_gate.enabled or self._config.bayesian_gate.enabled
@@ -135,6 +175,10 @@ class CandidateSelector:
             dca = await self._check_dca(market, fee_rate)
             if dca is not None:
                 dca_opportunities.append(dca)
+
+            strategy_opp = await self._check_strategies(market, fee_rate)
+            if strategy_opp is not None:
+                strategy_opportunities.append(strategy_opp)
 
             symbol = str(market.ccxt_symbol or "").strip().upper()
             if not symbol:
@@ -431,10 +475,14 @@ class CandidateSelector:
                 )
             )
 
-        return self._rank_all(arb_opportunities, dca_opportunities, momentum_opportunities)
+        return self._rank_all(arb_opportunities, dca_opportunities, strategy_opportunities, momentum_opportunities)
 
     async def _check_arb(self, market: Market, fee_rate: float) -> ArbOpportunity | None:
         if not self._config.arb.enabled:
+            return None
+
+        market_id = str(getattr(market, "market_id", "") or "")
+        if market_id in self._parallax_halted_markets:
             return None
 
         yes = float(market.yes_price)
@@ -443,11 +491,56 @@ class CandidateSelector:
         if combined >= float(self._config.arb.max_combined_price):
             return None
 
+        max_shares: float | None = None
+        parallax_arb = self._config.parallax.arb
+        snap = None
+        if self._realtime_feed is not None and parallax_arb.enabled:
+            self._parallax_pnl.realized_pnl_usdc()
+            if float(self._parallax_pnl.realized_loss_usdc) > float(parallax_arb.max_loss_per_hour_usdc):
+                return None
+            try:
+                snap = await self._realtime_feed.get_snapshot(
+                    str(market.market_id),
+                    str(market.yes_token or ""),
+                    str(market.no_token or ""),
+                )
+            except Exception as exc:
+                _LOGGER.warning("[BTCA][ARB] realtime snapshot failed for %s: %s", market_id, exc)
+        if snap is not None:
+            if snap.best_ask_yes is not None:
+                yes = float(snap.best_ask_yes)
+            if snap.best_ask_no is not None:
+                no = float(snap.best_ask_no)
+            combined = yes + no
+            if combined > float(parallax_arb.combined_ask_stop):
+                self._parallax_halted_markets.add(market_id)
+                return None
+            if combined >= 1.0 - float(parallax_arb.target_edge):
+                return None
+            depth_yes = float(getattr(snap, "top_ask_depth_yes", 0.0) or 0.0)
+            depth_no = float(getattr(snap, "top_ask_depth_no", 0.0) or 0.0)
+            if depth_yes > 0.0 and depth_no > 0.0:
+                remaining_budget = max(
+                    0.0,
+                    float(parallax_arb.max_spend_per_market_usdc) - float(self._parallax_spend_by_market.get(market_id, 0.0)),
+                )
+                if remaining_budget <= 0.0:
+                    return None
+                max_shares = min(
+                    depth_yes,
+                    depth_no,
+                    float(parallax_arb.max_taker_fill_usdc) / max(combined, 1e-9),
+                    remaining_budget / max(combined, 1e-9),
+                )
+                if max_shares <= 0.0:
+                    return None
+
         yes_fee = calculate_clob_fee_per_share(yes, fee_rate)
         no_fee = calculate_clob_fee_per_share(no, fee_rate)
         profit_per_unit = 1.0 - combined - yes_fee - no_fee
         if profit_per_unit < float(self._config.arb.min_edge_usdc):
             return None
+        expected_profit_usdc = profit_per_unit * max_shares if max_shares is not None else profit_per_unit
 
         return ArbOpportunity(
             market=market,
@@ -455,7 +548,8 @@ class CandidateSelector:
             no_price=no,
             combined_price=combined,
             fee_rate=max(0.0, float(fee_rate)),
-            expected_profit_usdc=profit_per_unit,
+            expected_profit_usdc=expected_profit_usdc,
+            max_shares=max_shares,
         )
 
     async def _check_dca(self, market: Market, fee_rate: float) -> DCAOpportunity | None:
@@ -496,6 +590,180 @@ class CandidateSelector:
             current_avg_cost=avg_cost,
             fee_rate=max(0.0, float(fee_rate)),
         )
+
+    async def _check_strategies(self, market: Market, fee_rate: float) -> StrategyOpportunity | None:
+        yes_ask = float(market.yes_price)
+        no_ask = float(market.no_price)
+
+        if self._realtime_feed is not None:
+            snap = await self._realtime_feed.get_snapshot(
+                str(market.market_id),
+                str(market.yes_token or ""),
+                str(market.no_token or ""),
+            )
+            if snap is not None and snap.best_ask_yes is not None:
+                yes_ask = snap.best_ask_yes
+            if snap is not None and snap.best_ask_no is not None:
+                no_ask = snap.best_ask_no
+
+        decision: StrategyDecision | None = None
+
+        if self._pair_accumulator is not None and self._config.pair_accumulator.enabled:
+            try:
+                state = self._pair_accumulator.get_state(market)
+                decision = self._pair_accumulator.evaluate(market, state, yes_ask, no_ask)
+            except Exception as exc:
+                _LOGGER.warning("[BTCA][PAIR_ACC] evaluate failed: %s", exc)
+
+        if decision is None and self._copy_trade_strategy is not None and self._config.parallax.copy_trade.enabled:
+            if not self._config.parallax.copy_trade.dry_run:
+                try:
+                    decision = self._copy_trade_strategy.evaluate(
+                        market,
+                        yes_ask=yes_ask,
+                        no_ask=no_ask,
+                    )
+                except Exception as exc:
+                    _LOGGER.warning("[BTCA][COPY] evaluate failed: %s", exc)
+            else:
+                try:
+                    shadow = self._copy_trade_strategy.evaluate(
+                        market,
+                        yes_ask=yes_ask,
+                        no_ask=no_ask,
+                    )
+                    if shadow is not None:
+                        _LOGGER.info(
+                            "[BTCA][COPY] shadow decision market=%s strategy=%s amount=%.2f reason=%s",
+                            market.market_id,
+                            shadow.strategy,
+                            shadow.amount_usdc,
+                            shadow.reason,
+                        )
+                except Exception as exc:
+                    _LOGGER.warning("[BTCA][COPY] shadow evaluate failed: %s", exc)
+
+        if decision is None and self._smart_ape_strategy is not None and self._config.smart_ape.enabled:
+            if self._config.smart_ape.mode in ("shadow", "confirm", "active"):
+                try:
+                    round_start = self._smart_ape_strategy.infer_round_start(market)
+                    existing = self._smart_ape_strategy.get_position(market)
+                    decision = self._smart_ape_strategy.evaluate(
+                        market,
+                        yes_ask,
+                        no_ask,
+                        round_start=round_start,
+                        existing=existing,
+                    )
+                except Exception as exc:
+                    _LOGGER.warning("[BTCA][SMART_APE] evaluate failed: %s", exc)
+
+        if decision is None:
+            return None
+
+        if self._config.smart_ape.mode == "shadow" and decision.strategy == "smart_ape":
+            _LOGGER.info(
+                "[BTCA][SMART_APE] shadow decision: %s score=%d reason=%s",
+                decision.strategy, decision.score, decision.reason,
+            )
+            return None
+
+        return StrategyOpportunity(
+            market=market,
+            decision=decision,
+            fee_rate=max(0.0, float(fee_rate)),
+        )
+
+    def record_strategy_fill(self, opportunity: StrategyOpportunity, position: Any) -> None:
+        decision = opportunity.decision
+        if decision.outcome not in ("YES", "NO"):
+            return
+        entry_price = float(getattr(position, "entry_price", 0.0) or 0.0)
+        amount_usdc = float(getattr(position, "amount_usdc", 0.0) or 0.0)
+        if entry_price <= 0.0 or amount_usdc <= 0.0:
+            return
+        size_shares = amount_usdc / entry_price
+        if decision.strategy == "pair_accumulator" and self._pair_accumulator is not None:
+            self._pair_accumulator.record_fill(
+                opportunity.market,
+                outcome=decision.outcome,
+                entry_price=entry_price,
+                size_shares=size_shares,
+            )
+        elif decision.strategy == "copy_trade" and self._copy_trade_strategy is not None:
+            self._copy_trade_strategy.record_fill(
+                opportunity.market,
+                amount_usdc=amount_usdc,
+            )
+        elif decision.strategy == "smart_ape" and self._smart_ape_strategy is not None:
+            self._smart_ape_strategy.record_fill(
+                opportunity.market,
+                outcome=decision.outcome,
+                size_shares=size_shares,
+            )
+
+    def record_arb_fills(self, opportunity: ArbOpportunity, positions: list[Any]) -> None:
+        market_id = str(getattr(opportunity.market, "market_id", "") or "")
+        if not market_id:
+            return
+        confirmed_spend = 0.0
+        for position in positions:
+            try:
+                confirmed_spend += max(0.0, float(getattr(position, "amount_usdc", 0.0) or 0.0))
+            except (TypeError, ValueError):
+                continue
+        if confirmed_spend <= 0.0:
+            return
+        self._parallax_spend_by_market[market_id] = (
+            float(self._parallax_spend_by_market.get(market_id, 0.0)) + confirmed_spend
+        )
+
+    def record_realized_pnl(
+        self,
+        *,
+        market_id: str,
+        condition_id: str,
+        strategy: str,
+        pnl_usdc: float,
+        timestamp: datetime | None = None,
+    ) -> None:
+        ts = timestamp or datetime.now(timezone.utc)
+        if ts.tzinfo is None:
+            ts = ts.replace(tzinfo=timezone.utc)
+        strategy_name = str(strategy).strip().lower()
+        if strategy_name in {"arb", "parallax_arb"}:
+            normalized_strategy: Literal["parallax_arb", "parallax_ladder", "copy_trade", "settlement"] = "parallax_arb"
+        elif strategy_name in {"parallax_ladder", "ladder"}:
+            normalized_strategy = "parallax_ladder"
+        elif strategy_name in {"copy_trade", "copy"}:
+            normalized_strategy = "copy_trade"
+        else:
+            normalized_strategy = "settlement"
+        self._parallax_pnl.record_event(
+            ParallaxPnLEvent(
+                market_id=str(market_id or ""),
+                condition_id=str(condition_id or ""),
+                strategy=normalized_strategy,
+                event_type="mark",
+                amount_usdc=abs(float(pnl_usdc)),
+                realized_pnl_usdc=float(pnl_usdc),
+                timestamp=ts,
+            )
+        )
+
+    def _refresh_parallax_window_state(self, now: datetime | None = None) -> None:
+        if not bool(self._config.parallax.arb.enabled):
+            return
+        current = now or datetime.now(timezone.utc)
+        if current.tzinfo is None:
+            current = current.replace(tzinfo=timezone.utc)
+        window_seconds = max(60, int(self._config.parallax.window.market_window_seconds))
+        current_window_open = int(current.timestamp() // window_seconds) * window_seconds
+        if self._parallax_window_open_ts == current_window_open:
+            return
+        self._parallax_window_open_ts = current_window_open
+        self._parallax_halted_markets.clear()
+        self._parallax_spend_by_market.clear()
 
     async def _fetch_market_fee(self, market: Market) -> float:
         market_id = str(getattr(market, "market_id", "") or "")
@@ -738,12 +1006,16 @@ class CandidateSelector:
         self,
         arb: list[ArbOpportunity],
         dca: list[DCAOpportunity],
+        strategy_opps: list[StrategyOpportunity],
         momentum: list[TradeOpportunity],
     ) -> Opportunity | None:
         if arb:
             return max(arb, key=lambda item: item.expected_profit_usdc)
         if dca:
             return min(dca, key=lambda item: (item.existing_entries, item.current_price))
+        if strategy_opps:
+            strategy_opps.sort(key=lambda item: (item.decision.priority, -item.decision.score))
+            return strategy_opps[0]
         if momentum:
             momentum.sort(key=self._ranking_key)
             return momentum[0]
@@ -773,7 +1045,9 @@ class CandidateSelector:
 
         raw_price = payload.get("price") if isinstance(payload, dict) else None
         try:
-            price = float(raw_price)
+            if raw_price is None:
+                raise TypeError("missing price")
+            price = float(cast(Any, raw_price))
         except (TypeError, ValueError):
             return fallback_price, "market_snapshot"
         if not (0.0 < price <= 1.0):

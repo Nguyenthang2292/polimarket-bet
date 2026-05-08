@@ -9,9 +9,11 @@ from typing import Any
 import pytest
 
 from src.btc_auto import BTCAutoConfig, SignalResult
-from src.btc_auto.candidate_selector import ArbOpportunity, DCAOpportunity
+from src.btc_auto.candidate_selector import ArbOpportunity, DCAOpportunity, StrategyOpportunity
 from src.btc_auto.executor import BTCExecutor, Position
 from src.btc_auto.market_finder import Market
+from src.btc_auto.resilience import OrderValidationError
+from src.btc_auto.strategies.models import StrategyDecision
 from src.execution.order_builder import OrderBuilderError
 
 
@@ -1569,3 +1571,165 @@ def test_place_dca_order_writes_state() -> None:
     state = asyncio.run(executor._read_dca_state(market.market_id, "YES"))
     assert state is not None
     assert int(state["entries"]) == 1
+
+
+def test_place_strategy_order_uses_decision_contract_for_neutral_decision() -> None:
+    config = BTCAutoConfig.from_mapping(
+        {"sizing": {"fixed_amount_usdc": 2.0, "max_single_bet_usdc": 50.0}}
+    )
+    fake_clob = _FakeCLOBClient()
+    executor = BTCExecutor(
+        config=config,
+        clob_client=fake_clob,
+        order_builder=_FakeOrderBuilder(),  # type: ignore[arg-type]
+        trades_table=_FakeTradesTable(),
+    )
+    market = _make_market()
+    decision = StrategyDecision(
+        strategy="pair_accumulator",
+        direction="NEUTRAL",
+        outcome="NO",
+        token_id="strategy-no-token",
+        price=0.33,
+        amount_usdc=7.0,
+        score=80,
+        confidence=0.2,
+        priority=2,
+        reason="contract test",
+        metadata={"source": "unit"},
+    )
+    opportunity = StrategyOpportunity(market=market, decision=decision, fee_rate=0.02)
+
+    position = asyncio.run(executor.place_strategy_order(opportunity, SimpleNamespace(capital_current=100.0)))
+
+    assert position is not None
+    assert position.outcome == "NO"
+    assert position.entry_price == 0.33
+    assert position.amount_usdc == pytest.approx(7.0)
+    assert fake_clob.calls[0]["token_id"] == "strategy-no-token"
+    assert fake_clob.calls[0]["side"] == "NO"
+    assert fake_clob.calls[0]["price"] == 0.33
+    assert fake_clob.calls[0]["size"] == pytest.approx(7.0 / 0.33)
+
+
+def test_place_opportunity_dispatches_strategy_path() -> None:
+    config = BTCAutoConfig.from_mapping(
+        {"sizing": {"fixed_amount_usdc": 2.0, "max_single_bet_usdc": 50.0}}
+    )
+    fake_clob = _FakeCLOBClient()
+    executor = BTCExecutor(
+        config=config,
+        clob_client=fake_clob,
+        order_builder=_FakeOrderBuilder(),  # type: ignore[arg-type]
+        trades_table=_FakeTradesTable(),
+    )
+    market = _make_market()
+    decision = StrategyDecision(
+        strategy="pair_accumulator",
+        direction="NEUTRAL",
+        outcome="YES",
+        token_id="strategy-yes-token",
+        price=0.42,
+        amount_usdc=6.0,
+        score=80,
+        confidence=0.2,
+        priority=2,
+        reason="dispatch test",
+    )
+    opportunity = StrategyOpportunity(market=market, decision=decision, fee_rate=0.02)
+
+    result = asyncio.run(executor.place_opportunity(opportunity, SimpleNamespace(capital_current=100.0)))
+
+    assert isinstance(result, Position)
+    assert result.outcome == "YES"
+    assert fake_clob.calls[0]["token_id"] == "strategy-yes-token"
+
+
+def test_submit_order_resilience_validator_blocks_live_order_before_submit() -> None:
+    class _RecordingOrderBuilder(_FakeOrderBuilder):
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def build_limit_order(self, request):  # noqa: ANN001
+            self.calls += 1
+            return super().build_limit_order(request)
+
+    config = BTCAutoConfig.from_mapping(
+        {"resilience": {"enabled": True, "max_order_usdc": 2.0, "min_order_usdc": 0.0}}
+    )
+    fake_clob = _FakeCLOBClient()
+    builder = _RecordingOrderBuilder()
+    executor = BTCExecutor(
+        config=config,
+        clob_client=fake_clob,
+        order_builder=builder,  # type: ignore[arg-type]
+        trades_table=_FakeTradesTable(),
+    )
+
+    with pytest.raises(OrderValidationError):
+        asyncio.run(
+            executor._submit_order(
+                market_id="m1",
+                outcome="YES",
+                size_shares=10.0,
+                price=0.50,
+                token_id="t1",
+            )
+        )
+
+    assert builder.calls == 0
+    assert fake_clob.calls == []
+
+
+def test_submit_order_resilience_circuit_blocks_after_failure() -> None:
+    class _AlwaysFailCLOB:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def post_signed_order(self, *_args, **_kwargs):  # noqa: ANN002
+            self.calls += 1
+            return SimpleNamespace(success=False, order_id="", error="not matched")
+
+    config = BTCAutoConfig.from_mapping(
+        {
+            "entry": {"execution_mode": "limit_gtc"},
+            "resilience": {
+                "enabled": True,
+                "circuit_failure_threshold": 1,
+                "circuit_success_threshold": 1,
+                "circuit_timeout_sec": 30.0,
+                "min_order_usdc": 0.0,
+            }
+        }
+    )
+    fake_clob = _AlwaysFailCLOB()
+    executor = BTCExecutor(
+        config=config,
+        clob_client=fake_clob,  # type: ignore[arg-type]
+        order_builder=_FakeOrderBuilder(),  # type: ignore[arg-type]
+        trades_table=_FakeTradesTable(),
+    )
+
+    with pytest.raises(RuntimeError, match="not matched"):
+        asyncio.run(
+            executor._submit_order(
+                market_id="m1",
+                outcome="YES",
+                size_shares=2.0,
+                price=0.50,
+                token_id="t1",
+            )
+        )
+
+    with pytest.raises(RuntimeError, match="OPEN"):
+        asyncio.run(
+            executor._submit_order(
+                market_id="m1",
+                outcome="YES",
+                size_shares=2.0,
+                price=0.50,
+                token_id="t1",
+            )
+        )
+
+    assert fake_clob.calls == 1

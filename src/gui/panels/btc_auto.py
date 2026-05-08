@@ -4,18 +4,23 @@ from __future__ import annotations
 import threading
 from collections import deque
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import dearpygui.dearpygui as dpg
 
 from src.btc_auto import BTCAutoConfig
 from src.btc_auto.candidate_selector import CandidateSelector
+from src.btc_auto.parallax_activity_feed import ParallaxActivityFeed
 from src.btc_auto.executor import BTCExecutor, Position
 from src.btc_auto.market_finder import BTCMarketFinder
 from src.btc_auto.market_signal_layer import MarketSignalLayer
 from src.btc_auto.ml.auto_orchestrator import AutoMLOrchestrator, AutoMLRuntimeState
+from src.btc_auto.realtime_feed import RealtimeMarketFeed
 from src.btc_auto.session_manager import BTCSessionManager
 from src.btc_auto.signal_engine import BTCSignalEngine
+from src.btc_auto.strategies.copy_trade import CopyTradeStrategy
+from src.btc_auto.strategies.pair_accumulator import PairAccumulatorStrategy
+from src.btc_auto.strategies.smart_ape import SmartApeStrategy
 from src.btc_auto.vision_filter import VisionOrderFilter
 from src.config import settings
 from src.execution.order_builder import SignedOrderBuilder
@@ -217,6 +222,35 @@ class BTCAutoPanel(BTCAutoUIMixin, BTCAutoRuntimeMixin, BTCAutoTPMixin, BTCAutoM
         )
 
     def _build_candidate_selector(self) -> CandidateSelector:
+        realtime_feed = (
+            RealtimeMarketFeed(cast(Any, self._config.realtime_feed))
+            if bool(self._config.realtime_feed.enabled)
+            else None
+        )
+        copy_trade_feed = (
+            ParallaxActivityFeed(
+                targets=self._config.parallax.copy_trade.targets,
+                poll_ms=int(self._config.parallax.copy_trade.poll_ms),
+                dedup_cache_size=int(self._config.parallax.copy_trade.dedup_cache_size),
+            )
+            if bool(self._config.parallax.copy_trade.enabled) and bool(self._config.parallax.copy_trade.targets)
+            else None
+        )
+        copy_trade_strategy = (
+            CopyTradeStrategy(self._config.parallax.copy_trade)
+            if bool(self._config.parallax.copy_trade.enabled)
+            else None
+        )
+        pair_accumulator = (
+            PairAccumulatorStrategy(cast(Any, self._config.pair_accumulator))
+            if bool(self._config.pair_accumulator.enabled)
+            else None
+        )
+        smart_ape_strategy = (
+            SmartApeStrategy(cast(Any, self._config.smart_ape))
+            if bool(self._config.smart_ape.enabled)
+            else None
+        )
         return CandidateSelector(
             config=self._config,
             signal_engine_factory=lambda symbol: self._make_signal_engine(symbol),
@@ -227,6 +261,11 @@ class BTCAutoPanel(BTCAutoUIMixin, BTCAutoRuntimeMixin, BTCAutoTPMixin, BTCAutoM
                 self._config.market_signal_layer,
                 clob_base_url=settings.polymarket_host,
             ),
+            realtime_feed=realtime_feed,
+            copy_trade_feed=copy_trade_feed,
+            copy_trade_strategy=copy_trade_strategy,
+            pair_accumulator=pair_accumulator,
+            smart_ape_strategy=smart_ape_strategy,
         )
 
     def _build_vision_filter(self, config: BTCAutoConfig) -> VisionOrderFilter:

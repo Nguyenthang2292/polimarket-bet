@@ -12,8 +12,9 @@ from typing import Any, Literal, Protocol, cast
 import httpx
 
 from src.btc_auto import BTCAutoConfig, SignalResult
-from src.btc_auto.candidate_selector import ArbOpportunity, DCAOpportunity
+from src.btc_auto.candidate_selector import ArbOpportunity, DCAOpportunity, StrategyOpportunity
 from src.btc_auto.ev_engine import calculate_kelly_size, route_execution_mode
+from src.btc_auto.resilience import CircuitBreaker, OrderValidator
 from src.execution.order_builder import LimitOrderRequest, OrderBuilderError
 from src.db.engine import get_table
 
@@ -45,6 +46,12 @@ class Position:
     closes_at: datetime
     order_id: str
     status: Literal["PENDING", "MATCHED", "SETTLED", "CANCELLED"]
+
+
+def _coerce_position_result(value: object) -> Position | None:
+    if isinstance(value, BaseException):
+        return None
+    return cast(Position, value)
 
 
 class _CLOBClientLike(Protocol):
@@ -114,12 +121,43 @@ class BTCExecutor:
         self._last_skip_info: dict[str, Any] = {}
         self._tick_size_cache: dict[str, str] = {}
         self._clob_market_info_cache: dict[str, dict[str, Any]] = {}
+        self._is_order_in_flight = False
+        self._configure_resilience(config)
+
+    def _configure_resilience(self, config: BTCAutoConfig) -> None:
+        self._order_validator = OrderValidator(
+            max_order_usdc=config.resilience.max_order_usdc,
+            min_order_usdc=config.resilience.min_order_usdc,
+            max_slippage_pct=config.resilience.max_slippage_pct,
+            max_position_usdc=config.resilience.max_position_usdc,
+            enabled=config.resilience.enabled,
+        )
+        self._order_circuit = CircuitBreaker(
+            name="btc_executor",
+            failure_threshold=config.resilience.circuit_failure_threshold,
+            success_threshold=config.resilience.circuit_success_threshold,
+            timeout_sec=config.resilience.circuit_timeout_sec,
+        )
 
     def update_config(self, config: BTCAutoConfig) -> None:
         self._config = config
+        self._configure_resilience(config)
 
     def get_last_skip_info(self) -> dict[str, Any]:
         return dict(self._last_skip_info)
+
+    async def place_opportunity(
+        self,
+        opportunity: ArbOpportunity | DCAOpportunity | StrategyOpportunity,
+        session: Any,
+    ) -> Position | tuple[Position | None, Position | None] | None:
+        if isinstance(opportunity, ArbOpportunity):
+            return await self.place_arb_order(opportunity, session)
+        if isinstance(opportunity, DCAOpportunity):
+            return await self.place_dca_order(opportunity, session)
+        if isinstance(opportunity, StrategyOpportunity):
+            return await self.place_strategy_order(opportunity, session)
+        raise TypeError(f"Unsupported opportunity type: {type(opportunity)!r}")
 
     def _set_skip_info(self, code: str, message: str, **extra: Any) -> None:
         payload: dict[str, Any] = {
@@ -141,6 +179,7 @@ class BTCExecutor:
         raw_entry_price = float(market.yes_price if signal.direction == "UP" else market.no_price)
         if raw_entry_price <= 0:
             raise RuntimeError("Invalid entry price for BTC auto order")
+        expected_entry_price = raw_entry_price
 
         if self._config.nash.enabled:
             nash = route_execution_mode(
@@ -250,6 +289,7 @@ class BTCExecutor:
                 execution_mode=effective_mode,
                 tick_size=tick_size,
                 neg_risk=neg_risk,
+                expected_price=expected_entry_price,
             )
         except Exception as exc:
             min_size_required = self._extract_min_size_from_error(exc)
@@ -306,6 +346,7 @@ class BTCExecutor:
                 execution_mode=effective_mode,
                 tick_size=tick_size,
                 neg_risk=neg_risk,
+                expected_price=expected_entry_price,
             )
         # Fix 2: Initial status is PENDING — not MATCHED — until settlement is confirmed.
         position = Position(
@@ -341,6 +382,7 @@ class BTCExecutor:
             session=session,
             signal_score=99,
             signal_direction="UP",
+            max_shares=float(opportunity.max_shares) if opportunity.max_shares is not None else None,
         )
         no_task = self._place_single_leg(
             market=market,
@@ -351,15 +393,13 @@ class BTCExecutor:
             session=session,
             signal_score=99,
             signal_direction="DOWN",
+            max_shares=float(opportunity.max_shares) if opportunity.max_shares is not None else None,
         )
         yes_pos, no_pos = await asyncio.gather(yes_task, no_task, return_exceptions=True)
 
         if isinstance(yes_pos, Exception) or isinstance(no_pos, Exception):
             _LOGGER.warning("[BTCA][ARB] partial fill: yes=%s no=%s", yes_pos, no_pos)
-        return (
-            yes_pos if not isinstance(yes_pos, Exception) else None,
-            no_pos if not isinstance(no_pos, Exception) else None,
-        )
+        return _coerce_position_result(yes_pos), _coerce_position_result(no_pos)
 
     async def place_dca_order(self, opportunity: DCAOpportunity, session: Any) -> Position | None:
         direction: Literal["UP", "DOWN"] = "UP" if opportunity.side == "YES" else "DOWN"
@@ -393,6 +433,66 @@ class BTCExecutor:
         )
         return position
 
+    async def place_strategy_order(self, opportunity: StrategyOpportunity, session: Any) -> Position | None:
+        decision = opportunity.decision
+        outcome = decision.outcome
+        if outcome not in ("YES", "NO"):
+            self._set_skip_info(
+                "INVALID_STRATEGY_DECISION",
+                "strategy decision does not specify an executable outcome",
+                strategy=str(decision.strategy),
+            )
+            return None
+
+        amount = self._compute_strategy_order_amount(decision, session)
+        if amount <= 0.0:
+            self._set_skip_info(
+                "STRATEGY_AMOUNT_NOT_POSITIVE",
+                "strategy decision amount is not positive",
+                strategy=str(decision.strategy),
+                requested_amount_usdc=float(decision.amount_usdc),
+            )
+            return None
+
+        token_id = decision.token_id or (
+            opportunity.market.yes_token if outcome == "YES" else opportunity.market.no_token
+        )
+        signal_direction: Literal["UP", "DOWN"] = "UP" if outcome == "YES" else "DOWN"
+        return await self._place_single_leg(
+            market=opportunity.market,
+            outcome=outcome,
+            price=float(decision.price),
+            amount=amount,
+            token_id=token_id,
+            session=session,
+            signal_score=int(decision.score),
+            signal_direction=signal_direction,
+            strategy_label=str(decision.strategy),
+            signal_breakdown={
+                "strategy": str(decision.strategy),
+                "strategy_reason": str(decision.reason),
+                "strategy_confidence": float(decision.confidence),
+                "strategy_metadata": dict(decision.metadata),
+                "fee_rate": float(opportunity.fee_rate),
+                "decision_direction": str(decision.direction),
+                "decision_price": float(decision.price),
+                "decision_amount_usdc": float(decision.amount_usdc),
+            },
+        )
+
+    def _compute_strategy_order_amount(self, decision: Any, session: Any) -> float:
+        requested = max(0.0, float(getattr(decision, "amount_usdc", 0.0) or 0.0))
+        if requested <= 0.0:
+            return 0.0
+        capital = max(0.0, float(getattr(session, "capital_current", 0.0) or 0.0))
+        if capital <= 0.0:
+            return 0.0
+        return min(
+            requested,
+            max(1.0, float(self._config.sizing.max_single_bet_usdc)),
+            capital,
+        )
+
     def _compute_arb_leg_amount(self, session: Any) -> float:
         capital = max(0.0, float(getattr(session, "capital_current", 0.0) or 0.0))
         return min(
@@ -412,6 +512,9 @@ class BTCExecutor:
         session: Any,
         signal_score: int,
         signal_direction: Literal["UP", "DOWN"],
+        strategy_label: str | None = None,
+        signal_breakdown: dict[str, Any] | None = None,
+        max_shares: float | None = None,
     ) -> Position:
         if price <= 0.0:
             raise RuntimeError("Invalid arb/DCA entry price")
@@ -430,7 +533,11 @@ class BTCExecutor:
             raise RuntimeError("Invalid normalized arb/DCA entry price")
 
         size_shares = amount / max(entry_price, 1e-9)
+        if max_shares is not None:
+            size_shares = min(size_shares, max(0.0, float(max_shares)))
         size_shares = self._ensure_min_marketable_buy_size(size_shares=size_shares, price=entry_price)
+        if max_shares is not None and size_shares > float(max_shares) + 1e-9:
+            raise RuntimeError("Depth-capped arb size is below marketable minimum")
         order_notional_usdc = float(size_shares * entry_price)
         order_id = await self._submit_order(
             market_id=str(market.market_id),
@@ -441,6 +548,7 @@ class BTCExecutor:
             execution_mode=self._config.entry.execution_mode,
             tick_size=tick_size,
             neg_risk=neg_risk,
+            expected_price=price,
         )
         position = Position(
             market_id=str(market.market_id),
@@ -451,10 +559,13 @@ class BTCExecutor:
             order_id=order_id,
             status="PENDING",
         )
+        breakdown = dict(signal_breakdown or {})
+        if "strategy" not in breakdown:
+            breakdown["strategy"] = strategy_label or "arb"
         signal = SignalResult(
             direction=signal_direction,
             score=signal_score,
-            breakdown={"strategy": "arb" if signal_score == 99 else "dca"},
+            breakdown=breakdown,
             timestamp=_utc_now(),
         )
         session_id = str(getattr(session, "session_id", "") or "")
@@ -465,6 +576,17 @@ class BTCExecutor:
         if self._clob_client is None:
             return
         await self._clob_client.cancel_all()
+
+    async def cancel_market(self, condition_id: str) -> Any:
+        if self._clob_client is None:
+            return None
+        cancel_market = getattr(self._clob_client, "cancel_market", None)
+        if callable(cancel_market):
+            result = cancel_market(condition_id)
+            if asyncio.iscoroutine(result):
+                return await result
+            return result
+        return await self._clob_client.cancel_all()
 
     async def get_position_result(self, position: Position) -> float | None:
         """Return PnL in USDC if the market has settled, or None if still pending resolution."""
@@ -860,7 +982,18 @@ class BTCExecutor:
         execution_mode: str | None = None,
         tick_size: str = "0.01",
         neg_risk: bool = False,
+        expected_price: float | None = None,
     ) -> str:
+        self._order_validator.validate(
+            price=float(price),
+            qty=float(size_shares),
+            expected_price=expected_price,
+            current_position_usdc=0.0,
+        )
+
+        if bool(self._config.resilience.enabled) and self._is_order_in_flight:
+            raise RuntimeError("BTCExecutor has another order in flight")
+
         # Fix 1: No CLOB client → return a local fallback ID (dev/test mode).
         if self._clob_client is None:
             self._fallback_order_idx += 1
@@ -885,6 +1018,7 @@ class BTCExecutor:
         order_type = "FOK" if use_market_like else "GTC"
 
         last_error: str | None = None
+        self._is_order_in_flight = True
         for attempt in range(1, max_attempts + 1):
             try:
                 # Build signed order (synchronous SDK call, wraps EIP-712 signing).
@@ -900,20 +1034,51 @@ class BTCExecutor:
                     ),
                 )
             except OrderBuilderError as exc:
+                self._is_order_in_flight = False
                 raise RuntimeError(f"Failed to build signed order: {exc}") from exc
+            except Exception:
+                self._is_order_in_flight = False
+                raise
 
-            result = await self._clob_client.post_signed_order(
-                signed_order,
-                order_type=order_type,
-                post_only=False,
-            )
+            async def _post_order() -> Any:
+                if self._clob_client is None:
+                    raise RuntimeError("CLOB client is not available")
+                post_result = await self._clob_client.post_signed_order(
+                    signed_order,
+                    order_type=order_type,
+                    post_only=False,
+                )
+                if not post_result.success:
+                    raise RuntimeError(str(post_result.error or "CLOB order failed"))
+                return post_result
+
+            try:
+                if bool(self._config.resilience.enabled):
+                    result = await self._order_circuit(_post_order)
+                else:
+                    result = await _post_order()
+            except Exception as exc:
+                last_error = str(exc)
+                should_retry = (
+                    use_market_like
+                    and attempt < max_attempts
+                    and any(marker in last_error.lower() for marker in self._NO_MATCH_MARKERS)
+                )
+                if should_retry:
+                    if retry_delay_sec > 0:
+                        await asyncio.sleep(retry_delay_sec)
+                    continue
+                self._is_order_in_flight = False
+                raise RuntimeError(last_error or "CLOB order failed") from exc
             if result.success:
+                self._is_order_in_flight = False
                 return str(result.order_id)
 
             last_error = str(result.error or "CLOB order failed")
             if attempt < max_attempts and retry_delay_sec > 0:
                 await asyncio.sleep(retry_delay_sec)
 
+        self._is_order_in_flight = False
         raise RuntimeError(last_error or "CLOB order failed")
 
     async def _fetch_market_snapshot(self, market_id: str) -> dict[str, Any] | None:
@@ -1039,6 +1204,7 @@ class BTCExecutor:
     ) -> None:
         if not self._trades_storage_available:
             return
+        breakdown = signal.breakdown if isinstance(signal.breakdown, dict) else {}
         item: dict[str, object] = {
             "pk": f"BTC_TRADE#{position.order_id}",
             "sk": "META",
@@ -1050,35 +1216,38 @@ class BTCExecutor:
             "entry_price": position.entry_price,
             "signal_score": signal.score,
             "signal_direction": signal.direction,
+            "strategy": (
+                str(breakdown.get("strategy"))
+                if breakdown.get("strategy") is not None
+                else None
+            ),
+            "strategy_reason": (
+                str(breakdown.get("strategy_reason"))
+                if breakdown.get("strategy_reason") is not None
+                else None
+            ),
+            "strategy_confidence": breakdown.get("strategy_confidence"),
+            "strategy_metadata": breakdown.get("strategy_metadata"),
+            "fee_rate": breakdown.get("fee_rate"),
             "probability_source": (
-                str(signal.breakdown.get("probability_source"))
-                if isinstance(signal.breakdown, dict) and signal.breakdown.get("probability_source") is not None
+                str(breakdown.get("probability_source"))
+                if breakdown.get("probability_source") is not None
                 else None
             ),
             "primary_probability": (
-                signal.breakdown.get("primary_probability")
-                if isinstance(signal.breakdown, dict)
-                else None
+                breakdown.get("primary_probability")
             ),
             "posterior_probability": (
-                signal.breakdown.get("posterior_probability")
-                if isinstance(signal.breakdown, dict)
-                else None
+                breakdown.get("posterior_probability")
             ),
             "primary_base_probability": (
-                signal.breakdown.get("primary_base_probability")
-                if isinstance(signal.breakdown, dict)
-                else None
+                breakdown.get("primary_base_probability")
             ),
             "primary_sigma_annual": (
-                signal.breakdown.get("primary_sigma_annual")
-                if isinstance(signal.breakdown, dict)
-                else None
+                breakdown.get("primary_sigma_annual")
             ),
             "primary_skip_reason": (
-                signal.breakdown.get("primary_skip_reason")
-                if isinstance(signal.breakdown, dict)
-                else None
+                breakdown.get("primary_skip_reason")
             ),
             "status": status,
             "placed_at": _utc_now().isoformat(),
