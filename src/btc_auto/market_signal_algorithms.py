@@ -48,22 +48,24 @@ def compute_orderbook_imbalance(
     if not isinstance(bids, list) or not isinstance(asks, list):
         return None
 
-    def _usdc_volume(levels: list[Any], count: int) -> tuple[float, float, bool]:
+    def _usdc_volume(levels: list[Any], count: int, *, reverse: bool) -> tuple[float, float, bool]:
         total = 0.0
         max_share = 0.0
-        for entry in levels[:count]:
-            parsed = _parse_book_level(entry)
-            if parsed is None:
-                continue
-            price, size = parsed
+        parsed_levels = [
+            parsed
+            for entry in levels
+            if (parsed := _parse_book_level(entry)) is not None
+        ]
+        top_levels_by_price = sorted(parsed_levels, key=lambda item: item[0], reverse=reverse)[:count]
+        for price, size in top_levels_by_price:
             value = price * size
             total += value
             max_share = max(max_share, value)
         has_wall = (max_share >= wall_threshold * total) if total > 0 else False
         return total, max_share, has_wall
 
-    bid_volume, _bid_max, bid_wall = _usdc_volume(bids, top_levels)
-    ask_volume, _ask_max, ask_wall = _usdc_volume(asks, top_levels)
+    bid_volume, _bid_max, bid_wall = _usdc_volume(bids, top_levels, reverse=True)
+    ask_volume, _ask_max, ask_wall = _usdc_volume(asks, top_levels, reverse=False)
     total_volume = bid_volume + ask_volume
     if total_volume < min_book_volume_usdc or total_volume <= 0:
         return None

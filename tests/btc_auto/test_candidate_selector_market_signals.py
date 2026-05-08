@@ -290,6 +290,8 @@ def test_fusion_converted_direction_is_external() -> None:
     result = asyncio.run(sel.select_best_opportunity([_Market()]))
     assert isinstance(result, TradeOpportunity)
     assert result.signal.direction == "UP"
+    assert sel.last_symbol_signals[-1]["direction"] == "UP"
+    assert sel.last_symbol_signals[-1]["score"] == result.signal.score
 
 
 # ---------------------------------------------------------------------------

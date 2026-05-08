@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -280,6 +281,70 @@ def test_selector_does_not_apply_ratio_gate() -> None:
 
     assert best is not None
     assert best.market.yes_ratio_pct == 95.0
+
+
+def test_selector_uses_clob_sell_price_for_ev_gate(monkeypatch) -> None:
+    class _Response:
+        def __init__(self, payload: dict[str, Any]) -> None:
+            self.status_code = 200
+            self._payload = payload
+
+        def json(self) -> dict[str, Any]:
+            return self._payload
+
+    class _AsyncClient:
+        calls: list[tuple[str, dict[str, Any] | None]] = []
+
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            _ = (args, kwargs)
+
+        async def __aenter__(self) -> "_AsyncClient":
+            return self
+
+        async def __aexit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+            _ = (exc_type, exc, tb)
+
+        async def get(self, url: str, *, params: dict[str, Any] | None = None) -> _Response:
+            self.calls.append((url, params))
+            if url.endswith("/fee-rate"):
+                return _Response({"base_fee": 0})
+            if url.endswith("/price"):
+                return _Response({"price": "0.95"})
+            return _Response({})
+
+    monkeypatch.setattr("src.btc_auto.candidate_selector.httpx.AsyncClient", _AsyncClient)
+    config = BTCAutoConfig.from_mapping(
+        {
+            "arb": {"enabled": False},
+            "dca": {"enabled": False},
+            "longshot": {"enabled": False},
+            "primary_probability": {"enabled": False},
+            "bayesian_gate": {"enabled": False},
+            "brownian_gate": {"enabled": False},
+            "ev_gate": {"enabled": True, "min_ev_threshold": 0.0},
+        }
+    )
+    signal = SignalResult(
+        direction="UP",
+        score=75,
+        breakdown={"raw": 0.75, "ml_probability": 0.80},
+        timestamp=datetime.now(timezone.utc),
+    )
+    selector = CandidateSelector(
+        config,
+        signal_engine_factory=lambda _symbol: _Engine(signal),
+        clob_base_url="https://clob.test",
+    )
+    market = _market("BTC/USDT", market_id="m_ev_clob", closes_in_sec=230, liquidity=100.0, yes_ratio_pct=40.0)
+
+    best = asyncio.run(selector.select_best_opportunity([market]))
+
+    assert best is None
+    snapshot = selector.last_symbol_signals[-1]
+    assert snapshot["breakdown"]["entry_price"] == 0.95
+    assert snapshot["breakdown"]["entry_price_source"] == "clob_price_sell"
+    assert snapshot["breakdown"]["ev_passes"] == 0.0
+    assert ("https://clob.test/price", {"token_id": "m_ev_clob-yes", "side": "SELL"}) in _AsyncClient.calls
 
 
 def test_fusion_can_set_neutral_signal_without_primary_override_flag() -> None:

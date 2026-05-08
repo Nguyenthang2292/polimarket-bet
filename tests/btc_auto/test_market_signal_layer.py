@@ -91,6 +91,25 @@ def test_orderbook_error_logged_not_raised() -> None:
     assert any("orderbook" in e for e in result.errors)
 
 
+def test_fetch_all_records_orderbook_source_exception() -> None:
+    class _ErrorResponse:
+        def raise_for_status(self) -> None:
+            raise RuntimeError("404 not found")
+
+        def json(self) -> dict[str, Any]:
+            return {}
+
+    class _Client:
+        async def get(self, *_args: Any, **_kwargs: Any) -> Any:
+            return _ErrorResponse()
+
+    cfg = _shadow_cfg()
+    layer = MarketSignalLayer(cfg)
+    result = asyncio.run(layer._fetch_all(_Client(), _Market(), cfg))
+    assert result["orderbook"] is None
+    assert "CLOB /book failed" in result["orderbook_error"]
+
+
 def test_deribit_error_logged_not_raised() -> None:
     from src.btc_auto import BTCAutoConfig
     cfg = BTCAutoConfig.from_mapping({

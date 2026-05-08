@@ -77,6 +77,15 @@ def test_orderbook_imbalance_accepts_polymarket_dict_levels() -> None:
     assert result.metadata["bid_volume_usdc"] == 820.0
 
 
+def test_orderbook_imbalance_sorts_clob_book_to_best_price_levels() -> None:
+    book = _make_polymarket_book(
+        [(0.01, 100000.0), (0.59, 100.0), (0.60, 100.0)],
+        [(0.99, 100000.0), (0.62, 100.0), (0.61, 100.0)],
+    )
+    result = compute_orderbook_imbalance("token123", book, top_levels=2, min_book_volume_usdc=1.0)
+    assert result is None
+
+
 def test_orderbook_imbalance_neutral_balanced() -> None:
     book = _make_book(
         [[0.55, 500.0], [0.54, 500.0]],

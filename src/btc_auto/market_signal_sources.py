@@ -50,13 +50,13 @@ class OrderBookSource:
             )
             response.raise_for_status()
             book = response.json()
-        except Exception:
-            return None
+        except Exception as exc:
+            raise RuntimeError(f"CLOB /book failed for token_id={token_id}: {exc}") from exc
 
         if isinstance(book, dict):
             self._cache[token_id] = (now_ts, book)
             return book
-        return None
+        raise RuntimeError(f"CLOB /book returned invalid payload for token_id={token_id}")
 
 
 # ---------------------------------------------------------------------------

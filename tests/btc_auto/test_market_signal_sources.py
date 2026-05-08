@@ -4,6 +4,8 @@ import asyncio
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+import pytest
+
 from src.btc_auto.market_signal_sources import DeribitSource, FearGreedSource, OrderBookSource
 
 
@@ -122,7 +124,7 @@ def test_orderbook_source_caches_within_window() -> None:
     assert len(client.get_calls) == 1
 
 
-def test_orderbook_source_non_dict_response_returns_none() -> None:
+def test_orderbook_source_non_dict_response_raises_invalid_payload() -> None:
     class _ListResponse:
         def raise_for_status(self) -> None:
             return None
@@ -134,8 +136,25 @@ def test_orderbook_source_non_dict_response_returns_none() -> None:
             return _ListResponse()
 
     source = OrderBookSource("https://clob.polymarket.com")
-    result = asyncio.run(source.fetch_book(_Client(), "tok1"))
-    assert result is None
+    with pytest.raises(RuntimeError, match="invalid payload"):
+        asyncio.run(source.fetch_book(_Client(), "tok1"))
+
+
+def test_orderbook_source_raises_context_on_http_error() -> None:
+    class _ErrorResponse:
+        def raise_for_status(self) -> None:
+            raise RuntimeError("404 not found")
+
+        def json(self) -> Any:
+            return {}
+
+    class _Client:
+        async def get(self, url: str, *, params: Any = None, timeout: Any = None) -> Any:
+            return _ErrorResponse()
+
+    source = OrderBookSource("https://clob.polymarket.com")
+    with pytest.raises(RuntimeError, match="CLOB /book failed for token_id=tok1"):
+        asyncio.run(source.fetch_book(_Client(), "tok1"))
 
 
 # ---------------------------------------------------------------------------
@@ -196,4 +215,3 @@ def test_fear_greed_request_uses_limit_1_param() -> None:
     source = FearGreedSource()
     asyncio.run(source.fetch_index(client, cache_seconds=0.0))
     assert client.get_calls[0][1] == {"limit": "1"}
-

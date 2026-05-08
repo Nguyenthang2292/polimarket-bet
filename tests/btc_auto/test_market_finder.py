@@ -525,3 +525,16 @@ def test_fetch_raw_markets_handles_gamma_error(monkeypatch) -> None:
         assert False, "expected runtime error"
     except RuntimeError as exc:
         assert "returned 500" in str(exc)
+
+
+def test_fetch_raw_markets_limits_gamma_scan(monkeypatch) -> None:
+    finder = BTCMarketFinder()
+    captured: dict[str, object] = {}
+
+    async def _fake_fetch(*_args, **kwargs):
+        captured.update(kwargs)
+        return []
+
+    monkeypatch.setattr(finder._gamma, "fetch_markets", _fake_fetch)
+    assert asyncio.run(finder._fetch_raw_markets()) == []
+    assert captured["limit"] == 1000

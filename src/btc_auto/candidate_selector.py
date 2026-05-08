@@ -102,6 +102,7 @@ class CandidateSelector:
         self._primary_engine = primary_engine or PrimaryProbabilityEngine(self._config.primary_probability)
         self._market_signal_layer = market_signal_layer
         self._fee_cache: dict[str, float] = {}
+        self._entry_price_cache: dict[str, float] = {}
         self.last_ccxt_errors: int = 0
         self.last_evaluated_symbols: list[str] = []
         self.last_symbol_signals: list[SymbolSignalSnapshot] = []
@@ -119,6 +120,7 @@ class CandidateSelector:
         self.last_symbol_signals = []
         self.last_engines = {}
         self._fee_cache = {}
+        self._entry_price_cache = {}
 
         gates_enabled = bool(
             self._config.ev_gate.enabled or self._config.bayesian_gate.enabled
@@ -241,29 +243,26 @@ class CandidateSelector:
                         getattr(market, "strike_price", None),
                     )
                     if not self._primary_skip_allows_fallback(primary_result.skip_reason):
+                        self._record_symbol_signal(symbol, signal)
                         continue
 
-            self.last_symbol_signals.append(
-                {
-                    "symbol": symbol,
-                    "direction": str(signal.direction),
-                    "score": int(signal.score),
-                    "breakdown": signal.breakdown,
-                }
-            )
-
             if self._apply_market_signal_policy(signal, external):
+                self._record_symbol_signal(symbol, signal)
                 continue
 
             if signal.direction == "NEUTRAL":
+                self._record_symbol_signal(symbol, signal)
                 continue
 
             probability_for_gates = self._resolve_probability(signal.breakdown)
             if gates_enabled and probability_for_gates is None and not self._config.brownian_gate.enabled:
                 _LOGGER.info("[BTCA][MLBLOCK] symbol=%s reason=no_probability_source", symbol)
+                self._record_symbol_signal(symbol, signal)
                 continue
 
-            entry_price = self._entry_price_for_signal(signal.direction, market)
+            entry_price, entry_price_source = await self._resolve_entry_price_for_signal(signal.direction, market)
+            signal.breakdown["entry_price"] = float(entry_price)
+            signal.breakdown["entry_price_source"] = entry_price_source
             priority_boost = False
 
             if self._config.longshot.enabled:
@@ -281,6 +280,7 @@ class CandidateSelector:
                         entry_price,
                         longshot.mispricing_pct,
                     )
+                    self._record_symbol_signal(symbol, signal)
                     continue
                 priority_boost = longshot.priority_boost
                 if longshot.priority_boost:
@@ -313,6 +313,7 @@ class CandidateSelector:
                     ev_result.passes,
                 )
                 if not ev_result.passes:
+                    self._record_symbol_signal(symbol, signal)
                     continue
 
             if self._config.bayesian_gate.enabled and probability_for_gates is not None:
@@ -389,6 +390,7 @@ class CandidateSelector:
                         symbol,
                         bm_result.skip_reason,
                     )
+                    self._record_symbol_signal(symbol, signal)
                     continue
 
                 if self._config.primary_probability.require_confirmation and primary_probability is not None:
@@ -402,6 +404,7 @@ class CandidateSelector:
                             primary_probability,
                             float(bm_result.bm_probability),
                         )
+                        self._record_symbol_signal(symbol, signal)
                         continue
                     if primary_direction and bm_direction != primary_direction:
                         _LOGGER.info(
@@ -410,9 +413,11 @@ class CandidateSelector:
                             primary_direction,
                             bm_direction,
                         )
+                        self._record_symbol_signal(symbol, signal)
                         continue
 
             self._apply_external_score_boost(signal, external)
+            self._record_symbol_signal(symbol, signal)
 
             momentum_opportunities.append(
                 TradeOpportunity(
@@ -622,6 +627,16 @@ class CandidateSelector:
         except (TypeError, ValueError):
             return float(default)
 
+    def _record_symbol_signal(self, symbol: str, signal: SignalResult) -> None:
+        self.last_symbol_signals.append(
+            {
+                "symbol": symbol,
+                "direction": str(signal.direction),
+                "score": int(signal.score),
+                "breakdown": signal.breakdown,
+            }
+        )
+
     @staticmethod
     def _resolve_probability(breakdown: dict[str, Any]) -> float | None:
         for key in ("posterior_probability", "primary_probability", "ml_probability", "bm_probability"):
@@ -734,7 +749,47 @@ class CandidateSelector:
             return momentum[0]
         return None
 
-    def _entry_price_for_signal(self, direction: str, market: Market) -> float:
+    async def _resolve_entry_price_for_signal(self, direction: str, market: Market) -> tuple[float, str]:
+        fallback_price = self._entry_price_for_signal(direction, market)
+        token_id = self._token_for_signal(direction, market)
+        if not self._clob_base or not token_id:
+            return fallback_price, "market_snapshot"
+
+        cached = self._entry_price_cache.get(token_id)
+        if cached is not None:
+            return cached, "clob_price_sell"
+
+        try:
+            async with httpx.AsyncClient(timeout=self._timeout) as client:
+                response = await client.get(
+                    f"{self._clob_base}/price",
+                    params={"token_id": token_id, "side": "SELL"},
+                )
+            if response.status_code != 200:
+                return fallback_price, "market_snapshot"
+            payload = response.json()
+        except Exception:
+            return fallback_price, "market_snapshot"
+
+        raw_price = payload.get("price") if isinstance(payload, dict) else None
+        try:
+            price = float(raw_price)
+        except (TypeError, ValueError):
+            return fallback_price, "market_snapshot"
+        if not (0.0 < price <= 1.0):
+            return fallback_price, "market_snapshot"
+
+        self._entry_price_cache[token_id] = price
+        return price, "clob_price_sell"
+
+    @staticmethod
+    def _token_for_signal(direction: str, market: Market) -> str | None:
+        if str(direction).upper() == "DOWN":
+            return str(market.no_token or "").strip() or None
+        return str(market.yes_token or "").strip() or None
+
+    @staticmethod
+    def _entry_price_for_signal(direction: str, market: Market) -> float:
         if str(direction).upper() == "DOWN":
             return float(market.no_price)
         return float(market.yes_price)

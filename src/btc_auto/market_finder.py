@@ -86,11 +86,13 @@ class BTCMarketFinder:
         gamma_base_url: str = "https://gamma-api.polymarket.com",
         timeout: float = 10.0,
         gamma_client: PolymarketGammaClient | None = None,
+        gamma_scan_limit: int = 1000,
     ) -> None:
         self._config = config or BTCAutoConfig()
         self._base = gamma_base_url.rstrip("/")
         self._timeout = timeout
         self._gamma = gamma_client or PolymarketGammaClient(timeout=timeout)
+        self._gamma_scan_limit = max(1, int(gamma_scan_limit))
         self.last_skip_reason: str = ""
         self.last_cycle_stats: dict[str, Any] = {
             "gamma_markets": 0,
@@ -218,6 +220,7 @@ class BTCMarketFinder:
                 active_only=True,
                 order="endDate",
                 end_date_min=_utc_now(),
+                limit=self._gamma_scan_limit,
             )
         except GammaAPIError as exc:
             raise RuntimeError(str(exc)) from exc
