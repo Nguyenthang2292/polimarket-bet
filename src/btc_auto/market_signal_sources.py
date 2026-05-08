@@ -92,7 +92,7 @@ class ProbabilitySampleBuffer:
 
 class DeribitSource:
     def __init__(self) -> None:
-        self._cache: tuple[float, dict[str, float] | None] = (0.0, None)
+        self._cache: tuple[float, dict[str, float | None] | None] = (0.0, None)
 
     async def fetch_pcr(
         self,

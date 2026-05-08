@@ -172,7 +172,7 @@ After this step, the EC2 profile directory is the source of truth:
 ## Step 5: Restart production container
 
 ```bash
-bash scripts/fast_deploy.sh
+src/live_trading/docs/runbook/scripts/agent-deploy.sh fast-deploy
 ```
 
 Or if you only need to restart (no source changes):

@@ -2,7 +2,7 @@
 
 ## Runtime Mounts
 
-`scripts/deploy_headless.sh` creates and mounts these host paths by default:
+`src/live_trading/docs/runbook/scripts/deploy_headless.sh` creates and mounts these host paths by default:
 
 | Purpose | Host path | Container path/env |
 | --- | --- | --- |

@@ -10,7 +10,7 @@ from typing import Any, Literal, cast
 import httpx
 
 try:
-    import websockets  # type: ignore[import-untyped]
+    import websockets  # type: ignore[import-not-found,import-untyped]
     _WEBSOCKETS_AVAILABLE = True
 except ImportError:
     _WEBSOCKETS_AVAILABLE = False

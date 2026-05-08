@@ -42,7 +42,7 @@ RUN uv pip install --system --no-cache -r requirements-headless.txt
 RUN playwright install chromium
 
 # src/ and control_config.yaml are bind-mounted from the EC2 host at runtime.
-# Use scripts/fast_deploy.sh (rsync + docker restart) for code-only changes.
+# Use src/live_trading/docs/runbook/scripts/agent-deploy.* fast-deploy for code-only changes.
 # Only rebuild and upload this image when requirements-headless.txt or system
 # dependencies change.
 

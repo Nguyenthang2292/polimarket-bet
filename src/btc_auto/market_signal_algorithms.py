@@ -181,6 +181,8 @@ def _parse_book_level(entry: Any) -> tuple[float, float] | None:
         raw_size = entry[1]
     else:
         return None
+    if raw_price is None or raw_size is None:
+        return None
     try:
         price = float(raw_price)
         size = float(raw_size)

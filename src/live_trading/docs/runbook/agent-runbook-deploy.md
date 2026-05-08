@@ -3,6 +3,32 @@
 Workflow for refreshing the Grok browser session and deploying
 `src/live_trading/headless.py` to the live EC2 host.
 
+## Automation Shortcuts
+
+Repeated deploy steps are automated in `scripts/agent_runbook_deploy.py`, with
+Windows and Bash wrappers in the same directory:
+
+```powershell
+.\src\live_trading\docs\runbook\scripts\agent-deploy.ps1 config
+.\src\live_trading\docs\runbook\scripts\agent-deploy.ps1 full-rebuild
+.\src\live_trading\docs\runbook\scripts\agent-deploy.ps1 post-deploy-check
+```
+
+```bash
+src/live_trading/docs/runbook/scripts/agent-deploy.sh config
+src/live_trading/docs/runbook/scripts/agent-deploy.sh full-rebuild
+src/live_trading/docs/runbook/scripts/agent-deploy.sh post-deploy-check
+```
+
+Available actions: `config`, `sync-source`, `build-vnc`, `start-vnc`,
+`open-vnc-tunnel`, `stop-vnc`, `fast-deploy`, `full-rebuild`, `verify`,
+`smoke-grok`, `smoke-gemini`, `smoke-cleanup`, `prod-log-check`, `smoke-all`,
+and `post-deploy-check`.
+
+By default the script fetches the EC2 public IP from boto3 using the instance ID
+and region below. Use `--skip-ec2-lookup` only when you intentionally want to use
+`EC2_HOST` from `.env` or `--host`.
+
 Gemini is API-only in the current production setup. Do not use noVNC, browser
 cookies, or `GeminiWebClient` for Gemini unless the code is intentionally changed
 back to browser mode. Configure Gemini with one of these EC2 `.env` variables:
@@ -310,7 +336,13 @@ Choose the deploy path by what changed.
 Use this when only source code or `control_config.yaml` changed:
 
 ```bash
-bash scripts/fast_deploy.sh
+src/live_trading/docs/runbook/scripts/agent-deploy.sh fast-deploy
+```
+
+On Windows:
+
+```powershell
+.\src\live_trading\docs\runbook\scripts\agent-deploy.ps1 fast-deploy
 ```
 
 ### 2B: Full Rebuild
@@ -318,10 +350,13 @@ bash scripts/fast_deploy.sh
 Use this when image dependencies changed:
 
 ```bash
-docker build -f Dockerfile.headless -t headless:latest .
-docker save headless:latest | gzip > headless.tar.gz
-scp -i "$EC2_SSH_KEY" headless.tar.gz "$EC2_TARGET:$APP_DIR/headless.tar.gz"
-ssh -i "$EC2_SSH_KEY" "$EC2_TARGET" "bash $APP_DIR/deploy_headless.sh"
+src/live_trading/docs/runbook/scripts/agent-deploy.sh full-rebuild
+```
+
+On Windows:
+
+```powershell
+.\src\live_trading\docs\runbook\scripts\agent-deploy.ps1 full-rebuild
 ```
 
 `src/` is bind-mounted from EC2 by `deploy_headless.sh`; it is not baked into the

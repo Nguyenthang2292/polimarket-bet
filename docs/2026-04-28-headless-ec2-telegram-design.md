@@ -513,7 +513,7 @@ on:
       - "src/**"
       - "Dockerfile.headless"
       - "requirements-headless.txt"
-      - "scripts/deploy_headless.sh"
+      - "src/live_trading/docs/runbook/scripts/deploy_headless.sh"
       - "control_config.yaml"
       - "pyproject.toml"
       - "uv.lock"
@@ -564,7 +564,7 @@ jobs:
           short_sha="${GITHUB_SHA::12}"
           ssh "$target" "mkdir -p ~/headless"
           scp /tmp/headless.tar.gz "$target:~/headless/headless.tar.gz"
-          scp scripts/deploy_headless.sh "$target:~/headless/deploy_headless.sh"
+          scp src/live_trading/docs/runbook/scripts/deploy_headless.sh "$target:~/headless/deploy_headless.sh"
           ssh "$target" "chmod +x ~/headless/deploy_headless.sh && \
             HEADLESS_IMAGE_TAG=headless:${short_sha} \
             ~/headless/deploy_headless.sh ~/headless/headless.tar.gz"
@@ -592,7 +592,7 @@ jobs:
 
 ### File
 
-`scripts/deploy_headless.sh`
+`src/live_trading/docs/runbook/scripts/deploy_headless.sh`
 
 ### Requirements
 
@@ -729,7 +729,7 @@ No new Telegram credentials are required.
 - [ ] Add summary task lifecycle management
 - [ ] Add `requirements-headless.txt`
 - [ ] Add `Dockerfile.headless`
-- [ ] Add `scripts/deploy_headless.sh`
+- [ ] Add `src/live_trading/docs/runbook/scripts/deploy_headless.sh`
 - [ ] Add `.github/workflows/deploy-headless.yml`
 - [ ] Add GitHub secrets
 - [ ] Launch EC2 and copy `.env`
