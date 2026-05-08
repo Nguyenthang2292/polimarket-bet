@@ -46,7 +46,6 @@ Dispatcher for skill creation excellence. Use the decision tree below to find th
 - [Pattern Skill](references/templates/pattern.md) (Design Patterns)
 
 ## When to Use
-
 - Creating a NEW skill from scratch
 - Improving an EXISTING skill that agents ignore
 - Debugging why a skill isn't being triggered
@@ -120,3 +119,8 @@ mkdir -p ~/.config/opencode/skills/my-skill/references/core
 touch ~/.config/opencode/skills/my-skill/{SKILL.md,gotchas.md}
 touch ~/.config/opencode/skills/my-skill/references/core/README.md
 ```
+
+## Limitations
+- Use this skill only when the task clearly matches the scope described above.
+- Do not treat the output as a substitute for environment-specific validation, testing, or expert review.
+- Stop and ask for clarification if required inputs, permissions, safety boundaries, or success criteria are missing.
