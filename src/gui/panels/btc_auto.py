@@ -12,6 +12,7 @@ from src.btc_auto import BTCAutoConfig
 from src.btc_auto.candidate_selector import CandidateSelector
 from src.btc_auto.executor import BTCExecutor, Position
 from src.btc_auto.market_finder import BTCMarketFinder
+from src.btc_auto.market_signal_layer import MarketSignalLayer
 from src.btc_auto.ml.auto_orchestrator import AutoMLOrchestrator, AutoMLRuntimeState
 from src.btc_auto.session_manager import BTCSessionManager
 from src.btc_auto.signal_engine import BTCSignalEngine
@@ -222,6 +223,10 @@ class BTCAutoPanel(BTCAutoUIMixin, BTCAutoRuntimeMixin, BTCAutoTPMixin, BTCAutoM
             gamma_base_url="https://gamma-api.polymarket.com",
             clob_base_url=settings.polymarket_host,
             table_prefix=settings.dynamodb_table_prefix,
+            market_signal_layer=MarketSignalLayer(
+                self._config.market_signal_layer,
+                clob_base_url=settings.polymarket_host,
+            ),
         )
 
     def _build_vision_filter(self, config: BTCAutoConfig) -> VisionOrderFilter:

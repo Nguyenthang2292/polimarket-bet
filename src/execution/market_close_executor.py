@@ -387,6 +387,8 @@ class MarketCloseExecutor:
                     side="SELL",
                     price=limit_price,
                     size=qty,
+                    tick_size="0.01",
+                    neg_risk=False,
                 )
             )
             result = await self._clob_client.post_signed_order(

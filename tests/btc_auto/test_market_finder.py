@@ -267,6 +267,35 @@ def test_find_symbol_candidates_supports_bnb_and_hype(monkeypatch) -> None:
     assert symbols == ["BNB/USDT", "HYPE/USDT"]
 
 
+def test_find_symbol_candidates_supports_clob_crypto_additions(monkeypatch) -> None:
+    finder = BTCMarketFinder()
+
+    async def _fake_fetch() -> list[dict[str, object]]:
+        return [
+            _market_payload(
+                market_id="link_1",
+                question="Will Chainlink be up or down in the next 5 minute candle?",
+                closes_in_sec=230,
+            ),
+            _market_payload(
+                market_id="ena_1",
+                question="Will Ethena be up or down in the next 5 minute candle?",
+                closes_in_sec=240,
+            ),
+            _market_payload(
+                market_id="pengu_1",
+                question="Will PENGU be up or down in the next 5 minute candle?",
+                closes_in_sec=250,
+            ),
+        ]
+
+    monkeypatch.setattr(finder, "_fetch_raw_markets", _fake_fetch)
+    result = asyncio.run(finder.find_symbol_candidates())
+    assert len(result) == 3
+    symbols = sorted([str(item.ccxt_symbol) for item in result])
+    assert symbols == ["ENA/USDT", "LINK/USDT", "PENGU/USDT"]
+
+
 def test_dedup_tiebreak_closes_at_then_liquidity_then_market_id(monkeypatch) -> None:
     finder = BTCMarketFinder()
 
@@ -443,6 +472,37 @@ def test_get_market_snapshot_handles_list_dict_and_non_200(monkeypatch) -> None:
 
     _AsyncClient.responses = [_Response(503, [{"id": "m3"}])]
     assert asyncio.run(finder.get_market_snapshot("m3")) is None
+
+
+def test_parse_market_extracts_strike_from_payload() -> None:
+    finder = BTCMarketFinder()
+    payload = _market_payload(
+        market_id="strike_payload",
+        question="Will BTC be up or down in the next 5 minute candle?",
+        closes_in_sec=240,
+    )
+    payload["strikePrice"] = 65000
+
+    parsed = finder._parse_market(payload, datetime.now(timezone.utc))
+
+    assert parsed is not None
+    assert parsed.strike_price == 65000.0
+    assert parsed.strike_source == "payload:strikePrice"
+
+
+def test_parse_market_extracts_strike_from_question() -> None:
+    finder = BTCMarketFinder()
+    payload = _market_payload(
+        market_id="strike_question",
+        question="Will BTC be up or down and close above $64,200 in the next 5 minute candle?",
+        closes_in_sec=240,
+    )
+
+    parsed = finder._parse_market(payload, datetime.now(timezone.utc))
+
+    assert parsed is not None
+    assert parsed.strike_price == 64200.0
+    assert parsed.strike_source == "question_context"
 
 
 def test_fetch_raw_markets_handles_gamma_error(monkeypatch) -> None:

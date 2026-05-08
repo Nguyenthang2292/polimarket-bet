@@ -325,6 +325,38 @@ def test_kelly_negative_fallback_fixed() -> None:
     assert amount == 10.0
 
 
+def test_kelly_probability_source_prioritizes_primary_before_ml() -> None:
+    config = BTCAutoConfig.from_mapping(
+        {
+            "sizing": {
+                "mode": "kelly",
+                "fixed_amount_usdc": 1.0,
+                "kelly_fraction": 0.5,
+                "max_single_bet_usdc": 100.0,
+            }
+        }
+    )
+    executor = BTCExecutor(config=config, trades_table=_FakeTradesTable())
+    signal = SignalResult(
+        direction="UP",
+        score=5,
+        breakdown={
+            "primary_probability": 0.80,
+            "ml_probability": 0.55,
+        },
+        timestamp=datetime.now(timezone.utc),
+    )
+
+    amount = executor._compute_order_amount(
+        sizing_mode="kelly",
+        signal=signal,
+        session_capital=100.0,
+        entry_price=0.50,
+    )
+
+    assert amount > 1.0
+
+
 def test_direction_to_outcome_mapping() -> None:
     config = BTCAutoConfig.from_mapping({"sizing": {"fixed_amount_usdc": 10.0}})
     fake_clob = _FakeCLOBClient()
@@ -610,6 +642,92 @@ def test_market_like_mode_prices_from_best_ask_plus_buffer() -> None:
     assert len(fake_clob.calls) == 1
     submitted_price = float(fake_clob.calls[0]["price"])
     assert submitted_price == 0.65
+
+
+def test_market_like_mode_uses_resolved_clob_tick_for_buffer() -> None:
+    config = BTCAutoConfig.from_mapping(
+        {
+            "entry": {
+                "execution_mode": "market_like_fok",
+                "market_like_best_ask_buffer_ticks": 4,
+                "market_like_fok_retry_attempts": 1,
+                "market_like_fok_retry_delay_ms": 0,
+            },
+            "nash": {"force_mode": "market_like_fok"},
+            "sizing": {"mode": "fixed", "fixed_amount_usdc": 1.0},
+        }
+    )
+    fake_clob = _FakeCLOBClient()
+    executor = BTCExecutor(
+        config=config,
+        clob_client=fake_clob,
+        order_builder=_FakeOrderBuilder(),  # type: ignore[arg-type]
+        trades_table=_FakeTradesTable(),
+    )
+
+    async def _fake_fetch_best_ask(*, token_id: str | None) -> float | None:
+        if token_id is None:
+            return None
+        return 0.611
+
+    executor._fetch_best_ask = _fake_fetch_best_ask  # type: ignore[method-assign]
+
+    market = _make_market()
+    market.minimum_tick_size = 0.001
+    session = SimpleNamespace(capital_current=100.0)
+
+    position = asyncio.run(
+        executor.place_order(
+            market=market,
+            signal=SignalResult(direction="UP", score=70, breakdown={}, timestamp=datetime.now(timezone.utc)),
+            sizing_mode="fixed",
+            session=session,
+        )
+    )
+
+    assert position is not None
+    assert len(fake_clob.calls) == 1
+    submitted_price = float(fake_clob.calls[0]["price"])
+    assert submitted_price == pytest.approx(0.615)
+
+
+def test_place_order_skips_when_clob_market_info_not_accepting() -> None:
+    config = BTCAutoConfig.from_mapping({"sizing": {"mode": "fixed", "fixed_amount_usdc": 1.0}})
+    fake_clob = _FakeCLOBClient()
+    executor = BTCExecutor(
+        config=config,
+        clob_client=fake_clob,
+        order_builder=_FakeOrderBuilder(),  # type: ignore[arg-type]
+        trades_table=_FakeTradesTable(),
+    )
+
+    async def _fake_fetch_clob_market_info(market: object) -> dict[str, object] | None:
+        _ = market
+        return {
+            "closed": True,
+            "active": True,
+            "accepting_orders": False,
+            "enable_order_book": False,
+        }
+
+    executor._fetch_clob_market_info = _fake_fetch_clob_market_info  # type: ignore[method-assign]
+    market = _make_market()
+    market.condition_id = "0xcondition"
+    session = SimpleNamespace(capital_current=100.0)
+
+    position = asyncio.run(
+        executor.place_order(
+            market=market,
+            signal=SignalResult(direction="UP", score=70, breakdown={}, timestamp=datetime.now(timezone.utc)),
+            sizing_mode="fixed",
+            session=session,
+        )
+    )
+
+    assert position is None
+    assert fake_clob.calls == []
+    assert executor.get_last_skip_info()["code"] == "CLOB_MARKET_NOT_ACCEPTING"
+    assert executor.get_last_skip_info()["reason"] == "closed"
 
 
 def test_skip_info_for_budget_below_market_min_shares() -> None:

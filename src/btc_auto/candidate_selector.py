@@ -18,6 +18,12 @@ from src.btc_auto.ev_engine import (
     update_bayesian,
 )
 from src.btc_auto.market_finder import Market
+from src.btc_auto.market_signal_layer import MarketSignalLayer
+from src.btc_auto.primary_probability import (
+    PrimaryProbabilityEngine,
+    PrimaryProbabilityInput,
+    build_observations_from_candles,
+)
 from src.db.engine import get_table
 
 _LOGGER = logging.getLogger(__name__)
@@ -83,6 +89,8 @@ class CandidateSelector:
         timeout: float = 10.0,
         dca_table: Any | None = None,
         table_prefix: str | None = None,
+        primary_engine: PrimaryProbabilityEngine | None = None,
+        market_signal_layer: MarketSignalLayer | None = None,
     ) -> None:
         self._config = config
         self._signal_engine_factory = signal_engine_factory
@@ -91,6 +99,8 @@ class CandidateSelector:
         self._timeout = timeout
         self._dca_table = dca_table
         self._table_prefix = table_prefix
+        self._primary_engine = primary_engine or PrimaryProbabilityEngine(self._config.primary_probability)
+        self._market_signal_layer = market_signal_layer
         self._fee_cache: dict[str, float] = {}
         self.last_ccxt_errors: int = 0
         self.last_evaluated_symbols: list[str] = []
@@ -149,6 +159,90 @@ class CandidateSelector:
                 )
                 continue
 
+            external = None
+            if self._market_signal_layer is not None:
+                try:
+                    external = await self._market_signal_layer.evaluate(
+                        market=market,
+                        base_signal=signal,
+                        candles=candles,
+                        now=datetime.now(timezone.utc),
+                    )
+                except Exception as exc:
+                    _LOGGER.warning(
+                        "[BTCA][EXTERNAL] failed for %s: %s", symbol, exc,
+                    )
+                    external = None
+            if external is not None:
+                signal.breakdown.update(external.breakdown)
+
+            raw_breakdown = signal.breakdown if isinstance(signal.breakdown, dict) else {}
+            ml_probability = raw_breakdown.get("ml_probability") if isinstance(raw_breakdown, dict) else None
+            primary_probability: float | None = None
+            primary_direction: str | None = None
+
+            if self._config.primary_probability.enabled:
+                observations = build_observations_from_candles(candles)
+                spot_price = observations[-1].price if observations else 0.0
+                primary_result = self._primary_engine.evaluate(
+                    PrimaryProbabilityInput(
+                        symbol=symbol,
+                        current_price=float(spot_price),
+                        strike_price=getattr(market, "strike_price", None),
+                        closes_at=market.closes_at,
+                        observations=observations,
+                        market_up_price=float(market.yes_price),
+                        market_down_price=float(market.no_price),
+                        fee_rate=float(fee_rate),
+                    )
+                )
+                signal.breakdown["primary_enabled"] = 1.0
+                signal.breakdown["primary_passes"] = 1.0 if primary_result.passes else 0.0
+                signal.breakdown["primary_skip_reason"] = primary_result.skip_reason
+                signal.breakdown["primary_up_probability"] = float(primary_result.up_probability)
+                signal.breakdown["primary_trade_probability"] = float(primary_result.trade_probability)
+                signal.breakdown["primary_base_probability"] = float(primary_result.base_probability)
+                signal.breakdown["primary_final_probability"] = float(primary_result.final_probability)
+                signal.breakdown["primary_direction"] = primary_result.direction
+                signal.breakdown["primary_score"] = float(primary_result.score)
+                signal.breakdown["primary_sigma_annual"] = float(primary_result.sigma_annual)
+                signal.breakdown["primary_mean_sigma_annual"] = float(primary_result.mean_sigma_annual)
+                signal.breakdown["primary_momentum_roc"] = float(primary_result.momentum_roc)
+                signal.breakdown["primary_reversion_signal"] = float(primary_result.reversion_signal)
+                signal.breakdown["primary_time_remaining_sec"] = float(primary_result.time_remaining_sec)
+                signal.breakdown["primary_edge_pp"] = float(primary_result.edge_pp)
+                signal.breakdown["primary_margin_pp"] = float(primary_result.margin_pp)
+                signal.breakdown["primary_ev"] = float(primary_result.ev)
+                signal.breakdown["primary_ev_roi"] = float(primary_result.ev_roi)
+                if primary_result.passes:
+                    signal.direction = primary_result.direction
+                    signal.score = int(primary_result.score)
+                    signal.breakdown["primary_probability"] = float(primary_result.trade_probability)
+                    signal.breakdown["posterior_probability"] = float(primary_result.trade_probability)
+                    signal.breakdown["probability_source"] = "primary_probability"
+                    primary_probability = float(primary_result.trade_probability)
+                    primary_direction = primary_result.direction
+                    _LOGGER.info(
+                        "[BTCA][PRIMARY] symbol=%s strike=%s spot=%.2f t_rem=%.0fs p_up=%.4f dir=%s p_trade=%.4f pass=true",
+                        symbol,
+                        getattr(market, "strike_price", None),
+                        float(spot_price),
+                        float(primary_result.time_remaining_sec),
+                        float(primary_result.up_probability),
+                        primary_result.direction,
+                        float(primary_result.trade_probability),
+                    )
+                else:
+                    signal.breakdown.pop("primary_probability", None)
+                    _LOGGER.info(
+                        "[BTCA][PRIMARY] symbol=%s skip=%s strike=%s",
+                        symbol,
+                        primary_result.skip_reason,
+                        getattr(market, "strike_price", None),
+                    )
+                    if not self._primary_skip_allows_fallback(primary_result.skip_reason):
+                        continue
+
             self.last_symbol_signals.append(
                 {
                     "symbol": symbol,
@@ -158,13 +252,15 @@ class CandidateSelector:
                 }
             )
 
+            if self._apply_market_signal_policy(signal, external):
+                continue
+
             if signal.direction == "NEUTRAL":
                 continue
 
-            raw_breakdown = signal.breakdown if isinstance(signal.breakdown, dict) else {}
-            ml_probability = raw_breakdown.get("ml_probability") if isinstance(raw_breakdown, dict) else None
-            if gates_enabled and ml_probability is None and not self._config.brownian_gate.enabled:
-                _LOGGER.info("[BTCA][MLBLOCK] symbol=%s reason=no_ml_probability", symbol)
+            probability_for_gates = self._resolve_probability(signal.breakdown)
+            if gates_enabled and probability_for_gates is None and not self._config.brownian_gate.enabled:
+                _LOGGER.info("[BTCA][MLBLOCK] symbol=%s reason=no_probability_source", symbol)
                 continue
 
             entry_price = self._entry_price_for_signal(signal.direction, market)
@@ -195,10 +291,10 @@ class CandidateSelector:
                         longshot.mispricing_pct,
                     )
 
-            if self._config.ev_gate.enabled and ml_probability is not None:
+            if self._config.ev_gate.enabled and probability_for_gates is not None:
                 ev_result = calculate_ev(
                     entry_price,
-                    float(ml_probability),
+                    float(probability_for_gates),
                     self._config.ev_gate.min_ev_threshold,
                     fee_rate=fee_rate,
                 )
@@ -219,9 +315,9 @@ class CandidateSelector:
                 if not ev_result.passes:
                     continue
 
-            if self._config.bayesian_gate.enabled and ml_probability is not None:
+            if self._config.bayesian_gate.enabled and probability_for_gates is not None:
                 bayes: BayesianResult = update_bayesian(
-                    prior=float(ml_probability),
+                    prior=float(probability_for_gates),
                     signal=signal,
                     market=market,
                     config=self._config.bayesian_gate,
@@ -229,6 +325,7 @@ class CandidateSelector:
                 signal.breakdown["bayesian_prior"] = float(bayes.prior)
                 signal.breakdown["posterior_probability"] = float(bayes.posterior)
                 signal.breakdown["bayesian_evidence"] = [item.to_dict() for item in bayes.evidence_log]
+                signal.breakdown["probability_source"] = "bayesian_posterior"
                 _LOGGER.info(
                     "[BTCA][BAYES] symbol=%s prior=%.4f posterior=%.4f evidence=%s",
                     symbol,
@@ -236,8 +333,8 @@ class CandidateSelector:
                     float(bayes.posterior),
                     [item.label for item in bayes.evidence_log],
                 )
-            elif ml_probability is not None:
-                signal.breakdown["posterior_probability"] = float(ml_probability)
+            elif probability_for_gates is not None:
+                signal.breakdown["posterior_probability"] = float(probability_for_gates)
 
             if self._config.brownian_gate.enabled:
                 closes_at = market.closes_at
@@ -274,7 +371,8 @@ class CandidateSelector:
                     bm_result.skip_reason,
                 )
 
-                if ml_probability is None and bm_result.passes:
+                if probability_for_gates is None and bm_result.passes:
+                    probability_for_gates = float(bm_result.bm_probability)
                     ml_probability = float(bm_result.bm_probability)
                     signal.breakdown["ml_probability"] = float(bm_result.bm_probability)
                     signal.breakdown["posterior_probability"] = float(bm_result.bm_probability)
@@ -292,6 +390,29 @@ class CandidateSelector:
                         bm_result.skip_reason,
                     )
                     continue
+
+                if self._config.primary_probability.require_confirmation and primary_probability is not None:
+                    bm_direction = "UP" if signal.direction == "UP" else "DOWN"
+                    if abs(primary_probability - float(bm_result.bm_probability)) > float(
+                        self._config.primary_probability.confirmation_max_divergence_pp
+                    ):
+                        _LOGGER.info(
+                            "[BTCA][PRIMARY] symbol=%s skip=confirmation_divergence source=brownian primary=%.4f bm=%.4f",
+                            symbol,
+                            primary_probability,
+                            float(bm_result.bm_probability),
+                        )
+                        continue
+                    if primary_direction and bm_direction != primary_direction:
+                        _LOGGER.info(
+                            "[BTCA][PRIMARY] symbol=%s skip=confirmation_divergence source=brownian_direction primary_dir=%s bm_dir=%s",
+                            symbol,
+                            primary_direction,
+                            bm_direction,
+                        )
+                        continue
+
+            self._apply_external_score_boost(signal, external)
 
             momentum_opportunities.append(
                 TradeOpportunity(
@@ -500,6 +621,103 @@ class CandidateSelector:
             return float(value)
         except (TypeError, ValueError):
             return float(default)
+
+    @staticmethod
+    def _resolve_probability(breakdown: dict[str, Any]) -> float | None:
+        for key in ("posterior_probability", "primary_probability", "ml_probability", "bm_probability"):
+            value = breakdown.get(key)
+            if value is None:
+                continue
+            try:
+                return float(value)
+            except (TypeError, ValueError):
+                continue
+        return None
+
+    @staticmethod
+    def _primary_skip_allows_fallback(skip_reason: str) -> bool:
+        return skip_reason in {
+            "missing_strike",
+            "insufficient_observations",
+            "invalid_price",
+        }
+
+    def _apply_market_signal_policy(
+        self,
+        signal: SignalResult,
+        external: Any,
+    ) -> bool:
+        cfg = self._config.market_signal_layer
+        if external is None or not cfg.enabled or cfg.mode == "shadow":
+            return False
+
+        fusion = getattr(external, "fusion", None)
+        if fusion is None:
+            return False
+
+        ext_direction = fusion.direction
+        ext_score = float(fusion.score)
+        ext_confidence = float(fusion.confidence)
+        ext_actionable = bool(fusion.actionable)
+
+        signal.breakdown["external_block_reason"] = ""
+
+        if cfg.mode == "confirm":
+            if cfg.block_on_strong_opposition and ext_actionable and signal.direction != "NEUTRAL":
+                if ext_direction != signal.direction and ext_direction != "NEUTRAL":
+                    signal.breakdown["external_block_reason"] = "strong_opposition"
+                    _LOGGER.info(
+                        "[BTCA][EXTERNAL] symbol=%s BLOCK external_dir=%s signal_dir=%s score=%.1f",
+                        signal.breakdown.get("symbol", ""),
+                        ext_direction,
+                        signal.direction,
+                        ext_score,
+                    )
+                    return True
+
+        if cfg.mode == "fusion":
+            if signal.direction == "NEUTRAL":
+                if cfg.allow_neutral_to_signal and ext_actionable:
+                    signal.direction = ext_direction
+                    signal.score = max(signal.score, int(ext_score))
+                    signal.breakdown["external_block_reason"] = "fusion_set_direction"
+                    return False
+                return False
+
+            if cfg.block_on_strong_opposition and ext_actionable:
+                if ext_direction != signal.direction and ext_direction != "NEUTRAL":
+                    signal.breakdown["external_block_reason"] = "strong_opposition"
+                    _LOGGER.info(
+                        "[BTCA][EXTERNAL] symbol=%s BLOCK external_dir=%s signal_dir=%s score=%.1f",
+                        signal.breakdown.get("symbol", ""),
+                        ext_direction,
+                        signal.direction,
+                        ext_score,
+                    )
+                    return True
+
+        return False
+
+    def _apply_external_score_boost(
+        self,
+        signal: SignalResult,
+        external: Any,
+    ) -> None:
+        cfg = self._config.market_signal_layer
+        if external is None or not cfg.enabled or cfg.mode != "confirm":
+            return
+        fusion = getattr(external, "fusion", None)
+        if fusion is None:
+            return
+        if not fusion.actionable:
+            return
+        if fusion.direction != signal.direction or fusion.direction == "NEUTRAL":
+            return
+        ext_score = float(fusion.score)
+        boost = min(10.0, max(0.0, (ext_score - cfg.min_fusion_score) * 0.25))
+        old_score = signal.score
+        signal.score = min(100, int(round(signal.score + boost)))
+        signal.breakdown["external_score_boost"] = signal.score - old_score
 
     def _rank_all(
         self,

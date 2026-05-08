@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from typing import Any
 
 from src.btc_auto import BrownianGateConfig
 from src.btc_auto.ev_engine import (
@@ -21,7 +22,7 @@ from src.btc_auto.ev_engine import (
 @dataclass(slots=True)
 class _Signal:
     direction: str
-    breakdown: dict[str, float]
+    breakdown: dict[str, Any]
 
 
 @dataclass(slots=True)
@@ -38,6 +39,14 @@ class _BayesConfig:
     lr_volume_spike_against: float = 0.6
     lr_rsi_alignment: float = 1.5
     lr_rsi_divergence: float = 0.7
+    lr_orderbook_support: float = 1.6
+    lr_orderbook_against: float = 0.65
+    lr_tick_velocity_support: float = 1.5
+    lr_tick_velocity_against: float = 0.70
+    lr_spot_poly_support: float = 1.4
+    lr_spot_poly_against: float = 0.75
+    lr_probability_spike_support: float = 1.2
+    lr_probability_spike_against: float = 0.80
 
 
 def test_calculate_ev_passes_when_edge_is_positive() -> None:
@@ -110,6 +119,48 @@ def test_update_bayesian_chains_evidence_and_updates_posterior() -> None:
         "rsi_alignment",
     ]
     assert all(isinstance(item, BayesianEvidence) for item in result.evidence_log)
+
+
+def test_update_bayesian_applies_actionable_external_support() -> None:
+    signal = _Signal(
+        direction="UP",
+        breakdown={
+            "rsi_value": 50.0,
+            "volume_value": 1.0,
+            "external_mode": "confirm",
+            "external_actionable": 1.0,
+            "external_direction": "UP",
+            "external_orderbook_imbalance": 80.0,
+            "external_tick_velocity": 70.0,
+        },
+    )
+    market = _Market(yes_price=0.50, no_price=0.50)
+
+    result = update_bayesian(prior=0.55, signal=signal, market=market, config=_BayesConfig())
+
+    assert result.posterior > result.prior
+    assert [item.label for item in result.evidence_log] == [
+        "external_orderbook_support",
+        "external_tick_velocity_support",
+    ]
+
+
+def test_update_bayesian_ignores_external_shadow_mode() -> None:
+    signal = _Signal(
+        direction="UP",
+        breakdown={
+            "external_mode": "shadow",
+            "external_actionable": 1.0,
+            "external_direction": "UP",
+            "external_orderbook_imbalance": 80.0,
+        },
+    )
+    market = _Market(yes_price=0.50, no_price=0.50)
+
+    result = update_bayesian(prior=0.55, signal=signal, market=market, config=_BayesConfig())
+
+    assert result.posterior == result.prior
+    assert result.evidence_log == []
 
 
 def test_route_execution_mode_honors_override_and_maker_zone() -> None:

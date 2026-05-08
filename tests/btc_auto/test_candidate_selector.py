@@ -282,6 +282,37 @@ def test_selector_does_not_apply_ratio_gate() -> None:
     assert best.market.yes_ratio_pct == 95.0
 
 
+def test_fusion_can_set_neutral_signal_without_primary_override_flag() -> None:
+    selector = CandidateSelector(
+        BTCAutoConfig.from_mapping(
+            {
+                "market_signal_layer": {
+                    "mode": "fusion",
+                    "allow_neutral_to_signal": True,
+                    "allow_override_primary_probability": False,
+                }
+            }
+        ),
+        signal_engine_factory=lambda _symbol: _Engine(_signal(70, "UP")),
+    )
+    signal = _signal(50, "NEUTRAL")
+    external = SimpleNamespace(
+        fusion=SimpleNamespace(
+            direction="UP",
+            score=80.0,
+            confidence=0.80,
+            actionable=True,
+        )
+    )
+
+    blocked = selector._apply_market_signal_policy(signal, external)
+
+    assert blocked is False
+    assert signal.direction == "UP"
+    assert signal.score == 80
+    assert signal.breakdown["external_block_reason"] == "fusion_set_direction"
+
+
 def test_bm_as_primary_when_ml_cold_start() -> None:
     cold_signal = SignalResult(
         direction="UP",

@@ -231,6 +231,34 @@ class BrownianGateConfig:
 
 
 @dataclass(slots=True)
+class PrimaryProbabilityConfig:
+    enabled: bool = True
+    price_source: str = "latest_candle_close"
+    strike_source: str = "parse_question"
+    max_stale_price_sec: float = 10.0
+    min_observations: int = 50
+    ewma_lambda: float = 0.94
+    min_sigma_annual: float = 0.01
+    max_sigma_annual: float = 5.0
+    seconds_per_year: float = 365.0 * 24.0 * 3600.0
+    momentum_lookback: int = 30
+    reversion_lookback: int = 60
+    logit_momentum_weight: float = 150.0
+    logit_reversion_weight: float = 80.0
+    near_expiry_guard_sec: float = 5.0
+    direction_threshold: float = 0.60
+    dead_zone: float = 0.10
+    sigma_multiplier: float = 2.0
+    min_edge_pp: float = 0.10
+    min_margin_pp: float = 0.15
+    min_ev_threshold: float = 0.05
+    fallback_to_brownian: bool = True
+    fallback_to_ml: bool = True
+    require_confirmation: bool = False
+    confirmation_max_divergence_pp: float = 0.25
+
+
+@dataclass(slots=True)
 class NashConfig:
     enabled: bool = True
     maker_zone_min: float = 0.40
@@ -247,6 +275,103 @@ class BayesianGateConfig:
     lr_volume_spike_against: float = 0.6
     lr_rsi_alignment: float = 1.5
     lr_rsi_divergence: float = 0.7
+    lr_orderbook_support: float = 1.6
+    lr_orderbook_against: float = 0.65
+    lr_tick_velocity_support: float = 1.5
+    lr_tick_velocity_against: float = 0.70
+    lr_spot_poly_support: float = 1.4
+    lr_spot_poly_against: float = 0.75
+    lr_probability_spike_support: float = 1.2
+    lr_probability_spike_against: float = 0.80
+
+
+@dataclass(slots=True)
+class MarketSignalWeights:
+    orderbook_imbalance: float = 0.30
+    tick_velocity: float = 0.25
+    spot_poly_divergence: float = 0.18
+    probability_spike: float = 0.12
+    deribit_pcr: float = 0.10
+    fear_greed: float = 0.05
+
+
+@dataclass(slots=True)
+class OrderBookSignalConfig:
+    enabled: bool = True
+    imbalance_threshold: float = 0.30
+    wall_threshold: float = 0.20
+    min_book_volume_usdc: float = 50.0
+    top_levels: int = 10
+    cache_seconds: float = 3.0
+    timeout_seconds: float = 3.0
+
+
+@dataclass(slots=True)
+class TickVelocitySignalConfig:
+    enabled: bool = True
+    sample_window_seconds: float = 120.0
+    velocity_threshold_60s: float = 0.015
+    velocity_threshold_30s: float = 0.010
+    min_samples: int = 3
+    max_target_time_error_seconds: float = 20.0
+
+
+@dataclass(slots=True)
+class ProbabilitySpikeSignalConfig:
+    enabled: bool = True
+    ma_lookback_samples: int = 20
+    deviation_threshold: float = 0.05
+    velocity_threshold: float = 0.03
+    min_confidence: float = 0.55
+
+
+@dataclass(slots=True)
+class SpotPolyDivergenceSignalConfig:
+    enabled: bool = True
+    momentum_threshold: float = 0.003
+    high_prob_threshold: float = 0.68
+    low_prob_threshold: float = 0.32
+    neutral_min: float = 0.35
+    neutral_max: float = 0.65
+    min_confidence: float = 0.55
+
+
+@dataclass(slots=True)
+class DeribitPCRSignalConfig:
+    enabled: bool = False
+    cache_seconds: float = 300.0
+    max_days_to_expiry: int = 2
+    bullish_pcr_threshold: float = 1.20
+    bearish_pcr_threshold: float = 0.70
+    min_open_interest: float = 100.0
+    min_confidence: float = 0.55
+
+
+@dataclass(slots=True)
+class FearGreedSignalConfig:
+    enabled: bool = False
+    cache_seconds: float = 900.0
+    extreme_fear_threshold: float = 25.0
+    extreme_greed_threshold: float = 75.0
+    min_confidence: float = 0.50
+
+
+@dataclass(slots=True)
+class MarketSignalLayerConfig:
+    enabled: bool = True
+    mode: Literal["shadow", "confirm", "fusion"] = "shadow"
+    min_fusion_score: float = 60.0
+    min_fusion_confidence: float = 0.55
+    block_on_strong_opposition: bool = True
+    allow_neutral_to_signal: bool = False
+    allow_override_primary_probability: bool = False
+    weights: MarketSignalWeights = field(default_factory=MarketSignalWeights)
+    orderbook: OrderBookSignalConfig = field(default_factory=OrderBookSignalConfig)
+    tick_velocity: TickVelocitySignalConfig = field(default_factory=TickVelocitySignalConfig)
+    probability_spike: ProbabilitySpikeSignalConfig = field(default_factory=ProbabilitySpikeSignalConfig)
+    spot_poly_divergence: SpotPolyDivergenceSignalConfig = field(default_factory=SpotPolyDivergenceSignalConfig)
+    deribit_pcr: DeribitPCRSignalConfig = field(default_factory=DeribitPCRSignalConfig)
+    fear_greed: FearGreedSignalConfig = field(default_factory=FearGreedSignalConfig)
 
 
 @dataclass(slots=True)
@@ -265,8 +390,10 @@ class BTCAutoConfig:
     arb: ArbConfig = field(default_factory=ArbConfig)
     dca: DCAConfig = field(default_factory=DCAConfig)
     brownian_gate: BrownianGateConfig = field(default_factory=BrownianGateConfig)
+    primary_probability: PrimaryProbabilityConfig = field(default_factory=PrimaryProbabilityConfig)
     nash: NashConfig = field(default_factory=NashConfig)
     bayesian_gate: BayesianGateConfig = field(default_factory=BayesianGateConfig)
+    market_signal_layer: MarketSignalLayerConfig = field(default_factory=MarketSignalLayerConfig)
 
     @classmethod
     def from_mapping(cls, raw: dict[str, Any] | None) -> "BTCAutoConfig":
@@ -284,8 +411,10 @@ class BTCAutoConfig:
         arb_raw = _as_mapping(payload.get("arb"))
         dca_raw = _as_mapping(payload.get("dca"))
         brownian_gate_raw = _as_mapping(payload.get("brownian_gate"))
+        primary_probability_raw = _as_mapping(payload.get("primary_probability"))
         nash_raw = _as_mapping(payload.get("nash"))
         bayesian_gate_raw = _as_mapping(payload.get("bayesian_gate"))
+        market_signal_layer_raw = _as_mapping(payload.get("market_signal_layer"))
 
         profile = str(signal_raw.get("preset_profile", "momentum")).strip().lower() or "momentum"
         if profile not in PRESET_WEIGHTS and profile != "custom":
@@ -468,6 +597,93 @@ class BTCAutoConfig:
             realized_vol_window=max(2, _coerce_int(brownian_gate_raw.get("realized_vol_window"), 20)),
             reference_vol=max(0.0001, _coerce_float(brownian_gate_raw.get("reference_vol"), 0.12)),
         )
+        primary_probability = PrimaryProbabilityConfig(
+            enabled=_coerce_bool(primary_probability_raw.get("enabled", True), True),
+            price_source=str(primary_probability_raw.get("price_source", "latest_candle_close")).strip()
+            or "latest_candle_close",
+            strike_source=str(primary_probability_raw.get("strike_source", "parse_question")).strip()
+            or "parse_question",
+            max_stale_price_sec=max(
+                0.0,
+                _coerce_float(primary_probability_raw.get("max_stale_price_sec"), 10.0),
+            ),
+            min_observations=max(
+                2,
+                _coerce_int(primary_probability_raw.get("min_observations"), 50),
+            ),
+            ewma_lambda=max(
+                0.0,
+                min(0.999, _coerce_float(primary_probability_raw.get("ewma_lambda"), 0.94)),
+            ),
+            min_sigma_annual=max(
+                1e-6,
+                _coerce_float(primary_probability_raw.get("min_sigma_annual"), 0.01),
+            ),
+            max_sigma_annual=max(
+                1e-6,
+                _coerce_float(primary_probability_raw.get("max_sigma_annual"), 5.0),
+            ),
+            seconds_per_year=max(
+                1.0,
+                _coerce_float(primary_probability_raw.get("seconds_per_year"), 365.0 * 24.0 * 3600.0),
+            ),
+            momentum_lookback=max(
+                2,
+                _coerce_int(primary_probability_raw.get("momentum_lookback"), 30),
+            ),
+            reversion_lookback=max(
+                2,
+                _coerce_int(primary_probability_raw.get("reversion_lookback"), 60),
+            ),
+            logit_momentum_weight=_coerce_float(
+                primary_probability_raw.get("logit_momentum_weight"),
+                150.0,
+            ),
+            logit_reversion_weight=_coerce_float(
+                primary_probability_raw.get("logit_reversion_weight"),
+                80.0,
+            ),
+            near_expiry_guard_sec=max(
+                0.0,
+                _coerce_float(primary_probability_raw.get("near_expiry_guard_sec"), 5.0),
+            ),
+            direction_threshold=max(
+                0.50,
+                min(0.99, _coerce_float(primary_probability_raw.get("direction_threshold"), 0.60)),
+            ),
+            dead_zone=max(
+                0.0,
+                min(0.49, _coerce_float(primary_probability_raw.get("dead_zone"), 0.10)),
+            ),
+            sigma_multiplier=max(
+                0.0,
+                _coerce_float(primary_probability_raw.get("sigma_multiplier"), 2.0),
+            ),
+            min_edge_pp=max(
+                0.0,
+                min(1.0, _coerce_float(primary_probability_raw.get("min_edge_pp"), 0.10)),
+            ),
+            min_margin_pp=max(
+                0.0,
+                min(1.0, _coerce_float(primary_probability_raw.get("min_margin_pp"), 0.15)),
+            ),
+            min_ev_threshold=max(
+                0.0,
+                _coerce_float(primary_probability_raw.get("min_ev_threshold"), 0.05),
+            ),
+            fallback_to_brownian=_coerce_bool(primary_probability_raw.get("fallback_to_brownian", True), True),
+            fallback_to_ml=_coerce_bool(primary_probability_raw.get("fallback_to_ml", True), True),
+            require_confirmation=_coerce_bool(primary_probability_raw.get("require_confirmation", False), False),
+            confirmation_max_divergence_pp=max(
+                0.0,
+                min(
+                    1.0,
+                    _coerce_float(primary_probability_raw.get("confirmation_max_divergence_pp"), 0.25),
+                ),
+            ),
+        )
+        if primary_probability.max_sigma_annual < primary_probability.min_sigma_annual:
+            primary_probability.max_sigma_annual = primary_probability.min_sigma_annual
         nash_force_mode = str(nash_raw.get("force_mode", "")).strip().lower()
         if nash_force_mode not in {"limit_gtc", "market_like_fok"}:
             nash_force_mode = ""
@@ -499,6 +715,126 @@ class BTCAutoConfig:
             ),
             lr_rsi_alignment=max(0.01, _coerce_float(bayesian_gate_raw.get("lr_rsi_alignment"), 1.5)),
             lr_rsi_divergence=max(0.01, _coerce_float(bayesian_gate_raw.get("lr_rsi_divergence"), 0.7)),
+            lr_orderbook_support=max(
+                0.01,
+                _coerce_float(bayesian_gate_raw.get("lr_orderbook_support"), 1.6),
+            ),
+            lr_orderbook_against=max(
+                0.01,
+                _coerce_float(bayesian_gate_raw.get("lr_orderbook_against"), 0.65),
+            ),
+            lr_tick_velocity_support=max(
+                0.01,
+                _coerce_float(bayesian_gate_raw.get("lr_tick_velocity_support"), 1.5),
+            ),
+            lr_tick_velocity_against=max(
+                0.01,
+                _coerce_float(bayesian_gate_raw.get("lr_tick_velocity_against"), 0.70),
+            ),
+            lr_spot_poly_support=max(
+                0.01,
+                _coerce_float(bayesian_gate_raw.get("lr_spot_poly_support"), 1.4),
+            ),
+            lr_spot_poly_against=max(
+                0.01,
+                _coerce_float(bayesian_gate_raw.get("lr_spot_poly_against"), 0.75),
+            ),
+            lr_probability_spike_support=max(
+                0.01,
+                _coerce_float(bayesian_gate_raw.get("lr_probability_spike_support"), 1.2),
+            ),
+            lr_probability_spike_against=max(
+                0.01,
+                _coerce_float(bayesian_gate_raw.get("lr_probability_spike_against"), 0.80),
+            ),
+        )
+        msl_mode = str(market_signal_layer_raw.get("mode", "shadow")).strip().lower()
+        if msl_mode not in {"shadow", "confirm", "fusion"}:
+            msl_mode = "shadow"
+        msl_weights_raw = _as_mapping(market_signal_layer_raw.get("weights"))
+        msl_weights = MarketSignalWeights(
+            orderbook_imbalance=max(0.0, _coerce_float(msl_weights_raw.get("orderbook_imbalance"), 0.30)),
+            tick_velocity=max(0.0, _coerce_float(msl_weights_raw.get("tick_velocity"), 0.25)),
+            spot_poly_divergence=max(0.0, _coerce_float(msl_weights_raw.get("spot_poly_divergence"), 0.18)),
+            probability_spike=max(0.0, _coerce_float(msl_weights_raw.get("probability_spike"), 0.12)),
+            deribit_pcr=max(0.0, _coerce_float(msl_weights_raw.get("deribit_pcr"), 0.10)),
+            fear_greed=max(0.0, _coerce_float(msl_weights_raw.get("fear_greed"), 0.05)),
+        )
+        orderbook_raw = _as_mapping(market_signal_layer_raw.get("orderbook"))
+        orderbook = OrderBookSignalConfig(
+            enabled=_coerce_bool(orderbook_raw.get("enabled", True), True),
+            imbalance_threshold=max(0.01, _coerce_float(orderbook_raw.get("imbalance_threshold"), 0.30)),
+            wall_threshold=max(0.0, min(1.0, _coerce_float(orderbook_raw.get("wall_threshold"), 0.20))),
+            min_book_volume_usdc=max(0.0, _coerce_float(orderbook_raw.get("min_book_volume_usdc"), 50.0)),
+            top_levels=max(1, _coerce_int(orderbook_raw.get("top_levels"), 10)),
+            cache_seconds=max(0.5, _coerce_float(orderbook_raw.get("cache_seconds"), 3.0)),
+            timeout_seconds=max(0.5, _coerce_float(orderbook_raw.get("timeout_seconds"), 3.0)),
+        )
+        tick_velocity_raw = _as_mapping(market_signal_layer_raw.get("tick_velocity"))
+        tick_velocity = TickVelocitySignalConfig(
+            enabled=_coerce_bool(tick_velocity_raw.get("enabled", True), True),
+            sample_window_seconds=max(30.0, _coerce_float(tick_velocity_raw.get("sample_window_seconds"), 120.0)),
+            velocity_threshold_60s=max(0.001, _coerce_float(tick_velocity_raw.get("velocity_threshold_60s"), 0.015)),
+            velocity_threshold_30s=max(0.001, _coerce_float(tick_velocity_raw.get("velocity_threshold_30s"), 0.010)),
+            min_samples=max(3, _coerce_int(tick_velocity_raw.get("min_samples"), 3)),
+            max_target_time_error_seconds=max(
+                1.0,
+                _coerce_float(tick_velocity_raw.get("max_target_time_error_seconds"), 20.0),
+            ),
+        )
+        probability_spike_raw = _as_mapping(market_signal_layer_raw.get("probability_spike"))
+        probability_spike = ProbabilitySpikeSignalConfig(
+            enabled=_coerce_bool(probability_spike_raw.get("enabled", True), True),
+            ma_lookback_samples=max(5, _coerce_int(probability_spike_raw.get("ma_lookback_samples"), 20)),
+            deviation_threshold=max(0.005, _coerce_float(probability_spike_raw.get("deviation_threshold"), 0.05)),
+            velocity_threshold=max(0.005, _coerce_float(probability_spike_raw.get("velocity_threshold"), 0.03)),
+            min_confidence=max(0.0, min(1.0, _coerce_float(probability_spike_raw.get("min_confidence"), 0.55))),
+        )
+        spot_poly_divergence_raw = _as_mapping(market_signal_layer_raw.get("spot_poly_divergence"))
+        spot_poly_divergence = SpotPolyDivergenceSignalConfig(
+            enabled=_coerce_bool(spot_poly_divergence_raw.get("enabled", True), True),
+            momentum_threshold=max(0.0001, _coerce_float(spot_poly_divergence_raw.get("momentum_threshold"), 0.003)),
+            high_prob_threshold=max(0.51, min(1.0, _coerce_float(spot_poly_divergence_raw.get("high_prob_threshold"), 0.68))),
+            low_prob_threshold=max(0.0, min(0.49, _coerce_float(spot_poly_divergence_raw.get("low_prob_threshold"), 0.32))),
+            neutral_min=max(0.0, min(1.0, _coerce_float(spot_poly_divergence_raw.get("neutral_min"), 0.35))),
+            neutral_max=max(0.0, min(1.0, _coerce_float(spot_poly_divergence_raw.get("neutral_max"), 0.65))),
+            min_confidence=max(0.0, min(1.0, _coerce_float(spot_poly_divergence_raw.get("min_confidence"), 0.55))),
+        )
+        deribit_pcr_raw = _as_mapping(market_signal_layer_raw.get("deribit_pcr"))
+        deribit_pcr = DeribitPCRSignalConfig(
+            enabled=_coerce_bool(deribit_pcr_raw.get("enabled", False), False),
+            cache_seconds=max(10.0, _coerce_float(deribit_pcr_raw.get("cache_seconds"), 300.0)),
+            max_days_to_expiry=max(1, _coerce_int(deribit_pcr_raw.get("max_days_to_expiry"), 2)),
+            bullish_pcr_threshold=max(0.1, _coerce_float(deribit_pcr_raw.get("bullish_pcr_threshold"), 1.20)),
+            bearish_pcr_threshold=max(0.1, _coerce_float(deribit_pcr_raw.get("bearish_pcr_threshold"), 0.70)),
+            min_open_interest=max(0.0, _coerce_float(deribit_pcr_raw.get("min_open_interest"), 100.0)),
+            min_confidence=max(0.0, min(1.0, _coerce_float(deribit_pcr_raw.get("min_confidence"), 0.55))),
+        )
+        fear_greed_raw = _as_mapping(market_signal_layer_raw.get("fear_greed"))
+        fear_greed = FearGreedSignalConfig(
+            enabled=_coerce_bool(fear_greed_raw.get("enabled", False), False),
+            cache_seconds=max(60.0, _coerce_float(fear_greed_raw.get("cache_seconds"), 900.0)),
+            extreme_fear_threshold=max(0.0, min(100.0, _coerce_float(fear_greed_raw.get("extreme_fear_threshold"), 25.0))),
+            extreme_greed_threshold=max(0.0, min(100.0, _coerce_float(fear_greed_raw.get("extreme_greed_threshold"), 75.0))),
+            min_confidence=max(0.0, min(1.0, _coerce_float(fear_greed_raw.get("min_confidence"), 0.50))),
+        )
+        market_signal_layer = MarketSignalLayerConfig(
+            enabled=_coerce_bool(market_signal_layer_raw.get("enabled", True), True),
+            mode=cast(Literal["shadow", "confirm", "fusion"], msl_mode),
+            min_fusion_score=max(0.0, min(100.0, _coerce_float(market_signal_layer_raw.get("min_fusion_score"), 60.0))),
+            min_fusion_confidence=max(0.0, min(1.0, _coerce_float(market_signal_layer_raw.get("min_fusion_confidence"), 0.55))),
+            block_on_strong_opposition=_coerce_bool(market_signal_layer_raw.get("block_on_strong_opposition"), True),
+            allow_neutral_to_signal=_coerce_bool(market_signal_layer_raw.get("allow_neutral_to_signal"), False),
+            allow_override_primary_probability=_coerce_bool(
+                market_signal_layer_raw.get("allow_override_primary_probability"), False,
+            ),
+            weights=msl_weights,
+            orderbook=orderbook,
+            tick_velocity=tick_velocity,
+            probability_spike=probability_spike,
+            spot_poly_divergence=spot_poly_divergence,
+            deribit_pcr=deribit_pcr,
+            fear_greed=fear_greed,
         )
         return cls(
             enabled=bool(payload.get("enabled", False)),
@@ -515,8 +851,10 @@ class BTCAutoConfig:
             arb=arb,
             dca=dca,
             brownian_gate=brownian_gate,
+            primary_probability=primary_probability,
             nash=nash,
             bayesian_gate=bayesian_gate,
+            market_signal_layer=market_signal_layer,
         )
 
     def as_dict(self) -> dict[str, Any]:
@@ -625,6 +963,32 @@ class BTCAutoConfig:
                 "realized_vol_window": self.brownian_gate.realized_vol_window,
                 "reference_vol": self.brownian_gate.reference_vol,
             },
+            "primary_probability": {
+                "enabled": self.primary_probability.enabled,
+                "price_source": self.primary_probability.price_source,
+                "strike_source": self.primary_probability.strike_source,
+                "max_stale_price_sec": self.primary_probability.max_stale_price_sec,
+                "min_observations": self.primary_probability.min_observations,
+                "ewma_lambda": self.primary_probability.ewma_lambda,
+                "min_sigma_annual": self.primary_probability.min_sigma_annual,
+                "max_sigma_annual": self.primary_probability.max_sigma_annual,
+                "seconds_per_year": self.primary_probability.seconds_per_year,
+                "momentum_lookback": self.primary_probability.momentum_lookback,
+                "reversion_lookback": self.primary_probability.reversion_lookback,
+                "logit_momentum_weight": self.primary_probability.logit_momentum_weight,
+                "logit_reversion_weight": self.primary_probability.logit_reversion_weight,
+                "near_expiry_guard_sec": self.primary_probability.near_expiry_guard_sec,
+                "direction_threshold": self.primary_probability.direction_threshold,
+                "dead_zone": self.primary_probability.dead_zone,
+                "sigma_multiplier": self.primary_probability.sigma_multiplier,
+                "min_edge_pp": self.primary_probability.min_edge_pp,
+                "min_margin_pp": self.primary_probability.min_margin_pp,
+                "min_ev_threshold": self.primary_probability.min_ev_threshold,
+                "fallback_to_brownian": self.primary_probability.fallback_to_brownian,
+                "fallback_to_ml": self.primary_probability.fallback_to_ml,
+                "require_confirmation": self.primary_probability.require_confirmation,
+                "confirmation_max_divergence_pp": self.primary_probability.confirmation_max_divergence_pp,
+            },
             "nash": {
                 "enabled": self.nash.enabled,
                 "maker_zone_min": self.nash.maker_zone_min,
@@ -639,6 +1003,80 @@ class BTCAutoConfig:
                 "lr_volume_spike_against": self.bayesian_gate.lr_volume_spike_against,
                 "lr_rsi_alignment": self.bayesian_gate.lr_rsi_alignment,
                 "lr_rsi_divergence": self.bayesian_gate.lr_rsi_divergence,
+                "lr_orderbook_support": self.bayesian_gate.lr_orderbook_support,
+                "lr_orderbook_against": self.bayesian_gate.lr_orderbook_against,
+                "lr_tick_velocity_support": self.bayesian_gate.lr_tick_velocity_support,
+                "lr_tick_velocity_against": self.bayesian_gate.lr_tick_velocity_against,
+                "lr_spot_poly_support": self.bayesian_gate.lr_spot_poly_support,
+                "lr_spot_poly_against": self.bayesian_gate.lr_spot_poly_against,
+                "lr_probability_spike_support": self.bayesian_gate.lr_probability_spike_support,
+                "lr_probability_spike_against": self.bayesian_gate.lr_probability_spike_against,
+            },
+            "market_signal_layer": {
+                "enabled": self.market_signal_layer.enabled,
+                "mode": self.market_signal_layer.mode,
+                "min_fusion_score": self.market_signal_layer.min_fusion_score,
+                "min_fusion_confidence": self.market_signal_layer.min_fusion_confidence,
+                "block_on_strong_opposition": self.market_signal_layer.block_on_strong_opposition,
+                "allow_neutral_to_signal": self.market_signal_layer.allow_neutral_to_signal,
+                "allow_override_primary_probability": self.market_signal_layer.allow_override_primary_probability,
+                "weights": {
+                    "orderbook_imbalance": self.market_signal_layer.weights.orderbook_imbalance,
+                    "tick_velocity": self.market_signal_layer.weights.tick_velocity,
+                    "spot_poly_divergence": self.market_signal_layer.weights.spot_poly_divergence,
+                    "probability_spike": self.market_signal_layer.weights.probability_spike,
+                    "deribit_pcr": self.market_signal_layer.weights.deribit_pcr,
+                    "fear_greed": self.market_signal_layer.weights.fear_greed,
+                },
+                "orderbook": {
+                    "enabled": self.market_signal_layer.orderbook.enabled,
+                    "imbalance_threshold": self.market_signal_layer.orderbook.imbalance_threshold,
+                    "wall_threshold": self.market_signal_layer.orderbook.wall_threshold,
+                    "min_book_volume_usdc": self.market_signal_layer.orderbook.min_book_volume_usdc,
+                    "top_levels": self.market_signal_layer.orderbook.top_levels,
+                    "cache_seconds": self.market_signal_layer.orderbook.cache_seconds,
+                    "timeout_seconds": self.market_signal_layer.orderbook.timeout_seconds,
+                },
+                "tick_velocity": {
+                    "enabled": self.market_signal_layer.tick_velocity.enabled,
+                    "sample_window_seconds": self.market_signal_layer.tick_velocity.sample_window_seconds,
+                    "velocity_threshold_60s": self.market_signal_layer.tick_velocity.velocity_threshold_60s,
+                    "velocity_threshold_30s": self.market_signal_layer.tick_velocity.velocity_threshold_30s,
+                    "min_samples": self.market_signal_layer.tick_velocity.min_samples,
+                    "max_target_time_error_seconds": self.market_signal_layer.tick_velocity.max_target_time_error_seconds,
+                },
+                "probability_spike": {
+                    "enabled": self.market_signal_layer.probability_spike.enabled,
+                    "ma_lookback_samples": self.market_signal_layer.probability_spike.ma_lookback_samples,
+                    "deviation_threshold": self.market_signal_layer.probability_spike.deviation_threshold,
+                    "velocity_threshold": self.market_signal_layer.probability_spike.velocity_threshold,
+                    "min_confidence": self.market_signal_layer.probability_spike.min_confidence,
+                },
+                "spot_poly_divergence": {
+                    "enabled": self.market_signal_layer.spot_poly_divergence.enabled,
+                    "momentum_threshold": self.market_signal_layer.spot_poly_divergence.momentum_threshold,
+                    "high_prob_threshold": self.market_signal_layer.spot_poly_divergence.high_prob_threshold,
+                    "low_prob_threshold": self.market_signal_layer.spot_poly_divergence.low_prob_threshold,
+                    "neutral_min": self.market_signal_layer.spot_poly_divergence.neutral_min,
+                    "neutral_max": self.market_signal_layer.spot_poly_divergence.neutral_max,
+                    "min_confidence": self.market_signal_layer.spot_poly_divergence.min_confidence,
+                },
+                "deribit_pcr": {
+                    "enabled": self.market_signal_layer.deribit_pcr.enabled,
+                    "cache_seconds": self.market_signal_layer.deribit_pcr.cache_seconds,
+                    "max_days_to_expiry": self.market_signal_layer.deribit_pcr.max_days_to_expiry,
+                    "bullish_pcr_threshold": self.market_signal_layer.deribit_pcr.bullish_pcr_threshold,
+                    "bearish_pcr_threshold": self.market_signal_layer.deribit_pcr.bearish_pcr_threshold,
+                    "min_open_interest": self.market_signal_layer.deribit_pcr.min_open_interest,
+                    "min_confidence": self.market_signal_layer.deribit_pcr.min_confidence,
+                },
+                "fear_greed": {
+                    "enabled": self.market_signal_layer.fear_greed.enabled,
+                    "cache_seconds": self.market_signal_layer.fear_greed.cache_seconds,
+                    "extreme_fear_threshold": self.market_signal_layer.fear_greed.extreme_fear_threshold,
+                    "extreme_greed_threshold": self.market_signal_layer.fear_greed.extreme_greed_threshold,
+                    "min_confidence": self.market_signal_layer.fear_greed.min_confidence,
+                },
             },
         }
 

@@ -36,6 +36,8 @@ class Market:
     minimum_order_size: float | None = None
     minimum_tick_size: float | None = None
     neg_risk: bool = False
+    strike_price: float | None = None
+    strike_source: str | None = None
 
 
 class BTCMarketFinder:
@@ -47,6 +49,9 @@ class BTCMarketFinder:
         "DOGE": ("dogecoin", "doge"),
         "BNB": ("bnb", "binance coin", "binancecoin"),
         "HYPE": ("hype", "hyperliquid"),
+        "LINK": ("chainlink", "link"),
+        "ENA": ("ethena", "ena"),
+        "PENGU": ("pengu", "pudgy penguins"),
     }
     CCXT_SYMBOL_MAP: dict[str, str] = {
         "BTC": "BTC/USDT",
@@ -56,6 +61,9 @@ class BTCMarketFinder:
         "DOGE": "DOGE/USDT",
         "BNB": "BNB/USDT",
         "HYPE": "HYPE/USDT",
+        "LINK": "LINK/USDT",
+        "ENA": "ENA/USDT",
+        "PENGU": "PENGU/USDT",
     }
     _INTRADAY_RANGE_RE = re.compile(
         r"\b\d{1,2}:\d{2}\s*(?:am|pm)\s*-\s*\d{1,2}:\d{2}\s*(?:am|pm)\b",
@@ -65,6 +73,11 @@ class BTCMarketFinder:
         r"\b(?:5|15)\s*minute\b|\b(?:5|15)-minute\b|\b(?:5|15)\s*min\b|\b(?:5|15)min\b",
         re.IGNORECASE,
     )
+    _STRIKE_CONTEXT_RE = re.compile(
+        r"\b(?:above|over|below|under|at|than)\s*\$?\s*([0-9][0-9,]*(?:\.[0-9]+)?)\b",
+        re.IGNORECASE,
+    )
+    _STRIKE_NUMBER_RE = re.compile(r"\$?\s*([0-9][0-9,]{3,}(?:\.[0-9]+)?)")
 
     def __init__(
         self,
@@ -283,6 +296,7 @@ class BTCMarketFinder:
         if yes_token is None or no_token is None:
             self.last_skip_reason = "missing_tokens"
             return None
+        strike_price, strike_source = self._resolve_strike_price(payload, question)
 
         return Market(
             market_id=str(payload.get("id") or ""),
@@ -304,6 +318,8 @@ class BTCMarketFinder:
                 payload.get("minimum_tick_size", payload.get("minimumTickSize"))
             ),
             neg_risk=bool(payload.get("negRisk") or payload.get("neg_risk") or False),
+            strike_price=strike_price,
+            strike_source=strike_source,
         )
 
     def _is_supported_up_down_market(self, text: str) -> bool:
@@ -367,6 +383,37 @@ class BTCMarketFinder:
         yes_token = str(token_values[yes_idx]).strip()
         no_token = str(token_values[no_idx]).strip()
         return (yes_token or None), (no_token or None)
+
+    def _resolve_strike_price(
+        self,
+        payload: dict[str, Any],
+        question: str,
+    ) -> tuple[float | None, str | None]:
+        for key in (
+            "strike",
+            "strike_price",
+            "strikePrice",
+            "target",
+            "target_price",
+            "targetPrice",
+        ):
+            value = self._optional_positive_float(payload.get(key))
+            if value is not None:
+                return value, f"payload:{key}"
+
+        context_match = self._STRIKE_CONTEXT_RE.search(question)
+        if context_match is not None:
+            value = self._optional_positive_float(context_match.group(1).replace(",", ""))
+            if value is not None:
+                return value, "question_context"
+
+        number_match = self._STRIKE_NUMBER_RE.search(question)
+        if number_match is not None:
+            value = self._optional_positive_float(number_match.group(1).replace(",", ""))
+            if value is not None:
+                return value, "question_number"
+
+        return None, None
 
     @staticmethod
     def _parse_json_list(value: Any) -> list[Any]:

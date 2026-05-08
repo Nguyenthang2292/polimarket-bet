@@ -333,6 +333,25 @@ def update_bayesian(*, prior: float, signal: Any, market: Any, config: Any) -> B
             evidence_log.append(BayesianEvidence("rsi_divergence", rsi_divergence_lr))
             posterior = _bayesian_update(posterior, rsi_divergence_lr)
 
+    external_mode = str(breakdown.get("external_mode", "")).strip().lower()
+    external_direction = str(breakdown.get("external_direction", "")).strip().upper()
+    external_actionable = _as_float(breakdown.get("external_actionable"), 0.0) > 0.0
+    if external_actionable and external_mode in {"confirm", "fusion"} and external_direction in {"UP", "DOWN"}:
+        external_supported = external_direction == direction
+        for source, label in (
+            ("orderbook_imbalance", "orderbook"),
+            ("tick_velocity", "tick_velocity"),
+            ("spot_poly_divergence", "spot_poly"),
+            ("probability_spike", "probability_spike"),
+        ):
+            score = _as_float(breakdown.get(f"external_{source}"), 0.0)
+            if score <= 0.0:
+                continue
+            suffix = "support" if external_supported else "against"
+            lr = _as_float(getattr(config, f"lr_{label}_{suffix}", 1.0), 1.0)
+            evidence_log.append(BayesianEvidence(f"external_{label}_{suffix}", lr))
+            posterior = _bayesian_update(posterior, lr)
+
     base_prior = _clamp_probability(_as_float(prior, 0.5))
     return BayesianResult(prior=base_prior, posterior=posterior, evidence_log=evidence_log)
 

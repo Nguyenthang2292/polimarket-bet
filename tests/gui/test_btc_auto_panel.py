@@ -323,6 +323,12 @@ def test_panel_build_smoke() -> None:
     assert "btc_auto_btn_stop" in fake_dpg.configured
 
 
+def test_panel_wires_market_signal_layer_into_candidate_selector() -> None:
+    _, panel, _fake_dpg = _make_panel()
+
+    assert panel._candidate_selector._market_signal_layer is not None
+
+
 def test_start_stop_button_state() -> None:
     _, panel, fake_dpg = _make_panel()
     panel.build()

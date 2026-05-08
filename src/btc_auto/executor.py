@@ -161,22 +161,41 @@ class BTCExecutor:
 
         outcome: Literal["YES", "NO"] = "YES" if signal.direction == "UP" else "NO"
         token_id = market.yes_token if outcome == "YES" else market.no_token
-        if self._is_market_like_enabled(effective_mode):
-            raw_entry_price = await self._resolve_market_like_price(
-                token_id=token_id,
-                fallback_price=raw_entry_price,
-            )
         clob_market_info = await self._fetch_clob_market_info(market)
+        not_accepting_reason = self._clob_market_not_accepting_reason(clob_market_info)
+        if not_accepting_reason is not None:
+            market_id = str(getattr(market, "market_id", ""))
+            condition_id = str(getattr(market, "condition_id", "") or "")
+            self._set_skip_info(
+                "CLOB_MARKET_NOT_ACCEPTING",
+                "CLOB market is not accepting orders",
+                market_id=market_id,
+                condition_id=condition_id,
+                reason=not_accepting_reason,
+            )
+            _LOGGER.warning(
+                "[BTCA] CLOB market not accepting orders: market=%s condition_id=%s reason=%s",
+                market_id,
+                condition_id,
+                not_accepting_reason,
+            )
+            return None
         tick_size = await self._resolve_tick_size(
             market=market,
             token_id=token_id,
             clob_market_info=clob_market_info,
         )
+        if self._is_market_like_enabled(effective_mode):
+            raw_entry_price = await self._resolve_market_like_price(
+                token_id=token_id,
+                fallback_price=raw_entry_price,
+                tick_size=tick_size,
+            )
         neg_risk = self._resolve_neg_risk(market=market, clob_market_info=clob_market_info)
 
         # Keep sizing consistent with the exact executable price sent to CLOB.
-        # OrderBuilder rounds down to 0.01 tick; if we size on raw price and then
-        # round price down, notional can slip below $1 (exchange rejects BUY).
+        # OrderBuilder rounds down to the exchange tick; if we size on raw price
+        # and then round price down, notional can slip below $1 (exchange rejects BUY).
         entry_price = self._normalize_order_price(raw_entry_price, tick_size=tick_size)
         if entry_price <= 0:
             raise RuntimeError("Invalid normalized entry price for BTC auto order")
@@ -397,6 +416,9 @@ class BTCExecutor:
         if price <= 0.0:
             raise RuntimeError("Invalid arb/DCA entry price")
         clob_market_info = await self._fetch_clob_market_info(market)
+        not_accepting_reason = self._clob_market_not_accepting_reason(clob_market_info)
+        if not_accepting_reason is not None:
+            raise RuntimeError(f"CLOB market is not accepting orders: {not_accepting_reason}")
         tick_size = await self._resolve_tick_size(
             market=market,
             token_id=token_id,
@@ -482,7 +504,7 @@ class BTCExecutor:
             breakdown = signal.breakdown if isinstance(signal.breakdown, dict) else {}
             probability = None
             probability_source = "fixed_amount"
-            for key in ("posterior_probability", "ml_probability"):
+            for key in ("posterior_probability", "primary_probability", "ml_probability", "bm_probability"):
                 value = breakdown.get(key)
                 if value is not None:
                     probability = float(value)
@@ -570,6 +592,46 @@ class BTCExecutor:
             return bool(clob_market_info.get("neg_risk") or clob_market_info.get("negRisk") or False)
         return False
 
+    @classmethod
+    def _clob_market_not_accepting_reason(cls, clob_market_info: dict[str, Any] | None) -> str | None:
+        if clob_market_info is None:
+            return None
+
+        closed = cls._optional_bool(clob_market_info.get("closed"))
+        if closed is True:
+            return "closed"
+
+        active = cls._optional_bool(clob_market_info.get("active"))
+        if active is False:
+            return "inactive"
+
+        accepting_orders = cls._optional_bool(
+            clob_market_info.get("accepting_orders", clob_market_info.get("acceptingOrders"))
+        )
+        if accepting_orders is False:
+            return "not_accepting_orders"
+
+        order_book_enabled = cls._optional_bool(
+            clob_market_info.get("enable_order_book", clob_market_info.get("enableOrderBook"))
+        )
+        if order_book_enabled is False:
+            return "order_book_disabled"
+
+        return None
+
+    @staticmethod
+    def _optional_bool(value: Any) -> bool | None:
+        if isinstance(value, bool):
+            return value
+        if value is None:
+            return None
+        text = str(value).strip().lower()
+        if text in {"true", "1", "yes"}:
+            return True
+        if text in {"false", "0", "no"}:
+            return False
+        return None
+
     async def _fetch_tick_size(self, *, token_id: str | None) -> str | None:
         token = str(token_id or "").strip()
         if not token:
@@ -634,12 +696,23 @@ class BTCExecutor:
         mode = str(execution_mode or self._config.entry.execution_mode).strip().lower()
         return mode == "market_like_fok"
 
-    async def _resolve_market_like_price(self, *, token_id: str | None, fallback_price: float) -> float:
+    async def _resolve_market_like_price(
+        self,
+        *,
+        token_id: str | None,
+        fallback_price: float,
+        tick_size: str = "0.01",
+    ) -> float:
         best_ask = await self._fetch_best_ask(token_id=token_id)
         if best_ask is None or best_ask <= 0:
             return fallback_price
 
-        tick = 0.01
+        try:
+            tick = float(Decimal(str(tick_size)))
+        except Exception:
+            tick = 0.01
+        if tick <= 0.0:
+            tick = 0.01
         buffer_ticks = max(0, int(self._config.entry.market_like_best_ask_buffer_ticks))
         buffered_ask = best_ask + float(buffer_ticks) * tick
         # Clamp to valid probability range.
@@ -977,6 +1050,36 @@ class BTCExecutor:
             "entry_price": position.entry_price,
             "signal_score": signal.score,
             "signal_direction": signal.direction,
+            "probability_source": (
+                str(signal.breakdown.get("probability_source"))
+                if isinstance(signal.breakdown, dict) and signal.breakdown.get("probability_source") is not None
+                else None
+            ),
+            "primary_probability": (
+                signal.breakdown.get("primary_probability")
+                if isinstance(signal.breakdown, dict)
+                else None
+            ),
+            "posterior_probability": (
+                signal.breakdown.get("posterior_probability")
+                if isinstance(signal.breakdown, dict)
+                else None
+            ),
+            "primary_base_probability": (
+                signal.breakdown.get("primary_base_probability")
+                if isinstance(signal.breakdown, dict)
+                else None
+            ),
+            "primary_sigma_annual": (
+                signal.breakdown.get("primary_sigma_annual")
+                if isinstance(signal.breakdown, dict)
+                else None
+            ),
+            "primary_skip_reason": (
+                signal.breakdown.get("primary_skip_reason")
+                if isinstance(signal.breakdown, dict)
+                else None
+            ),
             "status": status,
             "placed_at": _utc_now().isoformat(),
         }

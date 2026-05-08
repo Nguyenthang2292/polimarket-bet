@@ -242,6 +242,58 @@ def test_brownian_gate_config_clamps_values() -> None:
     assert cfg.brownian_gate.reference_vol == 0.0001
 
 
+def test_primary_probability_config_default_values() -> None:
+    cfg = BTCAutoConfig.from_mapping({})
+
+    assert cfg.primary_probability.enabled is True
+    assert cfg.primary_probability.price_source == "latest_candle_close"
+    assert cfg.primary_probability.strike_source == "parse_question"
+    assert cfg.primary_probability.min_observations == 50
+    assert cfg.primary_probability.ewma_lambda == 0.94
+    assert cfg.primary_probability.direction_threshold == 0.60
+    assert cfg.primary_probability.dead_zone == 0.10
+
+
+def test_primary_probability_config_clamps_values() -> None:
+    cfg = BTCAutoConfig.from_mapping(
+        {
+            "primary_probability": {
+                "max_stale_price_sec": -1,
+                "min_observations": 1,
+                "ewma_lambda": 5.0,
+                "min_sigma_annual": -1.0,
+                "max_sigma_annual": 0.0,
+                "seconds_per_year": 0.0,
+                "momentum_lookback": 1,
+                "reversion_lookback": 1,
+                "direction_threshold": 0.2,
+                "dead_zone": 1.0,
+                "sigma_multiplier": -1.0,
+                "min_edge_pp": -0.5,
+                "min_margin_pp": 2.0,
+                "min_ev_threshold": -5.0,
+                "confirmation_max_divergence_pp": 3.0,
+            }
+        }
+    )
+
+    assert cfg.primary_probability.max_stale_price_sec == 0.0
+    assert cfg.primary_probability.min_observations == 2
+    assert cfg.primary_probability.ewma_lambda == 0.999
+    assert cfg.primary_probability.min_sigma_annual == 1e-6
+    assert cfg.primary_probability.max_sigma_annual == 1e-6
+    assert cfg.primary_probability.seconds_per_year == 1.0
+    assert cfg.primary_probability.momentum_lookback == 2
+    assert cfg.primary_probability.reversion_lookback == 2
+    assert cfg.primary_probability.direction_threshold == 0.50
+    assert cfg.primary_probability.dead_zone == 0.49
+    assert cfg.primary_probability.sigma_multiplier == 0.0
+    assert cfg.primary_probability.min_edge_pp == 0.0
+    assert cfg.primary_probability.min_margin_pp == 1.0
+    assert cfg.primary_probability.min_ev_threshold == 0.0
+    assert cfg.primary_probability.confirmation_max_divergence_pp == 1.0
+
+
 _Key = TypeVar("_Key")
 
 
