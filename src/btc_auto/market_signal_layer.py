@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -104,47 +105,64 @@ class MarketSignalLayer:
         market: Any,
         cfg: Any,
     ) -> dict[str, Any]:
-        results: dict[str, Any] = {}
+        async def _ob() -> Any:
+            return await self._orderbook_source.fetch_book(
+                client,
+                getattr(market, "yes_token", None),
+                cache_seconds=float(cfg.orderbook.cache_seconds),
+                timeout=float(cfg.orderbook.timeout_seconds),
+            )
 
+        async def _pcr() -> Any:
+            return await self._deribit_source.fetch_pcr(
+                client,
+                cache_seconds=float(cfg.deribit_pcr.cache_seconds),
+                max_days_to_expiry=int(cfg.deribit_pcr.max_days_to_expiry),
+                timeout=5.0,
+            )
+
+        async def _fg() -> Any:
+            return await self._fear_greed_source.fetch_index(
+                client,
+                cache_seconds=float(cfg.fear_greed.cache_seconds),
+                timeout=5.0,
+            )
+
+        task_keys: list[str] = []
+        coros: list[Any] = []
         if cfg.orderbook.enabled:
-            try:
-                book = await self._orderbook_source.fetch_book(
-                    client,
-                    getattr(market, "yes_token", None),
-                    cache_seconds=float(cfg.orderbook.cache_seconds),
-                    timeout=float(cfg.orderbook.timeout_seconds),
-                )
-                results["orderbook"] = book
-            except Exception as exc:
-                results["orderbook"] = None
-                results["orderbook_error"] = str(exc)
-
+            task_keys.append("orderbook")
+            coros.append(_ob())
         if cfg.deribit_pcr.enabled:
-            try:
-                pcr, oi = await self._deribit_source.fetch_pcr(
-                    client,
-                    cache_seconds=float(cfg.deribit_pcr.cache_seconds),
-                    max_days_to_expiry=int(cfg.deribit_pcr.max_days_to_expiry),
-                    timeout=5.0,
-                )
+            task_keys.append("deribit")
+            coros.append(_pcr())
+        if cfg.fear_greed.enabled:
+            task_keys.append("fear_greed")
+            coros.append(_fg())
+
+        results: dict[str, Any] = {}
+        if not coros:
+            return results
+
+        outcomes = await asyncio.gather(*coros, return_exceptions=True)
+        for key, outcome in zip(task_keys, outcomes):
+            if isinstance(outcome, BaseException):
+                results[f"{key}_error"] = str(outcome)
+                if key == "orderbook":
+                    results["orderbook"] = None
+                elif key == "deribit":
+                    results["deribit_pcr"] = None
+                    results["deribit_oi"] = None
+                else:
+                    results[key] = None
+            elif key == "orderbook":
+                results["orderbook"] = outcome
+            elif key == "deribit":
+                pcr, oi = outcome  # type: ignore[misc]
                 results["deribit_pcr"] = pcr
                 results["deribit_oi"] = oi
-            except Exception as exc:
-                results["deribit_pcr"] = None
-                results["deribit_oi"] = None
-                results["deribit_error"] = str(exc)
-
-        if cfg.fear_greed.enabled:
-            try:
-                fg = await self._fear_greed_source.fetch_index(
-                    client,
-                    cache_seconds=float(cfg.fear_greed.cache_seconds),
-                    timeout=5.0,
-                )
-                results["fear_greed"] = fg
-            except Exception as exc:
-                results["fear_greed"] = None
-                results["fear_greed_error"] = str(exc)
+            else:
+                results[key] = outcome
 
         return results
 

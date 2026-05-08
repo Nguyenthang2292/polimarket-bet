@@ -704,7 +704,7 @@ class CandidateSelector:
         external: Any,
     ) -> None:
         cfg = self._config.market_signal_layer
-        if external is None or not cfg.enabled or cfg.mode != "confirm":
+        if external is None or not cfg.enabled or cfg.mode not in {"confirm", "fusion"}:
             return
         fusion = getattr(external, "fusion", None)
         if fusion is None:
