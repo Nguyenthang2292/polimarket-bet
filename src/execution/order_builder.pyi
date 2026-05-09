@@ -15,6 +15,15 @@ class LimitOrderRequest:
     tick_size: str
     neg_risk: bool
 
+@dataclass(frozen=True)
+class MarketOrderRequest:
+    token_id: str
+    side: str
+    amount_usdc: float
+    price: float
+    tick_size: str
+    neg_risk: bool
+
 class SignedOrderBuilder:
     def __init__(
         self,
@@ -29,6 +38,7 @@ class SignedOrderBuilder:
     ) -> None: ...
     def build_limit_order(self, request: LimitOrderRequest) -> dict[str, Any]: ...
     def build_order(self, request: LimitOrderRequest) -> dict[str, Any]: ...
+    def build_market_order(self, request: MarketOrderRequest) -> dict[str, Any]: ...
 
 def normalize_buy_size_for_price(
     size: float, price: float, tick_size: str = "0.01"
@@ -37,6 +47,7 @@ def normalize_buy_size_for_price(
 __all__ = [
     "OrderBuilderError",
     "LimitOrderRequest",
+    "MarketOrderRequest",
     "SignedOrderBuilder",
     "normalize_buy_size_for_price",
 ]

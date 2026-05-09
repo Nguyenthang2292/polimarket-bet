@@ -1,8 +1,9 @@
 # Hermes + BTC Auto Deploy — Thiết Kế & Runbook
 
 **Ngày:** 2026-05-08  
-**Trạng thái:** Design hoàn tất — sẵn sàng implement  
-**Phạm vi:** Tích hợp Hermes Agent (NousResearch) làm orchestrator bên ngoài cho `btc_auto` và `live_trading`, deploy chung trên EC2
+**Trạng thái:** Đã review P1/P2 — sẵn sàng implement theo các thay đổi bắt buộc trong tài liệu này
+**Phạm vi:** Tích hợp Hermes Agent (NousResearch) làm Telegram control surface bên ngoài cho `btc_auto` và `live_trading`, deploy chung trên EC2
+**Repo gốc:** https://github.com/nousresearch/hermes-agent
 
 ---
 
@@ -16,7 +17,7 @@ Operator cần điều khiển từng bot riêng lẻ (`btc_auto`, `live_trading
 
 - Điều khiển bật/tắt 3 bots độc lập qua Telegram: `btc_auto`, `live_trading`, `hermes`
 - Monitoring logs real-time (error alerts) + tóm tắt định kỳ 60 phút
-- Deploy Hermes Agent làm orchestrator bên ngoài, **không thay đổi code của `polimarket-bet`**
+- Deploy Hermes Gateway làm control surface bên ngoài, chỉ thêm entrypoint/deploy/skill files cần thiết trong `polimarket-bet`
 
 ### Non-goals
 
@@ -24,6 +25,7 @@ Operator cần điều khiển từng bot riêng lẻ (`btc_auto`, `live_trading
 - Không kiểm soát strategy con (smart_ape, copy_trade, pair_accumulator)
 - Không dùng SQS làm control plane
 - Không tích hợp Hermes với wallet/CLOB2 trực tiếp
+- Không dùng Hermes `command_map` hay Python function binding giả định; Hermes chỉ load `SKILL.md` và chạy helper scripts qua terminal
 
 ---
 
@@ -34,39 +36,46 @@ Operator cần điều khiển từng bot riêng lẻ (`btc_auto`, `live_trading
 ```
 /home/ec2-user/
 ├── hermes-agent/                    ← git clone NousResearch/hermes-agent
-│   ├── skills/
-│   │   └── polymarket_bot_manager/  ← custom skill (viết mới)
-│   │       ├── __init__.py
-│   │       ├── bot_controller.py    ← systemctl wrapper
-│   │       ├── log_monitor.py       ← journalctl reader + summary
-│   │       └── skill.yaml           ← Hermes skill manifest
-│   ├── cli-config.yaml              ← Hermes config (Telegram token, skill load)
-│   └── .env                         ← HERMES_TELEGRAM_BOT_TOKEN, CHAT_ID
+│   └── .venv/                       ← Hermes runtime (`hermes gateway`)
 │
-└── polimarket-bet/                  ← project hiện tại (không thay đổi gì)
+├── .hermes/
+│   ├── config.yaml                  ← Hermes config (`skills.external_dirs`)
+│   └── .env                         ← TELEGRAM_BOT_TOKEN, TELEGRAM_ALLOWED_USERS
+│
+└── polimarket-bet/                  ← project hiện tại
     ├── src/btc_auto/
     └── src/live_trading/
+    └── src/hermes_skill/
+        └── polymarket_bot_manager/  ← external Hermes skill
+            ├── SKILL.md             ← Hermes skill instructions
+            └── scripts/
+                ├── botctl.py        ← deterministic systemctl wrapper
+                └── log_summary.py   ← journalctl summary helper
 ```
 
-### Ba systemd services
+### Core systemd services
 
 ```
 systemd
-├── hermes.service          ← Hermes orchestrator (quản lý 2 bot kia)
+├── hermes.service          ← Hermes Gateway control surface
 ├── btc-auto.service        ← btc_auto bot
-└── live-trading.service    ← live_trading headless bot
+├── live-trading.service    ← live_trading headless bot
+└── hermes-log-monitor.service ← journalctl watcher + hourly summary
 ```
 
 ### Luồng điều khiển
 
 ```
 Telegram User
-    │  /stop_bot btc_auto
+    │  /polymarket-bot-manager stop btc_auto
     ▼
-Hermes Bot (token riêng)
-    │  skill: polymarket_bot_manager
+Hermes Gateway (token riêng)
+    │  loads external skill: polymarket-bot-manager
     ▼
-bot_controller.py
+SKILL.md → terminal command
+    │  python scripts/botctl.py stop btc_auto
+    ▼
+botctl.py
     │  subprocess: sudo systemctl stop btc-auto.service
     ▼
 EC2 systemd → SIGTERM → btc_auto process
@@ -75,16 +84,17 @@ EC2 systemd → SIGTERM → btc_auto process
 ### Luồng monitoring
 
 ```
-Hermes Process
-├── [Thread 1] Error Watcher    ← poll journalctl mỗi 60s → forward lỗi ngay
-└── [Thread 2] Summary Cron     ← gửi tóm tắt mỗi 60 phút lên Telegram
+hermes-log-monitor.service
+├── [Task 1] Error Watcher    ← poll journalctl mỗi 60s → forward lỗi ngay
+└── [Task 2] Summary Loop     ← gửi tóm tắt mỗi 60 phút lên Telegram
 ```
 
 ### Điểm quan trọng
 
-- Hermes dùng **Telegram Bot Token riêng** — không đụng đến `TELEGRAM_BOT_TOKEN` của live_trading
-- Hermes có **quyền sudo giới hạn** cho đúng 3 lệnh: `systemctl start/stop` cho 3 service cụ thể
-- `polimarket-bet/` không thay đổi code gì — Hermes chỉ gọi từ bên ngoài
+- Hermes Gateway dùng **Telegram Bot Token riêng** (`TELEGRAM_BOT_TOKEN` trong `~/.hermes/.env`) — không đụng đến `TELEGRAM_BOT_TOKEN` của live_trading
+- Hermes Gateway dùng `TELEGRAM_ALLOWED_USERS` để chặn user không được phép trước khi agent xử lý request
+- Hermes có **quyền sudo giới hạn** cho đúng các lệnh `systemctl start/stop/restart` trên service allowlist
+- `polimarket-bet/` chỉ thêm skill/scripts/deploy files; logic giao dịch hiện hữu không đổi
 - Stop behavior: **hard stop ngay** (SIGTERM) — không drain vị thế đang mở
 
 ---
@@ -95,53 +105,85 @@ Hermes Process
 
 ```
 src/
-└── hermes_skill/               ← source trong polimarket-bet, copy sang hermes khi deploy
-    ├── __init__.py
-    ├── bot_controller.py
-    ├── log_monitor.py
-    └── skill.yaml
+└── hermes_skill/
+    └── polymarket_bot_manager/
+        ├── SKILL.md
+        └── scripts/
+            ├── botctl.py
+            └── log_summary.py
 ```
 
-### `skill.yaml` — Hermes skill manifest
+Hermes hiện tại không dùng `skill.yaml`/`command_map` để bind Python function trực tiếp. Skill phải là `SKILL.md`; thư mục này được expose qua `skills.external_dirs` trong `~/.hermes/config.yaml`.
 
-```yaml
-name: polymarket_bot_manager
-description: Control and monitor Polymarket trading bots via systemd
-version: "1.0"
-commands:
-  - name: start
-    description: Start a bot service
-    args: [bot_name]
-  - name: stop
-    description: Stop a bot service
-    args: [bot_name]
-  - name: status
-    description: Show status of all bots
-  - name: logs
-    description: Show last N lines of a bot log
-    args: [bot_name, lines]
-  - name: errors
-    description: Show recent WARNING/ERROR logs for a bot
-    args: [bot_name]
+### `SKILL.md` — Hermes skill instructions
+
+````markdown
+---
+name: polymarket-bot-manager
+description: Control and inspect Polymarket trading bot systemd services on the EC2 host.
+version: 1.0.0
+platforms: [linux]
+---
+
+# Polymarket Bot Manager
+
+Use this skill when the operator asks to start, stop, restart, inspect status, or read logs for the Polymarket bot services.
+
+## Service Names
+
+- `btc_auto` -> `btc-auto.service`
+- `live_trading` -> `live-trading.service`
+- `polimarket_agent` -> `polimarket-agent.service`
+- `hermes` -> `hermes.service`
+- `hermes_orchestrator` -> `hermes-orchestrator.service`
+
+## Commands
+
+Run all commands from this skill directory:
+
+```bash
+python scripts/botctl.py status
+python scripts/botctl.py start btc_auto
+python scripts/botctl.py stop btc_auto
+python scripts/botctl.py restart live_trading
+python scripts/botctl.py logs live_trading --lines 50
+python scripts/botctl.py errors btc_auto
 ```
 
-### `bot_controller.py` — systemctl wrapper
+Stopping Hermes requires a stateful token confirmation:
+
+```bash
+python scripts/botctl.py stop hermes
+python scripts/botctl.py confirm-stop-hermes --token <token-from-previous-output>
+```
+
+Never run raw `systemctl` commands for services outside the allowlist. If a command fails, return stderr and suggest checking `journalctl -u <service> -n 100 --no-pager`.
+````
+
+### `scripts/botctl.py` — deterministic wrapper
 
 ```python
 from __future__ import annotations
 
+import argparse
+import json
+import secrets
 import subprocess
+import time
+from pathlib import Path
 from typing import Literal
 
 BOT_SERVICES: dict[str, str] = {
-    "btc_auto":     "btc-auto.service",
+    "btc_auto": "btc-auto.service",
     "live_trading": "live-trading.service",
-    "hermes":       "hermes.service",
+    "polimarket_agent": "polimarket-agent.service",
+    "hermes": "hermes.service",
+    "hermes_orchestrator": "hermes-orchestrator.service",
 }
 
-ALLOWED_CHAT_IDS: set[str] = set()  # loaded from env at startup
-
-Action = Literal["start", "stop", "status"]
+Action = Literal["start", "stop", "restart"]
+CONFIRM_PATH = Path("/tmp/hermes_botctl_confirm_stop_hermes.json")
+CONFIRM_TTL_SEC = 120
 
 
 def control_bot(bot_name: str, action: Action) -> str:
@@ -151,7 +193,7 @@ def control_bot(bot_name: str, action: Action) -> str:
         return f"Unknown bot '{bot_name}'. Known: {known}"
     try:
         result = subprocess.run(
-            ["sudo", "systemctl", action, service],
+            ["sudo", "/bin/systemctl", action, service],
             capture_output=True, text=True, timeout=10,
         )
         if result.returncode == 0:
@@ -165,7 +207,7 @@ def get_all_status() -> str:
     lines = []
     for bot_name, service in BOT_SERVICES.items():
         result = subprocess.run(
-            ["systemctl", "is-active", service],
+            ["/bin/systemctl", "is-active", service],
             capture_output=True, text=True,
         )
         state = result.stdout.strip()  # "active" | "inactive" | "failed"
@@ -174,16 +216,81 @@ def get_all_status() -> str:
     return "\n".join(lines)
 
 
-def handle_command(action: str, bot_name: str, chat_id: str) -> str:
-    if str(chat_id) not in ALLOWED_CHAT_IDS:
-        return "Unauthorized."
-    # 2-step confirm để tránh tắt nhầm orchestrator
-    if action == "stop" and bot_name == "hermes":
-        return "⚠️ Warning: stopping hermes will kill this bot. Reply /confirm_stop_hermes to proceed."
-    return control_bot(bot_name, action)
+def request_stop_hermes_confirmation() -> str:
+    token = secrets.token_urlsafe(12)
+    CONFIRM_PATH.write_text(json.dumps({"token": token, "expires_at": time.time() + CONFIRM_TTL_SEC}))
+    return (
+        "Stopping hermes will kill the Telegram control surface. "
+        f"To confirm within {CONFIRM_TTL_SEC}s, run: "
+        f"python scripts/botctl.py confirm-stop-hermes --token {token}"
+    )
+
+
+def confirm_stop_hermes(token: str) -> str:
+    try:
+        payload = json.loads(CONFIRM_PATH.read_text())
+    except FileNotFoundError:
+        return "No pending hermes stop confirmation."
+    if time.time() > float(payload.get("expires_at", 0)):
+        CONFIRM_PATH.unlink(missing_ok=True)
+        return "Hermes stop confirmation expired."
+    if secrets.compare_digest(str(payload.get("token", "")), str(token)):
+        CONFIRM_PATH.unlink(missing_ok=True)
+        return control_bot("hermes", "stop")
+    return "Invalid confirmation token."
+
+
+def fetch_logs(bot_name: str, *, lines: int = 50, priority: str | None = None) -> str:
+    service = BOT_SERVICES.get(bot_name)
+    if not service:
+        return f"Unknown bot: {bot_name}"
+    cmd = ["/bin/journalctl", "-u", service, "-n", str(max(1, min(lines, 200))), "--no-pager"]
+    if priority:
+        cmd.extend(["-p", priority])
+    result = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
+    output = result.stdout.strip() or result.stderr.strip()
+    return output[-3500:] if output else "(no logs)"
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("status")
+
+    for name in ("start", "stop", "restart"):
+        p = sub.add_parser(name)
+        p.add_argument("bot_name", choices=sorted(BOT_SERVICES))
+
+    p = sub.add_parser("logs")
+    p.add_argument("bot_name", choices=sorted(BOT_SERVICES))
+    p.add_argument("--lines", type=int, default=50)
+
+    p = sub.add_parser("errors")
+    p.add_argument("bot_name", choices=sorted(BOT_SERVICES))
+
+    p = sub.add_parser("confirm-stop-hermes")
+    p.add_argument("--token", required=True)
+
+    args = parser.parse_args()
+    if args.cmd == "status":
+        print(get_all_status())
+    elif args.cmd == "stop" and args.bot_name == "hermes":
+        print(request_stop_hermes_confirmation())
+    elif args.cmd in {"start", "stop", "restart"}:
+        print(control_bot(args.bot_name, args.cmd))
+    elif args.cmd == "logs":
+        print(fetch_logs(args.bot_name, lines=args.lines))
+    elif args.cmd == "errors":
+        print(fetch_logs(args.bot_name, lines=50, priority="warning"))
+    elif args.cmd == "confirm-stop-hermes":
+        print(confirm_stop_hermes(args.token))
+
+
+if __name__ == "__main__":
+    main()
 ```
 
-### `log_monitor.py` — journalctl reader + monitoring
+### `log_summary.py` — journalctl reader + monitoring
 
 ```python
 from __future__ import annotations
@@ -191,7 +298,13 @@ from __future__ import annotations
 import subprocess
 import threading
 import time
+import argparse
+import os
+import urllib.parse
+import urllib.request
 from datetime import datetime, timezone
+
+from botctl import BOT_SERVICES
 
 
 def fetch_recent_logs(bot_name: str, lines: int = 50) -> str:
@@ -247,7 +360,7 @@ def build_summary() -> str:
         suffix = f"{count} warnings" if count > 0 else "0 errors"
         lines.append(f"  {icon} {bot_name:<14} {suffix}")
 
-    lines.append("\nNext summary in 60 min. Use /status for live check.")
+    lines.append("\nNext summary in 60 min. Use /polymarket-bot-manager status for live check.")
     return "\n".join(lines)
 
 
@@ -282,71 +395,80 @@ class ErrorWatcher:
                 except Exception:
                     pass
             time.sleep(self._poll)
+
+
+def notify_telegram(text: str) -> None:
+    token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+    users = [u.strip() for u in os.getenv("TELEGRAM_ALLOWED_USERS", "").split(",") if u.strip()]
+    if not token or not users:
+        return
+    data = urllib.parse.urlencode({"text": text}).encode()
+    for chat_id in users:
+        url = f"https://api.telegram.org/bot{token}/sendMessage?chat_id={chat_id}"
+        urllib.request.urlopen(url, data=data, timeout=10).close()
+
+
+def run_monitor() -> None:
+    watcher = ErrorWatcher(notify_telegram)
+    threading.Thread(target=watcher.run, daemon=True).start()
+    interval = max(int(os.getenv("HERMES_SUMMARY_INTERVAL_MIN", "60")), 1) * 60
+    while True:
+        notify_telegram(build_summary())
+        time.sleep(interval)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--run", action="store_true")
+    args = parser.parse_args()
+    if args.run:
+        run_monitor()
+    else:
+        print(build_summary())
+
+
+if __name__ == "__main__":
+    main()
 ```
 
 ---
 
 ## 4. Telegram Command Interface
 
-### Danh sách lệnh
+Hermes Gateway không expose `command_map` kiểu `start_bot: python_function(...)`. Operator dùng slash command theo skill name hoặc natural language:
 
 | Lệnh | Mô tả |
 |---|---|
-| `/status` | Trạng thái cả 3 bot (active/inactive/failed) |
-| `/start_bot btc_auto` | Khởi động btc_auto |
-| `/start_bot live_trading` | Khởi động live_trading |
-| `/start_bot hermes` | Khởi động lại Hermes |
-| `/stop_bot btc_auto` | Dừng btc_auto (hard stop) |
-| `/stop_bot live_trading` | Dừng live_trading (hard stop) |
-| `/stop_bot hermes` | Dừng Hermes (yêu cầu confirm 2 bước) |
-| `/logs btc_auto 50` | 50 dòng log cuối của btc_auto |
-| `/logs live_trading 30` | 30 dòng log cuối của live_trading |
-| `/errors btc_auto` | Chỉ WARNING/ERROR gần nhất |
-| `/help` | Danh sách lệnh |
+| `/polymarket-bot-manager status` | Trạng thái các bot allowlist |
+| `/polymarket-bot-manager start btc_auto` | Khởi động btc_auto |
+| `/polymarket-bot-manager restart live_trading` | Restart live_trading |
+| `/polymarket-bot-manager stop btc_auto` | Dừng btc_auto (hard stop) |
+| `/polymarket-bot-manager stop hermes` | Tạo token confirm 2 bước để dừng Hermes |
+| `/polymarket-bot-manager logs btc_auto --lines 50` | 50 dòng log cuối của btc_auto |
+| `/polymarket-bot-manager errors live_trading` | WARNING/ERROR gần nhất |
 
 ### Ví dụ interaction
 
 ```
-User: /status
+User: /polymarket-bot-manager status
 
 Hermes:
 🟢 btc_auto      active
 🔴 live_trading  failed
 ⚫ hermes        active
 
-User: /stop_bot btc_auto
+User: /polymarket-bot-manager stop btc_auto
 Hermes: [OK] stop btc_auto
 
-User: /logs live_trading 30
+User: /polymarket-bot-manager logs live_trading --lines 30
 Hermes: [last 30 lines of journalctl -u live-trading.service]
 
-User: /stop_bot hermes
-Hermes: ⚠️ Warning: stopping hermes will kill this bot. Reply /confirm_stop_hermes to proceed.
+User: /polymarket-bot-manager stop hermes
+Hermes: Stopping hermes will kill the Telegram control surface. To confirm within 120s, run:
+python scripts/botctl.py confirm-stop-hermes --token <token>
 ```
 
-### Hermes `cli-config.yaml`
-
-```yaml
-telegram:
-  bot_token: "${HERMES_TELEGRAM_BOT_TOKEN}"
-  allowed_chat_ids:
-    - "${HERMES_TELEGRAM_CHAT_ID}"
-
-skills:
-  - polymarket_bot_manager
-
-cron:
-  - schedule: "0 * * * *"    # mỗi 60 phút đúng giờ
-    action: "polymarket_bot_manager.send_summary()"
-
-command_map:
-  start_bot:          "polymarket_bot_manager.control_bot({args[0]}, 'start')"
-  stop_bot:           "polymarket_bot_manager.handle_command('stop', {args[0]}, {chat_id})"
-  status:             "polymarket_bot_manager.get_all_status()"
-  logs:               "polymarket_bot_manager.fetch_recent_logs({args[0]}, {args[1]|50})"
-  errors:             "polymarket_bot_manager.fetch_error_logs({args[0]})"
-  confirm_stop_hermes: "polymarket_bot_manager.control_bot('hermes', 'stop')"
-```
+Nếu cần các root command dạng `/status`, `/start_bot`, `/stop_bot` không qua LLM/skill loading, phải implement thêm một Telegram command sidecar riêng. Không dùng `command_map` giả định vì Hermes Gateway hiện không có cơ chế đó.
 
 ---
 
@@ -364,8 +486,32 @@ Wants=network-online.target
 Type=simple
 User=ec2-user
 WorkingDirectory=/home/ec2-user/hermes-agent
-EnvironmentFile=/home/ec2-user/hermes-agent/.env
-ExecStart=/home/ec2-user/hermes-agent/.venv/bin/python run_agent.py
+Environment=HOME=/home/ec2-user
+EnvironmentFile=/home/ec2-user/.hermes/.env
+ExecStart=/home/ec2-user/hermes-agent/.venv/bin/hermes gateway
+Restart=on-failure
+RestartSec=10
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
+```
+
+### `/etc/systemd/system/hermes-log-monitor.service`
+
+```ini
+[Unit]
+Description=Hermes Bot Journal Monitor
+After=network.target
+
+[Service]
+Type=simple
+User=ec2-user
+WorkingDirectory=/home/ec2-user/polimarket-bet/src/hermes_skill/polymarket_bot_manager/scripts
+EnvironmentFile=/home/ec2-user/.hermes/.env
+Environment=HERMES_SUMMARY_INTERVAL_MIN=60
+ExecStart=/home/ec2-user/polimarket-bet/.venv/bin/python log_summary.py --run
 Restart=on-failure
 RestartSec=10
 StandardOutput=journal
@@ -387,7 +533,7 @@ Type=simple
 User=ec2-user
 WorkingDirectory=/home/ec2-user/polimarket-bet
 EnvironmentFile=/home/ec2-user/polimarket-bet/.env
-ExecStart=/home/ec2-user/polimarket-bet/.venv/bin/python -m src.btc_auto
+ExecStart=/home/ec2-user/polimarket-bet/.venv/bin/python -m src.btc_auto.headless
 Restart=on-failure
 RestartSec=15
 StandardOutput=journal
@@ -409,7 +555,7 @@ Type=simple
 User=ec2-user
 WorkingDirectory=/home/ec2-user/polimarket-bet
 EnvironmentFile=/home/ec2-user/polimarket-bet/.env
-ExecStart=/home/ec2-user/polimarket-bet/.venv/bin/python -m src.live_trading.headless
+ExecStart=/home/ec2-user/polimarket-bet/.venv/bin/live-headless
 Restart=on-failure
 RestartSec=15
 StandardOutput=journal
@@ -419,6 +565,8 @@ StandardError=journal
 WantedBy=multi-user.target
 ```
 
+`src.btc_auto.headless` là file mới bắt buộc trước khi enable `btc-auto.service`. Không dùng `python -m src.btc_auto` vì package hiện không có `__main__.py`. `live-trading.service` dùng console script `live-headless` đã khai báo trong `pyproject.toml`.
+
 ### Sudoers rule — giới hạn quyền sudo cho Hermes
 
 ```
@@ -426,10 +574,19 @@ WantedBy=multi-user.target
 ec2-user ALL=(root) NOPASSWD: \
     /bin/systemctl start btc-auto.service, \
     /bin/systemctl stop btc-auto.service, \
+    /bin/systemctl restart btc-auto.service, \
     /bin/systemctl start live-trading.service, \
     /bin/systemctl stop live-trading.service, \
+    /bin/systemctl restart live-trading.service, \
+    /bin/systemctl start polimarket-agent.service, \
+    /bin/systemctl stop polimarket-agent.service, \
+    /bin/systemctl restart polimarket-agent.service, \
     /bin/systemctl start hermes.service, \
-    /bin/systemctl stop hermes.service
+    /bin/systemctl stop hermes.service, \
+    /bin/systemctl restart hermes.service, \
+    /bin/systemctl start hermes-orchestrator.service, \
+    /bin/systemctl stop hermes-orchestrator.service, \
+    /bin/systemctl restart hermes-orchestrator.service
 ```
 
 ---
@@ -455,29 +612,43 @@ uv venv && uv sync
 ### Bước 2 — Cài Custom Skill
 
 ```bash
-cp -r /home/ec2-user/polimarket-bet/src/hermes_skill/ \
-      /home/ec2-user/hermes-agent/skills/polymarket_bot_manager/
+# Skill nằm trong repo polimarket-bet và được Hermes scan read-only qua external_dirs.
+test -f /home/ec2-user/polimarket-bet/src/hermes_skill/polymarket_bot_manager/SKILL.md
 ```
 
 ### Bước 3 — Cấu hình Hermes
 
 ```bash
-cd /home/ec2-user/hermes-agent
-cp cli-config.yaml.example cli-config.yaml
-# Sửa: telegram.bot_token, allowed_chat_ids, cron schedule
-nano cli-config.yaml
+mkdir -p /home/ec2-user/.hermes
+nano /home/ec2-user/.hermes/config.yaml
 
-cp .env.example .env
-# Điền: HERMES_TELEGRAM_BOT_TOKEN, HERMES_TELEGRAM_CHAT_ID
-nano .env
+nano /home/ec2-user/.hermes/.env
 ```
 
-Nội dung `.env` của Hermes:
+Nội dung `~/.hermes/config.yaml` tối thiểu:
+
+```yaml
+skills:
+  external_dirs:
+    - /home/ec2-user/polimarket-bet/src/hermes_skill
+
+telegram:
+  reactions: true
+```
+
+Nội dung `~/.hermes/.env` của Hermes:
 
 ```bash
-HERMES_TELEGRAM_BOT_TOKEN=<token mới từ @BotFather>
-HERMES_TELEGRAM_CHAT_ID=<chat_id operator>
+TELEGRAM_BOT_TOKEN=<token mới từ @BotFather>
+TELEGRAM_ALLOWED_USERS=<telegram_user_id_operator>
 HERMES_SUMMARY_INTERVAL_MIN=60
+```
+
+Có thể dùng wizard thay cho cấu hình tay:
+
+```bash
+cd /home/ec2-user/hermes-agent
+/home/ec2-user/hermes-agent/.venv/bin/hermes gateway setup
 ```
 
 ### Bước 4 — Sudoers Rule
@@ -496,13 +667,15 @@ sudo visudo -c
 # Copy service files từ project
 sudo cp /home/ec2-user/polimarket-bet/deploy/systemd/hermes.service \
         /etc/systemd/system/
+sudo cp /home/ec2-user/polimarket-bet/deploy/systemd/hermes-log-monitor.service \
+        /etc/systemd/system/
 sudo cp /home/ec2-user/polimarket-bet/deploy/systemd/btc-auto.service \
         /etc/systemd/system/
 sudo cp /home/ec2-user/polimarket-bet/deploy/systemd/live-trading.service \
         /etc/systemd/system/
 
 sudo systemctl daemon-reload
-sudo systemctl enable hermes btc-auto live-trading
+sudo systemctl enable hermes hermes-log-monitor btc-auto live-trading
 ```
 
 ### Bước 6 — Khởi động
@@ -511,6 +684,7 @@ sudo systemctl enable hermes btc-auto live-trading
 # Hermes trước để monitor từ đầu
 sudo systemctl start hermes
 sleep 5
+sudo systemctl start hermes-log-monitor
 sudo systemctl start btc-auto
 sudo systemctl start live-trading
 ```
@@ -519,15 +693,16 @@ sudo systemctl start live-trading
 
 ```bash
 # Check trạng thái tất cả
-systemctl status hermes btc-auto live-trading
+systemctl status hermes hermes-log-monitor btc-auto live-trading
 
 # Tail logs
 journalctl -u hermes -f
+journalctl -u hermes-log-monitor -n 50
 journalctl -u btc-auto -n 50
 journalctl -u live-trading -n 50
 
-# Telegram test: gửi /status vào Hermes bot
-# Expected: 3 dòng với 🟢 active
+# Telegram test: gửi /polymarket-bot-manager status vào Hermes bot
+# Expected: danh sách service allowlist với trạng thái active/inactive/failed
 ```
 
 ### Rollback
@@ -553,14 +728,18 @@ sudo systemctl daemon-reload
 ```
 polimarket-bet/
 ├── src/
-│   └── hermes_skill/               ← custom skill (copy sang hermes khi deploy)
-│       ├── __init__.py
-│       ├── bot_controller.py
-│       ├── log_monitor.py
-│       └── skill.yaml
+│   ├── btc_auto/
+│   │   └── headless.py             ← entrypoint mới cho btc-auto.service
+│   └── hermes_skill/               ← external Hermes skill source
+│       └── polymarket_bot_manager/
+│           ├── SKILL.md
+│           └── scripts/
+│               ├── botctl.py
+│               └── log_summary.py
 ├── deploy/
 │   └── systemd/
 │       ├── hermes.service
+│       ├── hermes-log-monitor.service
 │       ├── btc-auto.service
 │       └── live-trading.service
 └── docs/
@@ -573,17 +752,17 @@ polimarket-bet/
 
 | Quyết định | Lựa chọn | Lý do |
 |---|---|---|
-| Hermes role | External orchestrator | Không đụng btc_auto code, tách biệt hoàn toàn |
+| Hermes role | Telegram control surface + external skill | Dùng Hermes Gateway đúng extension point hiện tại |
 | Control mechanism | systemd via subprocess | Cùng EC2, đơn giản, không cần SQS infrastructure mới |
 | Stop behavior | Hard stop (SIGTERM) | Operator chọn, đủ cho use-case hiện tại |
-| Bot scope | 3 bots: btc_auto, live_trading, hermes | Bao gồm self-management |
+| Bot scope | btc_auto, live_trading, polimarket_agent, hermes, hermes_orchestrator | Bao gồm runtime Phần 2 và self-management |
 | Log monitoring | Error alert realtime + 60min summary | Cả hai luồng độc lập |
-| Hermes installation | Clone repo + custom skill | Dùng đúng extension point của Hermes |
+| Hermes installation | Clone repo + `SKILL.md` external skill | Không dùng `skill.yaml`/`command_map` giả định |
 | Telegram token | Riêng cho Hermes | Tách biệt với live_trading notifier tránh conflict |
 | Runbook location | `docs/2026-05-08-hermes-btc-auto-deploy-design.md` | Theo convention của project |
 | Summary interval | 60 phút | Operator yêu cầu |
-| Hermes self-stop | 2-step confirm (`/confirm_stop_hermes`) | Tránh tắt nhầm orchestrator |
-| sudoers scope | Chỉ 6 lệnh cụ thể (start/stop × 3 services) | Principle of least privilege |
+| Hermes self-stop | Stateful token confirm trong `botctl.py` | Tránh bypass bằng command gọi thẳng function |
+| sudoers scope | Chỉ `systemctl start/stop/restart` cho service allowlist | Principle of least privilege |
 
 ---
 
@@ -592,7 +771,7 @@ polimarket-bet/
 | Risk | Mức độ | Mitigation |
 |---|---|---|
 | Hermes API nội bộ thay đổi sau update | Trung bình | Pin Hermes tại commit cụ thể (`git checkout <sha>`) |
-| Operator vô tình `/stop_bot hermes` | Thấp | 2-step confirm bắt buộc |
+| Operator vô tình stop Hermes | Thấp | Stateful token confirm bắt buộc và hết hạn sau 120s |
 | Hard stop cắt giữa lệnh đang chờ khớp | Trung bình | Operator biết trước khi dùng (documented) |
 | journalctl dedup bằng hash bị miss nếu log thay đổi ít | Thấp | Acceptable — worst case duplicate alert |
 | sudoers misconfiguration | Cao | `visudo -c` check syntax trước khi apply |
@@ -621,10 +800,10 @@ polimarket-bet/
 
 ### Non-goals
 
-- Không thay đổi code `btc_auto` hay `live_trading`
+- Không thay đổi execution layer (`executor.py`, CLOB2) hay logic đặt lệnh
 - Không cần operator confirm cho mỗi thay đổi (trừ hard limits)
 - Không dùng HTTP API hay DynamoDB làm control channel
-- Không thay đổi execution layer (executor.py, CLOB2)
+- Không giả định hot-reload nếu runtime hiện tại chỉ đọc config lúc start; MVP dùng write config + restart service đích
 
 ---
 
@@ -713,6 +892,8 @@ class DataCollector:
     BTC_PRICE_URL  = "https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=usd&include_24hr_change=true"
 
     def __init__(self, dynamo_reader: Any) -> None:
+        if dynamo_reader is None:
+            raise ValueError("dynamo_reader is required; do not run orchestrator with fake performance data")
         self._dynamo = dynamo_reader
 
     async def collect(self) -> tuple[PerformanceSnapshot, MarketContext]:
@@ -721,15 +902,29 @@ class DataCollector:
         return perf, ctx
 
     async def _collect_performance(self) -> PerformanceSnapshot:
-        # Đọc DynamoDB signals table để tính win-rate, P&L per agent
+        # Đọc DynamoDB signals/trades table thật để tính win-rate, P&L per agent.
+        # Nếu P&L chưa có trong schema hiện tại, chỉ dùng metrics có thật
+        # và không feed số giả vào Gemini.
         ...
 
     async def _collect_market_context(self) -> MarketContext:
-        async with httpx.AsyncClient(timeout=10) as client:
-            fg  = await client.get(self.FEAR_GREED_URL)
-            btc = await client.get(self.BTC_PRICE_URL)
-        fg_data  = fg.json()["data"][0]
-        btc_data = btc.json()["bitcoin"]
+        try:
+            async with httpx.AsyncClient(timeout=10) as client:
+                fg  = await client.get(self.FEAR_GREED_URL)
+                btc = await client.get(self.BTC_PRICE_URL)
+                fg.raise_for_status()
+                btc.raise_for_status()
+            fg_data  = fg.json()["data"][0]
+            btc_data = btc.json()["bitcoin"]
+        except Exception:
+            return MarketContext(
+                btc_price_usd=0.0,
+                btc_24h_change_pct=0.0,
+                fear_greed_index=50,
+                fear_greed_label="Neutral",
+                btc_funding_rate=0.0,
+                btc_realized_vol_24h=0.0,
+            )
         return MarketContext(
             btc_price_usd       = btc_data["usd"],
             btc_24h_change_pct  = btc_data["usd_24h_change"],
@@ -751,7 +946,8 @@ import json
 import logging
 from typing import Any
 
-import google.generativeai as genai
+from google import genai
+from google.genai import types
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -777,12 +973,16 @@ ALLOWED_PATCH_FIELDS = {
     "multi_agent.agents.news_reader.interval_seconds",
     "multi_agent.agents.arbitrage.enabled",
     "multi_agent.agents.arbitrage.budget_limit",
+    "multi_agent.agents.arbitrage.interval_seconds",
     "multi_agent.agents.sniper.enabled",
     "multi_agent.agents.sniper.budget_limit",
+    "multi_agent.agents.sniper.interval_seconds",
     "multi_agent.agents.whale_hunter.enabled",
     "multi_agent.agents.whale_hunter.budget_limit",
+    "multi_agent.agents.whale_hunter.interval_seconds",
     "multi_agent.agents.copycat.enabled",
     "multi_agent.agents.copycat.budget_limit",
+    "multi_agent.agents.copycat.interval_seconds",
     "multi_agent.ensemble.size_multiplier",
     "multi_agent.ensemble.min_consensus",
     "multi_agent.ensemble.ensemble_budget",
@@ -796,11 +996,10 @@ ALLOWED_PATCH_FIELDS = {
 
 class GeminiReasoner:
     def __init__(self, api_key: str, model: str = "gemini-2.5-flash") -> None:
-        genai.configure(api_key=api_key)
-        self._model = genai.GenerativeModel(
-            model,
-            system_instruction=_SYSTEM_PROMPT,
-        )
+        if not api_key:
+            raise ValueError("GEMINI_TEXT_API_KEY is required")
+        self._client = genai.Client(api_key=api_key)
+        self._model = model
 
     async def propose_patch(
         self,
@@ -809,8 +1008,12 @@ class GeminiReasoner:
         current_config: dict,
     ) -> dict:
         prompt = self._build_prompt(perf, ctx, current_config)
-        response = await self._model.generate_content_async(prompt)
-        return self._parse_yaml_patch(response.text)
+        response = await self._client.aio.models.generate_content(
+            model=self._model,
+            contents=prompt,
+            config=types.GenerateContentConfig(system_instruction=_SYSTEM_PROMPT),
+        )
+        return self._parse_yaml_patch(response.text or "")
 
     def _build_prompt(self, perf, ctx, current_config) -> str:
         return f"""
@@ -829,6 +1032,9 @@ Realized vol 24h: {ctx.btc_realized_vol_24h:.3f}
 
 ## Current control_config.yaml (relevant fields)
 {json.dumps(current_config, indent=2)}
+
+## Allowed YAML patch paths
+{json.dumps(sorted(ALLOWED_PATCH_FIELDS), indent=2)}
 
 Propose a YAML patch to optimize strategy allocation.
 Only include fields that need to change.
@@ -852,25 +1058,43 @@ import os
 from dataclasses import dataclass
 from typing import Any
 
+ALLOWED_AGENTS = {"news_reader", "arbitrage", "sniper", "whale_hunter", "copycat"}
+AGENT_FIELDS = {"enabled", "budget_limit", "interval_seconds"}
+ENSEMBLE_FIELDS = {"size_multiplier", "min_consensus", "ensemble_budget"}
+WALLET_COPY_SIZING_FIELDS = {"base_copy_ratio", "max_single_bet_usdc"}
+ROOT_FIELDS = {"risk_profile", "fast_scan_enabled", "order_max_usdc"}
+FORBIDDEN_SEGMENTS = {"dry_run", "paper_mode"}
+FORBIDDEN_ROOTS = {"tp_tiers", "hedge"}
+
 
 @dataclass
 class ValidationResult:
     valid: bool
     violations: list[str]
+    requires_restart: bool = False
 
 
 class HardLimitValidator:
     def __init__(self, current_config: dict, balance_usdc: float) -> None:
         self._config  = current_config
         self._balance = balance_usdc
-        # Hard caps từ .env
-        self._max_order_usdc    = float(os.getenv("ORDER_MAX_USDC", "500"))
-        self._kelly_hard_cap    = float(os.getenv("KELLY_HARD_CAP_PCT", "15"))
+        self._max_order_usdc = float(os.getenv("ORDER_MAX_USDC", "500"))
 
     def validate(self, patch: dict) -> ValidationResult:
         violations: list[str] = []
+        requires_restart = False
 
-        # 1. order_max_usdc không được tăng
+        for path, value in self._flatten(patch):
+            if self._is_forbidden(path):
+                violations.append(f"Forbidden field: {path}")
+                continue
+            if not self._is_allowed(path):
+                violations.append(f"Unknown or non-whitelisted field: {path}")
+                continue
+            if self._path_requires_restart(path):
+                requires_restart = True
+            self._validate_value(path, value, violations)
+
         new_order_max = self._nested_get(patch, "order_max_usdc")
         if new_order_max is not None:
             current = float(self._config.get("order_max_usdc", self._max_order_usdc))
@@ -879,13 +1103,11 @@ class HardLimitValidator:
                     f"order_max_usdc {new_order_max} > cap {self._max_order_usdc}"
                 )
 
-        # 2. Không disable tất cả agents cùng lúc
         agents_patch = self._nested_get(patch, "multi_agent", "agents") or {}
         enabled_after = self._count_enabled_agents(agents_patch)
         if enabled_after == 0:
             violations.append("Cannot disable ALL agents simultaneously")
 
-        # 3. balance < $20 → position phải = $1
         if self._balance < 20.0:
             max_bet = self._nested_get(patch, "wallet_copy", "sizing", "max_single_bet_usdc")
             if max_bet is not None and float(max_bet) > 1.0:
@@ -893,14 +1115,66 @@ class HardLimitValidator:
                     f"balance={self._balance:.2f} < $20: max_single_bet_usdc must be $1"
                 )
 
-        # 4. budget_limit trong khoảng hợp lệ
-        for agent, cfg in agents_patch.items():
-            if isinstance(cfg, dict) and "budget_limit" in cfg:
-                bl = float(cfg["budget_limit"])
-                if not (0 < bl <= 600):
-                    violations.append(f"agents.{agent}.budget_limit={bl} out of range (0, 600]")
+        return ValidationResult(
+            valid=len(violations) == 0,
+            violations=violations,
+            requires_restart=requires_restart,
+        )
 
-        return ValidationResult(valid=len(violations) == 0, violations=violations)
+    def _flatten(self, d: dict, prefix: tuple[str, ...] = ()):
+        for key, value in d.items():
+            path = (*prefix, str(key))
+            if isinstance(value, dict):
+                yield from self._flatten(value, path)
+            else:
+                yield ".".join(path), value
+
+    def _is_forbidden(self, path: str) -> bool:
+        parts = path.split(".")
+        return bool(set(parts) & FORBIDDEN_SEGMENTS) or parts[0] in FORBIDDEN_ROOTS
+
+    def _is_allowed(self, path: str) -> bool:
+        parts = path.split(".")
+        if path in ROOT_FIELDS:
+            return True
+        if len(parts) == 4 and parts[:2] == ["multi_agent", "agents"]:
+            return parts[2] in ALLOWED_AGENTS and parts[3] in AGENT_FIELDS
+        if len(parts) == 3 and parts[:2] == ["multi_agent", "ensemble"]:
+            return parts[2] in ENSEMBLE_FIELDS
+        if len(parts) == 3 and parts[:2] == ["wallet_copy", "sizing"]:
+            return parts[2] in WALLET_COPY_SIZING_FIELDS
+        return False
+
+    def _path_requires_restart(self, path: str) -> bool:
+        parts = path.split(".")
+        if len(parts) == 4 and parts[:2] == ["multi_agent", "agents"]:
+            return parts[3] in {"enabled", "interval_seconds"}
+        if path.startswith("multi_agent.ensemble.") or path.startswith("wallet_copy.sizing."):
+            return True
+        return path in {"risk_profile", "fast_scan_enabled", "order_max_usdc"}
+
+    def _validate_value(self, path: str, value: Any, violations: list[str]) -> None:
+        try:
+            if path.endswith(".enabled") and not isinstance(value, bool):
+                violations.append(f"{path} must be boolean")
+            elif path.endswith(".budget_limit") and not (0 < float(value) <= 600):
+                violations.append(f"{path}={value} out of range (0, 600]")
+            elif path.endswith(".interval_seconds") and float(value) < 30:
+                violations.append(f"{path}={value} must be >= 30")
+            elif path == "multi_agent.ensemble.size_multiplier" and not (0.5 <= float(value) <= 3.0):
+                violations.append(f"{path}={value} out of range [0.5, 3.0]")
+            elif path == "multi_agent.ensemble.min_consensus" and not (1 <= int(value) <= 5):
+                violations.append(f"{path}={value} out of range [1, 5]")
+            elif path == "multi_agent.ensemble.ensemble_budget" and float(value) > 600:
+                violations.append(f"{path}={value} must be <= 600")
+            elif path == "wallet_copy.sizing.base_copy_ratio" and not (0.01 <= float(value) <= 0.20):
+                violations.append(f"{path}={value} out of range [0.01, 0.20]")
+            elif path == "risk_profile" and str(value) not in {"BALANCED", "AGGRESSIVE", "CONSERVATIVE"}:
+                violations.append(f"{path}={value} is invalid")
+            elif path == "fast_scan_enabled" and not isinstance(value, bool):
+                violations.append(f"{path} must be boolean")
+        except (TypeError, ValueError):
+            violations.append(f"{path} has invalid type/value: {value!r}")
 
     def _nested_get(self, d: dict, *keys: str) -> Any:
         for k in keys:
@@ -1034,9 +1308,9 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-from pathlib import Path
+import subprocess
 
-from src.hermes_orchestrator.data_collector import DataCollector
+from src.hermes_orchestrator.data_collector import DataCollector, build_dynamo_reader_from_env
 from src.hermes_orchestrator.gemini_reasoner import GeminiReasoner
 from src.hermes_orchestrator.hard_limit_validator import HardLimitValidator
 from src.hermes_orchestrator.config_writer import ConfigWriter
@@ -1051,9 +1325,14 @@ class HermesOrchestrator:
     def __init__(self) -> None:
         config_path = os.getenv("MULTI_AGENT_CONFIG_PATH", "./control_config.yaml")
         gemini_key  = os.getenv("GEMINI_TEXT_API_KEY", "").split(",")[0].strip()
+        self._apply_mode = os.getenv("HERMES_ORCHESTRATOR_APPLY_MODE", "write_then_restart")
+        restart_raw = os.getenv("HERMES_ORCHESTRATOR_RESTART_SERVICES", "").strip()
+        self._restart_services = [s.strip() for s in restart_raw.split(",") if s.strip()]
+        if self._apply_mode == "write_then_restart" and not self._restart_services:
+            raise ValueError("HERMES_ORCHESTRATOR_RESTART_SERVICES is required")
 
         self._writer    = ConfigWriter(config_path)
-        self._collector = DataCollector(dynamo_reader=None)   # injected at runtime
+        self._collector = DataCollector(dynamo_reader=build_dynamo_reader_from_env())
         self._reasoner  = GeminiReasoner(api_key=gemini_key)
         self._monitor   = EventMonitor(
             data_collector=self._collector,
@@ -1085,11 +1364,26 @@ class HermesOrchestrator:
                 _LOGGER.warning("orchestrator.patch_rejected violations=%s", result.violations)
                 return
 
-            self._writer.apply_patch(patch)
+            applied = self._writer.apply_patch(patch)
+            if not applied:
+                return
+            if result.requires_restart and self._apply_mode == "write_then_restart":
+                self._restart_targets()
             _LOGGER.info("orchestrator.patch_applied keys=%s", list(patch.keys()))
 
         except Exception:
             _LOGGER.exception("orchestrator.cycle_failed")
+
+    def _restart_targets(self) -> None:
+        for service in self._restart_services:
+            subprocess.run(
+                ["sudo", "/bin/systemctl", "restart", service],
+                check=True,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            _LOGGER.info("orchestrator.restarted_service service=%s", service)
 ```
 
 ### `__main__.py` — entrypoint
@@ -1116,10 +1410,14 @@ if __name__ == "__main__":
 > - `BTCAutoConfig` → config của `btc_auto`, hiện tại load từ GUI, chưa có file hot-reload riêng
 >
 > Hermes orchestrator nhắm vào **hai target khác nhau** với hai file config khác nhau.
+>
+> Apply semantics MVP: orchestrator là process ngoài, nên ghi YAML **không tự hot-reload** vào process đang chạy. Sau khi write config hợp lệ, orchestrator phải restart service đọc config lúc startup qua `HERMES_ORCHESTRATOR_RESTART_SERVICES`. Hot-reload in-process là phase sau.
 
 ---
 
 ### Target 1: `multi_agent` + `wallet_copy` → ghi vào `control_config.yaml` (đã có sẵn)
+
+Target này chỉ có tác dụng với runtime thật sự đọc `control_config.yaml` lúc start (`src.multi_agent.headless`, `src.wallet_copy.headless`, hoặc `src.entrypoint` với `RUN_MODE=all`). Nếu chỉ deploy `src.live_trading.headless`, các field `multi_agent.*`/`wallet_copy.*` sẽ không tác động cho tới khi có service runtime tương ứng.
 
 | Field | Mô tả | Giới hạn |
 |---|---|---|
@@ -1146,11 +1444,18 @@ if __name__ == "__main__":
 - `tp_tiers`, `hedge.*` (take-profit & hedge logic)
 - Không tắt tất cả agents cùng lúc
 
+**Áp dụng thay đổi Target 1 trong MVP:**
+
+- Orchestrator validate patch bằng whitelist cứng, atomic-write `control_config.yaml`, rồi restart service trong `HERMES_ORCHESTRATOR_RESTART_SERVICES`.
+- Với deploy `RUN_MODE=all`, service đề xuất là `polimarket-agent.service`.
+- Với các field root mà `live_trading` đọc từ `control_config.yaml` (`fast_scan_enabled`, `order_max_usdc`), thêm `live-trading.service` vào restart list nếu muốn apply ngay.
+- Không claim live apply cho `enabled`, `interval_seconds`, ensemble, hoặc wallet sizing cho tới khi có config watcher/in-process API.
+
 ---
 
 ### Target 2: `btc_auto` strategies → ghi vào `btc_auto_config.yaml` (file MỚI cần tạo)
 
-`BTCAutoConfig` hiện tại chỉ load từ GUI panel (`dearpygui`). Để Hermes orchestrate được, cần thêm cơ chế hot-reload nhỏ vào `btc_auto` (đây là **thay đổi code duy nhất** bắt buộc trong `btc_auto`):
+`BTCAutoConfig` hiện tại chỉ load từ GUI panel (`dearpygui`). Để Hermes orchestrate được, cần thêm cơ chế config file vào `btc_auto` headless entrypoint:
 
 ```python
 # Thêm vào btc_auto entrypoint: poll btc_auto_config.yaml mỗi N giây
@@ -1184,19 +1489,48 @@ if __name__ == "__main__":
 
 ---
 
-## 14. Systemd Service — `hermes-orchestrator.service`
+## 14. Systemd Services — Phần 2
+
+### `/etc/systemd/system/polimarket-agent.service`
+
+Service này chạy `multi_agent` + `wallet_copy` bằng `src.entrypoint RUN_MODE=all`; đây là target restart chính cho các patch vào `control_config.yaml`.
 
 ```ini
 [Unit]
-Description=Hermes Strategy Orchestrator
-After=network.target btc-auto.service
-Wants=btc-auto.service
+Description=Polimarket Multi-Agent + Wallet Copy Runtime
+After=network.target
 
 [Service]
 Type=simple
 User=ec2-user
 WorkingDirectory=/home/ec2-user/polimarket-bet
 EnvironmentFile=/home/ec2-user/polimarket-bet/.env
+Environment=RUN_MODE=all
+ExecStart=/home/ec2-user/polimarket-bet/.venv/bin/python -m src.entrypoint
+Restart=on-failure
+RestartSec=20
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
+```
+
+### `/etc/systemd/system/hermes-orchestrator.service`
+
+```ini
+[Unit]
+Description=Hermes Strategy Orchestrator
+After=network.target polimarket-agent.service
+Wants=polimarket-agent.service
+
+[Service]
+Type=simple
+User=ec2-user
+WorkingDirectory=/home/ec2-user/polimarket-bet
+EnvironmentFile=/home/ec2-user/polimarket-bet/.env
+Environment=HERMES_ORCHESTRATOR_APPLY_MODE=write_then_restart
+Environment=HERMES_ORCHESTRATOR_RESTART_SERVICES=polimarket-agent.service
 ExecStart=/home/ec2-user/polimarket-bet/.venv/bin/python -m src.hermes_orchestrator
 Restart=on-failure
 RestartSec=30
@@ -1210,21 +1544,27 @@ WantedBy=multi-user.target
 Bổ sung vào sudoers (Hermes bot cũng cần control service này):
 
 ```
+/bin/systemctl start polimarket-agent.service, \
+/bin/systemctl stop polimarket-agent.service, \
+/bin/systemctl restart polimarket-agent.service, \
 /bin/systemctl start hermes-orchestrator.service, \
-/bin/systemctl stop hermes-orchestrator.service
+/bin/systemctl stop hermes-orchestrator.service, \
+/bin/systemctl restart hermes-orchestrator.service
 ```
 
 ---
 
 ## 15. Runbook Deploy — Bổ Sung Phần 2
 
-### Bước 8 — Cài hermes-orchestrator.service
+### Bước 8 — Cài runtime + orchestrator services
 
 ```bash
+sudo cp /home/ec2-user/polimarket-bet/deploy/systemd/polimarket-agent.service \
+        /etc/systemd/system/
 sudo cp /home/ec2-user/polimarket-bet/deploy/systemd/hermes-orchestrator.service \
         /etc/systemd/system/
 sudo systemctl daemon-reload
-sudo systemctl enable hermes-orchestrator
+sudo systemctl enable polimarket-agent hermes-orchestrator
 ```
 
 ### Bước 9 — Cấu hình `.env` bổ sung
@@ -1235,14 +1575,19 @@ HERMES_ORCHESTRATOR_ENABLED=true
 HERMES_ORCHESTRATOR_INTERVAL_SEC=900
 HERMES_ORCHESTRATOR_DRAWDOWN_TRIGGER_PCT=15.0
 HERMES_ORCHESTRATOR_CONSECUTIVE_LOSS_TRIGGER=5
+HERMES_ORCHESTRATOR_APPLY_MODE=write_then_restart
+HERMES_ORCHESTRATOR_RESTART_SERVICES=polimarket-agent.service
 ```
 
 ### Bước 10 — Khởi động
 
 ```bash
+sudo systemctl start polimarket-agent
 sudo systemctl start hermes-orchestrator
 journalctl -u hermes-orchestrator -f
-# Expected: "hermes_orchestrator.started" → mỗi 15 phút: "orchestrator.patch_applied"
+# Expected: "hermes_orchestrator.started" → mỗi 15 phút:
+# "orchestrator.patch_applied" và nếu patch restart-required:
+# "orchestrator.restarted_service service=polimarket-agent.service"
 ```
 
 ### Bước 11 — Verify
@@ -1254,6 +1599,9 @@ stat /home/ec2-user/polimarket-bet/control_config.yaml
 
 # Kiểm tra log cycle
 journalctl -u hermes-orchestrator --since "-20m" | grep orchestrator
+
+# Kiểm tra service đích có restart sau patch không
+journalctl -u polimarket-agent --since "-20m" | tail -100
 ```
 
 ### Rollback Orchestrator
@@ -1283,7 +1631,8 @@ polimarket-bet/
 │       └── event_monitor.py
 └── deploy/
     └── systemd/
-        └── hermes-orchestrator.service   ← service thứ 4
+        ├── polimarket-agent.service
+        └── hermes-orchestrator.service
 ```
 
 ---
@@ -1296,12 +1645,12 @@ polimarket-bet/
 | Hermes framework | Không dùng Hermes skill system | Logic cần access DynamoDB và Gemini API trực tiếp |
 | LLM provider | Gemini (tái dùng `GEMINI_TEXT_API_KEY`) | Không cần API key mới |
 | Gemini model | `gemini-2.5-flash` | Đủ mạnh cho reasoning ngắn, rẻ hơn Pro |
-| Apply mechanism | `control_config.yaml` atomic write | Hot-reload sẵn có, không cần restart btc_auto |
+| Apply mechanism | Atomic write + restart service đích | Runtime hiện load config lúc start, không giả định hot-reload |
 | Evaluation cadence | 15 phút + event-driven | Periodic đủ cho tuning; event-driven cho emergencies |
 | Event triggers | Drawdown >15% hoặc losses ≥5 liên tiếp | Threshold đủ nhạy mà không quá noisy |
 | Event throttle | Min 5 phút giữa 2 emergency triggers | Tránh oscillation khi thị trường volatile |
-| Hard limits | Validator Python riêng biệt | Tách biệt khỏi LLM, không thể bypass |
-| Allowed fields | Whitelist 11 field nhóm | YAGNI — chỉ field có ý nghĩa để tune |
+| Hard limits | Validator Python riêng biệt | Tách biệt khỏi LLM, reject patch trước khi write |
+| Allowed fields | Whitelist path-level cứng | Không dựa vào prompt Gemini để giữ an toàn |
 | Forbidden fields | dry_run, paper_mode, wallet keys, tp_tiers | Safety-critical, không để LLM động vào |
 | Config write | Deep merge + atomic rename | Tránh corrupt nếu crash giữa chừng |
 
@@ -1312,9 +1661,9 @@ polimarket-bet/
 | Risk | Mức độ | Mitigation |
 |---|---|---|
 | Gemini hallucinate YAML sai syntax | Trung bình | `yaml.safe_load` bắt lỗi, skip patch nếu parse fail |
-| Gemini đề xuất disable quá nhiều agents | Trung bình | HardLimitValidator kiểm tra `count_enabled_agents > 0` |
+| Gemini đề xuất disable quá nhiều agents | Trung bình | HardLimitValidator merge mental model với current config và kiểm tra còn agent enabled |
 | Orchestrator loop crash mất data | Thấp | `Restart=on-failure` trong systemd, control_config.yaml không bị xóa |
-| Patch ghi đè field không thuộc whitelist | Trung bình | Deep merge chỉ ghi field Gemini trả về — Gemini được nhắc chỉ patch allowed fields |
+| Patch ghi đè field không thuộc whitelist | Trung bình | HardLimitValidator reject unknown/forbidden paths trước khi ConfigWriter deep-merge |
 | Fear & Greed / CoinGecko API down | Thấp | `try/except` trong `_collect_market_context`, dùng default nếu fail |
 | `control_config.yaml` bị corrupt khi atomic write fail | Thấp | `os.replace` atomic — nếu fail thì file gốc nguyên vẹn |
 | Oscillation: orchestrator thay đổi liên tục | Trung bình | Event throttle 5 phút + periodic 15 phút, Gemini có context "current config" để so sánh |

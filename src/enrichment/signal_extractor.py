@@ -18,6 +18,7 @@ from src.enrichment.exceptions import (
 from src.enrichment.gemini_text_client import GeminiTextClient
 from src.enrichment.prompt_builder import MarketPromptBuilder
 from src.enrichment.provider_circuit import (
+    CircuitKind,
     ProviderCircuitBreaker,
     ProviderCircuitOpenError,
     classify_provider_operator_reason,
@@ -69,7 +70,7 @@ class SignalExtractor:
             narrative = await self.gemini_client.complete(synthesis_prompt)
         except Exception as exc:
             if bool(settings.gemini_disable_on_operator_error) and is_provider_operator_error(exc):
-                kind = "transient" if isinstance(exc, (GeminiBrowserRateLimitError, GeminiRateLimitError)) else "operator"
+                kind: CircuitKind = "transient" if isinstance(exc, (GeminiBrowserRateLimitError, GeminiRateLimitError)) else "operator"
                 state = self.provider_circuit.open(
                     "gemini",
                     kind=kind,

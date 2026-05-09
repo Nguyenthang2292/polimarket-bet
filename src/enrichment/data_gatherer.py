@@ -4,13 +4,14 @@ import asyncio
 from dataclasses import dataclass, field
 import re
 import time
-from typing import Awaitable, Literal, TypeVar
+from typing import Awaitable, Literal, Mapping, Sequence, TypeVar
 
 import structlog
 
 from src.config import settings
 from src.enrichment.gemini_text_client import GeminiTextClient
 from src.enrichment.provider_circuit import (
+    CircuitKind,
     ProviderCircuitBreaker,
     classify_provider_operator_reason,
     is_provider_operator_error,
@@ -233,7 +234,7 @@ class DataGatherer:
                     error=str(exc),
                 )
                 if bool(settings.grok_disable_on_operator_error):
-                    kind = "transient" if isinstance(exc, (GrokBrowserRateLimitError, GrokRateLimitError)) else "operator"
+                    kind: CircuitKind = "transient" if isinstance(exc, (GrokBrowserRateLimitError, GrokRateLimitError)) else "operator"
                     state = self.provider_circuit.open(
                         "grok",
                         kind=kind,
@@ -370,7 +371,7 @@ class DataGatherer:
             if is_provider_operator_error(exc):
                 state = None
                 if bool(settings.gemini_disable_on_operator_error):
-                    kind = "transient" if isinstance(exc, (GeminiBrowserRateLimitError, GeminiRateLimitError)) else "operator"
+                    kind: CircuitKind = "transient" if isinstance(exc, (GeminiBrowserRateLimitError, GeminiRateLimitError)) else "operator"
                     state = self.provider_circuit.open(
                         "gemini",
                         kind=kind,
@@ -590,7 +591,7 @@ async def _capture_grok_timeout_diagnostics(
         logger.exception("enrichment.grok_timeout_diagnostics_capture_failed", market_id=market_id)
 
 
-def _flatten_prompt_messages(messages: list[dict[str, object]]) -> str:
+def _flatten_prompt_messages(messages: Sequence[Mapping[str, object]]) -> str:
     lines: list[str] = []
     for message in messages:
         role = str(message.get("role", "user"))

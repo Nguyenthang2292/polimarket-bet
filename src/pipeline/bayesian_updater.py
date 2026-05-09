@@ -68,7 +68,11 @@ def _resolve_weights() -> tuple[float, float, float]:
     if total <= 0:
         logger.warning("bayesian_updater.invalid_reliability_weights_sum_zero")
         return default
-    return tuple(weight / total for weight in values)
+    return (
+        confidence / total,
+        agreement / total,
+        source_quality / total,
+    )
 
 
 def _resolve_reliability(signal: EnrichedSignalEvent) -> float:
@@ -197,7 +201,7 @@ class BayesianStateStore:
         market_id = str(result.market_id)
         existing = self._states.get(market_id)
         if existing is None:
-            log = deque(maxlen=self._max_updates)
+            log: deque[BayesianUpdateResult] = deque(maxlen=self._max_updates)
             log.append(result)
             self._states[market_id] = BayesianMarketState(
                 market_id=market_id,

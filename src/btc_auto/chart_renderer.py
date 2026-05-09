@@ -40,7 +40,6 @@ class CandleChartRenderer:
         volume_panel_height = 130
         chart_bottom = self._height - margin_bottom - volume_panel_height
         chart_top = margin_top
-        chart_height = max(80, chart_bottom - chart_top)
         volume_top = chart_bottom + 18
         volume_bottom = self._height - margin_bottom
 
