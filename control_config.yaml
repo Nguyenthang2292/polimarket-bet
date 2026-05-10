@@ -4,10 +4,11 @@ martingale_enabled: true
 paper_mode: false
 martingale_strategy: DALEMBERT
 sports_max_horizon_hours: 24
-live_orders_refresh_sec: 5
+live_orders_refresh_sec: 60
 maker_repost_timeout_sec: 60
 maker_reprice_ticks: 2
-fast_scan_enabled: true
+scan_interval_sec: 600
+fast_scan_enabled: false
 order_max_usdc: 500.0
 tp_pos_enabled: false
 tp_pos_target_pct: 15.0
@@ -115,7 +116,7 @@ multi_agent:
     ensemble_budget: 600
     signal_window_strategy: per_agent_ttl
     rolling_decay_factor: 0.5
-    execution_enabled: true
+    execution_enabled: false
   overlap:
     enabled: true
     focus_refresh_seconds: 30
@@ -131,7 +132,7 @@ multi_agent:
     domain_pools: {}
   agents:
     news_reader:
-      enabled: true
+      enabled: false
       interval_seconds: 300
       budget_limit: 300
       signal_ttl_seconds: 1800
@@ -139,7 +140,7 @@ multi_agent:
       enable_search: true
       reuse: enrichment
     arbitrage:
-      enabled: true
+      enabled: false
       interval_seconds: 120
       budget_limit: 300
       signal_ttl_seconds: 900
@@ -147,7 +148,7 @@ multi_agent:
       enable_search: false
       reuse: scoring
     sniper:
-      enabled: true
+      enabled: false
       interval_seconds: 30
       budget_limit: 300
       signal_ttl_seconds: 300
@@ -163,7 +164,7 @@ multi_agent:
       enable_search: false
       reuse: iching_rag
     whale_hunter:
-      enabled: true
+      enabled: false
       interval_seconds: 60
       budget_limit: 300
       signal_ttl_seconds: 600
@@ -171,7 +172,7 @@ multi_agent:
       enable_search: true
       reuse: execution_dune
     copycat:
-      enabled: true
+      enabled: false
       interval_seconds: 30
       budget_limit: 300
       signal_ttl_seconds: 300
@@ -182,3 +183,5 @@ multi_agent:
     table_name: multi_agent_signals
     region: ap-southeast-1
     signal_ttl_days: 30
+btc_auto:
+  enabled: false

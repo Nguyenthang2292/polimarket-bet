@@ -52,6 +52,7 @@ def test_apply_control_config_runtime_overrides_for_live_fields(
                 "max_concurrent_live_orders: 2",
                 "order_max_usdc: 1",
                 "fast_scan_enabled: true",
+                "scan_interval_sec: 600",
             ]
         ),
         encoding="utf-8",
@@ -61,6 +62,7 @@ def test_apply_control_config_runtime_overrides_for_live_fields(
     monkeypatch.setattr(settings, "max_concurrent_live_orders", settings.max_concurrent_live_orders)
     monkeypatch.setattr(settings, "order_max_usdc", settings.order_max_usdc)
     monkeypatch.setattr(settings, "fast_scan_enabled", settings.fast_scan_enabled)
+    monkeypatch.setattr(settings, "scan_interval_sec", settings.scan_interval_sec)
 
     _apply_control_config_runtime_overrides()
 
@@ -68,3 +70,4 @@ def test_apply_control_config_runtime_overrides_for_live_fields(
     assert settings.max_concurrent_live_orders == 2
     assert settings.order_max_usdc == 1.0
     assert settings.fast_scan_enabled is True
+    assert settings.scan_interval_sec == 600

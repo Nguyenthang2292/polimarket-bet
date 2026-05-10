@@ -1,0 +1,522 @@
+- generic [ref=e2]:
+  - generic:
+    - generic:
+      - heading "To view keyboard shortcuts, press question mark View keyboard shortcuts" [level=2] [ref=e3]:
+        - generic [ref=e4]: To view keyboard shortcuts, press question mark
+        - link "View keyboard shortcuts" [ref=e5] [cursor=pointer]:
+          - /url: /i/keyboard_shortcuts
+      - generic [ref=e6]:
+        - banner [ref=e7]:
+          - generic [ref=e17]:
+            - button "Exit" [ref=e19] [cursor=pointer]:
+              - img [ref=e21]
+            - button "Bookmark" [ref=e25] [cursor=pointer]:
+              - img [ref=e27]
+        - main [ref=e8]:
+          - generic [ref=e32]:
+            - generic [ref=e33]:
+              - link "Image" [ref=e39] [cursor=pointer]:
+                - /url: /Dipper_pol/article/2051269768619971071/media/2049036417314246656
+                - generic "Image" [ref=e43]:
+                  - img "Image" [ref=e45]
+              - generic [ref=e46]:
+                - generic [ref=e48]: "Information Theory on Polymarket: How 77-year old formula prints million for quants"
+                - generic [ref=e49]:
+                  - generic [ref=e51]:
+                    - link [ref=e61] [cursor=pointer]:
+                      - /url: /Dipper_pol
+                    - generic [ref=e65]:
+                      - link "0xDipper Verified account" [ref=e67] [cursor=pointer]:
+                        - /url: /Dipper_pol
+                        - generic [ref=e68]:
+                          - generic [ref=e70]: 0xDipper
+                          - img "Verified account" [ref=e73]
+                      - generic [ref=e76]:
+                        - link "@Dipper_pol" [ref=e78] [cursor=pointer]:
+                          - /url: /Dipper_pol
+                          - generic [ref=e80]: "@Dipper_pol"
+                        - generic [ref=e81]:
+                          - generic [ref=e82]: ·
+                          - generic "May 4" [ref=e84]:
+                            - time [ref=e85]: May 4
+                  - generic [ref=e86]:
+                    - button "Follow @Dipper_pol" [ref=e89] [cursor=pointer]:
+                      - generic [ref=e92]: Follow
+                    - button [ref=e93] [cursor=pointer]:
+                      - img [ref=e94]
+                - group "16 replies, 107 reposts, 608 likes, 1893 bookmarks, 1368976 views" [ref=e98]:
+                  - button "16 Replies. Reply" [ref=e100] [cursor=pointer]:
+                    - generic [ref=e101]:
+                      - img [ref=e104]
+                      - generic [ref=e109]: "16"
+                  - button "107 reposts. Repost" [ref=e111] [cursor=pointer]:
+                    - generic [ref=e112]:
+                      - img [ref=e115]
+                      - generic [ref=e120]: "107"
+                  - button "608 Likes. Like" [ref=e122] [cursor=pointer]:
+                    - generic [ref=e123]:
+                      - img [ref=e126]
+                      - generic [ref=e131]: "608"
+                  - link "1368976 views. View post analytics" [ref=e133] [cursor=pointer]:
+                    - /url: /Dipper_pol/status/2051269768619971071/analytics
+                    - generic [ref=e134]:
+                      - img [ref=e137]
+                      - generic [ref=e142]: 1.3M
+                  - button "Bookmark" [ref=e144] [cursor=pointer]:
+                    - img [ref=e148]
+                  - button "Share post" [ref=e153] [cursor=pointer]:
+                    - img [ref=e157]
+                - generic [ref=e165]:
+                  - blockquote [ref=e166]:
+                    - generic [ref=e168]: The 77-year-old formula that built the only hedge fund with zero losing years in 20 seasons - and why it still works on prediction markets today.
+                  - generic [ref=e170]:
+                    - generic [ref=e171]: In 1986,
+                    - generic [ref=e172]: Barron's
+                    - generic [ref=e173]: ranked 1,026 mutual funds by performance. Claude Shannon's personal portfolio
+                    - generic [ref=e174]: outperformed 1,025 of them.
+                  - generic [ref=e176]:
+                    - generic [ref=e177]: Shannon wasn't a fund manager. He wasn't a Wall Street quant. He was the MIT professor who invented information theory - the math behind every JPEG, every modem, every compression algorithm on Earth. Between the late 1950s and 1986, his stock portfolio returned
+                    - generic [ref=e178]: 28% annually.
+                    - generic [ref=e179]: Over the same three decades, Warren Buffett's Berkshire Hathaway returned 27%.
+                  - generic [ref=e182]: Shannon beat Buffett using the same math he'd used to design telephone lines
+                  - link "Image" [ref=e189] [cursor=pointer]:
+                    - /url: /Dipper_pol/article/2051269768619971071/media/2048737695867060224
+                    - generic "Image" [ref=e193]:
+                      - img "Image" [ref=e195]
+                  - generic [ref=e198]: This sounds like a coincidence. It isn't. Shannon's approach was methodical, derived directly from his own information theory papers. He wasn't picking stocks by gut. He was measuring the information content of every bet he took - in bits - and sizing positions accordingly.
+                  - generic [ref=e201]: And one of his colleagues took the method even further.
+                  - generic [ref=e204]: Enter Edward Thorp
+                  - generic [ref=e206]:
+                    - generic [ref=e207]: Edward Thorp - math professor, blackjack legend - walked into Shannon's MIT office in the early 1960s with a card-counting system. Shannon listened, then handed him a Bell Labs paper by John Kelly titled
+                    - generic [ref=e208]: A New Interpretation of Information Rate.
+                    - generic [ref=e209]: The paper used Shannon's entropy to derive the mathematically optimal bet size for any game with positive edge.
+                  - generic [ref=e212]: Thorp took the math to Vegas. Won $11,000 in a single weekend at blackjack. Then he took it to Wall Street.
+                  - link "Image" [ref=e219] [cursor=pointer]:
+                    - /url: /Dipper_pol/article/2051269768619971071/media/2048737822979325952
+                    - generic "Image" [ref=e223]:
+                      - img "Image" [ref=e225]
+                  - generic [ref=e228]: So why does this matter for Polymarket?
+                  - generic [ref=e230]:
+                    - generic [ref=e231]: Most Polymarket traders measure edge in dollars. They track wins, ignore losses, and confuse luck with skill. Shannon and Thorp measured edge in
+                    - generic [ref=e232]: bits of information
+                    - generic [ref=e233]: "- and built portfolios that compounded for decades while everyone else blew up on a single bad call."
+                  - blockquote [ref=e234]:
+                    - generic [ref=e235]:
+                      - generic [ref=e236]: "\"Bits of information\" isn't a metaphor. It's literally how the math works. A Polymarket position has a measurable information-theoretic edge before you place it"
+                      - generic [ref=e237]: "-"
+                      - generic [ref=e238]: expressed as a real number, in bits.
+                  - generic [ref=e241]: "If you know how to compute that number, you know exactly how much alpha you're picking up per trade. If you don't, you're guessing. This article is about three specific tools from information theory that work on Polymarket right now:"
+                  - list [ref=e242]:
+                    - listitem [ref=e243]:
+                      - generic [ref=e244]:
+                        - generic [ref=e245]: Measuring edge in bits
+                        - generic [ref=e246]: via KL-divergence - before you place the trade.
+                    - listitem [ref=e247]:
+                      - generic [ref=e248]:
+                        - generic [ref=e249]: Fusing contradicting signals
+                        - generic [ref=e250]: via max-entropy - without overfitting on backtests.
+                    - listitem [ref=e251]:
+                      - generic [ref=e252]:
+                        - generic [ref=e253]: Detecting insiders
+                        - generic [ref=e254]: via entropy collapse - before the news breaks.
+                  - generic [ref=e257]: The framework is 77 years old. It beat Vegas, then Wall Street, then bond markets, then options desks. Polymarket is just the newest venue.
+                  - generic [ref=e260]: By the end of this article, you'll be able to calculate your edge in bits on any open market on Polymarket — the same way Shannon calculated his in stocks and Thorp calculated his in warrants. That number will tell you whether to trade or walk away.
+                  - blockquote [ref=e261]:
+                    - generic [ref=e263]: Let's start with the math Shannon used.
+                  - separator [ref=e265]
+                  - generic [ref=e268]: What Is Entropy, In Plain English ?
+                  - blockquote [ref=e269]:
+                    - generic [ref=e271]: Entropy is a measure of uncertainty. The higher it is, the less you know about the outcome.
+                  - generic [ref=e274]: Example 1 - The Coin
+                  - generic [ref=e277]: A fair coin is 50/50. Entropy = 1 bit. That's the maximum for a binary event. An unfair coin 90/10 (almost always heads) has entropy of just 0.47 bits. Less uncertainty.
+                  - generic [ref=e280]: Example 2 - Polymarket
+                  - generic [ref=e283]: A "Will X happen?" market at 0.50 has entropy 1 bit. At 0.95 - just 0.29 bits. The closer to 0.50, the more unknown is packed into the market, the more information you extract when the outcome resolves.
+                  - generic [ref=e286]: Example 3 - Language
+                  - generic [ref=e288]:
+                    - generic [ref=e289]: Letter
+                    - generic [ref=e290]: E
+                    - generic [ref=e291]: appears in 13% of English text,
+                    - generic [ref=e292]: Z
+                    - generic [ref=e293]: in 0.07%. English has ~4.1 bits/character.
+                    - generic [ref=e294]: This is why zip-archives work
+                    - generic [ref=e295]: "- they exploit letter predictability. You can do the same with Polymarket prices: if you predict better than the market, you are literally compressing its uncertainty."
+                  - math [ref=e299]:
+                    - generic [ref=e301]:
+                      - generic [ref=e302]: H
+                      - generic [ref=e303]: (
+                      - generic [ref=e304]: X
+                      - generic [ref=e305]: )
+                      - generic [ref=e306]: =
+                      - generic [ref=e307]: −
+                      - generic [ref=e308]: ∑
+                      - generic [ref=e309]: p
+                      - generic [ref=e310]: (
+                      - generic [ref=e311]: x
+                      - generic [ref=e312]: i
+                      - generic [ref=e313]: )
+                      - generic [ref=e314]: ⋅
+                      - generic [ref=e315]: l
+                      - generic [ref=e316]: o
+                      - generic [ref=e317]: g
+                      - generic [ref=e318]: "2"
+                      - generic [ref=e319]: p
+                      - generic [ref=e320]: (
+                      - generic [ref=e321]: x
+                      - generic [ref=e322]: i
+                      - generic [ref=e323]: )
+                  - generic [ref=e325]:
+                    - generic [ref=e326]: X
+                    - generic [ref=e327]: "- random variable (the market outcome)"
+                    - generic [ref=e328]: p(xᵢ)
+                    - generic [ref=e329]: "- probability of each outcome"
+                    - generic [ref=e330]: log₂
+                    - generic [ref=e331]: "- log base 2 (that's why the answer is in"
+                    - generic [ref=e332]: bits
+                    - generic [ref=e333]: )
+                    - generic [ref=e334]: minus sign
+                    - generic [ref=e335]: "- makes the result positive (log of a probability is always negative)"
+                  - generic [ref=e338]:
+                    - generic [ref=e339]:
+                      - generic [ref=e340]: python
+                      - button "Copy to clipboard" [ref=e342] [cursor=pointer]:
+                        - img [ref=e344]
+                    - code [ref=e348]:
+                      - text: import numpy as np
+                      - text: "def shannon_entropy(p): \"\"\"Returns entropy in bits for a binary outcome.\"\"\" if p <= 0 or p >= 1: return 0.0 q = 1 - p return -(p * np.log2(p) + q * np.log2(q))"
+                      - text: "# Fair market (max uncertainty)"
+                      - text: "print(shannon_entropy(0.50)) # 1.000 bits"
+                      - text: "print(shannon_entropy(0.35)) # 0.934 bits"
+                      - text: "print(shannon_entropy(0.95)) # 0.286 bits"
+                  - generic [ref=e351]:
+                    - link "Image" [ref=e355] [cursor=pointer]:
+                      - /url: /Dipper_pol/article/2051269768619971071/media/2046506795905044480
+                      - generic "Image" [ref=e359]:
+                        - img "Image" [ref=e361]
+                    - generic [ref=e371]: "Shannon entropy H(p) for any binary Polymarket outcome. The curve peaks at exactly 1 bit when p = 0.5 - that's the most uncertainty a binary event can hold. Notice the symmetry: a market at 0.35 has the same entropy as one at 0.65 (0.934 bits). Both extremes collapse to 0 - once a market is resolved, there's no information left to extract."
+                  - blockquote [ref=e372]:
+                    - generic [ref=e374]: Entropy tells you how uncertain a market is. But how do you measure how much your estimate differs from the market? Enter KL-divergence.
+                  - separator [ref=e376]
+                  - heading "Use-Case I - Measuring Edge via KL-Divergence" [level=2] [ref=e378]:
+                    - generic [ref=e380]: Use-Case I - Measuring Edge via KL-Divergence
+                  - generic [ref=e383]: "Thorp calculated a version of this number on every warrant he traded. Buffett uses it implicitly when sizing positions. On Polymarket, it has a clean name: KL-divergence."
+                  - generic [ref=e385]:
+                    - generic [ref=e386]: "Polymarket has 200+ active markets at any moment. Which ones to trade? Common answer:"
+                    - generic [ref=e387]: "\"the ones where I have edge.\""
+                    - generic [ref=e388]: But how do you
+                    - generic [ref=e389]: quantify
+                    - generic [ref=e390]: edge before placing?
+                  - math [ref=e394]:
+                    - generic [ref=e396]:
+                      - generic [ref=e397]: D
+                      - generic [ref=e398]: K
+                      - generic [ref=e399]: L
+                      - generic [ref=e400]: (
+                      - generic [ref=e401]: P
+                      - generic [ref=e402]: ∥
+                      - generic [ref=e403]: Q
+                      - generic [ref=e404]: )
+                      - generic [ref=e405]: =
+                      - generic [ref=e406]: ∑
+                      - generic [ref=e407]: p
+                      - generic [ref=e408]: (
+                      - generic [ref=e409]: x
+                      - generic [ref=e410]: i
+                      - generic [ref=e411]: )
+                      - generic [ref=e412]: ⋅
+                      - generic [ref=e413]: l
+                      - generic [ref=e414]: o
+                      - generic [ref=e415]: g
+                      - generic [ref=e416]: "2"
+                      - generic [ref=e417]: "["
+                      - generic [ref=e418]: p
+                      - generic [ref=e419]: (
+                      - generic [ref=e420]: x
+                      - generic [ref=e421]: i
+                      - generic [ref=e422]: )
+                      - generic [ref=e423]: /
+                      - generic [ref=e424]: q
+                      - generic [ref=e425]: (
+                      - generic [ref=e426]: x
+                      - generic [ref=e427]: i
+                      - generic [ref=e428]: )
+                      - generic [ref=e429]: "]"
+                  - generic [ref=e431]:
+                    - generic [ref=e432]: P
+                    - generic [ref=e433]: "- your probability estimate"
+                    - generic [ref=e434]: Q
+                    - generic [ref=e435]: "- the market's estimate (the price)"
+                    - generic [ref=e436]: D_KL
+                    - generic [ref=e437]: "- literally"
+                    - generic [ref=e438]: how many bits of info you have that the market doesn't
+                  - blockquote [ref=e439]:
+                    - generic [ref=e440]:
+                      - generic [ref=e441]: KL-divergence isn't a metaphor for edge. It literally is edge
+                      - generic [ref=e442]: "-"
+                      - generic [ref=e443]: measured in bits.
+                  - generic [ref=e445]:
+                    - generic [ref=e446]: "Market:"
+                    - generic [ref=e447]: "\"Will Trump pardon X by Dec 31?\""
+                    - generic [ref=e448]: ". Current price:"
+                    - generic [ref=e449]: "0.35"
+                    - generic [ref=e450]: (market thinks 35% YES).
+                  - generic [ref=e452]:
+                    - generic [ref=e453]: "Your model (based on 20 historical pardons):"
+                    - generic [ref=e454]: "0.55"
+                    - generic [ref=e455]: .
+                  - generic [ref=e458]: "Calculation:"
+                  - generic [ref=e460]:
+                    - generic [ref=e461]: DKL = 0.55 · log2(0.55 / 0.35) + 0.45 · log2(0.45 / 0.65) = 0.55 · 0.652 + 0.45 · (−0.530) = 0.359 − 0.239 =
+                    - generic [ref=e462]: 0.120 bits
+                  - list [ref=e463]:
+                    - listitem [ref=e464]:
+                      - generic [ref=e466]: 0.00 bits - No edge. Skip.
+                    - listitem [ref=e467]:
+                      - generic [ref=e469]: 0.05 bits - Weak. Trap zone. Fees win.
+                    - listitem [ref=e470]:
+                      - generic [ref=e472]: 0.10-0.20 - Real edge. Pro zone. Trade.
+                    - listitem [ref=e473]:
+                      - generic [ref=e475]: "> 0.30 - You're wrong. Check your math."
+                  - generic [ref=e478]:
+                    - generic [ref=e479]:
+                      - generic [ref=e480]: python
+                      - button "Copy to clipboard" [ref=e482] [cursor=pointer]:
+                        - img [ref=e484]
+                    - code [ref=e488]:
+                      - text: import numpy as np
+                      - text: "def kl_divergence_binary(p_mine, p_market): \"\"\"Returns KL divergence in bits for a binary market. p_mine — your estimate (0..1) p_market — market price (0..1) \"\"\" # Clip to avoid log(0) p_mine = np.clip(p_mine, 0.01, 0.99) p_market = np.clip(p_market, 0.01, 0.99) q, qm = 1 - p_mine, 1 - p_market return (p_mine * np.log2(p_mine / p_market) + q * np.log2(q / qm))"
+                      - text: "# Your estimate 0.55, market price 0.35 edge = kl_divergence_binary(0.55, 0.35)"
+                      - text: "print(f\"Edge: {edge:.3f} bits\") # 0.120 bits"
+                  - generic [ref=e491]: Workflow
+                  - list [ref=e492]:
+                    - listitem [ref=e493]:
+                      - generic [ref=e495]: Pull all open markets via Polymarket API (or scrape).
+                    - listitem [ref=e496]:
+                      - generic [ref=e498]: Compute your probability estimate for each
+                    - listitem [ref=e499]:
+                      - generic [ref=e501]: Calculate D_KL for every market.
+                    - listitem [ref=e502]:
+                      - generic [ref=e504]: Sort descending by edge.
+                    - listitem [ref=e505]:
+                      - generic [ref=e507]: Trade top 5–10 only. Ignore the rest.
+                  - generic [ref=e510]: Common mistakes
+                  - list [ref=e511]:
+                    - listitem [ref=e512]:
+                      - generic [ref=e513]:
+                        - generic [ref=e514]: KL is
+                        - generic [ref=e515]: asymmetric
+                        - generic [ref=e516]: ": D_KL(P∥Q) ≠ D_KL(Q∥P). First arg is always your estimate."
+                    - listitem [ref=e517]:
+                      - generic [ref=e519]: Breaks on p=0 or p=1. Always clip to [0.01, 0.99].
+                    - listitem [ref=e520]:
+                      - generic [ref=e522]: High D_KL ≠ guaranteed profit. Fees, liquidity, slippage still matter.
+                  - blockquote [ref=e523]:
+                    - generic [ref=e525]: You can measure edge from a single signal. But what if you have five signals that contradict each other?
+                  - separator [ref=e527]
+                  - heading "Use-Case II - Max-Entropy Signal Fusion" [level=2] [ref=e529]:
+                    - generic [ref=e531]: Use-Case II - Max-Entropy Signal Fusion
+                  - generic [ref=e534]: "You have several signals: news, a historical base rate, the order book, Twitter sentiment, other models' predictions. They contradict. How to combine?"
+                  - generic [ref=e537]: Why naive approaches fail?
+                  - list [ref=e538]:
+                    - listitem [ref=e539]:
+                      - generic [ref=e540]:
+                        - generic [ref=e541]: Averaging
+                        - generic [ref=e542]: "- throws away information, weights all signals equally even if one dominates."
+                    - listitem [ref=e543]:
+                      - generic [ref=e544]:
+                        - generic [ref=e545]: ML ensembles
+                        - generic [ref=e546]: "- need tons of data, overfit on backtests, die in live trading."
+                    - listitem [ref=e547]:
+                      - generic [ref=e548]:
+                        - generic [ref=e549]: Manual weights
+                        - generic [ref=e550]: "- subjective, collapse in new market regimes."
+                  - blockquote [ref=e551]:
+                    - generic [ref=e553]: When you have incomplete information, the only honest probability distribution is the one with maximum entropy under the known constraints.
+                  - generic [ref=e556]: Don't sneak in hidden assumptions. Use only the facts you actually have. Leave everything else maximally uncertain.
+                  - generic [ref=e559]:
+                    - generic [ref=e560]:
+                      - generic [ref=e561]: python
+                      - button "Copy to clipboard" [ref=e563] [cursor=pointer]:
+                        - img [ref=e565]
+                    - code [ref=e569]:
+                      - text: import numpy as np
+                      - text: from scipy.optimize import minimize
+                      - text: "def max_entropy_fusion(signals, confidences): \"\"\" signals — list of probability estimates [p1, p2, ..., pN] confidences — list of weights (higher = more trust) Returns a single fused probability via max-entropy weighting. \"\"\" signals = np.array(signals) confidences = np.array(confidences) # Constraint: weighted mean matches signal consensus target = np.sum(signals * confidences) / np.sum(confidences) # Max-entropy under mean constraint on {0,1} = Bernoulli(target) return np.clip(target, 0.01, 0.99) signals = [0.40, 0.60, 0.50] confidences = [1.0, 2.0, 1.5] # news most trusted fused = max_entropy_fusion(signals, confidences)"
+                      - text: "print(f\"Fused probability: {fused:.3f}\") # ~0.522"
+                  - generic [ref=e572]: "Three signals on a single market:"
+                  - list [ref=e573]:
+                    - listitem [ref=e574]:
+                      - generic [ref=e575]:
+                        - generic [ref=e576]: Signal 1
+                        - generic [ref=e577]: "(base model): p ≈ 0.40"
+                    - listitem [ref=e578]:
+                      - generic [ref=e579]:
+                        - generic [ref=e580]: Signal 2
+                        - generic [ref=e581]: "(news scoring): p ≈ 0.60"
+                    - listitem [ref=e582]:
+                      - generic [ref=e583]:
+                        - generic [ref=e584]: Signal 3
+                        - generic [ref=e585]: "(order book): p ≈ 0.50"
+                  - generic [ref=e587]:
+                    - generic [ref=e588]: "Naive average: 0.50. Max-entropy, weighted by signal confidence (variance), gives a single distribution that satisfies all constraints and adds nothing else. No overfitting - because there's"
+                    - generic [ref=e589]: nothing to overfit to
+                    - generic [ref=e590]: .
+                  - blockquote [ref=e591]:
+                    - generic [ref=e592]:
+                      - generic [ref=e593]: Max-entropy doesn't overfit. It
+                      - generic [ref=e594]: can't
+                      - generic [ref=e595]: "- by construction. You cannot extract more information from a distribution than the constraints you fed it. Jaynes proved this in 1957."
+                  - link "Image" [ref=e602] [cursor=pointer]:
+                    - /url: /Dipper_pol/article/2051269768619971071/media/2046529962325258240
+                    - generic "Image" [ref=e606]:
+                      - img "Image" [ref=e608]
+                  - blockquote [ref=e609]:
+                    - generic [ref=e611]: "You can measure edge and fuse signals. One question left: how do you know if someone on the other side knows more than you?"
+                  - separator [ref=e613]
+                  - heading "Use-Case III - The Insider Detector" [level=2] [ref=e615]:
+                    - generic [ref=e617]: Use-Case III - The Insider Detector
+                  - generic [ref=e620]: Polymarket has insiders. Political markets - people know decisions before the press release. Sports - staff knows injuries. Person-specific markets - friends know plans. Can you detect them moving?
+                  - generic [ref=e622]:
+                    - generic [ref=e623]: "A normal market drifts slowly, reacting to small news flow. An insider moves differently: they know the outcome, open a large position, the price snaps in one direction, and"
+                    - generic [ref=e624]: entropy collapses sharply
+                    - generic [ref=e625]: .
+                  - generic [ref=e627]:
+                    - generic [ref=e628]: Build a time series of market entropy and watch its derivative. Insider signals show up
+                    - generic [ref=e629]: before
+                    - generic [ref=e630]: public news.
+                  - math [ref=e634]:
+                    - generic [ref=e636]:
+                      - generic [ref=e637]: a
+                      - generic [ref=e638]: l
+                      - generic [ref=e639]: e
+                      - generic [ref=e640]: r
+                      - generic [ref=e641]: t
+                      - generic [ref=e642]: i
+                      - generic [ref=e643]: f
+                      - generic [ref=e644]: ∣
+                      - generic [ref=e645]: d
+                      - generic [ref=e646]: H
+                      - generic [ref=e647]: /
+                      - generic [ref=e648]: d
+                      - generic [ref=e649]: t
+                      - generic [ref=e650]: ∣
+                      - generic [ref=e651]: ">"
+                      - generic [ref=e652]: k
+                      - generic [ref=e653]: ⋅
+                      - generic [ref=e654]: σ
+                      - generic [ref=e655]: H
+                  - generic [ref=e657]:
+                    - generic [ref=e658]: dH/dt
+                    - generic [ref=e659]: "- rate of change of entropy over time"
+                    - generic [ref=e660]: σ_H
+                    - generic [ref=e661]: "- historical std deviation of entropy changes"
+                    - generic [ref=e662]: k
+                    - generic [ref=e663]: "- threshold (typically 3 - 3-sigma rule)"
+                  - generic [ref=e666]: Method, step-by-step
+                  - list [ref=e667]:
+                    - listitem [ref=e668]:
+                      - generic [ref=e670]: Compute market entropy H(t) every 5 minutes using current price.
+                    - listitem [ref=e671]:
+                      - generic [ref=e673]: Build time series of H(t).
+                    - listitem [ref=e674]:
+                      - generic [ref=e676]: Compute rolling derivative dH/dt.
+                    - listitem [ref=e677]:
+                      - generic [ref=e679]: Alert when |dH/dt| exceeds 3 standard deviations from historical mean.
+                    - listitem [ref=e680]:
+                      - generic [ref=e681]:
+                        - generic [ref=e682]: "Check: was there public news at that moment? If no -"
+                        - generic [ref=e683]: someone knows
+                        - generic [ref=e684]: .
+                  - generic [ref=e687]:
+                    - generic [ref=e688]:
+                      - generic [ref=e689]: python
+                      - button "Copy to clipboard" [ref=e691] [cursor=pointer]:
+                        - img [ref=e693]
+                    - code [ref=e697]:
+                      - text: import numpy as np
+                      - text: import pandas as pd
+                      - text: "def entropy(p): p = np.clip(p, 0.01, 0.99) return -(p * np.log2(p) + (1-p) * np.log2(1-p))"
+                      - text: "def detect_insiders(prices_df, window=12, k=3.0): \"\"\" prices_df : DataFrame with columns ['timestamp', 'price'] (5-minute intervals recommended) window : rolling window for baseline stats k : sigma threshold \"\"\" prices_df['H'] = prices_df['price'].apply(entropy) prices_df['dH'] = prices_df['H'].diff() prices_df['sigma'] = prices_df['dH'].rolling(window).std() prices_df['alert'] = np.abs(prices_df['dH']) > k * prices_df['sigma'] return prices_df[prices_df['alert']]"
+                      - text: "# Returns rows where entropy collapsed abnormally fast alerts = detect_insiders(market_prices)"
+                      - text: "print(f\"Detected {len(alerts)} anomalies\")"
+                  - blockquote [ref=e698]:
+                    - generic [ref=e699]:
+                      - generic [ref=e700]: Oct 13, 2024 - market
+                      - generic [ref=e701]: "\"Will Trump win Pennsylvania?\""
+                      - generic [ref=e702]: . Between 14:00 and 14:15 EST, price moves from 0.52 to 0.68 on large orders from a single wallet. Entropy drops from 0.998 to 0.905 bits in 15 minutes - a 7-sigma event. No public news at that moment. Next public news arrives 47 minutes later. Wallet nets ~$340k during that hour.
+                  - generic [ref=e704]:
+                    - generic [ref=e705]: The SEC uses similar techniques to detect insider trading in equities
+                    - generic [ref=e706]: "-"
+                    - generic [ref=e707]: academic literature dates back to early 2000s. Almost nobody applies it to Polymarket, despite public data and
+                    - generic [ref=e708]: more
+                    - generic [ref=e709]: insiders.
+                  - link "Image" [ref=e716] [cursor=pointer]:
+                    - /url: /Dipper_pol/article/2051269768619971071/media/2046531934331834368
+                    - generic "Image" [ref=e720]:
+                      - img "Image" [ref=e722]
+                  - blockquote [ref=e723]:
+                    - generic [ref=e724]:
+                      - generic [ref=e725]: Everyone watches price. Quants watch entropy. It tells them an insider arrived
+                      - generic [ref=e726]: "-"
+                      - generic [ref=e727]: an hour before the news does.
+                  - separator [ref=e729]
+                  - heading "The Closer" [level=2] [ref=e731]:
+                    - generic [ref=e733]: The Closer
+                  - blockquote [ref=e734]:
+                    - generic [ref=e736]: $0 → measurable edge in 5 lines of Python.Three tools. One framework. 77 years old.
+                  - list [ref=e737]:
+                    - listitem [ref=e738]:
+                      - generic [ref=e739]:
+                        - generic [ref=e740]: Edge in bits.
+                        - generic [ref=e741]: KL-divergence quantifies your alpha before you place. If D_KL < 0.05, you're guessing. If D_KL > 0.10, you're trading. If D_KL > 0.30, your math is wrong.
+                    - listitem [ref=e742]:
+                      - generic [ref=e743]:
+                        - generic [ref=e744]: No overfitting.
+                        - generic [ref=e745]: Max-entropy fuses signals without inventing information. Jaynes proved it in 1957. ML ensembles still haven't caught up.
+                    - listitem [ref=e746]:
+                      - generic [ref=e747]:
+                        - generic [ref=e748]: Insiders, not news.
+                        - generic [ref=e749]: Entropy collapses minutes before the press release. Watch dH/dt or stay surprised.
+                    - listitem [ref=e750]:
+                      - generic [ref=e751]:
+                        - generic [ref=e752]: The framework compounds.
+                        - generic [ref=e753]: "Shannon: 28%/yr for 30 years. Thorp: 19%/yr for 20 years. Zero losing seasons. Same math."
+                  - generic [ref=e756]: The barrier was never intelligence. It was access. That barrier is gone.
+                  - generic [ref=e758]:
+                    - generic [ref=e759]: Follow for more
+                    - link "@Dipper_pol" [ref=e761] [cursor=pointer]:
+                      - /url: https://x.com/@Dipper_pol
+                      - generic [ref=e762]: "@Dipper_pol"
+                - status [ref=e765]:
+                  - generic [ref=e766]:
+                    - img [ref=e767]
+                    - generic [ref=e771]:
+                      - generic [ref=e772]: Want to publish your own Article?
+                      - link "Upgrade to Premium" [ref=e773] [cursor=pointer]:
+                        - /url: /i/premium_sign_up
+                - separator [ref=e774]
+                - listitem [ref=e775] [cursor=pointer]:
+                  - generic [ref=e776]:
+                    - link [ref=e786]:
+                      - /url: /Dipper_pol
+                    - generic [ref=e789]:
+                      - generic [ref=e790]:
+                        - generic [ref=e792]:
+                          - link "0xDipper Verified account" [ref=e794]:
+                            - /url: /Dipper_pol
+                            - generic [ref=e795]:
+                              - generic [ref=e797]: 0xDipper
+                              - img "Verified account" [ref=e800]
+                          - link "@Dipper_pol" [ref=e805]:
+                            - /url: /Dipper_pol
+                            - generic [ref=e807]: "@Dipper_pol"
+                        - button "Follow @Dipper_pol" [ref=e809]:
+                          - generic [ref=e812]: Follow
+                      - generic [ref=e813]:
+                        - text: polymarket researcher | reading odds like morning news |
+                        - link "@zscdao" [ref=e816]:
+                          - /url: /zscdao
+            - generic [ref=e818]:
+              - button "Exit" [ref=e820] [cursor=pointer]:
+                - img [ref=e822]
+              - button "Bookmark" [ref=e826] [cursor=pointer]:
+                - img [ref=e828]

@@ -1,11 +1,11 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
+import os
+import re
 from typing import Any, Literal
-
-from google import genai
-from google.genai import types
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -249,19 +249,56 @@ LIVE_TRADING_ALLOWED_PATCH_FIELDS = {
     "max_concurrent_live_orders",
 }
 
+AUTO_MODEL_VALUES = {"", "auto", "latest", "newest"}
+DEFAULT_AUTO_MODEL = "auto"
+GEMINI_TEXT_MODEL_FALLBACKS = [
+    "gemini-3.1-pro-preview",
+    "gemini-3-pro-preview",
+    "gemini-3-flash-preview",
+    "gemini-2.5-pro",
+    "gemini-2.5-flash",
+    "gemini-2.5-flash-lite",
+]
+NON_TEXT_MODEL_TOKENS = (
+    "audio",
+    "banana",
+    "deep-research",
+    "embedding",
+    "image",
+    "imagen",
+    "live",
+    "lyria",
+    "native-audio",
+    "robotics",
+    "tts",
+    "veo",
+)
+
 
 class GeminiReasoner:
     def __init__(
         self,
         api_key: str,
-        model: str = "gemini-2.5-flash",
+        model: str | None = None,
         *,
+        client: Any | None = None,
         target: Literal["multi_agent", "btc_auto", "live_trading"] = "multi_agent",
     ) -> None:
         if not api_key:
             raise ValueError("GEMINI_TEXT_API_KEY is required")
-        self._client = genai.Client(api_key=api_key)
-        self._model = model
+        self._client_is_injected = client is not None
+        self._client = client or self._build_client(api_key)
+        requested_model = (
+            model
+            if model is not None
+            else os.getenv("HERMES_ORCHESTRATOR_GEMINI_MODEL")
+            or os.getenv("GEMINI_TEXT_MODEL")
+            or DEFAULT_AUTO_MODEL
+        )
+        self._requested_model = requested_model.strip()
+        self._model = self._requested_model or DEFAULT_AUTO_MODEL
+        self._resolved_model: str | None = None
+        self._resolve_lock: asyncio.Lock | None = None
         self._target = target
 
     async def propose_patch(
@@ -277,12 +314,155 @@ class GeminiReasoner:
             system_prompt = _LIVE_TRADING_SYSTEM_PROMPT
         else:
             system_prompt = _MULTI_AGENT_SYSTEM_PROMPT
-        response = await self._client.aio.models.generate_content(
-            model=self._model,
-            contents=prompt,
-            config=types.GenerateContentConfig(system_instruction=system_prompt),
-        )
+        model = await self._resolve_model_name()
+        response = await self._generate_content(prompt=prompt, system_prompt=system_prompt, model=model)
         return self._parse_yaml_patch(response.text or "")
+
+    async def _generate_content(self, *, prompt: str, system_prompt: str, model: str) -> Any:
+        config = None if self._client_is_injected else self._build_generate_config(system_prompt)
+        try:
+            return await self._client.aio.models.generate_content(
+                model=model,
+                contents=prompt,
+                config=config,
+            )
+        except Exception as exc:
+            if self._requested_model.lower() not in AUTO_MODEL_VALUES or not self._is_model_unavailable_error(exc):
+                raise
+
+            last_exc: Exception = exc
+            for fallback in [item for item in GEMINI_TEXT_MODEL_FALLBACKS if item != model]:
+                _LOGGER.warning(
+                    "gemini_reasoner.model_unavailable model=%s fallback_model=%s error=%s",
+                    model,
+                    fallback,
+                    last_exc,
+                )
+                async with self._get_or_create_lock():
+                    self._resolved_model = fallback
+                    self._model = fallback
+                try:
+                    return await self._client.aio.models.generate_content(
+                        model=fallback,
+                        contents=prompt,
+                        config=config,
+                    )
+                except Exception as fallback_exc:
+                    if not self._is_model_unavailable_error(fallback_exc):
+                        raise
+                    last_exc = fallback_exc
+            raise last_exc
+
+    @staticmethod
+    def _build_client(api_key: str) -> Any:
+        try:
+            from google import genai  # type: ignore[import-not-found]
+        except ImportError as exc:
+            raise ImportError("google-genai package is required for GeminiReasoner") from exc
+        return genai.Client(api_key=api_key)
+
+    @staticmethod
+    def _build_generate_config(system_prompt: str) -> Any:
+        try:
+            from google.genai import types  # type: ignore[import-not-found]
+        except ImportError as exc:
+            raise ImportError("google-genai package is required for GeminiReasoner") from exc
+        return types.GenerateContentConfig(system_instruction=system_prompt)
+
+    async def _resolve_model_name(self) -> str:
+        if self._resolved_model is not None:
+            return self._resolved_model
+
+        if self._requested_model.lower() not in AUTO_MODEL_VALUES:
+            self._resolved_model = self._requested_model
+            self._model = self._resolved_model
+            return self._resolved_model
+
+        async with self._get_or_create_lock():
+            if self._resolved_model is not None:
+                return self._resolved_model
+            try:
+                self._resolved_model = await self._discover_latest_text_model()
+            except Exception as exc:
+                self._resolved_model = GEMINI_TEXT_MODEL_FALLBACKS[0]
+                _LOGGER.warning(
+                    "gemini_reasoner.auto_model_discovery_failed fallback_model=%s error=%s",
+                    self._resolved_model,
+                    exc,
+                )
+            self._model = self._resolved_model
+            _LOGGER.info("gemini_reasoner.model_resolved requested=%s resolved=%s", self._requested_model, self._model)
+            return self._resolved_model
+
+    def _get_or_create_lock(self) -> asyncio.Lock:
+        lock = self._resolve_lock
+        if lock is None:
+            lock = asyncio.Lock()
+            self._resolve_lock = lock
+        return lock
+
+    async def _discover_latest_text_model(self) -> str:
+        candidates: list[str] = []
+        pager = await self._client.aio.models.list()
+        async for item in pager:
+            name = getattr(item, "name", None)
+            if not isinstance(name, str):
+                continue
+            model_name = name.rsplit("/", maxsplit=1)[-1]
+            if not self._is_text_generation_model(model_name, item):
+                continue
+            candidates.append(model_name)
+
+        if not candidates:
+            raise ValueError("No Gemini text generation model returned by models.list()")
+        return max(candidates, key=self._model_rank)
+
+    @classmethod
+    def _is_text_generation_model(cls, model_name: str, model: Any) -> bool:
+        normalized = model_name.lower()
+        if not re.match(r"^gemini-\d", normalized):
+            return False
+        if any(token in normalized for token in NON_TEXT_MODEL_TOKENS):
+            return False
+        if not any(token in normalized for token in ("pro", "flash")):
+            return False
+        return cls._supports_generate_content(model)
+
+    @staticmethod
+    def _supports_generate_content(model: Any) -> bool:
+        methods = getattr(model, "supported_generation_methods", None)
+        if methods is None:
+            methods = getattr(model, "supportedGenerationMethods", None)
+        if not isinstance(methods, list):
+            return True
+        normalized = {str(method).strip().lower() for method in methods}
+        return "generatecontent" in normalized
+
+    @staticmethod
+    def _model_rank(model_name: str) -> tuple[int, ...]:
+        normalized = model_name.lower()
+        match = re.match(r"^gemini-(\d+)(?:\.(\d+))?", normalized)
+        if match is None:
+            return (0, 0, 0, 0)
+
+        major = int(match.group(1))
+        minor = int(match.group(2) or 0)
+        if "pro" in normalized:
+            tier = 30
+        elif "flash-lite" in normalized or "lite" in normalized:
+            tier = 10
+        elif "flash" in normalized:
+            tier = 20
+        else:
+            tier = 0
+        preview_bonus = 1 if any(token in normalized for token in ("preview", "exp", "experimental")) else 0
+        release_numbers = tuple(int(token) for token in re.findall(r"\d+", normalized)[2:])
+        return (major, minor, tier, preview_bonus, *release_numbers)
+
+    @staticmethod
+    def _is_model_unavailable_error(exc: Exception) -> bool:
+        text = str(exc).upper()
+        return any(marker in text for marker in ("404", "NOT_FOUND", "DOES NOT SUPPORT", "UNSUPPORTED"))
 
     def _build_prompt(self, perf: Any, ctx: Any, current_config: dict[str, Any]) -> str:
         if self._target == "btc_auto":

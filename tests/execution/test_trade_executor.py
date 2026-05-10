@@ -6,7 +6,12 @@ import pytest
 
 from src.events.schemas import ExecutionResultEvent, TradeDecisionEvent
 from src.execution.clob_client import CLOBError, OrderResult
-from src.execution.trade_executor import ExecutionQuote, TradeExecutor, _resolve_buy_size_for_quote
+from src.execution.trade_executor import (
+    ExecutionQuote,
+    TradeExecutor,
+    _resolve_buy_size_for_quote,
+    resolve_minimum_tradable_stake_usdc,
+)
 
 
 class StubOrderBuilder:
@@ -291,3 +296,11 @@ def test_resolve_buy_size_clamps_precision_to_four_decimals() -> None:
     assert size is not None
     size_dec = Decimal(str(size))
     assert abs(size_dec.as_tuple().exponent) <= 4
+
+
+def test_resolve_minimum_tradable_stake_uses_market_min_size() -> None:
+    required = resolve_minimum_tradable_stake_usdc(
+        ExecutionQuote(token_id="0xYES", price=0.79, tick_size="0.01", min_size=5.0)
+    )
+
+    assert required == pytest.approx(3.95)

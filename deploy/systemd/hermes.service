@@ -15,6 +15,7 @@ Environment=CONTROL_CONFIG_PATH=/opt/polimarket-bet/control_config.yaml
 Environment=LIVE_TRADING_CONTROL_SOCKET_PATH=/run/polimarket/live-trading-control.sock
 EnvironmentFile=/home/hermes/.hermes/.env
 ExecStart=/home/hermes/hermes-agent/.venv/bin/hermes gateway run
+ExecStartPost=/bin/bash -c 'sleep 6; /opt/polimarket-bet/.venv/bin/python /opt/polimarket-bet/src/hermes_orchestrator/docs/scripts/08_set_telegram_project_menu.py || true'
 Restart=on-failure
 RestartSec=10
 StandardOutput=journal

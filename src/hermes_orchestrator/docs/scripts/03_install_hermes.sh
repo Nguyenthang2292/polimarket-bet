@@ -60,6 +60,8 @@ plugins:
 skills:
   external_dirs:
     - $APP_DIR/src/hermes_skill
+  platform_disabled:
+    telegram: []
 telegram:
   enabled: true
 EOF
@@ -106,6 +108,54 @@ chmod o+rx \
   "$APP_DIR/src/hermes_skill/polymarket_bot_manager" \
   "$APP_DIR/src/hermes_skill/polymarket_bot_manager/scripts" || true
 chmod o+r "$APP_DIR/src/hermes_skill/polymarket_bot_manager/SKILL.md" "$APP_DIR/src/hermes_skill/polymarket_bot_manager/scripts/"*.py || true
+
+if [ -x "$HERMES_AGENT_DIR/.venv/bin/python" ]; then
+  info "pruning Telegram skill menu to project commands"
+  HERMES_TELEGRAM_ALLOWED_SKILLS="${HERMES_TELEGRAM_ALLOWED_SKILLS:-polymarket-bot-manager}"
+  run_as_user_shell "$HERMES_USER" "cd '$HERMES_AGENT_DIR' && HERMES_HOME='$HERMES_HOME/.hermes' HERMES_TELEGRAM_ALLOWED_SKILLS='$HERMES_TELEGRAM_ALLOWED_SKILLS' '$HERMES_AGENT_DIR/.venv/bin/python' - <<'PY'
+from pathlib import Path
+import os
+
+import yaml
+
+from agent.skill_commands import scan_skill_commands
+
+config_path = Path(os.environ['HERMES_HOME']) / 'config.yaml'
+cfg = yaml.safe_load(config_path.read_text(encoding='utf-8')) or {}
+if not isinstance(cfg, dict):
+    cfg = {}
+skills_cfg = cfg.setdefault('skills', {})
+if not isinstance(skills_cfg, dict):
+    skills_cfg = {}
+    cfg['skills'] = skills_cfg
+platform_disabled = skills_cfg.setdefault('platform_disabled', {})
+if not isinstance(platform_disabled, dict):
+    platform_disabled = {}
+    skills_cfg['platform_disabled'] = platform_disabled
+
+allowed = {
+    item.strip()
+    for item in os.environ.get('HERMES_TELEGRAM_ALLOWED_SKILLS', '').split(',')
+    if item.strip()
+}
+skill_cmds = scan_skill_commands()
+skill_names = {
+    str(info.get('name') or '').strip()
+    for info in skill_cmds.values()
+    if str(info.get('name') or '').strip()
+}
+platform_disabled['telegram'] = sorted(name for name in skill_names if name not in allowed)
+config_path.write_text(
+    yaml.safe_dump(cfg, default_flow_style=False, allow_unicode=True, sort_keys=False),
+    encoding='utf-8',
+)
+print(
+    'Telegram skill menu allowed='
+    + ','.join(sorted(allowed))
+    + f' disabled_count={len(platform_disabled[\"telegram\"])}'
+)
+PY"
+fi
 
 if [ -x "$HERMES_AGENT_DIR/.venv/bin/hermes" ]; then
   run_as_user "$HERMES_USER" "$HERMES_AGENT_DIR/.venv/bin/hermes" --help >/dev/null || warn "Hermes CLI help check failed"

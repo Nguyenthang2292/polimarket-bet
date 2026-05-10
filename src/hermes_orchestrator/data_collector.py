@@ -217,10 +217,14 @@ class DataCollector:
             )
 
         return MarketContext(
-            btc_price_usd=float(btc_data["usd"]),
-            btc_24h_change_pct=float(btc_data["usd_24h_change"]),
-            fear_greed_index=int(fg_data["value"]),
-            fear_greed_label=str(fg_data["value_classification"]),
+            btc_price_usd=_plain_number(btc_data.get("usd"), 0.0) if isinstance(btc_data, dict) else 0.0,
+            btc_24h_change_pct=(
+                _plain_number(btc_data.get("usd_24h_change"), 0.0) if isinstance(btc_data, dict) else 0.0
+            ),
+            fear_greed_index=int(_plain_number(fg_data.get("value"), 50)) if isinstance(fg_data, dict) else 50,
+            fear_greed_label=(
+                str(fg_data.get("value_classification") or "Neutral") if isinstance(fg_data, dict) else "Neutral"
+            ),
             btc_funding_rate=0.0,
             btc_realized_vol_24h=0.0,
         )

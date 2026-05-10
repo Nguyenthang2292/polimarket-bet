@@ -63,6 +63,7 @@ Cmnd_Alias POLIMARKET_CONFIRM = \\
     /usr/local/sbin/hermes-confirm-stop *
 
 hermes ALL=(root) NOPASSWD: POLIMARKET_SYSTEMCTL, POLIMARKET_STATUS, POLIMARKET_JOURNAL, POLIMARKET_CONFIRM
+polimarket ALL=(root) NOPASSWD: /bin/systemctl restart live-trading.service, /bin/systemctl restart btc-auto.service, /bin/systemctl restart polimarket-agent.service
 EOF
 visudo -cf "$SUDOERS_TMP"
 install -o root -g root -m 0440 "$SUDOERS_TMP" /etc/sudoers.d/hermes-botctl

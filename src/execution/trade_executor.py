@@ -215,6 +215,28 @@ def _resolve_buy_size_for_quote(*, stake_usdc: float, quote: ExecutionQuote) -> 
     return float(size), None
 
 
+def resolve_minimum_tradable_stake_usdc(quote: ExecutionQuote) -> float | None:
+    try:
+        price = Decimal(str(quote.price))
+    except Exception:
+        return None
+
+    if price <= 0:
+        return None
+
+    tick = _safe_tick_decimal(quote.tick_size)
+    price_decimals = max(-_decimal_exponent(tick), 1)
+    size_precision = min(price_decimals + 2, 4)
+    size_step = _compute_buy_size_step(price=price, price_decimals=price_decimals, size_precision=size_precision)
+    min_size = _safe_min_size_decimal(quote.min_size)
+    required_size = _ceil_to_step(max(size_step, min_size), size_step, size_precision)
+    if required_size <= 0:
+        return None
+
+    required_notional = (required_size * price).quantize(Decimal("0.01"), rounding=ROUND_UP)
+    return float(required_notional)
+
+
 def _safe_tick_decimal(tick_size: str) -> Decimal:
     try:
         tick = Decimal(str(tick_size).strip())

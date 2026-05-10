@@ -120,9 +120,12 @@ class _FakeEnrichmentService:
 
 
 class _FakeQuoteResolver:
+    def __init__(self, quote: ExecutionQuote | None = None) -> None:
+        self._quote = quote
+
     async def resolve(self, decision: object) -> ExecutionQuote:
         _ = decision
-        return ExecutionQuote(token_id="token-yes", price=0.60)
+        return self._quote or ExecutionQuote(token_id="token-yes", price=0.60)
 
 
 class _FakeDynamoReader:
@@ -308,6 +311,44 @@ def test_run_cycle_applies_low_balance_fixed_stake(monkeypatch) -> None:
     decision = trade_executor.execute_enter.call_args.args[0]
     assert decision.stake_usdc == 1.0
     assert decision.sizing_mode == "fixed_low_balance"
+
+
+def test_run_cycle_uplifts_low_balance_stake_to_market_minimum(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "paper_mode", False)
+    monkeypatch.setattr(settings, "iching_filter_enabled", False)
+    monkeypatch.setenv("LIVE_LOW_BALANCE_MARKET_MIN_UPLIFT_MAX_USDC", "5.00")
+
+    from src.live_trading.runtime import LiveTradingRuntime
+
+    trade_executor = MagicMock()
+    trade_executor.execute_enter = AsyncMock(
+        return_value=ExecutionResultEvent(
+            market_id="mkt-low-balance-min",
+            success=True,
+            order_id="ord-low-min",
+            order_status="LIVE",
+            fill_price=0.79,
+            fill_size=5.0,
+        )
+    )
+
+    runtime = LiveTradingRuntime(
+        bus=AppEventBus(),
+        dynamo_reader=_FakeDynamoReader(balance=10.0),
+        market_client=_FakeMarketClient([_candidate("mkt-low-balance-min")]),
+        enrichment_service=_FakeEnrichmentService(signal=_enriched("mkt-low-balance-min")),
+        trade_executor=trade_executor,
+        quote_resolver=_FakeQuoteResolver(ExecutionQuote(token_id="token-yes", price=0.79, min_size=5.0)),
+        profile_loader=lambda _name: _profile(),
+        market_limit=5,
+    )
+
+    asyncio.run(runtime.run_cycle())
+
+    decision = trade_executor.execute_enter.call_args.args[0]
+    assert decision.stake_usdc == pytest.approx(3.95)
+    assert decision.sizing_mode == "fixed_low_balance_market_min"
+    assert any("live_low_balance_market_min_uplift" in item for item in decision.reasons)
 
 
 def test_run_cycle_skips_when_signal_fails(monkeypatch) -> None:

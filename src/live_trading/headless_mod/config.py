@@ -349,6 +349,14 @@ def _apply_control_config_runtime_overrides() -> None:
             default=bool(getattr(settings, "fast_scan_enabled", False)),
         )
 
+    if "scan_interval_sec" in payload:
+        settings.scan_interval_sec = _normalize_int(
+            payload.get("scan_interval_sec"),
+            default=int(getattr(settings, "scan_interval_sec", 30)),
+            minimum=1,
+            maximum=86_400,
+        )
+
 
 def _resolve_web_client_headless() -> bool:
     # Browser mode defaults to headed Chrome so EC2/container runs through the

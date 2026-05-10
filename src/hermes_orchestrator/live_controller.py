@@ -4,7 +4,11 @@ import os
 from dataclasses import dataclass, field
 from typing import Any
 
-from src.multi_agent.live_control_client import LiveControlClient, LiveControlResult
+from src.multi_agent.live_control_client import (
+    LiveControlClient,
+    LiveControlResult,
+    DEFAULT_CONTROL_SOCKET,
+)
 
 
 @dataclass(frozen=True)
@@ -16,9 +20,14 @@ class LiveApplyResult:
 
 class LiveTradingController:
     def __init__(self, *, socket_path: str | None = None, timeout_sec: float = 5.0) -> None:
+        socket_path_value: str | None = (
+            socket_path if socket_path is not None else os.getenv("LIVE_TRADING_CONTROL_SOCKET_PATH")
+        )
+        if socket_path_value is None or not str(socket_path_value).strip():
+            socket_path_value = DEFAULT_CONTROL_SOCKET
+
         self._client = LiveControlClient(
-            socket_path=socket_path
-            or os.getenv("LIVE_TRADING_CONTROL_SOCKET_PATH", "/run/polimarket/live-trading-control.sock"),
+            socket_path=socket_path_value,
             timeout_sec=timeout_sec,
         )
 

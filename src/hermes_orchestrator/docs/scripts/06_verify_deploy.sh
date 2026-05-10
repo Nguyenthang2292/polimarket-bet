@@ -36,6 +36,7 @@ from pathlib import Path
 
 from agent.skill_commands import get_skill_commands, resolve_skill_command_key
 from hermes_cli.config import load_config
+from hermes_cli.commands import telegram_menu_commands
 from hermes_cli.plugins import get_plugin_commands
 
 app_skill_dir = Path('$APP_DIR/src/hermes_skill').resolve()
@@ -58,7 +59,24 @@ help_text = handler('help')
 if '/live status' not in str(help_text):
     raise SystemExit('native /live handler did not return expected help text')
 
+menu_commands, hidden_count = telegram_menu_commands(max_commands=100)
+menu_names = {name for name, _description in menu_commands}
+required_menu_names = {'live', 'polymarket_bot_manager'}
+missing_menu_names = sorted(required_menu_names - menu_names)
+if missing_menu_names:
+    raise SystemExit(f'Telegram menu missing project commands: {missing_menu_names}')
+forbidden_prefixes = ('github',)
+forbidden_names = {'godmode'}
+unexpected = sorted(
+    name
+    for name in menu_names
+    if name in forbidden_names or any(name.startswith(prefix) for prefix in forbidden_prefixes)
+)
+if unexpected:
+    raise SystemExit(f'Telegram menu still contains non-project commands: {unexpected}')
+
 print('Hermes skill/native /live discovery ok')
+print(f'Telegram project menu ok commands={len(menu_commands)} hidden={hidden_count}')
 PY"
   else
     warn "Hermes Python not found at $HERMES_AGENT_DIR/.venv/bin/python"

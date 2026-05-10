@@ -12,6 +12,7 @@ Environment=MULTI_AGENT_CONFIG_PATH=/opt/polimarket-bet/control_config.yaml
 Environment=CONTROL_CONFIG_PATH=/opt/polimarket-bet/control_config.yaml
 Environment=LIVE_TRADING_CONTROL_SOCKET_PATH=/run/polimarket/live-trading-control.sock
 Environment=HERMES_ORCHESTRATOR_TARGET=live_trading
+Environment=HERMES_ORCHESTRATOR_GEMINI_MODEL=auto
 Environment=HERMES_ORCHESTRATOR_APPLY_MODE=write_then_restart
 Environment=HERMES_ORCHESTRATOR_RESTART_SERVICES=live-trading.service
 Environment=HERMES_ORCHESTRATOR_EVENT_POLL_SEC=60

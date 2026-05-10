@@ -33,7 +33,7 @@ from src.execution.nash_equilibrium import (
 )
 from src.execution.order_builder import SignedOrderBuilder
 from src.execution.quote_resolver import MAX_ENTRY_PRICE, MIN_ENTRY_PRICE, PolymarketQuoteResolver
-from src.execution.trade_executor import ExecutionQuote, TradeExecutor
+from src.execution.trade_executor import ExecutionQuote, TradeExecutor, resolve_minimum_tradable_stake_usdc
 from src.gui.models.open_orders_fetcher import OpenOrdersFetcher
 from src.gui.event_bus import AppEventBus
 from src.ingestion.polymarket_client import PolymarketAPIError, PolymarketClient, filter_markets_for_live_trading
@@ -50,6 +50,7 @@ _LIVE_STATUS_SOURCE = "live_trading.runtime"
 DEFAULT_MIN_TRADE_LIQUIDITY = 10_000.0
 LIVE_LOW_BALANCE_THRESHOLD_USDC = 20.0
 LIVE_LOW_BALANCE_FIXED_STAKE_USDC = 1.0
+LIVE_LOW_BALANCE_MARKET_MIN_UPLIFT_MAX_USDC = 5.0
 LIVE_QUARTER_KELLY_FRACTION = 0.25
 
 
@@ -91,6 +92,19 @@ def _live_low_balance_fixed_stake_usdc() -> float:
         return LIVE_LOW_BALANCE_FIXED_STAKE_USDC
 
 
+def _live_low_balance_market_min_uplift_max_usdc() -> float:
+    try:
+        value = float(
+            os.getenv(
+                "LIVE_LOW_BALANCE_MARKET_MIN_UPLIFT_MAX_USDC",
+                LIVE_LOW_BALANCE_MARKET_MIN_UPLIFT_MAX_USDC,
+            )
+        )
+    except ValueError:
+        return LIVE_LOW_BALANCE_MARKET_MIN_UPLIFT_MAX_USDC
+    return max(value, _live_low_balance_fixed_stake_usdc())
+
+
 def _live_quarter_kelly_fraction() -> float:
     try:
         value = float(os.getenv("LIVE_TRADING_KELLY_FRACTION", LIVE_QUARTER_KELLY_FRACTION))
@@ -124,6 +138,49 @@ def _apply_live_position_size_policy(decision: TradeDecisionEvent, bankroll: flo
         update={
             "stake_usdc": fixed_stake,
             "sizing_mode": "fixed_low_balance",
+            "reasons": reasons,
+        }
+    )
+
+
+def _apply_live_minimum_tradable_size_policy(
+    decision: TradeDecisionEvent,
+    quote: ExecutionQuote,
+) -> TradeDecisionEvent:
+    if decision.action != "ENTER":
+        return decision
+    if decision.sizing_mode != "fixed_low_balance":
+        return decision
+    if not decision.stake_usdc or decision.stake_usdc <= 0:
+        return decision
+
+    required_stake = resolve_minimum_tradable_stake_usdc(quote)
+    if required_stake is None or required_stake <= decision.stake_usdc:
+        return decision
+
+    max_uplift_stake = _live_low_balance_market_min_uplift_max_usdc()
+    reasons = list(decision.reasons)
+    if required_stake > max_uplift_stake:
+        reasons.append(
+            (
+                "live_low_balance_market_min_exceeds_cap "
+                f"target_stake={decision.stake_usdc:.2f} required_stake={required_stake:.2f} "
+                f"cap={max_uplift_stake:.2f}"
+            )
+        )
+        return decision.model_copy(update={"reasons": reasons})
+
+    reasons.append(
+        (
+            "live_low_balance_market_min_uplift "
+            f"target_stake={decision.stake_usdc:.2f} required_stake={required_stake:.2f} "
+            f"cap={max_uplift_stake:.2f}"
+        )
+    )
+    return decision.model_copy(
+        update={
+            "stake_usdc": required_stake,
+            "sizing_mode": "fixed_low_balance_market_min",
             "reasons": reasons,
         }
     )
@@ -982,6 +1039,7 @@ class LiveTradingRuntime:
 
             try:
                 quote = await self._quote_resolver.resolve(decision)
+                decision = _apply_live_minimum_tradable_size_policy(decision, quote)
                 result = await self._trade_executor.execute_enter(decision, quote)
                 execution_exc: BaseException | None = None
             except Exception as exc:
