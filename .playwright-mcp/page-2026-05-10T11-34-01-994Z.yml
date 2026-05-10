@@ -1,0 +1,14 @@
+- generic [active] [ref=e1]:
+  - generic [ref=e3]:
+    - heading "no VNC" [level=1] [ref=e4]:
+      - text: "no"
+      - text: VNC
+    - separator [ref=e5]
+    - button "Full Screen" [ref=e6] [cursor=pointer]
+    - button "Settings" [ref=e7] [cursor=pointer]
+    - generic:
+      - option "None"
+      - option "Local Scaling" [selected]
+      - option "Remote Resizing"
+  - generic [ref=e9]: Connecting...
+  - textbox [ref=e12]: ___________________________________________________________________________________________________
