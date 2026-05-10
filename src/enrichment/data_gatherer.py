@@ -9,6 +9,7 @@ from typing import Awaitable, Literal, Mapping, Sequence, TypeVar
 import structlog
 
 from src.config import settings
+from src.enrichment.call_telemetry import current_call_source
 from src.enrichment.gemini_text_client import GeminiTextClient
 from src.enrichment.provider_circuit import (
     CircuitKind,
@@ -70,6 +71,7 @@ class DataGatherer:
         grok_fallback_timeout_sec: float | None = None,
         gemini_search_fail_fast: bool = False,
         grok_fallback_fail_fast: bool = False,
+        gemini_search_cache_ttl_sec: float | None = None,
     ):
         self.serp_client = serp_client
         self.grok_client = grok_client
@@ -87,6 +89,9 @@ class DataGatherer:
         )
         self.gemini_search_fail_fast = bool(gemini_search_fail_fast)
         self.grok_fallback_fail_fast = bool(grok_fallback_fail_fast)
+        ttl = settings.gemini_search_cache_ttl_sec if gemini_search_cache_ttl_sec is None else gemini_search_cache_ttl_sec
+        self.gemini_search_cache_ttl_sec = max(float(ttl), 0.0)
+        self._gemini_search_cache: dict[str, tuple[str, float]] = {}
 
     async def gather(self, event: MarketCandidateEvent) -> GatheredData:
         keywords = self._build_keywords(event)
@@ -330,8 +335,31 @@ class DataGatherer:
             )
             return None
 
+        cache_key = str(event.market_id)
+        if self.gemini_search_cache_ttl_sec > 0:
+            cached = self._gemini_search_cache.get(cache_key)
+            if cached is not None:
+                narrative, expires_at = cached
+                if time.monotonic() < expires_at:
+                    logger.info(
+                        "gemini_search.cache_hit",
+                        market_id=event.market_id,
+                        call_source=current_call_source(),
+                        ttl_sec=self.gemini_search_cache_ttl_sec,
+                    )
+                    return narrative
+                self._gemini_search_cache.pop(cache_key, None)
+
         logger.info(
             "enrichment.gemini_search_started",
+            market_id=event.market_id,
+            call_source=current_call_source(),
+        )
+        logger.info(
+            "gemini_api_call.started",
+            provider="gemini",
+            operation="search",
+            call_source=current_call_source(),
             market_id=event.market_id,
         )
         try:
@@ -341,10 +369,22 @@ class DataGatherer:
                 reset_pin()
 
             prompt = MarketPromptBuilder.build_gemini_search_prompt(event=event)
-            return await _await_with_optional_timeout(
+            narrative = await _await_with_optional_timeout(
                 self.gemini_client.complete_with_search(prompt),
                 timeout_sec=self.gemini_search_timeout_sec,
             )
+            if self.gemini_search_cache_ttl_sec > 0:
+                self._gemini_search_cache[cache_key] = (
+                    narrative,
+                    time.monotonic() + self.gemini_search_cache_ttl_sec,
+                )
+                logger.info(
+                    "gemini_search.cache_store",
+                    market_id=event.market_id,
+                    call_source=current_call_source(),
+                    ttl_sec=self.gemini_search_cache_ttl_sec,
+                )
+            return narrative
         except TimeoutError as exc:
             logger.warning(
                 "enrichment.gemini_search_timeout",

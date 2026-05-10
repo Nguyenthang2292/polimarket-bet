@@ -68,12 +68,18 @@ _LIVE_TRADE_CONTROL_KEYS: frozenset[str] = frozenset(
         "position_revalidation_min_age_sec",
         "position_revalidation_scan_interval_sec",
         "position_revalidation_max_per_cycle",
+        "position_revalidation_min_recheck_sec",
         "position_revalidation_enrichment_cooldown_sec",
         "position_revalidation_require_tracked_entry",
+        "position_revalidation_require_complete_entry_snapshot",
         "position_revalidation_min_pnl_usdc",
         "position_revalidation_min_pnl_pct",
         "position_revalidation_slippage_reserve_pct",
         "position_revalidation_allow_stale_quote_close",
+        "position_revalidation_min_remaining_edge_pp",
+        "position_revalidation_reversal_buffer_pp",
+        "position_revalidation_adverse_move_pp",
+        "position_revalidation_min_remaining_ev",
         "position_revalidation_close_reason",
         "position_revalidation_shadow_only",
     }
@@ -118,12 +124,18 @@ _LIVE_TRADE_GROUP_BY_KEY: dict[str, str] = {
     "position_revalidation_min_age_sec": "revalidation",
     "position_revalidation_scan_interval_sec": "revalidation",
     "position_revalidation_max_per_cycle": "revalidation",
+    "position_revalidation_min_recheck_sec": "revalidation",
     "position_revalidation_enrichment_cooldown_sec": "revalidation",
     "position_revalidation_require_tracked_entry": "revalidation",
+    "position_revalidation_require_complete_entry_snapshot": "revalidation",
     "position_revalidation_min_pnl_usdc": "revalidation",
     "position_revalidation_min_pnl_pct": "revalidation",
     "position_revalidation_slippage_reserve_pct": "revalidation",
     "position_revalidation_allow_stale_quote_close": "revalidation",
+    "position_revalidation_min_remaining_edge_pp": "revalidation",
+    "position_revalidation_reversal_buffer_pp": "revalidation",
+    "position_revalidation_adverse_move_pp": "revalidation",
+    "position_revalidation_min_remaining_ev": "revalidation",
     "position_revalidation_close_reason": "revalidation",
     "position_revalidation_shadow_only": "revalidation",
 }
@@ -645,6 +657,20 @@ def _apply_control_config_runtime_overrides() -> None:
             maximum=100,
         )
 
+    if _control_config_has(payload, "position_revalidation_min_recheck_sec"):
+        settings.position_revalidation_min_recheck_sec = _normalize_int(
+            _control_config_value(payload, "position_revalidation_min_recheck_sec"),
+            default=int(
+                getattr(
+                    settings,
+                    "position_revalidation_min_recheck_sec",
+                    getattr(settings, "position_revalidation_enrichment_cooldown_sec", 900),
+                )
+            ),
+            minimum=0,
+            maximum=86_400,
+        )
+
     if _control_config_has(payload, "position_revalidation_enrichment_cooldown_sec"):
         settings.position_revalidation_enrichment_cooldown_sec = _normalize_int(
             _control_config_value(payload, "position_revalidation_enrichment_cooldown_sec"),
@@ -652,11 +678,18 @@ def _apply_control_config_runtime_overrides() -> None:
             minimum=0,
             maximum=86_400,
         )
+        settings.position_revalidation_min_recheck_sec = int(settings.position_revalidation_enrichment_cooldown_sec)
 
     if _control_config_has(payload, "position_revalidation_require_tracked_entry"):
         settings.position_revalidation_require_tracked_entry = _coerce_bool(
             _control_config_value(payload, "position_revalidation_require_tracked_entry"),
             default=bool(getattr(settings, "position_revalidation_require_tracked_entry", True)),
+        )
+
+    if _control_config_has(payload, "position_revalidation_require_complete_entry_snapshot"):
+        settings.position_revalidation_require_complete_entry_snapshot = _coerce_bool(
+            _control_config_value(payload, "position_revalidation_require_complete_entry_snapshot"),
+            default=bool(getattr(settings, "position_revalidation_require_complete_entry_snapshot", True)),
         )
 
     if _control_config_has(payload, "position_revalidation_min_pnl_usdc"):
@@ -687,6 +720,38 @@ def _apply_control_config_runtime_overrides() -> None:
         settings.position_revalidation_allow_stale_quote_close = _coerce_bool(
             _control_config_value(payload, "position_revalidation_allow_stale_quote_close"),
             default=bool(getattr(settings, "position_revalidation_allow_stale_quote_close", False)),
+        )
+
+    if _control_config_has(payload, "position_revalidation_min_remaining_edge_pp"):
+        settings.position_revalidation_min_remaining_edge_pp = _normalize_float(
+            _control_config_value(payload, "position_revalidation_min_remaining_edge_pp"),
+            default=float(getattr(settings, "position_revalidation_min_remaining_edge_pp", 0.01)),
+            minimum=-1.0,
+            maximum=1.0,
+        )
+
+    if _control_config_has(payload, "position_revalidation_reversal_buffer_pp"):
+        settings.position_revalidation_reversal_buffer_pp = _normalize_float(
+            _control_config_value(payload, "position_revalidation_reversal_buffer_pp"),
+            default=float(getattr(settings, "position_revalidation_reversal_buffer_pp", 0.01)),
+            minimum=0.0,
+            maximum=1.0,
+        )
+
+    if _control_config_has(payload, "position_revalidation_adverse_move_pp"):
+        settings.position_revalidation_adverse_move_pp = _normalize_float(
+            _control_config_value(payload, "position_revalidation_adverse_move_pp"),
+            default=float(getattr(settings, "position_revalidation_adverse_move_pp", 0.05)),
+            minimum=0.0,
+            maximum=1.0,
+        )
+
+    if _control_config_has(payload, "position_revalidation_min_remaining_ev"):
+        settings.position_revalidation_min_remaining_ev = _normalize_float(
+            _control_config_value(payload, "position_revalidation_min_remaining_ev"),
+            default=float(getattr(settings, "position_revalidation_min_remaining_ev", 0.0)),
+            minimum=-1.0,
+            maximum=1.0,
         )
 
     if _control_config_has(payload, "position_revalidation_close_reason"):

@@ -177,12 +177,18 @@ class Settings(BaseSettings):
     position_revalidation_min_age_sec: int = 1800
     position_revalidation_scan_interval_sec: int = 60
     position_revalidation_max_per_cycle: int = 5
+    position_revalidation_min_recheck_sec: int = 900
     position_revalidation_enrichment_cooldown_sec: int = 900
     position_revalidation_require_tracked_entry: bool = True
+    position_revalidation_require_complete_entry_snapshot: bool = True
     position_revalidation_min_pnl_usdc: float = 0.05
     position_revalidation_min_pnl_pct: float = 0.25
     position_revalidation_slippage_reserve_pct: float = 2.0
     position_revalidation_allow_stale_quote_close: bool = False
+    position_revalidation_min_remaining_edge_pp: float = 0.01
+    position_revalidation_reversal_buffer_pp: float = 0.01
+    position_revalidation_adverse_move_pp: float = 0.05
+    position_revalidation_min_remaining_ev: float = 0.0
     position_revalidation_close_reason: str = "thesis_revalidation_failed_profit_exit"
     position_revalidation_shadow_only: bool = False
 
@@ -227,6 +233,7 @@ class Settings(BaseSettings):
     scan_market_limit: int = 30
     signal_cache_ttl_sec: float = 300.0
     enrichment_backoff_ttl_sec: float = 120.0
+    gemini_search_cache_ttl_sec: float = 1800.0
     execution_market_cooldown_ttl_sec: float = 300.0
     execution_transient_cooldown_ttl_sec: float = 60.0
     paper_snapshot_interval_sec: int = 300

@@ -9,6 +9,7 @@ from typing import Any, cast
 import structlog
 
 from src.config import settings
+from src.enrichment.call_telemetry import current_call_source
 from src.enrichment.data_gatherer import GatheredData
 from src.enrichment.exceptions import (
     ExtractionFailedError,
@@ -67,6 +68,13 @@ class SignalExtractor:
                 narrative=gathered_data.narrative,
                 source_used=gathered_data.source_used,
             )
+            logger.info(
+                "gemini_api_call.started",
+                provider="gemini",
+                operation="synthesis",
+                call_source=current_call_source(),
+                market_id=event.market_id,
+            )
             narrative = await self.gemini_client.complete(synthesis_prompt)
         except Exception as exc:
             if bool(settings.gemini_disable_on_operator_error) and is_provider_operator_error(exc):
@@ -91,6 +99,13 @@ class SignalExtractor:
         try:
             extraction_messages = MarketPromptBuilder.build_extraction_prompt(narrative)
             extraction_prompt = "\n\n".join(message["content"] for message in extraction_messages)
+            logger.info(
+                "gemini_api_call.started",
+                provider="gemini",
+                operation="extraction",
+                call_source=current_call_source(),
+                market_id=event.market_id,
+            )
             payload = await self.gemini_client.complete(extraction_prompt)
             parsed_signal = self._parse_signal_payload(payload)
         except Exception as exc:

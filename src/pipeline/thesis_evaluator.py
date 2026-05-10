@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 from src.events.schemas import EnrichedSignalEvent, MarketCandidateEvent
 from src.pipeline.information_gate import InformationMetricsGate
@@ -29,6 +29,219 @@ class ThesisRevalidationResult:
     reason: str
     failed_gate: str | None = None
     metrics: ThesisMetrics | None = None
+
+
+@dataclass(frozen=True)
+class EntrySignalSnapshot:
+    market_id: str
+    side: Literal["YES", "NO"]
+    entry_market_yes_probability: float
+    entry_model_yes_probability: float
+    entry_probability_source: str | None = None
+    entry_information_ev_per_share: float | None = None
+    entry_confidence_score: float | None = None
+    entry_agreement_ratio: float | None = None
+    entry_source_quality: float | None = None
+    entry_edge_score: float | None = None
+    entry_final_confidence: float | None = None
+
+
+@dataclass(frozen=True)
+class CurrentMarketSnapshot:
+    market_id: str
+    current_market_yes_probability: float
+    current_exit_bid: float
+
+
+@dataclass(frozen=True)
+class CurrentPositionSnapshot:
+    token_id: str
+    market_id: str
+    net_qty: float
+    estimated_close_pnl: float
+    estimated_close_pnl_pct: float
+    entry_cost_usdc: float
+
+
+@dataclass(frozen=True)
+class CachedThesisMetrics:
+    side: Literal["YES", "NO"]
+    entry_price: float
+    current_exit_bid: float
+    current_market_yes_probability: float
+    entry_market_yes_probability: float
+    entry_model_yes_probability: float
+    original_edge: float
+    current_edge: float
+    edge_decay: float
+    adverse_move_pp: float
+    estimated_close_pnl: float
+    estimated_close_pnl_pct: float
+    data_source: str = "entry_snapshot"
+    current_ev_per_share: float | None = None
+    entry_ev_per_share: float | None = None
+
+
+@dataclass(frozen=True)
+class CachedThesisRevalidationResult:
+    approved: bool
+    reason: str
+    failed_gate: str | None = None
+    metrics: CachedThesisMetrics | None = None
+
+
+class CachedEntryThesisEvaluator:
+    """Deterministic no-LLM evaluator for open-position revalidation."""
+
+    def __init__(
+        self,
+        *,
+        min_remaining_edge_pp: float,
+        reversal_buffer_pp: float,
+        adverse_move_pp: float,
+        min_remaining_ev: float,
+    ) -> None:
+        self._min_remaining_edge_pp = float(min_remaining_edge_pp)
+        self._reversal_buffer_pp = float(reversal_buffer_pp)
+        self._adverse_move_pp = float(adverse_move_pp)
+        self._min_remaining_ev = float(min_remaining_ev)
+
+    def evaluate(
+        self,
+        *,
+        entry: EntrySignalSnapshot,
+        market: CurrentMarketSnapshot,
+        position: CurrentPositionSnapshot,
+    ) -> CachedThesisRevalidationResult:
+        if entry.side not in {"YES", "NO"}:
+            return CachedThesisRevalidationResult(
+                approved=False,
+                reason=f"invalid_side side={entry.side}",
+                failed_gate="data_availability",
+            )
+
+        entry_edge = self._edge_for_side(
+            side=entry.side,
+            model_yes=entry.entry_model_yes_probability,
+            market_yes=entry.entry_market_yes_probability,
+        )
+        current_edge = self._edge_for_side(
+            side=entry.side,
+            model_yes=entry.entry_model_yes_probability,
+            market_yes=market.current_market_yes_probability,
+        )
+        edge_decay = entry_edge - current_edge
+        adverse_move = self._adverse_move_against_side(
+            side=entry.side,
+            entry_market_yes=entry.entry_market_yes_probability,
+            current_market_yes=market.current_market_yes_probability,
+        )
+        entry_price = self._price_for_side(entry.side, entry.entry_market_yes_probability)
+
+        current_ev_per_share = self._ev_for_side(
+            side=entry.side,
+            model_yes=entry.entry_model_yes_probability,
+            market_yes=market.current_market_yes_probability,
+        )
+
+        metrics = CachedThesisMetrics(
+            side=entry.side,
+            entry_price=entry_price,
+            current_exit_bid=market.current_exit_bid,
+            current_market_yes_probability=market.current_market_yes_probability,
+            entry_market_yes_probability=entry.entry_market_yes_probability,
+            entry_model_yes_probability=entry.entry_model_yes_probability,
+            original_edge=entry_edge,
+            current_edge=current_edge,
+            edge_decay=edge_decay,
+            adverse_move_pp=adverse_move,
+            estimated_close_pnl=position.estimated_close_pnl,
+            estimated_close_pnl_pct=position.estimated_close_pnl_pct,
+            current_ev_per_share=current_ev_per_share,
+            entry_ev_per_share=entry.entry_information_ev_per_share,
+        )
+
+        if current_edge <= self._min_remaining_edge_pp:
+            return CachedThesisRevalidationResult(
+                approved=False,
+                reason=(
+                    "edge_decay_gate_failed "
+                    f"current_edge={current_edge:.4f} "
+                    f"threshold={self._min_remaining_edge_pp:.4f}"
+                ),
+                failed_gate="edge_decay",
+                metrics=metrics,
+            )
+
+        if current_edge < 0 and abs(current_edge) >= self._reversal_buffer_pp:
+            return CachedThesisRevalidationResult(
+                approved=False,
+                reason=(
+                    "edge_reversal_gate_failed "
+                    f"current_edge={current_edge:.4f} "
+                    f"buffer={self._reversal_buffer_pp:.4f}"
+                ),
+                failed_gate="edge_reversal",
+                metrics=metrics,
+            )
+
+        if adverse_move >= self._adverse_move_pp:
+            return CachedThesisRevalidationResult(
+                approved=False,
+                reason=(
+                    "adverse_move_gate_failed "
+                    f"adverse_move={adverse_move:.4f} "
+                    f"threshold={self._adverse_move_pp:.4f}"
+                ),
+                failed_gate="adverse_move",
+                metrics=metrics,
+            )
+
+        if current_ev_per_share <= self._min_remaining_ev:
+            return CachedThesisRevalidationResult(
+                approved=False,
+                reason=(
+                    "information_ev_decay_gate_failed "
+                    f"current_ev={current_ev_per_share:.4f} "
+                    f"threshold={self._min_remaining_ev:.4f}"
+                ),
+                failed_gate="information_ev_decay",
+                metrics=metrics,
+            )
+
+        return CachedThesisRevalidationResult(
+            approved=True,
+            reason="thesis_valid_entry_snapshot",
+            metrics=metrics,
+        )
+
+    @staticmethod
+    def _edge_for_side(*, side: str, model_yes: float, market_yes: float) -> float:
+        if side == "YES":
+            return model_yes - market_yes
+        return market_yes - model_yes
+
+    @staticmethod
+    def _adverse_move_against_side(*, side: str, entry_market_yes: float, current_market_yes: float) -> float:
+        if side == "YES":
+            return entry_market_yes - current_market_yes
+        return current_market_yes - entry_market_yes
+
+    @staticmethod
+    def _price_for_side(side: str, market_yes: float) -> float:
+        if side == "YES":
+            return market_yes
+        return 1.0 - market_yes
+
+    @staticmethod
+    def _ev_for_side(*, side: str, model_yes: float, market_yes: float) -> float:
+        if side == "YES":
+            your_prob = model_yes
+            market_price = market_yes
+        else:
+            your_prob = 1.0 - model_yes
+            market_price = 1.0 - market_yes
+        return (your_prob * (1.0 - market_price)) - ((1.0 - your_prob) * market_price)
 
 
 class EntryThesisEvaluator:

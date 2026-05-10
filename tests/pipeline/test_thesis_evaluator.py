@@ -5,7 +5,13 @@ import pytest
 from unittest.mock import MagicMock
 
 from src.events.schemas import EnrichedSignalEvent, MarketCandidateEvent
-from src.pipeline.thesis_evaluator import EntryThesisEvaluator
+from src.pipeline.thesis_evaluator import (
+    CachedEntryThesisEvaluator,
+    CurrentMarketSnapshot,
+    CurrentPositionSnapshot,
+    EntrySignalSnapshot,
+    EntryThesisEvaluator,
+)
 from src.pipeline.information_gate import InformationMetricsGate, InformationGateConfig
 
 
@@ -75,3 +81,101 @@ def test_evaluator_fail_enrichment(evaluator, candidate):
     result = evaluator.evaluate(candidate, signal)
     assert not result.approved
     assert result.failed_gate == "enrichment"
+
+
+def test_cached_evaluator_pass_when_edge_remains_positive() -> None:
+    evaluator = CachedEntryThesisEvaluator(
+        min_remaining_edge_pp=0.01,
+        reversal_buffer_pp=0.01,
+        adverse_move_pp=0.05,
+        min_remaining_ev=0.0,
+    )
+    result = evaluator.evaluate(
+        entry=EntrySignalSnapshot(
+            market_id="m1",
+            side="YES",
+            entry_market_yes_probability=0.50,
+            entry_model_yes_probability=0.62,
+            entry_information_ev_per_share=0.05,
+        ),
+        market=CurrentMarketSnapshot(
+            market_id="m1",
+            current_market_yes_probability=0.55,
+            current_exit_bid=0.60,
+        ),
+        position=CurrentPositionSnapshot(
+            token_id="yes-token",
+            market_id="m1",
+            net_qty=10.0,
+            estimated_close_pnl=1.0,
+            estimated_close_pnl_pct=20.0,
+            entry_cost_usdc=5.0,
+        ),
+    )
+    assert result.approved
+
+
+def test_cached_evaluator_fail_edge_decay_gate() -> None:
+    evaluator = CachedEntryThesisEvaluator(
+        min_remaining_edge_pp=0.01,
+        reversal_buffer_pp=0.01,
+        adverse_move_pp=0.05,
+        min_remaining_ev=0.0,
+    )
+    result = evaluator.evaluate(
+        entry=EntrySignalSnapshot(
+            market_id="m1",
+            side="YES",
+            entry_market_yes_probability=0.50,
+            entry_model_yes_probability=0.52,
+            entry_information_ev_per_share=0.01,
+        ),
+        market=CurrentMarketSnapshot(
+            market_id="m1",
+            current_market_yes_probability=0.60,
+            current_exit_bid=0.60,
+        ),
+        position=CurrentPositionSnapshot(
+            token_id="yes-token",
+            market_id="m1",
+            net_qty=10.0,
+            estimated_close_pnl=1.0,
+            estimated_close_pnl_pct=20.0,
+            entry_cost_usdc=5.0,
+        ),
+    )
+    assert not result.approved
+    assert result.failed_gate == "edge_decay"
+
+
+def test_cached_evaluator_fail_reversal_gate_for_no_side() -> None:
+    evaluator = CachedEntryThesisEvaluator(
+        min_remaining_edge_pp=-0.20,
+        reversal_buffer_pp=0.01,
+        adverse_move_pp=1.0,
+        min_remaining_ev=-1.0,
+    )
+    result = evaluator.evaluate(
+        entry=EntrySignalSnapshot(
+            market_id="m1",
+            side="NO",
+            entry_market_yes_probability=0.50,
+            entry_model_yes_probability=0.30,
+            entry_information_ev_per_share=0.01,
+        ),
+        market=CurrentMarketSnapshot(
+            market_id="m1",
+            current_market_yes_probability=0.28,
+            current_exit_bid=0.60,
+        ),
+        position=CurrentPositionSnapshot(
+            token_id="no-token",
+            market_id="m1",
+            net_qty=10.0,
+            estimated_close_pnl=1.0,
+            estimated_close_pnl_pct=20.0,
+            entry_cost_usdc=5.0,
+        ),
+    )
+    assert not result.approved
+    assert result.failed_gate == "edge_reversal"

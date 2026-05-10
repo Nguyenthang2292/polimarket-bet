@@ -321,6 +321,10 @@ class GeminiReasoner:
     async def _generate_content(self, *, prompt: str, system_prompt: str, model: str) -> Any:
         config = None if self._client_is_injected else self._build_generate_config(system_prompt)
         try:
+            _LOGGER.info(
+                "gemini_api_call.started provider=gemini operation=orchestrator_propose_patch call_source=hermes model=%s",
+                model,
+            )
             return await self._client.aio.models.generate_content(
                 model=model,
                 contents=prompt,
@@ -342,6 +346,10 @@ class GeminiReasoner:
                     self._resolved_model = fallback
                     self._model = fallback
                 try:
+                    _LOGGER.info(
+                        "gemini_api_call.started provider=gemini operation=orchestrator_propose_patch call_source=hermes model=%s",
+                        fallback,
+                    )
                     return await self._client.aio.models.generate_content(
                         model=fallback,
                         contents=prompt,

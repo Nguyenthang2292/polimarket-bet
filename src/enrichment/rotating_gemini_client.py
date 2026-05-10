@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import itertools
+import os
 from typing import Protocol
 
 
@@ -85,6 +86,8 @@ class RotatingGeminiClient:
         ordered_clients = self._ordered_clients()
         if len(ordered_clients) == 1:
             return await ordered_clients[0].complete_with_search(prompt)
+        if not _search_hedge_enabled():
+            return await ordered_clients[0].complete_with_search(prompt)
         return await self._complete_with_search_hedged(prompt, ordered_clients)
 
     async def _complete_with_search_hedged(self, prompt: str, clients: list[_GeminiClientProtocol]) -> str:
@@ -132,3 +135,8 @@ class RotatingGeminiClient:
                 task.cancel()
             if active_tasks:
                 await asyncio.gather(*active_tasks, return_exceptions=True)
+
+
+def _search_hedge_enabled() -> bool:
+    raw = os.getenv("GEMINI_SEARCH_HEDGE_ENABLED", "false").strip().lower()
+    return raw in {"1", "true", "yes", "on"}

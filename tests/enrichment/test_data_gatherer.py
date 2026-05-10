@@ -139,6 +139,38 @@ async def test_gather_prefers_gemini_search_before_serp_and_grok() -> None:
 
 
 @pytest.mark.asyncio
+async def test_gather_reuses_gemini_search_cache_without_serp_fallback() -> None:
+    serp_client = MagicMock()
+    serp_client.search_news = AsyncMock(return_value=[])
+    grok_client = MagicMock()
+    gemini_client = MagicMock()
+    gemini_client.complete_with_search = AsyncMock(return_value="Gemini grounded narrative")
+    pytrends_adapter = MagicMock()
+    pytrends_adapter.get_trend_context = AsyncMock(return_value=make_trend_context(is_empty=False))
+
+    gatherer = DataGatherer(
+        serp_client=serp_client,
+        grok_client=grok_client,
+        pytrends_adapter=pytrends_adapter,
+        gemini_client=gemini_client,
+        gemini_search_cache_ttl_sec=300.0,
+        serp_min_results_for_primary=0,
+        serp_min_relevance_for_primary=0.0,
+    )
+    event = make_event()
+
+    first = await gatherer.gather(event)
+    second = await gatherer.gather(event)
+
+    assert first.source_used == "gemini_search"
+    assert second.source_used == "gemini_search"
+    assert second.narrative == "Gemini grounded narrative"
+    gemini_client.complete_with_search.assert_awaited_once()
+    serp_client.search_news.assert_not_awaited()
+    grok_client.get_latest_model.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_gather_gemini_search_timeout_falls_back_to_serp() -> None:
     serp_client = MagicMock()
     serp_client.search_news = AsyncMock(

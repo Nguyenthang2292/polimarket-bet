@@ -277,7 +277,10 @@ class GrokWebClient:
             except Exception:
                 continue
             for response in reversed(responses):
-                text = (await response.inner_text()).strip()
+                try:
+                    text = (await response.inner_text(timeout=2_000)).strip()
+                except Exception:
+                    continue
                 if text and not self._is_response_noise(text) and not self._is_prompt_echo(text, prompt):
                     return text
         if before:

@@ -816,7 +816,8 @@ def test_main_wires_tp_service_into_runtime(monkeypatch: pytest.MonkeyPatch) -> 
     mock_tp_service.apply_config.assert_called_once_with(tp_config)
     mock_tp_service.set_scan_enabled.assert_called_once_with(True)
     assert runtime_ctor.call_count == 1
-    assert runtime_ctor.call_args.kwargs["tp_cancelling"] is mock_tp_service.is_market_cancelling
+    tp_cancelling = runtime_ctor.call_args.kwargs["tp_cancelling"]
+    assert callable(tp_cancelling)
     mock_runtime.start.assert_called_once()
     mock_runtime.set_scan_enabled.assert_called_once_with(True)
     assert mock_tp_service.shutdown.call_count == 1

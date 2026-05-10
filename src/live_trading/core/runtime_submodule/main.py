@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import os
 from dataclasses import dataclass
 import threading
@@ -282,7 +283,7 @@ class MarketClientLike(Protocol):
 
 
 class EnrichmentServiceLike(Protocol):
-    async def enrich_only(self, event: MarketCandidateEvent) -> Any: ...
+    async def enrich_only(self, event: MarketCandidateEvent, call_source: str = "unspecified") -> Any: ...
 
 
 class QuoteResolverLike(Protocol):
@@ -465,6 +466,10 @@ class LiveTradingRuntime:
         self._wake_event = threading.Event()
         self._thread: threading.Thread | None = None
         self._reconciler_thread: threading.Thread | None = None
+        self._async_task: asyncio.Task[None] | None = None
+        self._async_loop_ref: asyncio.AbstractEventLoop | None = None
+        self._async_stop_event: asyncio.Event | None = None
+        self._async_wake_event: asyncio.Event | None = None
 
     def _tp_cancelling_all(self) -> bool:
         guard = self._tp_cancelling
@@ -508,7 +513,10 @@ class LiveTradingRuntime:
             (
                 "primary",
                 asyncio.create_task(
-                    asyncio.wait_for(self._enrichment_service.enrich_only(candidate), timeout=timeout_sec)
+                    asyncio.wait_for(
+                        self._call_enrich_only(candidate, call_source="main_scan"),
+                        timeout=timeout_sec,
+                    )
                 ),
             )
         ]
@@ -554,6 +562,19 @@ class LiveTradingRuntime:
             return winner
 
         raise RuntimeError("; ".join(failures) or "all enrichment sources failed")
+
+    def _call_enrich_only(self, candidate: MarketCandidateEvent, *, call_source: str) -> Any:
+        enrich_only = self._enrichment_service.enrich_only
+        try:
+            params = inspect.signature(enrich_only).parameters
+        except (TypeError, ValueError):
+            return enrich_only(candidate, call_source=call_source)
+        supports_source = "call_source" in params or any(
+            param.kind is inspect.Parameter.VAR_KEYWORD for param in params.values()
+        )
+        if supports_source:
+            return enrich_only(candidate, call_source=call_source)
+        return enrich_only(candidate)
 
     def _get_execution_cooldown(self, market_id: str) -> _ExecutionCooldownState | None:
         state = self._execution_cooldown.get(str(market_id))
@@ -623,9 +644,31 @@ class LiveTradingRuntime:
         )
 
     def start(self) -> None:
+        try:
+            running_loop = asyncio.get_running_loop()
+        except RuntimeError:
+            running_loop = None
+
+        if running_loop is not None and running_loop.is_running():
+            task = self._async_task
+            if task is not None and not task.done():
+                self._wake_runtime_loop()
+                return
+            self._stop_event.clear()
+            self._wake_event.clear()
+            self._async_loop_ref = running_loop
+            self._async_stop_event = asyncio.Event()
+            self._async_wake_event = asyncio.Event()
+            self._async_task = running_loop.create_task(
+                self._async_loop(),
+                name="live-trading-runtime",
+            )
+            self._start_reconciler_thread()
+            return
+
         thread = self._thread
         if thread is not None and thread.is_alive():
-            self._wake_event.set()
+            self._wake_runtime_loop()
             return
         self._stop_event.clear()
         self._wake_event.clear()
@@ -635,8 +678,14 @@ class LiveTradingRuntime:
             name="live-trading-runtime",
         )
         self._thread.start()
-        
+
+        self._start_reconciler_thread()
+
+    def _start_reconciler_thread(self) -> None:
         if self._reconciler:
+            thread = self._reconciler_thread
+            if thread is not None and thread.is_alive():
+                return
             self._reconciler_thread = threading.Thread(
                 target=self._run_reconciler,
                 daemon=True,
@@ -651,8 +700,7 @@ class LiveTradingRuntime:
 
     def stop(self) -> None:
         self._scan_enabled = False
-        self._stop_event.set()
-        self._wake_event.set()
+        self._request_runtime_stop()
 
         if self._reconciler:
             # reconciler stop is async, but we are in sync stop
@@ -667,11 +715,33 @@ class LiveTradingRuntime:
             self._reconciler_thread = None
         self._publish_live_status(engine_state="STOPPED", scan_state="STOPPED")
 
+    async def astop(self, timeout: float = 10.0) -> None:
+        self._scan_enabled = False
+        self._request_runtime_stop()
+        task = self._async_task
+        if task is not None and not task.done():
+            try:
+                await asyncio.wait_for(task, timeout=timeout)
+            except TimeoutError:
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
+        thread = self._thread
+        if thread is not None:
+            await asyncio.to_thread(thread.join, timeout)
+        reconciler_thread = self._reconciler_thread
+        if reconciler_thread is not None:
+            await asyncio.to_thread(reconciler_thread.join, timeout)
+            self._reconciler_thread = None
+        self._publish_live_status(engine_state="STOPPED", scan_state="STOPPED")
+
     def set_scan_enabled(self, enabled: bool) -> None:
         self._scan_enabled = bool(enabled)
         scan_state = "IDLE" if self._scan_enabled else "STOPPED"
         self._publish_live_status(engine_state="RUNNING", scan_state=scan_state)
-        self._wake_event.set()
+        self._wake_runtime_loop()
 
     def is_scan_enabled(self) -> bool:
         return bool(self._scan_enabled)
@@ -682,7 +752,7 @@ class LiveTradingRuntime:
         if reset_provider_circuits and self._provider_circuit is not None:
             removed = self._provider_circuit.reset()
         self._scan_enabled = True
-        self._wake_event.set()
+        self._wake_runtime_loop()
         wake_signal_sent = True
         self._publish_live_status(
             engine_state="RUNNING",
@@ -729,19 +799,72 @@ class LiveTradingRuntime:
         return removed
 
     def _loop(self) -> None:
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        self._async_loop_ref = loop
+        self._async_stop_event = asyncio.Event()
+        self._async_wake_event = asyncio.Event()
+        try:
+            loop.run_until_complete(self._async_loop())
+        finally:
+            self._async_task = None
+            self._async_stop_event = None
+            self._async_wake_event = None
+            self._async_loop_ref = None
+            loop.close()
+
+    async def _async_loop(self) -> None:
         self._publish_live_status(engine_state="RUNNING", scan_state="STOPPED")
-        while not self._stop_event.is_set():
+        while not self._runtime_stop_requested():
             if not self._scan_enabled:
-                self._wake_event.wait(timeout=0.25)
-                self._wake_event.clear()
+                await self._wait_for_runtime_wake(timeout=0.25)
                 continue
             try:
-                asyncio.run(self.run_cycle())
+                await self.run_cycle()
             except Exception as exc:
                 logger.warning("live.runtime_cycle_failed", error=str(exc))
                 self._publish_live_status(engine_state="RUNNING", scan_state="ERROR")
-            self._wake_event.wait(timeout=self._poll_seconds)
-            self._wake_event.clear()
+            await self._wait_for_runtime_wake(timeout=self._poll_seconds)
+        self._publish_live_status(engine_state="STOPPED", scan_state="STOPPED")
+        if asyncio.current_task() is self._async_task:
+            self._async_task = None
+
+    def _runtime_stop_requested(self) -> bool:
+        async_stop_event = self._async_stop_event
+        if async_stop_event is not None and async_stop_event.is_set():
+            return True
+        return self._stop_event.is_set()
+
+    async def _wait_for_runtime_wake(self, *, timeout: float) -> None:
+        async_wake_event = self._async_wake_event
+        if async_wake_event is None:
+            await asyncio.sleep(timeout)
+            return
+        async_wake_event.clear()
+        try:
+            await asyncio.wait_for(async_wake_event.wait(), timeout=timeout)
+        except TimeoutError:
+            return
+
+    def _wake_runtime_loop(self) -> None:
+        loop = self._async_loop_ref
+        async_wake_event = self._async_wake_event
+        if loop is not None and async_wake_event is not None and not loop.is_closed():
+            loop.call_soon_threadsafe(async_wake_event.set)
+            return
+        self._wake_event.set()
+
+    def _request_runtime_stop(self) -> None:
+        self._stop_event.set()
+        loop = self._async_loop_ref
+        async_stop_event = self._async_stop_event
+        async_wake_event = self._async_wake_event
+        if loop is not None and async_stop_event is not None and not loop.is_closed():
+            loop.call_soon_threadsafe(async_stop_event.set)
+            if async_wake_event is not None:
+                loop.call_soon_threadsafe(async_wake_event.set)
+            return
+        self._wake_event.set()
 
     async def run_cycle(self) -> None:
         if settings.paper_mode and isinstance(self._market_client, PolymarketClient):

@@ -15,7 +15,7 @@ import sys
 import traceback
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from dotenv import load_dotenv
 
@@ -138,21 +138,25 @@ async def _run(args: argparse.Namespace) -> dict[str, Any]:
         log["steps"].append({"name": "astart", "status": "ok"})
 
         if provider == "grok":
+            grok_client = cast(GrokWebClient, client)
             messages, tools = MarketPromptBuilder.build_search_prompt(event=event, max_search_results=5)
             prompt_preview = "\n\n".join(
                 f"{item.get('role', 'user').capitalize()}: {item.get('content', '')}" for item in messages
             )
             log["prompt_preview"] = prompt_preview
             log["tools"] = tools
-            result = await client.chat_complete_with_tools(
-                model=await client.get_latest_model(),
+            result = await grok_client.chat_complete_with_tools(
+                model=await grok_client.get_latest_model(),
                 messages=messages,
                 tools=tools,
             )
-        else:
+        elif provider == "gemini":
+            gemini_client = cast(GeminiWebClient, client)
             prompt = MarketPromptBuilder.build_gemini_search_prompt(event)
             log["prompt_preview"] = prompt
-            result = await client.complete_with_search(prompt)
+            result = await gemini_client.complete_with_search(prompt)
+        else:
+            raise ValueError(f"Unknown provider or client type mismatch: {provider}")
 
         log["steps"].append({"name": "prompt", "status": "ok"})
         log["response"] = result

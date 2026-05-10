@@ -31,9 +31,7 @@ def _build_tp_position_service(
     from src.execution.positions_api_provider import PositionsApiProvider
     from src.live_trading.information_ledger import InformationTradeLedger
     from src.live_trading.revalidation_service import PositionThesisRevalidationService
-    from src.pipeline.thesis_evaluator import EntryThesisEvaluator
-    from src.pipeline.information_gate import InformationMetricsGate, InformationGateConfig
-    from src.scoring.engine import ScoringEngine
+    from src.pipeline.thesis_evaluator import CachedEntryThesisEvaluator
 
     tp_config = resolve_take_profit_runtime_config()
     polymarket_auth_address = str(settings.polymarket_funder_address or "").strip()
@@ -90,24 +88,35 @@ def _build_tp_position_service(
     tp_position_service.set_scan_enabled(bool(tp_config["enabled"]))
     
     revalidation_service = None
-    if settings.position_revalidation_enabled and enrichment_service and bayesian_updater:
+    if settings.position_revalidation_enabled:
         db_path = str(getattr(settings, "information_ledger_path", "runtime/information_trade_ledger.sqlite3"))
         ledger = InformationTradeLedger(db_path)
-        info_gate = InformationMetricsGate(InformationGateConfig.from_settings(settings))
-        evaluator = EntryThesisEvaluator(ScoringEngine(), info_gate)
-        
+        evaluator = CachedEntryThesisEvaluator(
+            min_remaining_edge_pp=float(getattr(settings, "position_revalidation_min_remaining_edge_pp", 0.01)),
+            reversal_buffer_pp=float(getattr(settings, "position_revalidation_reversal_buffer_pp", 0.01)),
+            adverse_move_pp=float(getattr(settings, "position_revalidation_adverse_move_pp", 0.05)),
+            min_remaining_ev=float(getattr(settings, "position_revalidation_min_remaining_ev", 0.0)),
+        )
+
         revalidation_service = PositionThesisRevalidationService(
             ledger=ledger,
             evaluator=evaluator,
             position_provider=tp_wallet_provider,
             close_executor=tp_close_executor,
             close_coordinator=close_coordinator,
-            enrichment_service=enrichment_service,
-            bayesian_updater=bayesian_updater,
             poll_interval_sec=settings.position_revalidation_scan_interval_sec,
             min_age_sec=settings.position_revalidation_min_age_sec,
             max_per_cycle=settings.position_revalidation_max_per_cycle,
-            enrichment_cooldown_sec=settings.position_revalidation_enrichment_cooldown_sec,
+            min_recheck_sec=int(
+                getattr(
+                    settings,
+                    "position_revalidation_min_recheck_sec",
+                    getattr(settings, "position_revalidation_enrichment_cooldown_sec", 900),
+                )
+            ),
+            require_complete_entry_snapshot=bool(
+                getattr(settings, "position_revalidation_require_complete_entry_snapshot", True)
+            ),
         )
         
     return tp_position_service, revalidation_service

@@ -9,6 +9,7 @@ from typing import Any, Awaitable, Callable
 
 import structlog
 
+from src.enrichment.call_telemetry import reset_call_source, set_call_source
 from src.enrichment.data_gatherer import DataGatherer, GatheredData
 from src.enrichment.exceptions import DataGatheringError, ExtractionFailedError
 from src.enrichment.provider_circuit import (
@@ -184,8 +185,9 @@ class EnrichmentService:
                     seen_ids.add(cid)
         return unique_clients
 
-    async def enrich_only(self, event: MarketCandidateEvent) -> EnrichedSignalEvent:
+    async def enrich_only(self, event: MarketCandidateEvent, call_source: str = "unspecified") -> EnrichedSignalEvent:
         token = _paper_market_id.set(event.market_id)
+        source_token = set_call_source(call_source)
         try:
             cached = self._get_cached_signal(event.market_id)
             if cached is not None:
@@ -221,6 +223,7 @@ class EnrichmentService:
                 )
             return enriched
         finally:
+            reset_call_source(source_token)
             _paper_market_id.reset(token)
 
     def _get_cached_signal(self, market_id: str) -> EnrichedSignalEvent | None:

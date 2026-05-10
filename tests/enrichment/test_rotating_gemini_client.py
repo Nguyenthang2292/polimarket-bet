@@ -45,6 +45,36 @@ async def test_complete_with_search_rotates_across_keys(monkeypatch) -> None:
 
 
 @pytest.mark.asyncio
+async def test_complete_with_search_does_not_hedge_by_default(monkeypatch) -> None:
+    calls: list[tuple[str, str]] = []
+
+    class _FakeGeminiTextClient:
+        def __init__(self, api_key: str, model: str = "auto") -> None:
+            self.api_key = api_key
+            self.model = model
+
+        async def complete_with_search(self, prompt: str) -> str:
+            calls.append((self.api_key, prompt))
+            return f"{self.api_key}:{prompt}"
+
+    monkeypatch.setattr(
+        "src.enrichment.gemini_text_client.GeminiTextClient",
+        _FakeGeminiTextClient,
+    )
+    monkeypatch.setattr(
+        "src.enrichment.rotating_gemini_client._SEARCH_HEDGE_DELAY_SECONDS",
+        0.01,
+    )
+
+    client = RotatingGeminiClient.from_key_string("key-1,key-2", model="auto")
+
+    result = await client.complete_with_search("prompt")
+
+    assert result == "key-1:prompt"
+    assert calls == [("key-1", "prompt")]
+
+
+@pytest.mark.asyncio
 async def test_preflight_checks_all_keys(monkeypatch) -> None:
     calls: list[str] = []
 
@@ -76,6 +106,7 @@ async def test_preflight_checks_all_keys(monkeypatch) -> None:
 
 @pytest.mark.asyncio
 async def test_complete_with_search_hedges_to_next_key_when_primary_is_slow(monkeypatch) -> None:
+    monkeypatch.setenv("GEMINI_SEARCH_HEDGE_ENABLED", "true")
     calls: list[tuple[str, str]] = []
 
     class _FakeGeminiTextClient:
@@ -110,6 +141,7 @@ async def test_complete_with_search_hedges_to_next_key_when_primary_is_slow(monk
 
 @pytest.mark.asyncio
 async def test_complete_with_search_falls_through_to_next_key_after_error(monkeypatch) -> None:
+    monkeypatch.setenv("GEMINI_SEARCH_HEDGE_ENABLED", "true")
     calls: list[tuple[str, str]] = []
 
     class _FakeGeminiTextClient:

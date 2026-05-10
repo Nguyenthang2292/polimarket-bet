@@ -115,7 +115,7 @@ class _FakeEnrichmentService:
     def __init__(self, *, signal: EnrichedSignalEvent | None = None) -> None:
         self._signal = signal
 
-    async def enrich_only(self, event: MarketCandidateEvent) -> EnrichedSignalEvent:
+    async def enrich_only(self, event: MarketCandidateEvent, call_source: str = "unspecified") -> EnrichedSignalEvent:
         return self._signal or _enriched(event.market_id)
 
 
@@ -243,6 +243,73 @@ def test_run_cycle_places_order_when_decision_is_enter(monkeypatch) -> None:
     assert any(event.get("source_quality") == 0.88 for event in live_events)
     assert any(event.get("scan_state") == "SCANNING" for event in live_statuses)
     assert any(event.get("scan_state") == "IDLE" for event in live_statuses)
+
+
+@pytest.mark.asyncio
+async def test_runtime_start_inside_async_context_uses_current_loop(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "paper_mode", False)
+
+    from src.live_trading.runtime import LiveTradingRuntime
+
+    runtime = LiveTradingRuntime(
+        bus=AppEventBus(),
+        market_client=_FakeMarketClient([]),
+        enrichment_service=_FakeEnrichmentService(),
+        trade_executor=MagicMock(),
+        poll_seconds=60.0,
+    )
+    observed_loop_ids: list[int] = []
+    done = asyncio.Event()
+    owner_loop = asyncio.get_running_loop()
+
+    async def _run_cycle_once() -> None:
+        observed_loop_ids.append(id(asyncio.get_running_loop()))
+        runtime._request_runtime_stop()
+        done.set()
+
+    runtime.run_cycle = _run_cycle_once  # type: ignore[method-assign]
+
+    runtime.start()
+    runtime.set_scan_enabled(True)
+
+    await asyncio.wait_for(done.wait(), timeout=1.0)
+    await runtime.astop()
+
+    assert runtime._thread is None
+    assert observed_loop_ids == [id(owner_loop)]
+
+
+def test_thread_runtime_uses_one_persistent_event_loop(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "paper_mode", False)
+
+    from src.live_trading.runtime import LiveTradingRuntime
+
+    runtime = LiveTradingRuntime(
+        bus=AppEventBus(),
+        market_client=_FakeMarketClient([]),
+        enrichment_service=_FakeEnrichmentService(),
+        trade_executor=MagicMock(),
+        poll_seconds=0.01,
+    )
+    observed_loop_ids: list[int] = []
+    done = threading.Event()
+
+    async def _run_cycle_twice() -> None:
+        observed_loop_ids.append(id(asyncio.get_running_loop()))
+        if len(observed_loop_ids) >= 2:
+            runtime._request_runtime_stop()
+            done.set()
+
+    runtime.run_cycle = _run_cycle_twice  # type: ignore[method-assign]
+
+    runtime.start()
+    runtime.set_scan_enabled(True)
+
+    assert done.wait(timeout=2.0)
+    runtime.stop()
+
+    assert len(observed_loop_ids) >= 2
+    assert len(set(observed_loop_ids)) == 1
 
 
 def test_live_sizing_uses_quarter_kelly_above_low_balance(monkeypatch) -> None:
@@ -492,7 +559,7 @@ def test_run_cycle_stops_after_filling_last_concurrent_order_slot(monkeypatch) -
     from src.live_trading.runtime import LiveTradingRuntime
 
     enrichment_service = MagicMock()
-    enrichment_service.enrich_only = AsyncMock(side_effect=lambda event: _enriched(event.market_id))
+    enrichment_service.enrich_only = AsyncMock(side_effect=lambda event, **_: _enriched(event.market_id))
 
     trade_executor = MagicMock()
     trade_executor.execute_enter = AsyncMock(

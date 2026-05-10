@@ -32,6 +32,14 @@ class InformationTradeLedger:
                     order_id TEXT,
                     decision_event_id TEXT UNIQUE,
                     signal_event_id TEXT,
+                    entry_confidence_score REAL,
+                    entry_agreement_ratio REAL,
+                    entry_source_quality REAL,
+                    entry_edge_score REAL,
+                    entry_final_confidence REAL,
+                    entry_probability_source TEXT,
+                    bayesian_prior_yes_probability REAL,
+                    bayesian_posterior_yes_probability REAL,
                     p_market REAL NOT NULL,
                     p_model REAL NOT NULL,
                     entropy_bits REAL NOT NULL,
@@ -129,9 +137,12 @@ class InformationTradeLedger:
                 INSERT OR IGNORE INTO information_trade_ledger (
                     id, market_id, condition_id, side, token_id,
                     decision_event_id, signal_event_id,
+                    entry_confidence_score, entry_agreement_ratio, entry_source_quality,
+                    entry_edge_score, entry_final_confidence, entry_probability_source,
+                    bayesian_prior_yes_probability, bayesian_posterior_yes_probability,
                     p_market, p_model, entropy_bits, kl_bits, ev_per_share,
                     stake_usdc, entry_status, created_at, settlement_status
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     record_id,
@@ -141,6 +152,15 @@ class InformationTradeLedger:
                     token_id,
                     decision.event_id,
                     signal.event_id,
+                    # entry snapshot fields from signal/decision when available
+                    signal.confidence_score if getattr(signal, 'confidence_score', None) is not None else None,
+                    signal.agreement_ratio if getattr(signal, 'agreement_ratio', None) is not None else None,
+                    signal.source_quality if getattr(signal, 'source_quality', None) is not None else None,
+                    getattr(decision, 'edge_score', None),
+                    getattr(decision, 'final_confidence', None),
+                    ("bayesian" if getattr(signal, 'bayesian_posterior_yes_probability', None) is not None else "raw"),
+                    signal.bayesian_prior_yes_probability if getattr(signal, 'bayesian_prior_yes_probability', None) is not None else None,
+                    signal.bayesian_posterior_yes_probability if getattr(signal, 'bayesian_posterior_yes_probability', None) is not None else None,
                     decision.market_yes_probability or 0.0,
                     decision.model_yes_probability or 0.0,
                     decision.information_entropy_bits or 0.0,

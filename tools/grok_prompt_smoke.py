@@ -12,7 +12,7 @@ import sys
 import time
 from pathlib import Path
 
-from playwright.sync_api import sync_playwright  # type: ignore[import-not-found]
+from playwright.sync_api import Page, sync_playwright  # type: ignore[import-not-found]
 
 GROK_URL = "https://grok.com"
 BLOCKED_MARKERS = (
@@ -69,7 +69,7 @@ def _extract_answer(*, before: str, after: str, prompt: str) -> str:
     return "\n".join(filtered).strip()
 
 
-def _dismiss_cookie_banner(page: object) -> None:
+def _dismiss_cookie_banner(page: Page) -> None:
     for label in ("Reject All", "Accept All Cookies"):
         try:
             button = page.get_by_text(label, exact=True)

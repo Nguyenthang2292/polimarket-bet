@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import os
 import threading
 from dataclasses import dataclass
@@ -75,6 +76,7 @@ async def run_headless_main(
         context.bus = AppEventBus()
         context.bus.subscribe("LIVE_SIGNAL_EVENT", deps.log_signal)
         context.bus.subscribe("LIVE_STATUS", deps.log_status)
+        context.stop_event = asyncio.Event()
 
         context.enrichment_service = deps.build_enrichment_service()
         context.sentiment_service = deps.build_sentiment_service()
@@ -85,19 +87,14 @@ async def run_headless_main(
             if open_orders_fetcher is not None
             else None
         )
-        from src.pipeline.bayesian_updater import BayesianStateStore, BayesianUpdater
-        temp_bayesian_updater = BayesianUpdater(BayesianStateStore()) # For revalidation initialization
-
         context.tp_position_service, context.revalidation_service = _build_tp_position_service(
             settings=settings,
             bus=context.bus,
             open_orders_fetcher=open_orders_fetcher,
             resolve_take_profit_runtime_config=deps.resolve_take_profit_runtime_config,
             enrichment_service=context.enrichment_service,
-            bayesian_updater=temp_bayesian_updater
         )
 
-        context.stop_event = asyncio.Event()
         deps.install_signal_handlers(context.stop_event)
         context.drain_task = asyncio.create_task(deps.drain_bus_loop(context.bus, context.stop_event))
 
@@ -261,7 +258,15 @@ async def run_headless_main(
             context.bridge.mark_shutdown_expected()
         if context.runtime_started and context.runtime is not None:
             logger.info("live_headless_stopping")
-            context.runtime.stop()
+            astop = getattr(context.runtime, "astop", None)
+            if callable(astop):
+                stop_result = astop()
+                if inspect.isawaitable(stop_result):
+                    await stop_result
+                else:
+                    context.runtime.stop()
+            else:
+                context.runtime.stop()
         if context.revalidation_service is not None:
             await context.revalidation_service.stop()
         if context.tp_position_service is not None:
