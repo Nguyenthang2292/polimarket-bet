@@ -48,6 +48,9 @@ DEFAULT_CYCLE_SECONDS = 300.0
 DEFAULT_MARKET_LIMIT = 30
 _LIVE_STATUS_SOURCE = "live_trading.runtime"
 DEFAULT_MIN_TRADE_LIQUIDITY = 10_000.0
+LIVE_LOW_BALANCE_THRESHOLD_USDC = 20.0
+LIVE_LOW_BALANCE_FIXED_STAKE_USDC = 1.0
+LIVE_QUARTER_KELLY_FRACTION = 0.25
 
 
 def _max_concurrent_live_orders() -> int:
@@ -72,6 +75,58 @@ def _minimum_trade_liquidity() -> float:
         return max(float(getattr(settings, "min_trade_liquidity", DEFAULT_MIN_TRADE_LIQUIDITY)), 0.0)
     except (TypeError, ValueError):
         return DEFAULT_MIN_TRADE_LIQUIDITY
+
+
+def _live_low_balance_threshold_usdc() -> float:
+    try:
+        return max(float(os.getenv("LIVE_LOW_BALANCE_THRESHOLD_USDC", LIVE_LOW_BALANCE_THRESHOLD_USDC)), 0.0)
+    except ValueError:
+        return LIVE_LOW_BALANCE_THRESHOLD_USDC
+
+
+def _live_low_balance_fixed_stake_usdc() -> float:
+    try:
+        return max(float(os.getenv("LIVE_LOW_BALANCE_FIXED_STAKE_USDC", LIVE_LOW_BALANCE_FIXED_STAKE_USDC)), 0.0)
+    except ValueError:
+        return LIVE_LOW_BALANCE_FIXED_STAKE_USDC
+
+
+def _live_quarter_kelly_fraction() -> float:
+    try:
+        value = float(os.getenv("LIVE_TRADING_KELLY_FRACTION", LIVE_QUARTER_KELLY_FRACTION))
+    except ValueError:
+        return LIVE_QUARTER_KELLY_FRACTION
+    return min(max(value, 0.01), 1.0)
+
+
+def _live_sizing_profile_and_mode(profile: RiskProfileConfig, bankroll: float) -> tuple[RiskProfileConfig, str]:
+    if bankroll < _live_low_balance_threshold_usdc():
+        return profile, _setting_value(settings.sizing_mode)
+    return profile.model_copy(update={"kelly_fraction": _live_quarter_kelly_fraction()}), "kelly"
+
+
+def _apply_live_position_size_policy(decision: TradeDecisionEvent, bankroll: float) -> TradeDecisionEvent:
+    if decision.action != "ENTER":
+        return decision
+    if bankroll >= _live_low_balance_threshold_usdc():
+        return decision
+
+    fixed_stake = _live_low_balance_fixed_stake_usdc()
+    reasons = list(decision.reasons)
+    reasons.append(
+        (
+            "live_low_balance_fixed_stake "
+            f"balance={bankroll:.2f} threshold={_live_low_balance_threshold_usdc():.2f} "
+            f"stake={fixed_stake:.2f}"
+        )
+    )
+    return decision.model_copy(
+        update={
+            "stake_usdc": fixed_stake,
+            "sizing_mode": "fixed_low_balance",
+            "reasons": reasons,
+        }
+    )
 
 
 def _bayesian_updating_enabled() -> bool:
@@ -855,6 +910,7 @@ class LiveTradingRuntime:
                         error=str(exc),
                     )
 
+            sizing_profile, live_sizing_mode = _live_sizing_profile_and_mode(profile, bankroll)
             decision_engine = DecisionEngine(
                 bankroll=bankroll,
                 open_positions=open_position_count,
@@ -864,9 +920,10 @@ class LiveTradingRuntime:
             decision = decision_engine.decide(
                 candidate=candidate,
                 signal=signal,
-                profile=profile,
-                sizing_mode=_setting_value(settings.sizing_mode),
+                profile=sizing_profile,
+                sizing_mode=live_sizing_mode,
             )
+            decision = _apply_live_position_size_policy(decision, bankroll)
 
             if decision.action != "ENTER":
                 self._publish_live_signal_event(

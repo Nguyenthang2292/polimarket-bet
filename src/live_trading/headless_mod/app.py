@@ -17,18 +17,14 @@ from src.live_trading.headless_mod.builders import (
     _build_open_orders_fetcher,
     _resolve_polymarket_l2_auth_address,
 )
-from src.live_trading.headless_mod.commands import (
-    _build_live_command_handlers,
-    _maybe_set_live_bot_commands,
-)
 from src.live_trading.headless_mod.config import (
     _REQUIRED_KEYS,
+    _apply_control_config_runtime_overrides,
     _resolve_fast_scan_enabled,
     _resolve_gemini_key_string,
     _resolve_scan_interval,
     _resolve_take_profit_runtime_config,
     _resolve_telegram_chat_id,
-    _telegram_command_listener_enabled,
     _use_headless_gemini,
     _use_headless_grok,
     _validate_env,
@@ -53,11 +49,30 @@ class _HeadlessSportsOnlyMarketClient:
         return await self._client.fetch_sports_markets()
 
 
+def _build_live_command_handlers(runtime: Any, tp_position_service: Any | None = None) -> dict[str, Any]:
+    """Legacy shim for tests."""
+    from src.live_trading.headless_mod.control import LiveControlServer
+    server = LiveControlServer(runtime, tp_position_service)
+    return server._handlers
+
+
+def _maybe_set_live_bot_commands(notifier: Any, chat_id: int | None) -> None:
+    """Legacy shim (no-op)."""
+    pass
+
+
+def _telegram_command_listener_enabled() -> bool:
+    """Legacy shim."""
+    from src.live_trading.headless_mod.config import _telegram_command_listener_enabled as _impl
+    return _impl()
+
+
 async def main(
     *,
     notifier: TelegramNotifier | None = None,
     validate_env: bool = True,
 ) -> None:
+    _apply_control_config_runtime_overrides()
     deps = HeadlessRuntimeDeps(
         validate_env=_validate_env,
         log_signal=_log_signal,
@@ -71,9 +86,6 @@ async def main(
         drain_bus_loop=_drain_bus_loop,
         resolve_scan_interval=_resolve_scan_interval,
         resolve_telegram_chat_id=_resolve_telegram_chat_id,
-        telegram_command_listener_enabled=_telegram_command_listener_enabled,
-        build_live_command_handlers=_build_live_command_handlers,
-        maybe_set_live_bot_commands=_maybe_set_live_bot_commands,
         use_headless_grok=_use_headless_grok,
         use_headless_gemini=_use_headless_gemini,
         run_fast_scan_controller=_run_fast_scan_controller,

@@ -12,6 +12,7 @@ def build_runtime_bot_commands() -> list[dict[str, str]]:
         {"command": "mode", "description": "Set mode: balanced or aggressive"},
         {"command": "kill", "description": "Close open positions and pause"},
         {"command": "restart", "description": "Restart runtime"},
+        {"command": "live", "description": "Live trading runtime controls"},
         {"command": "agents", "description": "Multi-agent commands"},
         {"command": "ensemble", "description": "Ensemble status and history"},
     ]

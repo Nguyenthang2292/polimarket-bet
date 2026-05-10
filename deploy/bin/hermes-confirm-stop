@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+TOKEN="${1:-}"
+CONFIRM_PATH="/run/hermes-botctl/confirm_stop_hermes.json"
+
+python3 - "$TOKEN" "$CONFIRM_PATH" <<'PY'
+import hmac
+import json
+import os
+import sys
+import time
+
+token = sys.argv[1]
+path = sys.argv[2]
+
+if not token:
+    raise SystemExit("missing confirmation token")
+try:
+    with open(path, "r", encoding="utf-8") as fh:
+        payload = json.load(fh)
+except FileNotFoundError:
+    raise SystemExit("no pending hermes stop confirmation")
+
+try:
+    expires_at = float(payload.get("expires_at", 0))
+except (TypeError, ValueError):
+    expires_at = 0
+
+try:
+    if time.time() > expires_at:
+        raise SystemExit("hermes stop confirmation expired")
+    expected = str(payload.get("token", ""))
+    if not hmac.compare_digest(expected, str(token)):
+        raise SystemExit("invalid confirmation token")
+finally:
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        pass
+PY
+
+/bin/systemctl stop hermes.service
+echo "[OK] hermes stop requested"

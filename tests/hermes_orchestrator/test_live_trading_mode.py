@@ -1,0 +1,98 @@
+from __future__ import annotations
+
+import importlib.util
+from pathlib import Path
+
+from src.hermes_orchestrator.hard_limit_validator import HardLimitValidator
+from src.hermes_orchestrator.live_controller import LiveTradingController
+from src.multi_agent.live_control_client import LiveControlResult
+
+
+def _config() -> dict[str, object]:
+    return {
+        "risk_profile": "balanced",
+        "fast_scan_enabled": True,
+        "tp_pos_enabled": False,
+        "order_max_usdc": 5.0,
+        "max_concurrent_live_orders": 3,
+    }
+
+
+def test_live_trading_validator_accepts_hot_patch_without_restart() -> None:
+    result = HardLimitValidator(
+        _config(),
+        balance_usdc=100.0,
+        target="live_trading",
+    ).validate({"fast_scan_enabled": False, "tp_pos_enabled": True, "order_max_usdc": 2.0})
+
+    assert result.valid
+    assert not result.requires_restart
+
+
+def test_live_trading_validator_rejects_low_balance_order_cap_above_one() -> None:
+    result = HardLimitValidator(
+        _config(),
+        balance_usdc=10.0,
+        target="live_trading",
+    ).validate({"order_max_usdc": 2.0})
+
+    assert not result.valid
+    assert any("order_max_usdc must be <= 1" in item for item in result.violations)
+
+
+def test_live_trading_validator_marks_restart_fields() -> None:
+    result = HardLimitValidator(
+        _config(),
+        balance_usdc=100.0,
+        target="live_trading",
+    ).validate({"risk_profile": "light", "max_concurrent_live_orders": 2})
+
+    assert result.valid
+    assert result.requires_restart
+
+
+def test_live_trading_controller_maps_hot_fields(monkeypatch) -> None:
+    calls: list[tuple[str, list[str] | None]] = []
+
+    def _fake_call(self, *, action, args_list=None, actor=None):  # noqa: ANN001, ANN202
+        _ = self, actor
+        calls.append((action, args_list))
+        return LiveControlResult(ok=True, message="[OK]")
+
+    monkeypatch.setattr("src.multi_agent.live_control_client.LiveControlClient.call", _fake_call)
+
+    result = LiveTradingController().apply_patch(
+        {"fast_scan_enabled": False, "tp_pos_enabled": True, "order_max_usdc": 1.0}
+    )
+
+    assert result.ok
+    assert calls == [
+        ("prefilter", ["off"]),
+        ("take_profit", ["on"]),
+        ("order_cap", ["1.0"]),
+    ]
+
+
+def test_hermes_live_plugin_registers_native_live_command() -> None:
+    plugin_path = Path("src/hermes_plugin/polimarket_live/__init__.py").resolve()
+    spec = importlib.util.spec_from_file_location("polimarket_live_plugin_test", plugin_path)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    registered: dict[str, object] = {}
+
+    class _Context:
+        def register_command(self, name, handler, description="", args_hint=""):  # noqa: ANN001, ANN202
+            registered[name] = {
+                "handler": handler,
+                "description": description,
+                "args_hint": args_hint,
+            }
+
+    module.register(_Context())
+
+    assert "live" in registered
+    help_text = registered["live"]["handler"]("help")  # type: ignore[index,operator]
+    assert "/live status" in help_text

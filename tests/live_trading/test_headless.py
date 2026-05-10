@@ -633,7 +633,7 @@ def test_live_prefilter_command_shows_current_state_when_no_args(monkeypatch: py
 
     assert "Pre-filter (FastScanner)" in reply
     assert "Current: on" in reply
-    assert "Usage: /prefilter on | /prefilter off" in reply
+    assert "Usage: /live prefilter on | /live prefilter off" in reply
 
 
 def test_live_prefilter_command_persists_toggle(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -673,7 +673,7 @@ def test_live_take_profit_command_shows_current_state_when_no_args(monkeypatch: 
 
     assert "Take profit" in reply
     assert "Current: off" in reply
-    assert "Usage: /take_profit on | /take_profit off" in reply
+    assert "Usage: /live take_profit on | /live take_profit off" in reply
 
 
 def test_live_take_profit_command_persists_and_applies_toggle(monkeypatch: pytest.MonkeyPatch) -> None:

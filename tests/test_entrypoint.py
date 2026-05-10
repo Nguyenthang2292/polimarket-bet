@@ -343,11 +343,20 @@ async def test_run_all_initializes_single_router_for_wallet_and_multi_agent(
             return {"status": lambda args: "ok"}
 
     class _FakeController:
-        def __init__(self, orchestrator: object, *, config_path: object | None = None) -> None:
-            _ = (orchestrator, config_path)
+        def __init__(
+            self,
+            orchestrator: object,
+            *,
+            config_path: object | None = None,
+            live_control_client: object | None = None,
+        ) -> None:
+            _ = (orchestrator, config_path, live_control_client)
 
         def get_telegram_handlers(self) -> dict[str, object]:
-            return {"agents": lambda args: "ok"}
+            return {
+                "agents": lambda args: "ok",
+                "live": lambda args: "live-ok",
+            }
 
         def get_callback_handlers(self) -> dict[str, object]:
             return {"ma": lambda data, query: None}
@@ -401,6 +410,7 @@ async def test_run_all_initializes_single_router_for_wallet_and_multi_agent(
     assert captured["orchestrator_start_entered"] is True
     assert captured["orchestrator_start_completed_after_router"] is True
     assert captured["register_commands_calls"] == 2
+    assert "live" in captured["commands_2"]
     assert captured["callback_prefixes"] == {"ma"}
 
 
@@ -527,11 +537,20 @@ async def test_run_all_registers_telegram_chat_commands_when_notifier_supports_i
             return {"status": lambda args: "ok"}
 
     class _FakeController:
-        def __init__(self, orchestrator: object, *, config_path: object | None = None) -> None:
-            _ = (orchestrator, config_path)
+        def __init__(
+            self,
+            orchestrator: object,
+            *,
+            config_path: object | None = None,
+            live_control_client: object | None = None,
+        ) -> None:
+            _ = (orchestrator, config_path, live_control_client)
 
         def get_telegram_handlers(self) -> dict[str, object]:
-            return {"agents": lambda args: "ok"}
+            return {
+                "agents": lambda args: "ok",
+                "live": lambda args: "live-ok",
+            }
 
         def get_callback_handlers(self) -> dict[str, object]:
             return {"ma": lambda data, query: None}
@@ -582,6 +601,7 @@ async def test_run_all_registers_telegram_chat_commands_when_notifier_supports_i
     commands = captured["commands"]
     assert isinstance(commands, list)
     assert any(item["command"] == "help" for item in commands)
+    assert any(item["command"] == "live" for item in commands)
     assert any(item["command"] == "agents" for item in commands)
     assert any(item["command"] == "ensemble" for item in commands)
     assert captured["scope_chat_id"] == 1950162091

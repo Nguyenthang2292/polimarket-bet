@@ -314,6 +314,42 @@ def _resolve_order_cap_from_control_config(default: float) -> tuple[float, bool]
     return default, False
 
 
+def _apply_control_config_runtime_overrides() -> None:
+    from src.config import settings
+
+    payload = _load_control_config_payload()
+    if not isinstance(payload, dict):
+        return
+
+    risk_profile = payload.get("risk_profile")
+    if risk_profile is not None:
+        normalized_profile = str(risk_profile).strip().lower()
+        if normalized_profile in {"light", "balanced", "aggressive"}:
+            settings.risk_profile = normalized_profile  # type: ignore[assignment]
+
+    if "max_concurrent_live_orders" in payload:
+        settings.max_concurrent_live_orders = _normalize_int(
+            payload.get("max_concurrent_live_orders"),
+            default=int(getattr(settings, "max_concurrent_live_orders", 5)),
+            minimum=1,
+            maximum=20,
+        )
+
+    if "order_max_usdc" in payload:
+        settings.order_max_usdc = _normalize_float(
+            payload.get("order_max_usdc"),
+            default=float(getattr(settings, "order_max_usdc", 500.0)),
+            minimum=0.0,
+            maximum=1_000_000.0,
+        )
+
+    if "fast_scan_enabled" in payload:
+        settings.fast_scan_enabled = _coerce_bool(
+            payload.get("fast_scan_enabled"),
+            default=bool(getattr(settings, "fast_scan_enabled", False)),
+        )
+
+
 def _resolve_web_client_headless() -> bool:
     # Browser mode defaults to headed Chrome so EC2/container runs through the
     # Xvfb virtual display path unless explicitly overridden.

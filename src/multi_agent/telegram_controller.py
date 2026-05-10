@@ -8,6 +8,7 @@ from typing import Any, Awaitable, Callable
 
 from .config_updater import ConfigUpdater
 from .keyboard_builder import KeyboardBuilder
+from .live_control_client import LiveControlClient, LiveControlResult
 from .orchestrator import AgentOrchestrator
 
 CommandHandler = Callable[[list[str]], Awaitable[str | dict[str, Any] | None]]
@@ -25,17 +26,20 @@ class MultiAgentTelegramController:
         *,
         config_path: Path | None = None,
         config_updater: ConfigUpdater | None = None,
+        live_control_client: LiveControlClient | None = None,
     ) -> None:
         self._orchestrator = orchestrator
         resolved_path = config_path or Path(
             os.getenv("MULTI_AGENT_CONFIG_PATH", str(Path(__file__).resolve().parents[2] / "control_config.yaml"))
         )
         self._config_updater = config_updater or ConfigUpdater(resolved_path, orchestrator)
+        self._live_control_client = live_control_client or LiveControlClient()
 
     def get_handlers(self) -> dict[str, CommandHandler]:
         return {
             "agents": self._handle_agents,
             "ensemble": self._handle_ensemble,
+            "live": self._handle_live,
         }
 
     def get_telegram_handlers(self) -> dict[str, CommandHandler]:
@@ -94,6 +98,88 @@ class MultiAgentTelegramController:
         if action == "help":
             return self._help_main_payload()
         return f"❌ Unsupported subcommand: `{action}`. Try `/ensemble help`."
+
+    async def _handle_live(self, args: list[str]) -> str:
+        if not args:
+            return self._live_help_text()
+
+        subcommand = str(args[0]).strip().lower()
+        rest = [str(item).strip() for item in args[1:] if str(item).strip()]
+
+        if subcommand == "help":
+            return self._live_help_text()
+
+        if subcommand in {"status", "balance", "scan_now"}:
+            if rest:
+                return f"❌ Usage: `/live {subcommand}`"
+            return await self._call_live(action=subcommand, args_list=[])
+
+        if subcommand == "provider_reset":
+            provider = rest[0].lower() if rest else "all"
+            if len(rest) > 1 or provider not in {"all", "grok", "gemini"}:
+                return "❌ Usage: `/live provider_reset [all|grok|gemini]`"
+            return await self._call_live(action="provider_reset", args_list=[provider])
+
+        if subcommand in {"prefilter", "take_profit"}:
+            if len(rest) > 1:
+                return f"❌ Usage: `/live {subcommand} [on|off]`"
+            if rest and rest[0].lower() not in {"on", "off"}:
+                return f"❌ Usage: `/live {subcommand} [on|off]`"
+            return await self._call_live(action=subcommand, args_list=rest)
+
+        if subcommand == "order_cap":
+            if len(rest) > 1:
+                return "❌ Usage: `/live order_cap [amount]`"
+            if rest:
+                try:
+                    value = float(rest[0])
+                except ValueError:
+                    return "❌ Usage: `/live order_cap [amount]`"
+                if value < 0:
+                    return "❌ Usage: `/live order_cap [amount>=0]`"
+            return await self._call_live(action="order_cap", args_list=rest)
+
+        return "❌ Unknown `/live` subcommand. Try `/live help`."
+
+    async def _call_live(self, *, action: str, args_list: list[str]) -> str:
+        result = await asyncio.to_thread(
+            self._live_control_client.call,
+            action=action,
+            args_list=args_list,
+            actor={"source": "telegram-router", "command": "live"},
+        )
+        return self._format_live_result(result)
+
+    @staticmethod
+    def _format_live_result(result: LiveControlResult) -> str:
+        if result.ok:
+            return result.message
+        if result.error_code == "socket_missing":
+            return (
+                "❌ Live runtime control unavailable (socket missing).\n"
+                "Use `/agents status` and `/ensemble status` for runtime context, or check live service logs."
+            )
+        if result.error_code == "timeout":
+            return "❌ Live runtime control timeout."
+        if result.error_code:
+            return f"❌ {result.message} (`{result.error_code}`)"
+        return f"❌ {result.message}"
+
+    @staticmethod
+    def _live_help_text() -> str:
+        return "\n".join(
+            [
+                "🚀 *Live Commands*",
+                "",
+                "`/live status`",
+                "`/live balance`",
+                "`/live scan_now`",
+                "`/live provider_reset [all|grok|gemini]`",
+                "`/live prefilter [on|off]`",
+                "`/live take_profit [on|off]`",
+                "`/live order_cap [amount]`",
+            ]
+        )
 
     async def _handle_callback(self, data: str, _callback_query: dict) -> str | dict[str, Any] | None:
         parts = [segment for segment in str(data or "").split(":") if segment]

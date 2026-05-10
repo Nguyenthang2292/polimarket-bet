@@ -3,6 +3,33 @@
 Workflow for refreshing the Grok browser session and deploying
 `src/live_trading/headless.py` to the live EC2 host.
 
+## Current Production Control Path
+
+The current production deployment is the Hermes/systemd deployment under
+`/opt/polimarket-bet`, not the legacy Docker-only flow under
+`/home/ec2-user/headless`.
+
+Key invariants:
+
+- Hermes is the only process that polls Telegram `getUpdates`.
+- `live_trading` must not create a `TelegramCommandListener` or register slash
+  commands.
+- Live runtime control is exposed locally through
+  `/run/polimarket/live-trading-control.sock`.
+- Operator commands use Hermes `/live ...` commands, for example `/live status`,
+  `/live scan_now`, `/live provider_reset grok`, `/live prefilter off`,
+  `/live take_profit on`, and `/live order_cap 250`.
+- `/live status` must be a fast Unix-socket status call and must not fetch
+  balance; use `/live balance` for the slower account check.
+- The live-control Unix server runs in a dedicated thread so deep scan work does
+  not starve Hermes control requests.
+- `live_trading` may still send outbound Telegram notifications, but inbound
+  command handling belongs to Hermes.
+
+Use `src/hermes_orchestrator/docs/runbook/2026-05-09-hermes-ec2-deploy-runbook.md`
+for EC2 systemd deploys, EBS resize, full browser/ML dependency install, and
+`btc-auto.service` startup.
+
 ## Automation Shortcuts
 
 Repeated deploy steps are automated in `scripts/agent_runbook_deploy.py`, with
@@ -44,9 +71,12 @@ comma-separated string directly to `GeminiTextClient`.
 ## Prerequisites
 
 - Live EC2 target: `eu-west-1`, instance `i-02b4718158f58e25d`,
-  public IP `108.130.196.143`.
+  current public IP `34.244.51.84` as of 2026-05-09. Fetch the IP dynamically
+  before deploying.
 - SSH user: `ec2-user`.
-- App directory: `/home/ec2-user/headless`.
+- Current systemd app directory: `/opt/polimarket-bet`.
+- Legacy Docker/noVNC app directory, only for old Grok browser-session tooling:
+  `/home/ec2-user/headless`.
 - Live trading must run from the Europe EC2 host. Do not deploy live Polymarket
   order placement to the old Asia EC2 target because order placement is
   geoblocked there.

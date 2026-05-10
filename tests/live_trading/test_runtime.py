@@ -242,6 +242,74 @@ def test_run_cycle_places_order_when_decision_is_enter(monkeypatch) -> None:
     assert any(event.get("scan_state") == "IDLE" for event in live_statuses)
 
 
+def test_live_sizing_uses_quarter_kelly_above_low_balance(monkeypatch) -> None:
+    monkeypatch.setenv("LIVE_TRADING_KELLY_FRACTION", "0.25")
+
+    from src.live_trading.runtime import _live_sizing_profile_and_mode
+
+    profile, sizing_mode = _live_sizing_profile_and_mode(_profile(), 20.0)
+
+    assert sizing_mode == "kelly"
+    assert profile.kelly_fraction == 0.25
+
+
+def test_live_sizing_forces_one_usdc_below_low_balance() -> None:
+    from src.events.schemas import TradeDecisionEvent
+    from src.live_trading.runtime import _apply_live_position_size_policy
+
+    decision = TradeDecisionEvent(
+        market_id="mkt-low",
+        action="ENTER",
+        side="YES",
+        stake_usdc=5.0,
+        profile="aggressive",
+        sizing_mode="percent",
+        reasons=[],
+    )
+
+    adjusted = _apply_live_position_size_policy(decision, 19.99)
+
+    assert adjusted.stake_usdc == 1.0
+    assert adjusted.sizing_mode == "fixed_low_balance"
+    assert any("live_low_balance_fixed_stake" in item for item in adjusted.reasons)
+
+
+def test_run_cycle_applies_low_balance_fixed_stake(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "paper_mode", False)
+    monkeypatch.setattr(settings, "iching_filter_enabled", False)
+
+    from src.live_trading.runtime import LiveTradingRuntime
+
+    trade_executor = MagicMock()
+    trade_executor.execute_enter = AsyncMock(
+        return_value=ExecutionResultEvent(
+            market_id="mkt-low-balance",
+            success=True,
+            order_id="ord-low",
+            order_status="LIVE",
+            fill_price=0.60,
+            fill_size=1.0,
+        )
+    )
+
+    runtime = LiveTradingRuntime(
+        bus=AppEventBus(),
+        dynamo_reader=_FakeDynamoReader(balance=10.0),
+        market_client=_FakeMarketClient([_candidate("mkt-low-balance")]),
+        enrichment_service=_FakeEnrichmentService(signal=_enriched("mkt-low-balance")),
+        trade_executor=trade_executor,
+        quote_resolver=_FakeQuoteResolver(),
+        profile_loader=lambda _name: _profile(),
+        market_limit=5,
+    )
+
+    asyncio.run(runtime.run_cycle())
+
+    decision = trade_executor.execute_enter.call_args.args[0]
+    assert decision.stake_usdc == 1.0
+    assert decision.sizing_mode == "fixed_low_balance"
+
+
 def test_run_cycle_skips_when_signal_fails(monkeypatch) -> None:
     monkeypatch.setattr(settings, "paper_mode", False)
     monkeypatch.setattr(settings, "iching_filter_enabled", False)

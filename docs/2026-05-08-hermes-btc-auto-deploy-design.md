@@ -133,7 +133,7 @@ Use this skill when the operator asks to start, stop, restart, inspect status, o
 
 - `btc_auto` -> `btc-auto.service`
 - `live_trading` -> `live-trading.service`
-- `polimarket_agent` -> `polimarket-agent.service`
+- `multi_agents` -> `polimarket-agent.service`
 - `hermes` -> `hermes.service`
 - `hermes_orchestrator` -> `hermes-orchestrator.service`
 
@@ -176,7 +176,7 @@ from typing import Literal
 BOT_SERVICES: dict[str, str] = {
     "btc_auto": "btc-auto.service",
     "live_trading": "live-trading.service",
-    "polimarket_agent": "polimarket-agent.service",
+    "multi_agents": "polimarket-agent.service",
     "hermes": "hermes.service",
     "hermes_orchestrator": "hermes-orchestrator.service",
 }
@@ -353,14 +353,14 @@ def build_summary() -> str:
         icon = {"active": "🟢", "inactive": "⚫", "failed": "🔴"}.get(state, "⚪")
         lines.append(f"  {icon} {bot_name:<14} {state}")
 
-    lines.append("\nLast hour:")
+    lines.append("\nLast 15 min warnings:")
     for bot_name, service in BOT_SERVICES.items():
         count = _count_errors_last_hour(service)
         icon = "⚠️ " if count > 0 else "✅ "
         suffix = f"{count} warnings" if count > 0 else "0 errors"
         lines.append(f"  {icon} {bot_name:<14} {suffix}")
 
-    lines.append("\nNext summary in 60 min. Use /polymarket-bot-manager status for live check.")
+    lines.append("\nNext summary in 15 min. Use /polymarket-bot-manager status for live check.")
     return "\n".join(lines)
 
 
@@ -510,7 +510,7 @@ Type=simple
 User=ec2-user
 WorkingDirectory=/home/ec2-user/polimarket-bet/src/hermes_skill/polymarket_bot_manager/scripts
 EnvironmentFile=/home/ec2-user/.hermes/.env
-Environment=HERMES_SUMMARY_INTERVAL_MIN=60
+Environment=HERMES_SUMMARY_INTERVAL_MIN=15
 ExecStart=/home/ec2-user/polimarket-bet/.venv/bin/python log_summary.py --run
 Restart=on-failure
 RestartSec=10
@@ -641,7 +641,7 @@ Nội dung `~/.hermes/.env` của Hermes:
 ```bash
 TELEGRAM_BOT_TOKEN=<token mới từ @BotFather>
 TELEGRAM_ALLOWED_USERS=<telegram_user_id_operator>
-HERMES_SUMMARY_INTERVAL_MIN=60
+HERMES_SUMMARY_INTERVAL_MIN=15
 ```
 
 Có thể dùng wizard thay cho cấu hình tay:
@@ -755,7 +755,7 @@ polimarket-bet/
 | Hermes role | Telegram control surface + external skill | Dùng Hermes Gateway đúng extension point hiện tại |
 | Control mechanism | systemd via subprocess | Cùng EC2, đơn giản, không cần SQS infrastructure mới |
 | Stop behavior | Hard stop (SIGTERM) | Operator chọn, đủ cho use-case hiện tại |
-| Bot scope | btc_auto, live_trading, polimarket_agent, hermes, hermes_orchestrator | Bao gồm runtime Phần 2 và self-management |
+| Bot scope | btc_auto, live_trading, multi_agents, hermes, hermes_orchestrator | Bao gồm runtime Phần 2 và self-management |
 | Log monitoring | Error alert realtime + 60min summary | Cả hai luồng độc lập |
 | Hermes installation | Clone repo + `SKILL.md` external skill | Không dùng `skill.yaml`/`command_map` giả định |
 | Telegram token | Riêng cho Hermes | Tách biệt với live_trading notifier tránh conflict |

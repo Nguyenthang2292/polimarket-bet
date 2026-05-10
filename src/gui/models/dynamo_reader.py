@@ -89,6 +89,70 @@ class DynamoReader:
         except Exception:
             return None
 
+    def get_multi_agent_performance(self, *, since_hours: int = 24) -> dict[str, Any]:
+        """Return multi-agent performance snapshot for orchestrator usage.
+
+        Expected payload keys:
+        - agent_win_rates: dict[str, float]
+        - agent_pnl_usdc: dict[str, float]
+        - agent_trade_counts: dict[str, int]
+        - ensemble_drawdown_pct: float
+        - consecutive_losses: int
+        """
+
+        if since_hours <= 0:
+            raise RuntimeError("since_hours must be positive")
+
+        try:
+            response = self._table("multi_agent_performance").scan()
+            items = response.get("Items", [])
+        except Exception as exc:
+            raise RuntimeError("failed to read multi_agent_performance table") from exc
+
+        if not items:
+            raise RuntimeError("multi_agent_performance table is empty")
+
+        latest_item = max(
+            items,
+            key=lambda item: str(item.get("updated_at") or item.get("timestamp") or ""),
+        )
+        if not isinstance(latest_item, dict):
+            raise RuntimeError("invalid multi_agent_performance item")
+
+        payload: dict[str, Any]
+        nested_payload = latest_item.get("payload")
+        if isinstance(nested_payload, dict):
+            payload = nested_payload
+        else:
+            payload = latest_item
+
+        agent_win_rates = self._parse_metric_map(payload.get("agent_win_rates"), float)
+        agent_pnl_usdc = self._parse_metric_map(payload.get("agent_pnl_usdc"), float)
+        agent_trade_counts = self._parse_metric_map(payload.get("agent_trade_counts"), int)
+
+        if not agent_win_rates:
+            raise RuntimeError("agent_win_rates is missing or empty")
+        if not agent_trade_counts:
+            raise RuntimeError("agent_trade_counts is missing or empty")
+
+        try:
+            ensemble_drawdown_pct = float(payload.get("ensemble_drawdown_pct"))
+        except (TypeError, ValueError) as exc:
+            raise RuntimeError("ensemble_drawdown_pct is missing/invalid") from exc
+
+        try:
+            consecutive_losses = int(payload.get("consecutive_losses"))
+        except (TypeError, ValueError) as exc:
+            raise RuntimeError("consecutive_losses is missing/invalid") from exc
+
+        return {
+            "agent_win_rates": agent_win_rates,
+            "agent_pnl_usdc": agent_pnl_usdc,
+            "agent_trade_counts": agent_trade_counts,
+            "ensemble_drawdown_pct": ensemble_drawdown_pct,
+            "consecutive_losses": consecutive_losses,
+        }
+
     def get_account_balance_allowance(self) -> dict[str, Any] | None:
         if not self._has_polymarket_credentials():
             logger.warning(
@@ -391,3 +455,15 @@ class DynamoReader:
             return float(value)
         except (TypeError, ValueError):
             return None
+
+    @staticmethod
+    def _parse_metric_map(raw: Any, cast_fn: Any) -> dict[str, Any]:
+        if not isinstance(raw, dict):
+            return {}
+        parsed: dict[str, Any] = {}
+        for key, value in raw.items():
+            try:
+                parsed[str(key)] = cast_fn(value)
+            except (TypeError, ValueError):
+                continue
+        return parsed

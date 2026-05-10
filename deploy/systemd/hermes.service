@@ -1,0 +1,24 @@
+[Unit]
+Description=Hermes Orchestrator Bot
+After=network.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=hermes
+WorkingDirectory=/home/hermes/hermes-agent
+Environment=HOME=/home/hermes
+Environment=HERMES_HOME=/home/hermes/.hermes
+Environment=POLIMARKET_APP_DIR=/opt/polimarket-bet
+Environment=POLIMARKET_APP_PYTHON=/opt/polimarket-bet/.venv/bin/python
+Environment=CONTROL_CONFIG_PATH=/opt/polimarket-bet/control_config.yaml
+Environment=LIVE_TRADING_CONTROL_SOCKET_PATH=/run/polimarket/live-trading-control.sock
+EnvironmentFile=/home/hermes/.hermes/.env
+ExecStart=/home/hermes/hermes-agent/.venv/bin/hermes gateway run
+Restart=on-failure
+RestartSec=10
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

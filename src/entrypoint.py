@@ -19,6 +19,7 @@ async def _run_all() -> None:
     from src.multi_agent import AgentOrchestrator, MultiAgentConfig
     from src.multi_agent.gemini_client import GeminiAgentClient
     import src.multi_agent.headless as multi_headless
+    from src.multi_agent.live_control_client import LiveControlClient
     from src.multi_agent.telegram_controller import MultiAgentTelegramController
     from src.notifications.telegram_commands import build_runtime_bot_commands
     from src.notifications.telegram_router import TelegramCommandRouter
@@ -149,9 +150,16 @@ async def _run_all() -> None:
             notifier=wallet_notifier,
         )
         router.register_commands(wallet_runtime.get_telegram_handlers())
+        live_control_client = LiveControlClient(
+            socket_path=str(
+                os.getenv("LIVE_TRADING_CONTROL_SOCKET_PATH", "/run/polimarket/live-trading-control.sock")
+            ).strip(),
+            timeout_sec=float(os.getenv("LIVE_TRADING_CONTROL_TIMEOUT_SEC", "5.0")),
+        )
         ma_controller = MultiAgentTelegramController(
             orchestrator,
             config_path=multi_config_path,
+            live_control_client=live_control_client,
         )
         router.register_commands(ma_controller.get_telegram_handlers())
         router.register_callbacks(ma_controller.get_callback_handlers())

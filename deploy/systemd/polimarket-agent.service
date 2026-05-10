@@ -1,0 +1,22 @@
+[Unit]
+Description=Polimarket Multi-Agent + Wallet Copy Runtime
+After=network.target
+
+[Service]
+Type=simple
+User=polimarket
+WorkingDirectory=/opt/polimarket-bet
+EnvironmentFile=/opt/polimarket-bet/.env
+Environment=RUN_MODE=all
+Environment=TELEGRAM_COMMAND_ROUTER_ENABLED=false
+Environment=TELEGRAM_COMMAND_LISTENER_ENABLED=false
+Environment=TELEGRAM_BOT_TOKEN=
+Environment=MULTI_AGENT_STATUS_SNAPSHOT_PATH=/opt/polimarket-bet/runtime/multi_agent_status.json
+ExecStart=/usr/bin/env RUN_MODE=all TELEGRAM_COMMAND_ROUTER_ENABLED=false TELEGRAM_COMMAND_LISTENER_ENABLED=false TELEGRAM_BOT_TOKEN= MULTI_AGENT_STATUS_SNAPSHOT_PATH=/opt/polimarket-bet/runtime/multi_agent_status.json /opt/polimarket-bet/.venv/bin/python -m src.entrypoint
+Restart=on-failure
+RestartSec=20
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,246 @@
+from __future__ import annotations
+
+import asyncio
+import os
+from dataclasses import dataclass, field
+from decimal import Decimal
+from typing import Any, cast
+
+import httpx
+
+from src.db.engine import get_table
+
+
+@dataclass
+class PerformanceSnapshot:
+    """Internal metrics read from DynamoDB or runtime storage."""
+
+    agent_win_rates: dict[str, float]
+    agent_pnl_usdc: dict[str, float]
+    agent_trade_counts: dict[str, int]
+    ensemble_drawdown_pct: float
+    consecutive_losses: int
+    open_positions_count: int
+    balance_usdc: float | None
+    runtime_status: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class MarketContext:
+    """External market data for orchestration context."""
+
+    btc_price_usd: float
+    btc_24h_change_pct: float
+    fear_greed_index: int
+    fear_greed_label: str
+    btc_funding_rate: float
+    btc_realized_vol_24h: float
+
+
+def build_dynamo_reader_from_env() -> Any:
+    from src.gui.models.dynamo_reader import DynamoReader
+
+    table_prefix = os.getenv("DYNAMODB_TABLE_PREFIX", "").strip()
+    if not table_prefix:
+        raise ValueError("DYNAMODB_TABLE_PREFIX is required")
+    return DynamoReader(
+        table_prefix=table_prefix,
+        region=os.getenv("AWS_REGION", "ap-southeast-1"),
+        polymarket_host=os.getenv("POLYMARKET_HOST", "https://clob.polymarket.com"),
+        polymarket_api_key=os.getenv("POLYMARKET_API_KEY", ""),
+        polymarket_api_secret=os.getenv("POLYMARKET_API_SECRET", ""),
+        polymarket_api_passphrase=os.getenv("POLYMARKET_API_PASSPHRASE", ""),
+        polymarket_funder_address=os.getenv("POLYMARKET_FUNDER_ADDRESS", ""),
+        polymarket_private_key=os.getenv("POLYMARKET_PRIVATE_KEY", ""),
+        polymarket_signature_type=int(os.getenv("POLYMARKET_SIGNATURE_TYPE", "2")),
+        polygon_rpc_url=os.getenv("POLYGON_RPC_URL", ""),
+    )
+
+
+class DataCollector:
+    FEAR_GREED_URL = "https://api.alternative.me/fng/?limit=1"
+    BTC_PRICE_URL = (
+        "https://api.coingecko.com/api/v3/simple/price"
+        "?ids=bitcoin&vs_currencies=usd&include_24hr_change=true"
+    )
+
+    def __init__(self, dynamo_reader: Any, *, target: str = "multi_agent") -> None:
+        if dynamo_reader is None:
+            raise ValueError("dynamo_reader is required; do not run with fake performance data")
+        self._dynamo = dynamo_reader
+        self._target = target
+
+    async def collect(self) -> tuple[PerformanceSnapshot, MarketContext]:
+        if self._target == "btc_auto":
+            perf = await self._collect_btc_auto_performance()
+        elif self._target == "live_trading":
+            perf = await self._collect_live_trading_performance()
+        else:
+            perf = await self._collect_performance()
+        ctx = await self._collect_market_context()
+        return perf, ctx
+
+    async def _collect_balance_usdc(self) -> float | None:
+        if not hasattr(self._dynamo, "get_account_balance_allowance"):
+            raise RuntimeError("DynamoReader.get_account_balance_allowance() is required")
+
+        balance_payload = await asyncio.to_thread(self._dynamo.get_account_balance_allowance)
+        if not isinstance(balance_payload, dict) or balance_payload.get("account_balance") is None:
+            return None
+        return float(cast(dict[str, Any], balance_payload)["account_balance"])
+
+    async def _collect_open_positions_count(self) -> int:
+        if not hasattr(self._dynamo, "get_open_positions"):
+            return 0
+        open_positions = await asyncio.to_thread(self._dynamo.get_open_positions)
+        return len(open_positions or []) if isinstance(open_positions, list) else 0
+
+    async def _collect_performance(self) -> PerformanceSnapshot:
+        if not hasattr(self._dynamo, "get_multi_agent_performance"):
+            raise RuntimeError("DynamoReader.get_multi_agent_performance(since_hours=24) is required")
+        if not hasattr(self._dynamo, "get_open_positions"):
+            raise RuntimeError("DynamoReader.get_open_positions() is required")
+
+        metrics = await asyncio.to_thread(self._dynamo.get_multi_agent_performance, since_hours=24)
+        if not isinstance(metrics, dict):
+            raise RuntimeError("DynamoReader.get_multi_agent_performance() must return a mapping")
+
+        balance_usdc = await self._collect_balance_usdc()
+        open_count = await self._collect_open_positions_count()
+
+        agent_win_rates_raw = metrics.get("agent_win_rates") or {}
+        agent_pnl_raw = metrics.get("agent_pnl_usdc") or {}
+        agent_trade_counts_raw = metrics.get("agent_trade_counts") or {}
+
+        if not isinstance(agent_win_rates_raw, dict):
+            raise RuntimeError("metrics.agent_win_rates must be a mapping")
+        if not isinstance(agent_pnl_raw, dict):
+            raise RuntimeError("metrics.agent_pnl_usdc must be a mapping")
+        if not isinstance(agent_trade_counts_raw, dict):
+            raise RuntimeError("metrics.agent_trade_counts must be a mapping")
+
+        return PerformanceSnapshot(
+            agent_win_rates={str(k): float(v) for k, v in agent_win_rates_raw.items()},
+            agent_pnl_usdc={str(k): float(v) for k, v in agent_pnl_raw.items()},
+            agent_trade_counts={str(k): int(v) for k, v in agent_trade_counts_raw.items()},
+            ensemble_drawdown_pct=float(metrics.get("ensemble_drawdown_pct", 0.0)),
+            consecutive_losses=int(metrics.get("consecutive_losses", 0)),
+            open_positions_count=open_count,
+            balance_usdc=balance_usdc,
+        )
+
+    async def _collect_btc_auto_performance(self) -> PerformanceSnapshot:
+        balance_usdc = await self._collect_balance_usdc()
+
+        session = await asyncio.to_thread(self._read_latest_btc_session)
+        wins = int(_plain_number(session.get("trades_won"), 0))
+        losses = int(_plain_number(session.get("trades_lost"), 0))
+        trade_count = max(wins + losses, 0)
+        win_rate = float(wins / trade_count) if trade_count > 0 else 0.0
+        pnl_pct = float(_plain_number(session.get("pnl_pct"), 0.0))
+        initial = float(_plain_number(session.get("capital_initial"), 0.0))
+        current = float(_plain_number(session.get("capital_current"), initial))
+        active_position = session.get("active_position")
+
+        stopped_reason = str(session.get("stopped_reason") or "").upper()
+        consecutive_losses = 1 if stopped_reason == "SL_HIT" else 0
+
+        return PerformanceSnapshot(
+            agent_win_rates={"btc_auto": win_rate},
+            agent_pnl_usdc={"btc_auto": current - initial},
+            agent_trade_counts={"btc_auto": trade_count},
+            ensemble_drawdown_pct=max(0.0, -pnl_pct),
+            consecutive_losses=consecutive_losses,
+            open_positions_count=1 if isinstance(active_position, dict) else 0,
+            balance_usdc=balance_usdc,
+        )
+
+    async def _collect_live_trading_performance(self) -> PerformanceSnapshot:
+        from src.hermes_orchestrator.live_controller import LiveTradingController
+
+        balance_usdc = await self._collect_balance_usdc()
+        open_count = await self._collect_open_positions_count()
+
+        status = await asyncio.to_thread(LiveTradingController().status)
+        runtime_status = {
+            "ok": status.ok,
+            "message": status.message,
+            "error_code": status.error_code,
+            "data": status.data or {},
+        }
+
+        return PerformanceSnapshot(
+            agent_win_rates={"live_trading": 0.0},
+            agent_pnl_usdc={"live_trading": 0.0},
+            agent_trade_counts={"live_trading": 0},
+            ensemble_drawdown_pct=0.0,
+            consecutive_losses=0,
+            open_positions_count=open_count,
+            balance_usdc=balance_usdc,
+            runtime_status=runtime_status,
+        )
+
+    def _read_latest_btc_session(self) -> dict[str, Any]:
+        table_prefix = os.getenv("DYNAMODB_TABLE_PREFIX", "polymarket-bot")
+        try:
+            table = get_table("btc_auto_sessions", prefix=table_prefix)
+            pointer = table.get_item(Key={"pk": "BTC_SESSION_LATEST", "sk": "META"}).get("Item")
+            if not isinstance(pointer, dict):
+                return {}
+            session_id = str(_plain_value(pointer).get("session_id") or "")
+            if not session_id:
+                return {}
+            item = table.get_item(Key={"pk": f"BTC_SESSION#{session_id}", "sk": "META"}).get("Item")
+            if not isinstance(item, dict):
+                return {}
+            return cast(dict[str, Any], _plain_value(item))
+        except Exception:
+            return {}
+
+    async def _collect_market_context(self) -> MarketContext:
+        try:
+            async with httpx.AsyncClient(timeout=10) as client:
+                fg = await client.get(self.FEAR_GREED_URL)
+                btc = await client.get(self.BTC_PRICE_URL)
+                fg.raise_for_status()
+                btc.raise_for_status()
+            fg_data = fg.json()["data"][0]
+            btc_data = btc.json()["bitcoin"]
+        except Exception:
+            return MarketContext(
+                btc_price_usd=0.0,
+                btc_24h_change_pct=0.0,
+                fear_greed_index=50,
+                fear_greed_label="Neutral",
+                btc_funding_rate=0.0,
+                btc_realized_vol_24h=0.0,
+            )
+
+        return MarketContext(
+            btc_price_usd=float(btc_data["usd"]),
+            btc_24h_change_pct=float(btc_data["usd_24h_change"]),
+            fear_greed_index=int(fg_data["value"]),
+            fear_greed_label=str(fg_data["value_classification"]),
+            btc_funding_rate=0.0,
+            btc_realized_vol_24h=0.0,
+        )
+
+
+def _plain_number(value: Any, default: float) -> float:
+    if isinstance(value, Decimal):
+        return float(value)
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return float(default)
+
+
+def _plain_value(value: Any) -> Any:
+    if isinstance(value, Decimal):
+        return float(value)
+    if isinstance(value, dict):
+        mapping = cast(dict[Any, Any], value)
+        return {str(key): _plain_value(item) for key, item in mapping.items()}
+    if isinstance(value, list):
+        return [_plain_value(item) for item in value]
+    return value

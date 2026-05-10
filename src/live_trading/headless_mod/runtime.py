@@ -26,7 +26,8 @@ class HeadlessRuntimeContext:
     drain_task: asyncio.Task[None] | None = None
     bridge: Any | None = None
     summary_task: asyncio.Task[None] | None = None
-    command_task: asyncio.Task[None] | None = None
+    control_server_stop: Callable[[], None] | None = None
+    control_server_thread: threading.Thread | None = None
     fast_scan_control_task: asyncio.Task[None] | None = None
     order_cap_control_task: asyncio.Task[None] | None = None
     runtime: Any | None = None
@@ -48,9 +49,6 @@ class HeadlessRuntimeDeps:
     drain_bus_loop: Callable[[AppEventBus, asyncio.Event], Any]
     resolve_scan_interval: Callable[[], float]
     resolve_telegram_chat_id: Callable[[], int | None]
-    telegram_command_listener_enabled: Callable[[], bool]
-    build_live_command_handlers: Callable[[Any, Any | None], dict[str, Any]]
-    maybe_set_live_bot_commands: Callable[[Any, int | None], None]
     use_headless_grok: Callable[[], bool]
     use_headless_gemini: Callable[[], bool]
     run_fast_scan_controller: Callable[..., Any]
@@ -148,28 +146,44 @@ async def run_headless_main(
             bridge.install_log_handler()
             context.bridge = bridge
             context.summary_task = asyncio.create_task(bridge.run_summary_loop(context.stop_event))
-            bot_token = str(os.getenv("TELEGRAM_BOT_TOKEN") or "").strip()
-            chat_id = deps.resolve_telegram_chat_id()
-            if bot_token and chat_id is not None and deps.telegram_command_listener_enabled():
-                from src.notifications.telegram_command_listener import TelegramCommandListener
 
-                deps.maybe_set_live_bot_commands(notifier, chat_id)
-                listener = TelegramCommandListener(
-                    bot_token=bot_token,
-                    authorized_chat_id=chat_id,
-                    notifier=notifier,
-                    command_handlers=deps.build_live_command_handlers(
-                        context.runtime,
-                        context.tp_position_service,
-                    ),
-                )
-                context.command_task = asyncio.create_task(
-                    listener.run(context.stop_event),
-                    name="live-telegram-commands",
-                )
-                logger.info("live_headless_command_listener_started")
-            elif bot_token and chat_id is not None:
-                logger.info("live_headless_command_listener_disabled", reason="env_toggle")
+        # Always start LiveControlServer even if notifier is disabled,
+        # as it's the new standard for runtime control via Hermes.
+        from src.live_trading.headless_mod.control import LiveControlServer
+        control_server = LiveControlServer(
+            runtime=context.runtime,
+            tp_position_service=context.tp_position_service,
+        )
+        control_ready = threading.Event()
+        control_state: dict[str, Any] = {}
+
+        def _run_control_server_thread() -> None:
+            loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(loop)
+            server_stop_event = asyncio.Event()
+
+            def _stop_control_server() -> None:
+                if not loop.is_closed():
+                    loop.call_soon_threadsafe(server_stop_event.set)
+
+            control_state["stop"] = _stop_control_server
+            control_ready.set()
+            try:
+                loop.run_until_complete(control_server.run(server_stop_event))
+            except Exception:
+                logger.exception("live_control_server.thread_failed")
+            finally:
+                loop.close()
+
+        context.control_server_thread = threading.Thread(
+            target=_run_control_server_thread,
+            name="live-control-server",
+            daemon=True,
+        )
+        context.control_server_thread.start()
+        if not control_ready.wait(timeout=5.0):
+            logger.warning("live_control_server.thread_start_timeout")
+        context.control_server_stop = control_state.get("stop")
 
         logger.info(
             "live_headless_starting",
@@ -248,8 +262,10 @@ async def run_headless_main(
             context.stop_event.set()
         if context.summary_task is not None:
             await context.summary_task
-        if context.command_task is not None:
-            await context.command_task
+        if context.control_server_stop is not None:
+            context.control_server_stop()
+        if context.control_server_thread is not None:
+            await asyncio.to_thread(context.control_server_thread.join, 10.0)
         if context.drain_task is not None:
             await context.drain_task
         if context.fast_scan_control_task is not None:

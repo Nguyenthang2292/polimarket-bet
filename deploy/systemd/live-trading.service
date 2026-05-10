@@ -1,0 +1,23 @@
+[Unit]
+Description=Live Trading Headless Bot
+After=network.target
+
+[Service]
+Type=simple
+User=polimarket
+SupplementaryGroups=hermes
+WorkingDirectory=/opt/polimarket-bet
+RuntimeDirectory=polimarket
+RuntimeDirectoryMode=2770
+EnvironmentFile=/opt/polimarket-bet/.env
+Environment=TELEGRAM_COMMAND_LISTENER_ENABLED=false
+Environment=CONTROL_CONFIG_PATH=/opt/polimarket-bet/control_config.yaml
+Environment=LIVE_TRADING_CONTROL_SOCKET_PATH=/run/polimarket/live-trading-control.sock
+ExecStart=/opt/polimarket-bet/.venv/bin/live-headless
+Restart=on-failure
+RestartSec=15
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

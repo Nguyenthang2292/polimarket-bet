@@ -4,6 +4,7 @@ import importlib
 import sys
 
 from src.live_trading.headless_mod.config import (  # noqa: F401
+	_apply_control_config_runtime_overrides,
 	_coerce_bool,
 	_float_env,
 	_gemini_api_fallback_enabled,

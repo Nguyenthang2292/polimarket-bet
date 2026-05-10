@@ -1,0 +1,4 @@
+name: polimarket-live
+version: "0.1.0"
+description: Native Hermes /live command for Polimarket live trading control.
+kind: standalone

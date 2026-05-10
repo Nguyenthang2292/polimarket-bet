@@ -1,0 +1,19 @@
+[Unit]
+Description=Hermes Bot Journal Monitor
+After=network.target
+
+[Service]
+Type=simple
+User=hermes
+SupplementaryGroups=systemd-journal
+WorkingDirectory=/opt/polimarket-bet/src/hermes_skill/polymarket_bot_manager/scripts
+EnvironmentFile=/home/hermes/.hermes/.env
+Environment=HERMES_SUMMARY_INTERVAL_MIN=15
+ExecStart=/opt/polimarket-bet/.venv/bin/python log_summary.py --run
+Restart=on-failure
+RestartSec=10
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

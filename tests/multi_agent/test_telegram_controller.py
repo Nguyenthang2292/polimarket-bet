@@ -129,6 +129,25 @@ class _StubOrchestrator:
         return self._config.agents.get(name)
 
 
+class _StubLiveControlClient:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, list[str], dict[str, object]]] = []
+        self._next = {"ok": True, "message": "live-ok", "error_code": None}
+
+    def set_next(self, *, ok: bool, message: str, error_code: str | None = None) -> None:
+        self._next = {"ok": ok, "message": message, "error_code": error_code}
+
+    def call(
+        self,
+        *,
+        action: str,
+        args_list: list[str] | None = None,
+        actor: dict[str, object] | None = None,
+    ) -> object:
+        self.calls.append((action, list(args_list or []), dict(actor or {})))
+        return type("Result", (), self._next)()
+
+
 @pytest.mark.asyncio
 async def test_usage_validation_for_pause_command() -> None:
     controller = MultiAgentTelegramController(
@@ -287,3 +306,56 @@ async def test_ensemble_history_command_formats_and_validates_limit() -> None:
     assert isinstance(bad, str) and "Usage" in bad
     assert isinstance(ok, str) and "Ensemble History" in ok
     assert 7 in orchestrator.consensus_requests
+
+
+@pytest.mark.asyncio
+async def test_live_command_routes_to_live_control_client() -> None:
+    live_client = _StubLiveControlClient()
+    controller = MultiAgentTelegramController(
+        _StubOrchestrator(),
+        config_updater=_StubConfigUpdater(),
+        live_control_client=live_client,  # type: ignore[arg-type]
+    )
+
+    reply = await controller._handle_live(["provider_reset", "grok"])
+
+    assert reply == "live-ok"
+    assert live_client.calls[-1][0] == "provider_reset"
+    assert live_client.calls[-1][1] == ["grok"]
+    assert live_client.calls[-1][2]["source"] == "telegram-router"
+
+
+@pytest.mark.asyncio
+async def test_live_command_validates_arguments() -> None:
+    controller = MultiAgentTelegramController(
+        _StubOrchestrator(),
+        config_updater=_StubConfigUpdater(),
+        live_control_client=_StubLiveControlClient(),  # type: ignore[arg-type]
+    )
+
+    bad_provider = await controller._handle_live(["provider_reset", "invalid"])
+    bad_order_cap = await controller._handle_live(["order_cap", "-1"])
+    unknown = await controller._handle_live(["unknown"])
+
+    assert "Usage" in bad_provider
+    assert "Usage" in bad_order_cap
+    assert "Unknown" in unknown
+
+
+@pytest.mark.asyncio
+async def test_live_command_maps_socket_missing_error() -> None:
+    live_client = _StubLiveControlClient()
+    live_client.set_next(
+        ok=False,
+        message="Live runtime control unavailable (socket missing).",
+        error_code="socket_missing",
+    )
+    controller = MultiAgentTelegramController(
+        _StubOrchestrator(),
+        config_updater=_StubConfigUpdater(),
+        live_control_client=live_client,  # type: ignore[arg-type]
+    )
+
+    reply = await controller._handle_live(["status"])
+
+    assert "socket missing" in reply.lower()
