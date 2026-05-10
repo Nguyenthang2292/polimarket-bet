@@ -369,6 +369,7 @@ class HardLimitValidator:
                 violations=violations,
                 requires_restart=any(
                     path in {"risk_profile", "max_concurrent_live_orders"}
+                    or path in {"live_trade.risk_profile", "live_trade.max_concurrent_live_orders"}
                     for path, _ in self._flatten(patch)
                 ),
             )
@@ -436,7 +437,10 @@ class HardLimitValidator:
         if self._target == "btc_auto":
             return self._is_allowed_btc_auto(path)
         if self._target == "live_trading":
-            return path in LIVE_TRADING_FIELDS
+            if path in LIVE_TRADING_FIELDS:
+                return True
+            parts = path.split(".")
+            return len(parts) == 2 and parts[0] == "live_trade" and parts[1] in LIVE_TRADING_FIELDS
         parts = path.split(".")
         if path in ROOT_FIELDS:
             return True
@@ -472,7 +476,12 @@ class HardLimitValidator:
         if self._target == "btc_auto":
             return path.startswith("btc_auto.")
         if self._target == "live_trading":
-            return path in {"risk_profile", "max_concurrent_live_orders"}
+            return path in {
+                "risk_profile",
+                "max_concurrent_live_orders",
+                "live_trade.risk_profile",
+                "live_trade.max_concurrent_live_orders",
+            }
         parts = path.split(".")
         if len(parts) == 4 and parts[:2] == ["multi_agent", "agents"]:
             return parts[3] in {"enabled", "interval_seconds"}
@@ -500,18 +509,18 @@ class HardLimitValidator:
                 violations.append(f"{path}={value} out of range [0.01, 0.20]")
             elif path == "wallet_copy.sizing.max_single_bet_usdc" and float(value) < 1.0:
                 violations.append(f"{path}={value} must be >= 1")
-            elif path == "risk_profile" and str(value).strip().lower() not in {
+            elif path in {"risk_profile", "live_trade.risk_profile"} and str(value).strip().lower() not in {
                 "light",
                 "balanced",
                 "aggressive",
                 "conservative",
             }:
                 violations.append(f"{path}={value} is invalid")
-            elif path == "fast_scan_enabled" and not isinstance(value, bool):
+            elif path in {"fast_scan_enabled", "live_trade.fast_scan_enabled"} and not isinstance(value, bool):
                 violations.append(f"{path} must be boolean")
-            elif path == "tp_pos_enabled" and not isinstance(value, bool):
+            elif path in {"tp_pos_enabled", "live_trade.tp_pos_enabled"} and not isinstance(value, bool):
                 violations.append(f"{path} must be boolean")
-            elif path == "max_concurrent_live_orders":
+            elif path in {"max_concurrent_live_orders", "live_trade.max_concurrent_live_orders"}:
                 value_i = int(value)
                 if value_i != float(value) or not (1 <= value_i <= 20):
                     violations.append(f"{path}={value} out of range [1, 20]")
@@ -522,11 +531,17 @@ class HardLimitValidator:
         if not patch:
             return
 
+        live_patch = self._nested_get(patch, "live_trade")
+        if not isinstance(live_patch, dict):
+            live_patch = {}
+
         new_order_max = self._nested_get(patch, "order_max_usdc")
+        if new_order_max is None:
+            new_order_max = live_patch.get("order_max_usdc")
         if new_order_max is not None:
             try:
                 new_order_max_f = float(new_order_max)
-                current = float(self._config.get("order_max_usdc", self._max_order_usdc))
+                current = float(self._live_config_value("order_max_usdc", self._max_order_usdc))
             except (TypeError, ValueError):
                 violations.append(f"order_max_usdc has invalid value: {new_order_max!r}")
             else:
@@ -540,10 +555,12 @@ class HardLimitValidator:
                     )
 
         new_max_live = self._nested_get(patch, "max_concurrent_live_orders")
+        if new_max_live is None:
+            new_max_live = live_patch.get("max_concurrent_live_orders")
         if new_max_live is not None:
             try:
                 new_max_live_i = int(new_max_live)
-                current = int(self._config.get("max_concurrent_live_orders", new_max_live_i))
+                current = int(self._live_config_value("max_concurrent_live_orders", new_max_live_i))
             except (TypeError, ValueError):
                 violations.append(f"max_concurrent_live_orders has invalid value: {new_max_live!r}")
             else:
@@ -554,10 +571,18 @@ class HardLimitValidator:
                     )
 
         risk_profile = self._nested_get(patch, "risk_profile")
+        if risk_profile is None:
+            risk_profile = live_patch.get("risk_profile")
         if risk_profile is not None:
             normalized = str(risk_profile).strip().lower()
             if normalized not in {"light", "balanced", "aggressive", "conservative"}:
                 violations.append(f"risk_profile={risk_profile} is invalid")
+
+    def _live_config_value(self, key: str, default: Any) -> Any:
+        live_config = self._config.get("live_trade")
+        if isinstance(live_config, dict) and key in live_config:
+            return live_config.get(key)
+        return self._config.get(key, default)
 
     def _validate_btc_auto_value(self, path: str, value: Any, violations: list[str]) -> None:
         if path in BTC_AUTO_BOOL_FIELDS or path.endswith(BTC_AUTO_BOOL_SUFFIXES):

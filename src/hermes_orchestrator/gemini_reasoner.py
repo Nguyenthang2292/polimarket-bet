@@ -533,12 +533,15 @@ Only include fields that need to change.
 """
 
     def _build_live_trading_prompt(self, perf: Any, ctx: Any, current_config: dict[str, Any]) -> str:
+        live_config = current_config.get("live_trade")
+        if not isinstance(live_config, dict):
+            live_config = {}
         relevant_config = {
-            key: current_config.get(key)
+            key: live_config.get(key, current_config.get(key))
             for key in sorted(LIVE_TRADING_ALLOWED_PATCH_FIELDS)
-            if key in current_config
+            if key in live_config or key in current_config
         }
-        current_order_max = current_config.get("order_max_usdc")
+        current_order_max = live_config.get("order_max_usdc", current_config.get("order_max_usdc"))
         return f"""
 ## Current Live Trading Runtime
 Runtime status: {json.dumps(getattr(perf, "runtime_status", {}), indent=2)}

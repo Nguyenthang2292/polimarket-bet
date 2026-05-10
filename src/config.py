@@ -156,6 +156,36 @@ class Settings(BaseSettings):
     hedge_source_timeout_seconds: float = 120.0
     hedge_judge_timeout_seconds: float = 60.0
 
+    # Information Gate
+    information_gate_enabled: bool = False
+    information_min_kl_bits: float = 0.05
+    information_max_kl_bits: float = 0.30
+    information_min_entropy_bits: float = 0.20
+    information_max_entropy_bits: float = 0.98
+    information_require_ev_positive: bool = True
+    information_prob_clip_min: float = 0.01
+    information_prob_clip_max: float = 0.99
+
+    # Information Ledger
+    information_ledger_enabled: bool = False
+    information_ledger_path: str = "runtime/information_trade_ledger.sqlite3"
+    information_settlement_reconcile_interval_sec: int = 300
+    information_settlement_max_records_per_cycle: int = 100
+
+    # Position Thesis Revalidation
+    position_revalidation_enabled: bool = False
+    position_revalidation_min_age_sec: int = 1800
+    position_revalidation_scan_interval_sec: int = 60
+    position_revalidation_max_per_cycle: int = 5
+    position_revalidation_enrichment_cooldown_sec: int = 900
+    position_revalidation_require_tracked_entry: bool = True
+    position_revalidation_min_pnl_usdc: float = 0.05
+    position_revalidation_min_pnl_pct: float = 0.25
+    position_revalidation_slippage_reserve_pct: float = 2.0
+    position_revalidation_allow_stale_quote_close: bool = False
+    position_revalidation_close_reason: str = "thesis_revalidation_failed_profit_exit"
+    position_revalidation_shadow_only: bool = False
+
     # Prefilter / Fast Scan (Tier 1)
     fast_scan_enabled: bool = False
     fast_scan_interval_sec: int = 60

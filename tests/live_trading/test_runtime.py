@@ -1385,3 +1385,74 @@ def test_live_runtime_records_actual_role_when_taker_falls_back_to_maker(monkeyp
     assert snapshot.maker_count == 1
     assert snapshot.taker_count == 0
 
+
+def test_live_runtime_blocks_execution_when_ledger_entry_fails_with_information_gate_enabled(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "paper_mode", False)
+    monkeypatch.setattr(settings, "iching_filter_enabled", False)
+    monkeypatch.setattr(settings, "information_ledger_enabled", True)
+    monkeypatch.setattr(settings, "information_ledger_path", "runtime/test-ledger.sqlite3")
+    monkeypatch.setattr(settings, "information_gate_enabled", True)
+    monkeypatch.setattr(settings, "information_min_kl_bits", 0.0)
+    monkeypatch.setattr(settings, "information_max_kl_bits", 10.0)
+    monkeypatch.setattr(settings, "information_min_entropy_bits", 0.0)
+    monkeypatch.setattr(settings, "information_max_entropy_bits", 1.0)
+    monkeypatch.setattr(settings, "information_require_ev_positive", True)
+
+    from src.live_trading import runtime as runtime_module
+    from src.live_trading.runtime import LiveTradingRuntime
+
+    class _FailingLedger:
+        def __init__(self, db_path: str) -> None:
+            _ = db_path
+
+        def record_entry_decision(self, candidate: object, signal: object, decision: object) -> str:
+            _ = (candidate, signal, decision)
+            raise RuntimeError("ledger down")
+
+        def record_execution_result(self, decision: object, result: object, quote: object | None = None) -> None:
+            _ = (decision, result, quote)
+
+    class _NoopReconciler:
+        def __init__(self, ledger: object, interval_sec: int = 300, max_records_per_cycle: int = 100) -> None:
+            _ = (ledger, interval_sec, max_records_per_cycle)
+
+        async def run(self) -> None:
+            return None
+
+        def request_stop(self) -> None:
+            return None
+
+    monkeypatch.setattr(runtime_module, "InformationTradeLedger", _FailingLedger)
+    monkeypatch.setattr(runtime_module, "InformationSettlementReconciler", _NoopReconciler)
+
+    bus = AppEventBus()
+    live_events: list[dict] = []
+    bus.subscribe("LIVE_SIGNAL_EVENT", lambda payload: live_events.append(payload))
+
+    trade_executor = MagicMock()
+    trade_executor.execute_enter = AsyncMock(
+        return_value=ExecutionResultEvent(
+            market_id="mkt-001",
+            success=True,
+            order_id="ord-001",
+            order_status="LIVE",
+        )
+    )
+
+    runtime = LiveTradingRuntime(
+        bus=bus,
+        dynamo_reader=_FakeDynamoReader(balance=500.0),
+        market_client=_FakeMarketClient([_candidate("mkt-001")]),
+        enrichment_service=_FakeEnrichmentService(),
+        trade_executor=trade_executor,
+        quote_resolver=_FakeQuoteResolver(),
+        profile_loader=lambda _name: _profile(),
+        market_limit=5,
+    )
+
+    asyncio.run(runtime.run_cycle())
+    bus.drain()
+
+    trade_executor.execute_enter.assert_not_called()
+    assert any(event.get("summary") == "information_ledger_entry_failed" for event in live_events)
+

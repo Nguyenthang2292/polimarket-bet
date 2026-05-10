@@ -11,21 +11,29 @@ def _build_tp_position_service(
     bus: AppEventBus,
     open_orders_fetcher: Any,
     resolve_take_profit_runtime_config: Callable[[], dict[str, bool | float | int]],
-) -> Any | None:
+    enrichment_service: Any | None = None,
+    bayesian_updater: Any | None = None,
+) -> tuple[Any | None, Any | None]:
     if open_orders_fetcher is None:
-        return None
+        return None, None
 
     from src.execution.trades_reader import TradesReader
 
     tp_trades_reader = TradesReader.from_open_orders_fetcher(open_orders_fetcher)
     if tp_trades_reader is None:
-        return None
+        return None, None
 
     from src.execution.clob_client import CLOBClient
+    from src.execution.close_coordinator import InMemoryPositionCloseCoordinator
     from src.execution.market_close_executor import MarketCloseExecutor
     from src.execution.order_builder import SignedOrderBuilder
     from src.execution.position_take_profit_service import PositionTakeProfitService
     from src.execution.positions_api_provider import PositionsApiProvider
+    from src.live_trading.information_ledger import InformationTradeLedger
+    from src.live_trading.revalidation_service import PositionThesisRevalidationService
+    from src.pipeline.thesis_evaluator import EntryThesisEvaluator
+    from src.pipeline.information_gate import InformationMetricsGate, InformationGateConfig
+    from src.scoring.engine import ScoringEngine
 
     tp_config = resolve_take_profit_runtime_config()
     polymarket_auth_address = str(settings.polymarket_funder_address or "").strip()
@@ -63,10 +71,14 @@ def _build_tp_position_service(
         max_retries=int(tp_config["retry_max"]),
         retry_backoff_sec=float(tp_config["retry_backoff_sec"]),
     )
+    
+    close_coordinator = InMemoryPositionCloseCoordinator()
+    
     tp_position_service = PositionTakeProfitService(
         wallet_provider=tp_wallet_provider,
         close_executor=tp_close_executor,
         event_bus=bus,
+        close_coordinator=close_coordinator,
         enabled=bool(tp_config["enabled"]),
         target_pct=float(tp_config["target_pct"]),
         slippage_pct=float(tp_config["slippage_pct"]),
@@ -76,4 +88,26 @@ def _build_tp_position_service(
     )
     tp_position_service.apply_config(tp_config)
     tp_position_service.set_scan_enabled(bool(tp_config["enabled"]))
-    return tp_position_service
+    
+    revalidation_service = None
+    if settings.position_revalidation_enabled and enrichment_service and bayesian_updater:
+        db_path = str(getattr(settings, "information_ledger_path", "runtime/information_trade_ledger.sqlite3"))
+        ledger = InformationTradeLedger(db_path)
+        info_gate = InformationMetricsGate(InformationGateConfig.from_settings(settings))
+        evaluator = EntryThesisEvaluator(ScoringEngine(), info_gate)
+        
+        revalidation_service = PositionThesisRevalidationService(
+            ledger=ledger,
+            evaluator=evaluator,
+            position_provider=tp_wallet_provider,
+            close_executor=tp_close_executor,
+            close_coordinator=close_coordinator,
+            enrichment_service=enrichment_service,
+            bayesian_updater=bayesian_updater,
+            poll_interval_sec=settings.position_revalidation_scan_interval_sec,
+            min_age_sec=settings.position_revalidation_min_age_sec,
+            max_per_cycle=settings.position_revalidation_max_per_cycle,
+            enrichment_cooldown_sec=settings.position_revalidation_enrichment_cooldown_sec,
+        )
+        
+    return tp_position_service, revalidation_service

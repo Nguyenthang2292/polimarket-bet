@@ -285,12 +285,12 @@ class LiveControlServer:
                 _load_control_config_payload,
                 _write_control_config_patch,
             )
-            from src.live_trading.headless_mod.config import _normalize_float
+            from src.live_trading.headless_mod.config import _control_config_value, _normalize_float
             raw = str(args[0]).strip() if args else ""
             if not raw:
                 current_cfg = _load_control_config_payload()
                 current_cap = _normalize_float(
-                    current_cfg.get("order_max_usdc"),
+                    _control_config_value(current_cfg, "order_max_usdc"),
                     default=float(getattr(settings, "order_max_usdc", 500.0)),
                     minimum=0.0,
                     maximum=1_000_000.0,
@@ -319,7 +319,7 @@ class LiveControlServer:
             )
 
         return {
-            "status": _status,
+            "status": _status_full,
             "status_full": _status_full,
             "balance": _balance,
             "scan_now": _scan_now,
@@ -366,6 +366,9 @@ class LiveControlServer:
                 self._handle_client,
                 path=str(self._socket_path),
             )
+            server = self._server
+            if server is None:
+                raise RuntimeError("live control server failed to start")
 
             # Set socket permissions if possible
             try:
@@ -380,7 +383,7 @@ class LiveControlServer:
 
             logger.info("live_control_server.started", path=str(self._socket_path))
 
-            async with self._server:
+            async with server:
                 # Wait for stop event
                 await stop_event.wait()
         except Exception:

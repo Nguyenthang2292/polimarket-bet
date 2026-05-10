@@ -10,6 +10,9 @@ from src.events.schemas import EnrichedSignalEvent, MarketCandidateEvent, TradeD
 from src.risk.gate import RiskGate
 from src.risk.sizing import PositionSizer
 from src.scoring.engine import ScoringEngine
+from src.pipeline.information_gate import InformationMetricsGate, InformationGateConfig
+from src.pipeline.thesis_evaluator import EntryThesisEvaluator
+from src.config import settings
 
 
 logger = structlog.get_logger()
@@ -75,24 +78,21 @@ def _compact_text(value: str | None, *, max_len: int = 220) -> str | None:
 
 
 def _describe_enrichment_failure(signal: EnrichedSignalEvent) -> str:
-    details: list[str] = [f"status={signal.enrichment_status}"]
-
+    parts: list[str] = [f"enrichment failed: status={signal.enrichment_status}"]
     if signal.enrichment_source:
-        details.append(f"source={signal.enrichment_source}")
+        parts.append(f"source={signal.enrichment_source}")
     if signal.missing_sources:
-        details.append(f"missing={','.join(signal.missing_sources)}")
+        normalized = ",".join(str(item).strip() for item in signal.missing_sources if str(item).strip())
+        if normalized:
+            parts.append(f"missing={normalized}")
     if signal.degraded:
-        details.append("degraded=true")
+        parts.append("degraded=true")
     if signal.fallback_used:
-        details.append("fallback=true")
-    if signal.penalty_applied > 0:
-        details.append(f"penalty={signal.penalty_applied:.2f}")
-
-    raw_detail = _compact_text(signal.raw_analysis)
-    if raw_detail:
-        details.append(f"detail={raw_detail}")
-
-    return "enrichment failed: " + "; ".join(details)
+        parts.append("fallback=true")
+    detail = _compact_text(signal.raw_analysis)
+    if detail:
+        parts.append(detail)
+    return "; ".join(parts)
 
 
 class DecisionEngine:
@@ -104,6 +104,7 @@ class DecisionEngine:
         martingale_engine=None,
         martingale_repo=None,
         event_bus: Any | None = None,
+        information_gate: InformationMetricsGate | None = None,
     ) -> None:
         self.bankroll = bankroll
         self.open_positions = open_positions
@@ -114,6 +115,10 @@ class DecisionEngine:
         self._martingale_engine = martingale_engine
         self._martingale_repo = martingale_repo
         self._event_bus = event_bus
+        self._information_gate = information_gate or InformationMetricsGate(
+            InformationGateConfig.from_settings(settings)
+        )
+        self._thesis_evaluator = EntryThesisEvaluator(self._scorer, self._information_gate)
 
     def decide(
         self,
@@ -123,57 +128,10 @@ class DecisionEngine:
         sizing_mode: str,
     ) -> TradeDecisionEvent:
         reasons: list[str] = []
-        score = None
-
-        if signal.enrichment_status != "success":
-            reason = _describe_enrichment_failure(signal)
-            reasons.append(reason)
-            decision = self._skip(candidate.market_id, profile, reasons)
-            self._publish_paper_signal_event(
-                candidate=candidate,
-                signal=signal,
-                profile=profile,
-                sizing_mode=sizing_mode,
-                decision=decision,
-                reasons=reasons,
-                score=score,
-                summary=reason,
-            )
-            self._publish_paper_log_line(
-                level="warning",
-                message=f"paper decision skipped for {candidate.market_id}: {reason}",
-                market_id=candidate.market_id,
-            )
-            return decision
 
         predicted_yes_probability = _effective_yes_probability(signal)
-        if predicted_yes_probability is None:
-            reason = "missing predicted_yes_probability"
-            reasons.append(reason)
-            decision = self._skip(candidate.market_id, profile, reasons)
-            self._publish_paper_signal_event(
-                candidate=candidate,
-                signal=signal,
-                profile=profile,
-                sizing_mode=sizing_mode,
-                decision=decision,
-                reasons=reasons,
-                score=score,
-                summary=reason,
-            )
-            self._publish_paper_log_line(
-                level="warning",
-                message=f"paper decision skipped for {candidate.market_id}: {reason}",
-                market_id=candidate.market_id,
-            )
-            return decision
-
-        probability_source = _probability_source(signal)
         raw_model_yes_probability = _raw_model_yes_probability(signal)
-        # Use raw (pre-Bayesian) probability for edge scoring so the edge gate
-        # is calibrated against the model's original signal, not the dampened
-        # posterior that the Bayesian updater pulls toward the market price.
-        scoring_probability = raw_model_yes_probability if raw_model_yes_probability is not None else predicted_yes_probability
+        probability_source = _probability_source(signal)
 
         if signal.bayesian_prior_yes_probability is not None and signal.bayesian_posterior_yes_probability is not None:
             lr = signal.bayesian_likelihood_ratio
@@ -199,11 +157,21 @@ class DecisionEngine:
                 ),
             )
 
-        agreement_ratio = signal.agreement_ratio if signal.agreement_ratio is not None else 0.5
+        thesis_result = self._thesis_evaluator.evaluate(candidate, signal)
+        
+        if not thesis_result.approved:
+            failure_reason = thesis_result.reason
+            metrics = thesis_result.metrics
 
-        if _str_flag("EV_GATE_ENABLED", True):
-            try:
-                model_probability = predicted_yes_probability
+            if thesis_result.failed_gate == "enrichment":
+                failure_reason = _describe_enrichment_failure(signal)
+            elif thesis_result.failed_gate == "data_availability":
+                failure_reason = "missing predicted_yes_probability"
+            elif thesis_result.failed_gate == "information_theory":
+                if not failure_reason.startswith("information_gate_failed reason="):
+                    failure_reason = f"information_gate_failed reason={failure_reason}"
+            elif thesis_result.failed_gate == "ev" and metrics is not None:
+                model_probability = metrics.model_yes_probability
                 ev_side, ev_probability, market_price = _resolve_ev_contract(
                     model_probability,
                     candidate.implied_prob_yes,
@@ -216,48 +184,19 @@ class DecisionEngine:
                     if probability_source == "bayesian" and raw_model_yes_probability is not None
                     else ""
                 )
-
-                if ev < ev_threshold:
-                    reason = (
-                        f"EV below threshold={ev:.4f} side={ev_side} ROI={roi:.1f}% "
-                        f"(model_yes={model_probability:.3f} probability_source={probability_source}{raw_details} "
-                        f"market_yes={candidate.implied_prob_yes:.3f}, token_price={market_price:.3f}, "
-                        f"threshold={ev_threshold:.4f})"
-                    )
-                    reasons.append(reason)
-                    decision = self._skip(candidate.market_id, profile, reasons)
-                    self._publish_paper_signal_event(
-                        candidate=candidate,
-                        signal=signal,
-                        profile=profile,
-                        sizing_mode=sizing_mode,
-                        decision=decision,
-                        reasons=reasons,
-                        score=score,
-                        summary=reason,
-                    )
-                    self._publish_paper_log_line(
-                        level="warning",
-                        message=f"paper decision skipped for {candidate.market_id}: {reason}",
-                        market_id=candidate.market_id,
-                    )
-                    return decision
-            except Exception as exc:
-                logger.warning(
-                    "ev_gate_failed_open",
-                    market_id=candidate.market_id,
-                    error=str(exc),
+                failure_reason = (
+                    f"EV below threshold={ev:.4f} side={ev_side} ROI={roi:.1f}% "
+                    f"(model_yes={model_probability:.3f} probability_source={probability_source}{raw_details} "
+                    f"market_yes={candidate.implied_prob_yes:.3f}, token_price={market_price:.3f}, "
+                    f"threshold={ev_threshold:.4f})"
                 )
-
-        if _str_flag("LONGSHOT_GATE_ENABLED", True):
-            try:
-                model_probability = predicted_yes_probability
+            elif thesis_result.failed_gate == "longshot" and metrics is not None:
+                model_probability = metrics.model_yes_probability
                 side, your_probability, token_price = _resolve_ev_contract(
                     model_probability,
                     candidate.implied_prob_yes,
                 )
                 ev = _calculate_ev(your_probability, token_price)
-
                 zone = None
                 required_ev = 0.0
                 longshot_price_ceiling = _float_env("LONGSHOT_PRICE_CEILING", 0.10)
@@ -268,71 +207,62 @@ class DecisionEngine:
                 elif token_price > near_certainty_price_floor:
                     zone = "near_certainty"
                     required_ev = _float_env("NEAR_CERTAINTY_MIN_EV", 0.0)
-
-                if zone is not None and ev < required_ev:
-                    raw_details = (
-                        f" raw_model_yes={raw_model_yes_probability:.3f}"
-                        if probability_source == "bayesian" and raw_model_yes_probability is not None
-                        else ""
-                    )
-                    reason = (
+                raw_details = (
+                    f" raw_model_yes={raw_model_yes_probability:.3f}"
+                    if probability_source == "bayesian" and raw_model_yes_probability is not None
+                    else ""
+                )
+                if zone is not None:
+                    failure_reason = (
                         f"longshot_bias_gate: zone={zone} side={side} token_price={token_price:.3f} "
                         f"ev={ev:.4f} required_ev={required_ev:.4f} "
                         f"(model_yes={model_probability:.3f} probability_source={probability_source}{raw_details} "
                         f"market_yes={candidate.implied_prob_yes:.3f})"
                     )
-                    reasons.append(reason)
-                    decision = self._skip(candidate.market_id, profile, reasons)
-                    self._publish_paper_signal_event(
-                        candidate=candidate,
-                        signal=signal,
-                        profile=profile,
-                        sizing_mode=sizing_mode,
-                        decision=decision,
-                        reasons=reasons,
-                        score=score,
-                        summary=reason,
-                    )
-                    self._publish_paper_log_line(
-                        level="warning",
-                        message=f"paper decision skipped for {candidate.market_id}: {reason}",
-                        market_id=candidate.market_id,
-                    )
-                    return decision
-            except Exception as exc:
-                logger.warning(
-                    "longshot_gate_failed_open",
-                    market_id=candidate.market_id,
-                    error=str(exc),
+            elif thesis_result.failed_gate == "scoring" and metrics is not None:
+                edge_score = metrics.edge_score
+                final_confidence = metrics.final_confidence
+                scoring_probability = (
+                    raw_model_yes_probability
+                    if raw_model_yes_probability is not None
+                    else predicted_yes_probability
                 )
-
-        score = self._scorer.compute(
-            market_id=candidate.market_id,
-            implied_prob_market=candidate.implied_prob_yes,
-            implied_prob_grok=scoring_probability,
-            agreement_ratio=agreement_ratio,
-            source_quality=signal.source_quality or 0.5,
-            signal_stability=signal.confidence_score or 0.5,
-            liquidity=candidate.liquidity,
-        )
-
-        if not score.passes_gate:
-            if not score.meets_edge_gate:
-                reasons.append(
-                    (
-                        f"abs(edge_score)={abs(score.edge_score):.3f} "
+                edge_gate = _float_env("EDGE_SCORE_GATE", float(getattr(settings, "edge_score_gate", 0.035)))
+                confidence_gate = _float_env(
+                    "CONFIDENCE_THRESHOLD",
+                    float(getattr(settings, "confidence_threshold", 0.60)),
+                )
+                if (
+                    edge_score is not None
+                    and scoring_probability is not None
+                    and predicted_yes_probability is not None
+                    and abs(edge_score) < edge_gate
+                ):
+                    failure_reason = (
+                        f"abs(edge_score)={abs(edge_score):.3f} "
                         f"(scoring_model={scoring_probability:.3f}, effective_model={predicted_yes_probability:.3f}, "
                         f"market={candidate.implied_prob_yes:.3f}, probability_source={probability_source}) "
-                        f"< {score.edge_score_gate:.3f} gate"
-                    ),
-                )
-            if not score.meets_confidence_gate:
-                reasons.append(
-                    f"final_confidence={score.final_confidence:.3f} < {score.confidence_gate:.3f} gate",
-                )
-            if not reasons:
-                reasons.append("score gate not passed")
+                        f"< {edge_gate:.3f} gate"
+                    )
+                elif final_confidence is not None and final_confidence < confidence_gate:
+                    failure_reason = (
+                        f"final_confidence={final_confidence:.3f} < {confidence_gate:.3f} gate"
+                    )
+
+            reasons.append(failure_reason)
             decision = self._skip(candidate.market_id, profile, reasons)
+            if thesis_result.metrics:
+                decision.model_yes_probability = thesis_result.metrics.model_yes_probability
+                decision.market_yes_probability = thesis_result.metrics.market_yes_probability
+                decision.information_entropy_bits = thesis_result.metrics.information_entropy_bits
+                decision.information_kl_bits = thesis_result.metrics.information_kl_bits
+                decision.information_ev_per_share = thesis_result.metrics.information_ev_per_share
+                decision.edge_score = thesis_result.metrics.edge_score
+                decision.final_confidence = thesis_result.metrics.final_confidence
+            
+            decision.information_gate_passed = thesis_result.failed_gate != "information_theory"
+            decision.information_gate_reason = failure_reason if not thesis_result.approved else "passed"
+
             self._publish_paper_signal_event(
                 candidate=candidate,
                 signal=signal,
@@ -340,15 +270,18 @@ class DecisionEngine:
                 sizing_mode=sizing_mode,
                 decision=decision,
                 reasons=reasons,
-                score=score,
-                summary="; ".join(reasons) if reasons else "score gate not passed",
+                score=None,
+                summary=failure_reason,
             )
             self._publish_paper_log_line(
                 level="warning",
-                message=f"paper decision skipped for {candidate.market_id}: {'; '.join(reasons)}",
+                message=f"paper decision skipped for {candidate.market_id}: {failure_reason}",
                 market_id=candidate.market_id,
             )
             return decision
+
+        if thesis_result.metrics and thesis_result.reason != "thesis_valid":
+            reasons.append(thesis_result.reason)
 
         risk_result = self._gate.evaluate(
             profile=profile,
@@ -360,6 +293,15 @@ class DecisionEngine:
         if not risk_result.approved:
             reasons.append(risk_result.rejection_reason)
             decision = self._skip(candidate.market_id, profile, reasons)
+            if thesis_result.metrics:
+                 decision.model_yes_probability = thesis_result.metrics.model_yes_probability
+                 decision.market_yes_probability = thesis_result.metrics.market_yes_probability
+                 decision.information_entropy_bits = thesis_result.metrics.information_entropy_bits
+                 decision.information_kl_bits = thesis_result.metrics.information_kl_bits
+                 decision.information_ev_per_share = thesis_result.metrics.information_ev_per_share
+                 decision.edge_score = thesis_result.metrics.edge_score
+                 decision.final_confidence = thesis_result.metrics.final_confidence
+
             self._publish_paper_signal_event(
                 candidate=candidate,
                 signal=signal,
@@ -367,7 +309,7 @@ class DecisionEngine:
                 sizing_mode=sizing_mode,
                 decision=decision,
                 reasons=reasons,
-                score=score,
+                score=None,
                 summary=risk_result.rejection_reason,
             )
             self._publish_paper_log_line(
@@ -385,6 +327,7 @@ class DecisionEngine:
                 max_stake=self.bankroll * profile.max_stake_trade_pct / 100,
             )
 
+        stake = 0.0
         effective_kelly_cap_pct: float | None = None
         if sizing_mode == "kelly":
             market_yes = candidate.implied_prob_yes
@@ -427,7 +370,7 @@ class DecisionEngine:
                         )
                         stake = _compute_percent_fallback_stake()
                     else:
-                        if score.side == "YES":
+                        if thesis_result.metrics.model_yes_probability >= thesis_result.metrics.market_yes_probability:
                             kelly_side = "YES"
                             token_price = market_yes
                             win_prob = predicted_yes_probability
@@ -511,6 +454,15 @@ class DecisionEngine:
         if stake <= 0:
             reasons.append("computed stake is zero - negative edge")
             decision = self._skip(candidate.market_id, profile, reasons)
+            if thesis_result.metrics:
+                decision.model_yes_probability = thesis_result.metrics.model_yes_probability
+                decision.market_yes_probability = thesis_result.metrics.market_yes_probability
+                decision.information_entropy_bits = thesis_result.metrics.information_entropy_bits
+                decision.information_kl_bits = thesis_result.metrics.information_kl_bits
+                decision.information_ev_per_share = thesis_result.metrics.information_ev_per_share
+                decision.edge_score = thesis_result.metrics.edge_score
+                decision.final_confidence = thesis_result.metrics.final_confidence
+
             self._publish_paper_signal_event(
                 candidate=candidate,
                 signal=signal,
@@ -518,7 +470,7 @@ class DecisionEngine:
                 sizing_mode=sizing_mode,
                 decision=decision,
                 reasons=reasons,
-                score=score,
+                score=None,
                 summary="computed stake is zero - negative edge",
             )
             self._publish_paper_log_line(
@@ -528,19 +480,24 @@ class DecisionEngine:
             )
             return decision
 
-        reasons.append(f"edge_score={score.edge_score:.3f}, confidence={score.final_confidence:.3f}")
+        reasons.append(f"edge_score={thesis_result.metrics.edge_score:.3f}, confidence={thesis_result.metrics.final_confidence:.3f}")
         decision = TradeDecisionEvent(
             market_id=candidate.market_id,
             action="ENTER",
-            side="YES" if score.side == "YES" else "NO",
+            side="YES" if thesis_result.metrics.model_yes_probability >= thesis_result.metrics.market_yes_probability else "NO",
             stake_usdc=stake,
             profile=profile.name,
             sizing_mode=sizing_mode,
             reasons=reasons,
-            model_yes_probability=predicted_yes_probability,
-            market_yes_probability=candidate.implied_prob_yes,
-            edge_score=score.edge_score,
-            final_confidence=score.final_confidence,
+            model_yes_probability=thesis_result.metrics.model_yes_probability,
+            market_yes_probability=thesis_result.metrics.market_yes_probability,
+            edge_score=thesis_result.metrics.edge_score,
+            final_confidence=thesis_result.metrics.final_confidence,
+            information_entropy_bits=thesis_result.metrics.information_entropy_bits,
+            information_kl_bits=thesis_result.metrics.information_kl_bits,
+            information_ev_per_share=thesis_result.metrics.information_ev_per_share,
+            information_gate_passed=True,
+            information_gate_reason=thesis_result.reason,
         )
         self._publish_paper_signal_event(
             candidate=candidate,
@@ -549,12 +506,12 @@ class DecisionEngine:
             sizing_mode=sizing_mode,
             decision=decision,
             reasons=reasons,
-            score=score,
+            score=None,
             summary="trade entry approved",
         )
         self._publish_paper_log_line(
             level="info",
-            message=f"paper decision enter for {candidate.market_id}: stake={stake:.2f} side={score.side} confidence={score.final_confidence:.3f}",
+            message=f"paper decision enter for {candidate.market_id}: stake={stake:.2f} side={decision.side} confidence={decision.final_confidence:.3f}",
             market_id=candidate.market_id,
         )
         return decision
@@ -631,6 +588,11 @@ class DecisionEngine:
                     if decision.final_confidence is not None
                     else getattr(score, "final_confidence", None)
                 ),
+                "information_entropy_bits": decision.information_entropy_bits,
+                "information_kl_bits": decision.information_kl_bits,
+                "information_ev_per_share": decision.information_ev_per_share,
+                "information_gate_passed": decision.information_gate_passed,
+                "information_gate_reason": decision.information_gate_reason,
                 "passes_gate": getattr(score, "passes_gate", None),
                 "reasons": list(reasons),
                 "summary": summary,

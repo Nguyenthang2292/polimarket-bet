@@ -40,6 +40,21 @@ info "installing Hermes runtime"
 run_as_user_shell "$HERMES_USER" "cd '$HERMES_AGENT_DIR' && if [ ! -d .venv ]; then '$UV_BIN' venv --python '$PY_BIN' .venv; fi && '$UV_BIN' sync"
 run_as_user_shell "$HERMES_USER" "cd '$HERMES_AGENT_DIR' && '$UV_BIN' pip install 'python-telegram-bot>=21,<23'"
 
+info "patching Hermes gateway status labels"
+run_as_user_shell "$HERMES_USER" "cd '$HERMES_AGENT_DIR' && '$HERMES_AGENT_DIR/.venv/bin/python' - <<'PY'
+from pathlib import Path
+
+path = Path('gateway/run.py')
+text = path.read_text(encoding='utf-8')
+old = '            f\"**Agent Running:** {\\'Yes ⚡\\' if is_running else \\'No\\'}\",'
+new = '            f\"**Active LLM Turn:** {\\'Yes ⚡\\' if is_running else \\'No (idle)\\'}\",'
+if old in text:
+    path.write_text(text.replace(old, new), encoding='utf-8')
+elif new not in text:
+    raise SystemExit('Hermes status label pattern not found')
+print('Hermes gateway status label patched')
+PY"
+
 info "installing Hermes config"
 install -d -o "$HERMES_USER" -g "$HERMES_USER" -m 700 "$HERMES_HOME/.hermes"
 install -d -o "$HERMES_USER" -g "$HERMES_USER" -m 755 "$HERMES_HOME/.hermes/plugins/polimarket-live"

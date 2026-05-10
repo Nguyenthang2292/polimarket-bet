@@ -3,6 +3,7 @@ from __future__ import annotations
 import importlib.util
 from pathlib import Path
 
+from src.hermes_orchestrator.config_writer import ConfigWriter
 from src.hermes_orchestrator.hard_limit_validator import HardLimitValidator
 from src.hermes_orchestrator.live_controller import LiveTradingController
 from src.multi_agent.live_control_client import LiveControlResult
@@ -51,6 +52,17 @@ def test_live_trading_validator_marks_restart_fields() -> None:
     assert result.requires_restart
 
 
+def test_live_trading_validator_accepts_grouped_patch() -> None:
+    result = HardLimitValidator(
+        {"live_trade": _config()},
+        balance_usdc=100.0,
+        target="live_trading",
+    ).validate({"live_trade": {"fast_scan_enabled": False, "order_max_usdc": 2.0}})
+
+    assert result.valid
+    assert not result.requires_restart
+
+
 def test_live_trading_controller_maps_hot_fields(monkeypatch) -> None:
     calls: list[tuple[str, list[str] | None]] = []
 
@@ -71,6 +83,42 @@ def test_live_trading_controller_maps_hot_fields(monkeypatch) -> None:
         ("take_profit", ["on"]),
         ("order_cap", ["1.0"]),
     ]
+
+
+def test_live_trading_controller_maps_grouped_hot_fields(monkeypatch) -> None:
+    calls: list[tuple[str, list[str] | None]] = []
+
+    def _fake_call(self, *, action, args_list=None, actor=None):  # noqa: ANN001, ANN202
+        _ = self, actor
+        calls.append((action, args_list))
+        return LiveControlResult(ok=True, message="[OK]")
+
+    monkeypatch.setattr("src.multi_agent.live_control_client.LiveControlClient.call", _fake_call)
+
+    result = LiveTradingController().apply_patch(
+        {"live_trade": {"fast_scan_enabled": False, "tp_pos_enabled": True, "order_max_usdc": 1.0}}
+    )
+
+    assert result.ok
+    assert calls == [
+        ("prefilter", ["off"]),
+        ("take_profit", ["on"]),
+        ("order_cap", ["1.0"]),
+    ]
+
+
+def test_config_writer_routes_live_patch_to_live_trade_group(tmp_path: Path) -> None:
+    config_path = tmp_path / "control_config.yaml"
+    config_path.write_text("live_trade:\n  order_max_usdc: 5.0\nwallet_copy:\n  enabled: true\n", encoding="utf-8")
+
+    writer = ConfigWriter(str(config_path))
+
+    assert writer.apply_patch({"order_max_usdc": 1.0})
+
+    payload = writer.read()
+    assert payload["live_trade"]["order_max_usdc"] == 1.0
+    assert "order_max_usdc" not in payload
+    assert payload["wallet_copy"]["enabled"] is True
 
 
 def test_hermes_live_plugin_registers_native_live_command() -> None:

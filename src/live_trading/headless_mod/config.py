@@ -27,6 +27,106 @@ _DEFAULT_COOKIE_PATHS: dict[str, Path] = {
     "gemini": Path(".cookies") / "gemini.json",
     "twitter": Path(".cookies") / "twitter.json",
 }
+_LIVE_TRADE_CONTROL_KEYS: frozenset[str] = frozenset(
+    {
+        "risk_profile",
+        "dry_run",
+        "martingale_enabled",
+        "paper_mode",
+        "martingale_strategy",
+        "sports_max_horizon_hours",
+        "live_orders_refresh_sec",
+        "maker_repost_timeout_sec",
+        "maker_reprice_ticks",
+        "scan_interval_sec",
+        "fast_scan_enabled",
+        "order_max_usdc",
+        "max_concurrent_live_orders",
+        "tp_pos_enabled",
+        "tp_pos_target_pct",
+        "tp_pos_slippage_pct",
+        "tp_pos_scan_interval_sec",
+        "tp_pos_retry_max",
+        "tp_pos_retry_backoff_sec",
+        "tp_pos_fast_scan_interval_ms",
+        "tp_pos_degraded_alert_sec",
+        "tp_pos_allow_stale_quote_close",
+        "tp_tiers",
+        "information_gate_enabled",
+        "information_min_kl_bits",
+        "information_max_kl_bits",
+        "information_min_entropy_bits",
+        "information_max_entropy_bits",
+        "information_require_ev_positive",
+        "information_prob_clip_min",
+        "information_prob_clip_max",
+        "information_ledger_enabled",
+        "information_ledger_path",
+        "information_settlement_reconcile_interval_sec",
+        "information_settlement_max_records_per_cycle",
+        "position_revalidation_enabled",
+        "position_revalidation_min_age_sec",
+        "position_revalidation_scan_interval_sec",
+        "position_revalidation_max_per_cycle",
+        "position_revalidation_enrichment_cooldown_sec",
+        "position_revalidation_require_tracked_entry",
+        "position_revalidation_min_pnl_usdc",
+        "position_revalidation_min_pnl_pct",
+        "position_revalidation_slippage_reserve_pct",
+        "position_revalidation_allow_stale_quote_close",
+        "position_revalidation_close_reason",
+        "position_revalidation_shadow_only",
+    }
+)
+_LIVE_TRADE_GROUP_BY_KEY: dict[str, str] = {
+    "risk_profile": "mode",
+    "dry_run": "mode",
+    "martingale_enabled": "mode",
+    "paper_mode": "mode",
+    "martingale_strategy": "mode",
+    "sports_max_horizon_hours": "execution",
+    "live_orders_refresh_sec": "execution",
+    "maker_repost_timeout_sec": "execution",
+    "maker_reprice_ticks": "execution",
+    "scan_interval_sec": "execution",
+    "fast_scan_enabled": "execution",
+    "order_max_usdc": "execution",
+    "max_concurrent_live_orders": "execution",
+    "tp_pos_enabled": "take_profit",
+    "tp_pos_target_pct": "take_profit",
+    "tp_pos_slippage_pct": "take_profit",
+    "tp_pos_scan_interval_sec": "take_profit",
+    "tp_pos_retry_max": "take_profit",
+    "tp_pos_retry_backoff_sec": "take_profit",
+    "tp_pos_fast_scan_interval_ms": "take_profit",
+    "tp_pos_degraded_alert_sec": "take_profit",
+    "tp_pos_allow_stale_quote_close": "take_profit",
+    "tp_tiers": "take_profit",
+    "information_gate_enabled": "information",
+    "information_min_kl_bits": "information",
+    "information_max_kl_bits": "information",
+    "information_min_entropy_bits": "information",
+    "information_max_entropy_bits": "information",
+    "information_require_ev_positive": "information",
+    "information_prob_clip_min": "information",
+    "information_prob_clip_max": "information",
+    "information_ledger_enabled": "information",
+    "information_ledger_path": "information",
+    "information_settlement_reconcile_interval_sec": "information",
+    "information_settlement_max_records_per_cycle": "information",
+    "position_revalidation_enabled": "revalidation",
+    "position_revalidation_min_age_sec": "revalidation",
+    "position_revalidation_scan_interval_sec": "revalidation",
+    "position_revalidation_max_per_cycle": "revalidation",
+    "position_revalidation_enrichment_cooldown_sec": "revalidation",
+    "position_revalidation_require_tracked_entry": "revalidation",
+    "position_revalidation_min_pnl_usdc": "revalidation",
+    "position_revalidation_min_pnl_pct": "revalidation",
+    "position_revalidation_slippage_reserve_pct": "revalidation",
+    "position_revalidation_allow_stale_quote_close": "revalidation",
+    "position_revalidation_close_reason": "revalidation",
+    "position_revalidation_shadow_only": "revalidation",
+}
 
 
 def _str_flag(name: str, default: bool = False) -> bool:
@@ -146,6 +246,75 @@ def _load_control_config_payload() -> dict[str, Any]:
     return {}
 
 
+def _flatten_live_trade_values(live_trade: dict[str, Any]) -> dict[str, Any]:
+    flat: dict[str, Any] = {}
+
+    for item_key, item_value in live_trade.items():
+        if item_key in _LIVE_TRADE_CONTROL_KEYS and not isinstance(item_value, dict):
+            flat[item_key] = item_value
+
+    stack: list[dict[str, Any]] = [live_trade]
+    while stack:
+        current = stack.pop()
+        for item_key, item_value in current.items():
+            if isinstance(item_value, dict):
+                stack.append(item_value)
+                continue
+            if item_key in _LIVE_TRADE_CONTROL_KEYS and item_key not in flat:
+                flat[item_key] = item_value
+    return flat
+
+
+def _remove_live_trade_key(node: dict[str, Any], key: str) -> None:
+    node.pop(key, None)
+    for child in node.values():
+        if isinstance(child, dict):
+            _remove_live_trade_key(child, key)
+
+
+def _control_config_value(payload: dict[str, Any], key: str, default: Any = None) -> Any:
+    live_trade = payload.get("live_trade")
+    if isinstance(live_trade, dict):
+        flattened = _flatten_live_trade_values(live_trade)
+        if key in flattened:
+            return flattened.get(key)
+    return payload.get(key, default)
+
+
+def _control_config_has(payload: dict[str, Any], key: str) -> bool:
+    live_trade = payload.get("live_trade")
+    if isinstance(live_trade, dict):
+        return key in _flatten_live_trade_values(live_trade)
+    return key in payload
+
+
+def _merge_control_config_patch(existing: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
+    merged: dict[str, Any] = dict(existing)
+    live_trade = merged.get("live_trade")
+    route_live_keys = isinstance(live_trade, dict) or any(key in _LIVE_TRADE_CONTROL_KEYS for key in patch)
+
+    for key, value in patch.items():
+        if route_live_keys and key in _LIVE_TRADE_CONTROL_KEYS:
+            current_live_trade = merged.get("live_trade")
+            if not isinstance(current_live_trade, dict):
+                current_live_trade = {}
+                merged["live_trade"] = current_live_trade
+            _remove_live_trade_key(current_live_trade, key)
+            group_name = _LIVE_TRADE_GROUP_BY_KEY.get(key)
+            if group_name:
+                group = current_live_trade.get(group_name)
+                if not isinstance(group, dict):
+                    group = {}
+                    current_live_trade[group_name] = group
+                group[key] = value
+            else:
+                current_live_trade[key] = value
+            merged.pop(key, None)
+        else:
+            merged[key] = value
+    return merged
+
+
 def _write_control_config_patch(patch: dict[str, Any]) -> bool:
     import shutil
     import yaml
@@ -179,7 +348,7 @@ def _write_control_config_patch(patch: dict[str, Any]) -> bool:
     if target is None:
         target = first_existing or Path("control_config.yaml")
 
-    merged = {**existing, **patch}
+    merged = _merge_control_config_patch(existing, patch)
     tmp = target.with_suffix(".yaml.tmp")
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -214,55 +383,55 @@ def _resolve_take_profit_runtime_config() -> dict[str, bool | float | int]:
     if not isinstance(payload, dict):
         payload = {}
 
-    config["enabled"] = bool(payload.get("tp_pos_enabled", config["enabled"]))
+    config["enabled"] = bool(_control_config_value(payload, "tp_pos_enabled", config["enabled"]))
     config["target_pct"] = _normalize_float(
-        payload.get("tp_pos_target_pct", config["target_pct"]),
+        _control_config_value(payload, "tp_pos_target_pct", config["target_pct"]),
         default=float(config["target_pct"]),
         minimum=0.1,
         maximum=1000.0,
     )
     config["slippage_pct"] = _normalize_float(
-        payload.get("tp_pos_slippage_pct", config["slippage_pct"]),
+        _control_config_value(payload, "tp_pos_slippage_pct", config["slippage_pct"]),
         default=float(config["slippage_pct"]),
         minimum=0.0,
         maximum=100.0,
     )
     config["scan_interval_sec"] = _normalize_int(
-        payload.get("tp_pos_scan_interval_sec", config["scan_interval_sec"]),
+        _control_config_value(payload, "tp_pos_scan_interval_sec", config["scan_interval_sec"]),
         default=int(config["scan_interval_sec"]),
         minimum=1,
         maximum=300,
     )
     config["retry_max"] = _normalize_int(
-        payload.get("tp_pos_retry_max", config["retry_max"]),
+        _control_config_value(payload, "tp_pos_retry_max", config["retry_max"]),
         default=int(config["retry_max"]),
         minimum=1,
         maximum=20,
     )
     config["retry_backoff_sec"] = _normalize_float(
-        payload.get("tp_pos_retry_backoff_sec", config["retry_backoff_sec"]),
+        _control_config_value(payload, "tp_pos_retry_backoff_sec", config["retry_backoff_sec"]),
         default=float(config["retry_backoff_sec"]),
         minimum=0.1,
         maximum=60.0,
     )
     config["fast_scan_interval_ms"] = _normalize_int(
-        payload.get("tp_pos_fast_scan_interval_ms", config["fast_scan_interval_ms"]),
+        _control_config_value(payload, "tp_pos_fast_scan_interval_ms", config["fast_scan_interval_ms"]),
         default=int(config["fast_scan_interval_ms"]),
         minimum=100,
         maximum=3000,
     )
     config["degraded_alert_sec"] = _normalize_float(
-        payload.get("tp_pos_degraded_alert_sec", config["degraded_alert_sec"]),
+        _control_config_value(payload, "tp_pos_degraded_alert_sec", config["degraded_alert_sec"]),
         default=float(config["degraded_alert_sec"]),
         minimum=5.0,
         maximum=3600.0,
     )
     config["allow_stale_quote_close"] = bool(
-        payload.get("tp_pos_allow_stale_quote_close", config["allow_stale_quote_close"])
+        _control_config_value(payload, "tp_pos_allow_stale_quote_close", config["allow_stale_quote_close"])
     )
 
-    if "tp_tiers" in payload:
-        config["tp_tiers"] = payload["tp_tiers"]
+    if _control_config_has(payload, "tp_tiers"):
+        config["tp_tiers"] = _control_config_value(payload, "tp_tiers")
 
     settings.tp_pos_enabled = bool(config["enabled"])
     settings.tp_pos_target_pct = float(config["target_pct"])
@@ -296,16 +465,16 @@ def _coerce_bool(value: Any, *, default: bool) -> bool:
 
 def _resolve_fast_scan_enabled(default_enabled: bool) -> tuple[bool, bool]:
     payload = _load_control_config_payload()
-    if isinstance(payload, dict) and "fast_scan_enabled" in payload:
-        return _coerce_bool(payload.get("fast_scan_enabled"), default=bool(default_enabled)), True
+    if isinstance(payload, dict) and _control_config_has(payload, "fast_scan_enabled"):
+        return _coerce_bool(_control_config_value(payload, "fast_scan_enabled"), default=bool(default_enabled)), True
     return bool(default_enabled), False
 
 
 def _resolve_order_cap_from_control_config(default: float) -> tuple[float, bool]:
     payload = _load_control_config_payload()
-    if isinstance(payload, dict) and "order_max_usdc" in payload:
+    if isinstance(payload, dict) and _control_config_has(payload, "order_max_usdc"):
         cap = _normalize_float(
-            payload["order_max_usdc"],
+            _control_config_value(payload, "order_max_usdc"),
             default=default,
             minimum=0.0,
             maximum=1_000_000.0,
@@ -321,40 +490,220 @@ def _apply_control_config_runtime_overrides() -> None:
     if not isinstance(payload, dict):
         return
 
-    risk_profile = payload.get("risk_profile")
+    risk_profile = _control_config_value(payload, "risk_profile")
     if risk_profile is not None:
         normalized_profile = str(risk_profile).strip().lower()
         if normalized_profile in {"light", "balanced", "aggressive"}:
             settings.risk_profile = normalized_profile  # type: ignore[assignment]
 
-    if "max_concurrent_live_orders" in payload:
+    if _control_config_has(payload, "max_concurrent_live_orders"):
         settings.max_concurrent_live_orders = _normalize_int(
-            payload.get("max_concurrent_live_orders"),
+            _control_config_value(payload, "max_concurrent_live_orders"),
             default=int(getattr(settings, "max_concurrent_live_orders", 5)),
             minimum=1,
             maximum=20,
         )
 
-    if "order_max_usdc" in payload:
+    if _control_config_has(payload, "order_max_usdc"):
         settings.order_max_usdc = _normalize_float(
-            payload.get("order_max_usdc"),
+            _control_config_value(payload, "order_max_usdc"),
             default=float(getattr(settings, "order_max_usdc", 500.0)),
             minimum=0.0,
             maximum=1_000_000.0,
         )
 
-    if "fast_scan_enabled" in payload:
+    if _control_config_has(payload, "fast_scan_enabled"):
         settings.fast_scan_enabled = _coerce_bool(
-            payload.get("fast_scan_enabled"),
+            _control_config_value(payload, "fast_scan_enabled"),
             default=bool(getattr(settings, "fast_scan_enabled", False)),
         )
 
-    if "scan_interval_sec" in payload:
+    if _control_config_has(payload, "scan_interval_sec"):
         settings.scan_interval_sec = _normalize_int(
-            payload.get("scan_interval_sec"),
+            _control_config_value(payload, "scan_interval_sec"),
             default=int(getattr(settings, "scan_interval_sec", 30)),
             minimum=1,
             maximum=86_400,
+        )
+
+    if _control_config_has(payload, "information_gate_enabled"):
+        settings.information_gate_enabled = _coerce_bool(
+            _control_config_value(payload, "information_gate_enabled"),
+            default=bool(getattr(settings, "information_gate_enabled", False)),
+        )
+
+    if _control_config_has(payload, "information_min_kl_bits"):
+        settings.information_min_kl_bits = _normalize_float(
+            _control_config_value(payload, "information_min_kl_bits"),
+            default=float(getattr(settings, "information_min_kl_bits", 0.05)),
+            minimum=0.0,
+            maximum=10.0,
+        )
+
+    if _control_config_has(payload, "information_max_kl_bits"):
+        settings.information_max_kl_bits = _normalize_float(
+            _control_config_value(payload, "information_max_kl_bits"),
+            default=float(getattr(settings, "information_max_kl_bits", 0.30)),
+            minimum=0.0,
+            maximum=10.0,
+        )
+
+    if _control_config_has(payload, "information_min_entropy_bits"):
+        settings.information_min_entropy_bits = _normalize_float(
+            _control_config_value(payload, "information_min_entropy_bits"),
+            default=float(getattr(settings, "information_min_entropy_bits", 0.20)),
+            minimum=0.0,
+            maximum=1.0,
+        )
+
+    if _control_config_has(payload, "information_max_entropy_bits"):
+        settings.information_max_entropy_bits = _normalize_float(
+            _control_config_value(payload, "information_max_entropy_bits"),
+            default=float(getattr(settings, "information_max_entropy_bits", 0.98)),
+            minimum=0.0,
+            maximum=1.0,
+        )
+
+    if _control_config_has(payload, "information_require_ev_positive"):
+        settings.information_require_ev_positive = _coerce_bool(
+            _control_config_value(payload, "information_require_ev_positive"),
+            default=bool(getattr(settings, "information_require_ev_positive", True)),
+        )
+
+    if _control_config_has(payload, "information_prob_clip_min"):
+        settings.information_prob_clip_min = _normalize_float(
+            _control_config_value(payload, "information_prob_clip_min"),
+            default=float(getattr(settings, "information_prob_clip_min", 0.01)),
+            minimum=0.0,
+            maximum=1.0,
+        )
+
+    if _control_config_has(payload, "information_prob_clip_max"):
+        settings.information_prob_clip_max = _normalize_float(
+            _control_config_value(payload, "information_prob_clip_max"),
+            default=float(getattr(settings, "information_prob_clip_max", 0.99)),
+            minimum=0.0,
+            maximum=1.0,
+        )
+
+    if _control_config_has(payload, "information_ledger_enabled"):
+        settings.information_ledger_enabled = _coerce_bool(
+            _control_config_value(payload, "information_ledger_enabled"),
+            default=bool(getattr(settings, "information_ledger_enabled", False)),
+        )
+
+    if _control_config_has(payload, "information_ledger_path"):
+        ledger_path = str(
+            _control_config_value(payload, "information_ledger_path", getattr(settings, "information_ledger_path", ""))
+        ).strip()
+        if ledger_path:
+            settings.information_ledger_path = ledger_path
+
+    if _control_config_has(payload, "information_settlement_reconcile_interval_sec"):
+        settings.information_settlement_reconcile_interval_sec = _normalize_int(
+            _control_config_value(payload, "information_settlement_reconcile_interval_sec"),
+            default=int(getattr(settings, "information_settlement_reconcile_interval_sec", 300)),
+            minimum=1,
+            maximum=86_400,
+        )
+
+    if _control_config_has(payload, "information_settlement_max_records_per_cycle"):
+        settings.information_settlement_max_records_per_cycle = _normalize_int(
+            _control_config_value(payload, "information_settlement_max_records_per_cycle"),
+            default=int(getattr(settings, "information_settlement_max_records_per_cycle", 100)),
+            minimum=1,
+            maximum=10_000,
+        )
+
+    if _control_config_has(payload, "position_revalidation_enabled"):
+        settings.position_revalidation_enabled = _coerce_bool(
+            _control_config_value(payload, "position_revalidation_enabled"),
+            default=bool(getattr(settings, "position_revalidation_enabled", False)),
+        )
+
+    if _control_config_has(payload, "position_revalidation_min_age_sec"):
+        settings.position_revalidation_min_age_sec = _normalize_int(
+            _control_config_value(payload, "position_revalidation_min_age_sec"),
+            default=int(getattr(settings, "position_revalidation_min_age_sec", 1800)),
+            minimum=60,
+            maximum=604_800,
+        )
+
+    if _control_config_has(payload, "position_revalidation_scan_interval_sec"):
+        settings.position_revalidation_scan_interval_sec = _normalize_int(
+            _control_config_value(payload, "position_revalidation_scan_interval_sec"),
+            default=int(getattr(settings, "position_revalidation_scan_interval_sec", 60)),
+            minimum=1,
+            maximum=86_400,
+        )
+
+    if _control_config_has(payload, "position_revalidation_max_per_cycle"):
+        settings.position_revalidation_max_per_cycle = _normalize_int(
+            _control_config_value(payload, "position_revalidation_max_per_cycle"),
+            default=int(getattr(settings, "position_revalidation_max_per_cycle", 5)),
+            minimum=1,
+            maximum=100,
+        )
+
+    if _control_config_has(payload, "position_revalidation_enrichment_cooldown_sec"):
+        settings.position_revalidation_enrichment_cooldown_sec = _normalize_int(
+            _control_config_value(payload, "position_revalidation_enrichment_cooldown_sec"),
+            default=int(getattr(settings, "position_revalidation_enrichment_cooldown_sec", 900)),
+            minimum=0,
+            maximum=86_400,
+        )
+
+    if _control_config_has(payload, "position_revalidation_require_tracked_entry"):
+        settings.position_revalidation_require_tracked_entry = _coerce_bool(
+            _control_config_value(payload, "position_revalidation_require_tracked_entry"),
+            default=bool(getattr(settings, "position_revalidation_require_tracked_entry", True)),
+        )
+
+    if _control_config_has(payload, "position_revalidation_min_pnl_usdc"):
+        settings.position_revalidation_min_pnl_usdc = _normalize_float(
+            _control_config_value(payload, "position_revalidation_min_pnl_usdc"),
+            default=float(getattr(settings, "position_revalidation_min_pnl_usdc", 0.05)),
+            minimum=0.0,
+            maximum=1_000_000.0,
+        )
+
+    if _control_config_has(payload, "position_revalidation_min_pnl_pct"):
+        settings.position_revalidation_min_pnl_pct = _normalize_float(
+            _control_config_value(payload, "position_revalidation_min_pnl_pct"),
+            default=float(getattr(settings, "position_revalidation_min_pnl_pct", 0.25)),
+            minimum=0.0,
+            maximum=10_000.0,
+        )
+
+    if _control_config_has(payload, "position_revalidation_slippage_reserve_pct"):
+        settings.position_revalidation_slippage_reserve_pct = _normalize_float(
+            _control_config_value(payload, "position_revalidation_slippage_reserve_pct"),
+            default=float(getattr(settings, "position_revalidation_slippage_reserve_pct", 2.0)),
+            minimum=0.0,
+            maximum=100.0,
+        )
+
+    if _control_config_has(payload, "position_revalidation_allow_stale_quote_close"):
+        settings.position_revalidation_allow_stale_quote_close = _coerce_bool(
+            _control_config_value(payload, "position_revalidation_allow_stale_quote_close"),
+            default=bool(getattr(settings, "position_revalidation_allow_stale_quote_close", False)),
+        )
+
+    if _control_config_has(payload, "position_revalidation_close_reason"):
+        close_reason = str(
+            _control_config_value(
+                payload,
+                "position_revalidation_close_reason",
+                getattr(settings, "position_revalidation_close_reason", "thesis_revalidation_failed_profit_exit"),
+            )
+        ).strip()
+        if close_reason:
+            settings.position_revalidation_close_reason = close_reason
+
+    if _control_config_has(payload, "position_revalidation_shadow_only"):
+        settings.position_revalidation_shadow_only = _coerce_bool(
+            _control_config_value(payload, "position_revalidation_shadow_only"),
+            default=bool(getattr(settings, "position_revalidation_shadow_only", False)),
         )
 
 

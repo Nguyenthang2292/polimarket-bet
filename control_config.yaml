@@ -1,32 +1,62 @@
-risk_profile: BALANCED
-dry_run: false
-martingale_enabled: true
-paper_mode: false
-martingale_strategy: DALEMBERT
-sports_max_horizon_hours: 24
-live_orders_refresh_sec: 60
-maker_repost_timeout_sec: 60
-maker_reprice_ticks: 2
-scan_interval_sec: 600
-fast_scan_enabled: false
-order_max_usdc: 500.0
-tp_pos_enabled: false
-tp_pos_target_pct: 15.0
-tp_pos_slippage_pct: 5.0
-tp_pos_scan_interval_sec: 5
-tp_pos_retry_max: 3
-tp_pos_retry_backoff_sec: 1.0
-tp_pos_fast_scan_interval_ms: 250
-tp_pos_degraded_alert_sec: 60.0
-tp_pos_allow_stale_quote_close: true
-tp_tiers:
-- at_pct: 15
-  close_pct: 30
-- at_pct: 30
-  close_pct: 50
-- trailing:
-    pullback_pct: 10
-    floor_pct: 40
+live_trade:
+  mode:
+    risk_profile: BALANCED
+    dry_run: false
+    paper_mode: false
+    martingale_enabled: false
+    martingale_strategy: DALEMBERT
+  execution:
+    sports_max_horizon_hours: 24
+    live_orders_refresh_sec: 5
+    maker_repost_timeout_sec: 60
+    maker_reprice_ticks: 2
+    scan_interval_sec: 600
+    fast_scan_enabled: false
+    order_max_usdc: 500.0
+  take_profit:
+    tp_pos_enabled: false
+    tp_pos_target_pct: 15.0
+    tp_pos_slippage_pct: 5.0
+    tp_pos_scan_interval_sec: 5
+    tp_pos_retry_max: 3
+    tp_pos_retry_backoff_sec: 1.0
+    tp_pos_fast_scan_interval_ms: 250
+    tp_pos_degraded_alert_sec: 60.0
+    tp_pos_allow_stale_quote_close: true
+    tp_tiers:
+    - at_pct: 15
+      close_pct: 30
+    - at_pct: 30
+      close_pct: 50
+    - trailing:
+        pullback_pct: 10
+        floor_pct: 40
+  information:
+    information_gate_enabled: true
+    information_min_kl_bits: 0.05
+    information_max_kl_bits: 0.3
+    information_min_entropy_bits: 0.2
+    information_max_entropy_bits: 0.98
+    information_require_ev_positive: true
+    information_prob_clip_min: 0.05
+    information_prob_clip_max: 0.95
+    information_ledger_enabled: true
+    information_ledger_path: runtime/information_trade_ledger.sqlite3
+    information_settlement_reconcile_interval_sec: 300
+    information_settlement_max_records_per_cycle: 100
+  revalidation:
+    position_revalidation_enabled: true
+    position_revalidation_min_age_sec: 1800
+    position_revalidation_scan_interval_sec: 60
+    position_revalidation_max_per_cycle: 5
+    position_revalidation_enrichment_cooldown_sec: 900
+    position_revalidation_require_tracked_entry: true
+    position_revalidation_min_pnl_usdc: 0.05
+    position_revalidation_min_pnl_pct: 0.25
+    position_revalidation_slippage_reserve_pct: 2.0
+    position_revalidation_allow_stale_quote_close: true
+    position_revalidation_close_reason: thesis_revalidation_failed_profit_exit
+    position_revalidation_shadow_only: true
 hedge:
   hybrid:
     feature_flag: false

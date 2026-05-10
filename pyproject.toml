@@ -110,6 +110,10 @@ disable_error_code = ["import-untyped"]
 module = ["marker", "marker.*", "surya", "surya.*"]
 ignore_missing_imports = true
 
+[[tool.mypy.overrides]]
+module = ["httpx", "httpx.*", "structlog", "structlog.*", "eth_account", "eth_account.*"]
+ignore_missing_imports = true
+
 [tool.setuptools.packages.find]
 include = ["src*"]
 

@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 import structlog
 
 from src.config import settings
+from src.execution.close_coordinator import PositionCloseCoordinator
 from src.execution.market_close_executor import MarketCloseExecutor, PositionCloseResult
 from src.execution.position_take_profit.events_mixin import PositionTakeProfitEventsMixin
 from src.execution.position_take_profit.metrics_mixin import PositionTakeProfitMetricsMixin
@@ -55,6 +56,7 @@ class PositionTakeProfitService(
         wallet_provider: WalletPositionProvider | PositionsApiProvider | None,
         close_executor: MarketCloseExecutor | None,
         event_bus: AppEventBus | None,
+        close_coordinator: PositionCloseCoordinator | None = None,
         enabled: bool = False,
         target_pct: float = 10.0,
         slippage_pct: float = 2.0,
@@ -65,6 +67,7 @@ class PositionTakeProfitService(
         self._wallet_provider = wallet_provider
         self._close_executor = close_executor
         self._event_bus = event_bus
+        self._close_coordinator = close_coordinator
 
         self._stop_event = threading.Event()
         self._wake_event = threading.Event()
@@ -353,14 +356,31 @@ class PositionTakeProfitService(
                 continue
 
             self._set_cancelling_token(request.token_id, True, request.position.market_id)
+            
+            acquired = True
+            if self._close_coordinator:
+                acquired = self._close_coordinator.try_acquire(request.token_id, request.position.market_id, "take_profit")
+
             try:
-                result = self._execute_close(
-                    request.position,
-                    request.idempotency_key,
-                    request.stale_quote_used,
-                    override_qty=request.override_qty,
-                )
+                if acquired:
+                    result = self._execute_close(
+                        request.position,
+                        request.idempotency_key,
+                        request.stale_quote_used,
+                        override_qty=request.override_qty,
+                    )
+                else:
+                    result = PositionCloseResult(
+                        token_id=request.token_id,
+                        success=False,
+                        retry_count=0,
+                        error="close coordinator busy",
+                        idempotency_key=request.idempotency_key,
+                        stale_quote_used=request.stale_quote_used,
+                    )
             finally:
+                if acquired and self._close_coordinator:
+                    self._close_coordinator.release(request.token_id, request.position.market_id)
                 self._set_cancelling_token(request.token_id, False, request.position.market_id)
 
             self._execution_results.put(

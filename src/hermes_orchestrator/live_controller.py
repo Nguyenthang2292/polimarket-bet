@@ -38,6 +38,10 @@ class LiveTradingController:
         )
 
     def apply_patch(self, patch: dict[str, Any]) -> LiveApplyResult:
+        live_patch = patch.get("live_trade")
+        if isinstance(live_patch, dict):
+            patch = {**patch, **live_patch}
+
         calls: list[tuple[str, list[str], str]] = []
 
         if "fast_scan_enabled" in patch:

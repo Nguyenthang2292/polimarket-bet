@@ -17,6 +17,7 @@ _LOGGER = logging.getLogger(__name__)
 
 
 class BTCExecutor(OrderFlowMixin, PersistenceMixin, MarketDataMixin):
+    _DEFAULT_MIN_SHARES = 0.0
     _MIN_SIZE_ERROR_RE = re.compile(
             r"Size\s*\([^\)]*\)\s*lower than the minimum:\s*([0-9]+(?:\.[0-9]+)?)",
             re.IGNORECASE,

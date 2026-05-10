@@ -9,6 +9,15 @@ from typing import Any
 import yaml
 
 _LOGGER = logging.getLogger(__name__)
+_LIVE_TRADING_PATCH_KEYS = frozenset(
+    {
+        "risk_profile",
+        "fast_scan_enabled",
+        "tp_pos_enabled",
+        "order_max_usdc",
+        "max_concurrent_live_orders",
+    }
+)
 
 
 class ConfigWriter:
@@ -56,7 +65,9 @@ class ConfigWriter:
     def _deep_merge(self, base: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
         result: dict[str, Any] = dict(base)
         for key, value in patch.items():
-            if isinstance(value, dict) and isinstance(result.get(key), dict):
+            if key in _LIVE_TRADING_PATCH_KEYS and isinstance(result.get("live_trade"), dict):
+                result["live_trade"] = self._deep_merge(result["live_trade"], {key: value})  # type: ignore[arg-type]
+            elif isinstance(value, dict) and isinstance(result.get(key), dict):
                 result[key] = self._deep_merge(result[key], value)  # type: ignore[arg-type]
             else:
                 result[key] = value

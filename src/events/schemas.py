@@ -142,6 +142,11 @@ class TradeDecisionEvent(BaseModel):
     market_yes_probability: float | None = None
     edge_score: float | None = None
     final_confidence: float | None = None
+    information_entropy_bits: float | None = None
+    information_kl_bits: float | None = None
+    information_ev_per_share: float | None = None
+    information_gate_passed: bool | None = None
+    information_gate_reason: str | None = None
     created_at: datetime = Field(default_factory=utc_now)
 
     @field_validator(

@@ -32,6 +32,7 @@ class HeadlessRuntimeContext:
     order_cap_control_task: asyncio.Task[None] | None = None
     runtime: Any | None = None
     tp_position_service: Any | None = None
+    revalidation_service: Any | None = None
     runtime_started: bool = False
 
 
@@ -84,11 +85,16 @@ async def run_headless_main(
             if open_orders_fetcher is not None
             else None
         )
-        context.tp_position_service = _build_tp_position_service(
+        from src.pipeline.bayesian_updater import BayesianStateStore, BayesianUpdater
+        temp_bayesian_updater = BayesianUpdater(BayesianStateStore()) # For revalidation initialization
+
+        context.tp_position_service, context.revalidation_service = _build_tp_position_service(
             settings=settings,
             bus=context.bus,
             open_orders_fetcher=open_orders_fetcher,
             resolve_take_profit_runtime_config=deps.resolve_take_profit_runtime_config,
+            enrichment_service=context.enrichment_service,
+            bayesian_updater=temp_bayesian_updater
         )
 
         context.stop_event = asyncio.Event()
@@ -99,6 +105,9 @@ async def run_headless_main(
         if enrichment_service is None:
             raise RuntimeError("enrichment service was not built")
         await enrichment_service.astart()
+        
+        if context.revalidation_service:
+            await context.revalidation_service.start()
 
         sentiment_service = context.sentiment_service
         if sentiment_service is not None:
@@ -112,15 +121,24 @@ async def run_headless_main(
             max_snapshots_per_market=getattr(settings, "fast_scan_snapshot_window", 10),
         )
         market_client = sports_only_market_client_factory(PolymarketClient())
-        from src.live_trading import runtime as live_runtime
+        from src.live_trading.runtime import LiveTradingRuntime
 
-        runtime = live_runtime.LiveTradingRuntime(
+        def _is_market_closing(market_id: str) -> bool:
+            if context.tp_position_service and context.tp_position_service.is_market_cancelling(market_id):
+                return True
+            if context.revalidation_service and context.revalidation_service._close_coordinator.is_market_closing(market_id):
+                return True
+            return False
+
+        tp_cancelling_guard: Any | None = None
+        if context.tp_position_service is not None and context.revalidation_service is None:
+            tp_cancelling_guard = context.tp_position_service.is_market_cancelling
+        elif context.tp_position_service is not None or context.revalidation_service is not None:
+            tp_cancelling_guard = _is_market_closing
+
+        runtime = LiveTradingRuntime(
             bus=context.bus,
-            tp_cancelling=(
-                context.tp_position_service.is_market_cancelling
-                if context.tp_position_service is not None
-                else None
-            ),
+            tp_cancelling=tp_cancelling_guard,
             iching_filter=None,
             market_client=market_client,
             enrichment_service=context.enrichment_service,
@@ -160,7 +178,7 @@ async def run_headless_main(
         def _run_control_server_thread() -> None:
             loop = asyncio.new_event_loop()
             asyncio.set_event_loop(loop)
-            server_stop_event = asyncio.Event()
+            server_stop_event = asyncio.locks.Event()
 
             def _stop_control_server() -> None:
                 if not loop.is_closed():
@@ -244,6 +262,8 @@ async def run_headless_main(
         if context.runtime_started and context.runtime is not None:
             logger.info("live_headless_stopping")
             context.runtime.stop()
+        if context.revalidation_service is not None:
+            await context.revalidation_service.stop()
         if context.tp_position_service is not None:
             context.tp_position_service.shutdown()
 
