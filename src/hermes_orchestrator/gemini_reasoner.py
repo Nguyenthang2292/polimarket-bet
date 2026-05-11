@@ -7,6 +7,12 @@ import os
 import re
 from typing import Any, Literal
 
+from src.hermes_orchestrator.hard_limit_validator import (
+    BTC_AUTO_ALLOWED_PATCH_FIELDS as VALIDATOR_BTC_AUTO_ALLOWED_PATCH_FIELDS,
+    LIVE_TRADING_ALLOWED_PATCH_FIELDS as VALIDATOR_LIVE_TRADING_ALLOWED_PATCH_FIELDS,
+    MULTI_AGENT_ALLOWED_PATCH_FIELDS as VALIDATOR_MULTI_AGENT_ALLOWED_PATCH_FIELDS,
+)
+
 _LOGGER = logging.getLogger(__name__)
 
 _MULTI_AGENT_SYSTEM_PROMPT = """
@@ -71,6 +77,51 @@ RULES (non-negotiable):
 
 Output ONLY valid YAML. Do NOT output explanation text.
 """
+
+
+def _allowed_patch_fields(target: Literal["multi_agent", "btc_auto", "live_trading"]) -> list[str]:
+    if target == "btc_auto":
+        return sorted(VALIDATOR_BTC_AUTO_ALLOWED_PATCH_FIELDS)
+    if target == "live_trading":
+        return sorted(VALIDATOR_LIVE_TRADING_ALLOWED_PATCH_FIELDS)
+    return sorted(VALIDATOR_MULTI_AGENT_ALLOWED_PATCH_FIELDS)
+
+
+LIVE_TRADING_FIELD_NAMES = frozenset(
+    path.removeprefix("live_trade.")
+    for path in VALIDATOR_LIVE_TRADING_ALLOWED_PATCH_FIELDS
+    if "." not in path or path.startswith("live_trade.")
+)
+
+
+def _find_nested_key(node: dict[str, Any], key: str) -> tuple[bool, Any]:
+    if key in node:
+        return True, node[key]
+    for value in node.values():
+        if isinstance(value, dict):
+            found, nested = _find_nested_key(value, key)
+            if found:
+                return True, nested
+    return False, None
+
+
+def _live_config_value(current_config: dict[str, Any], key: str, default: Any = None) -> Any:
+    live_config = current_config.get("live_trade")
+    if isinstance(live_config, dict):
+        found, value = _find_nested_key(live_config, key)
+        if found:
+            return value
+    return current_config.get(key, default)
+
+
+def _live_config_has(current_config: dict[str, Any], key: str) -> bool:
+    live_config = current_config.get("live_trade")
+    if isinstance(live_config, dict):
+        found, _ = _find_nested_key(live_config, key)
+        if found:
+            return True
+    return key in current_config
+
 
 MULTI_AGENT_ALLOWED_PATCH_FIELDS = {
     "multi_agent.agents.news_reader.enabled",
@@ -496,7 +547,7 @@ Realized vol 24h: {ctx.btc_realized_vol_24h:.3f}
 {json.dumps(current_config, indent=2)}
 
 ## Allowed YAML patch paths
-{json.dumps(sorted(MULTI_AGENT_ALLOWED_PATCH_FIELDS), indent=2)}
+{json.dumps(_allowed_patch_fields("multi_agent"), indent=2)}
 
 Propose a YAML patch to optimize strategy allocation.
 Only include fields that need to change.
@@ -534,22 +585,19 @@ Realized vol 24h: {ctx.btc_realized_vol_24h:.3f}
 Current btc_auto.sizing.max_single_bet_usdc: {current_max_single}
 
 ## Allowed YAML patch paths
-{json.dumps(sorted(BTC_AUTO_ALLOWED_PATCH_FIELDS), indent=2)}
+{json.dumps(_allowed_patch_fields("btc_auto"), indent=2)}
 
 Propose a conservative YAML patch for btc_auto only.
 Only include fields that need to change.
 """
 
     def _build_live_trading_prompt(self, perf: Any, ctx: Any, current_config: dict[str, Any]) -> str:
-        live_config = current_config.get("live_trade")
-        if not isinstance(live_config, dict):
-            live_config = {}
         relevant_config = {
-            key: live_config.get(key, current_config.get(key))
-            for key in sorted(LIVE_TRADING_ALLOWED_PATCH_FIELDS)
-            if key in live_config or key in current_config
+            key: _live_config_value(current_config, key)
+            for key in sorted(LIVE_TRADING_FIELD_NAMES)
+            if _live_config_has(current_config, key)
         }
-        current_order_max = live_config.get("order_max_usdc", current_config.get("order_max_usdc"))
+        current_order_max = _live_config_value(current_config, "order_max_usdc")
         return f"""
 ## Current Live Trading Runtime
 Runtime status: {json.dumps(getattr(perf, "runtime_status", {}), indent=2)}
@@ -571,7 +619,7 @@ If balance_usdc < 20, live trade position size is fixed at 1 USDC.
 If balance_usdc >= 20, live trade sizing uses quarter Kelly.
 
 ## Allowed YAML patch paths
-{json.dumps(sorted(LIVE_TRADING_ALLOWED_PATCH_FIELDS), indent=2)}
+{json.dumps(_allowed_patch_fields("live_trading"), indent=2)}
 
 Propose a conservative YAML patch for live_trading only.
 Only include fields that need to change.

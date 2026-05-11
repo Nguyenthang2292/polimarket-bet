@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+import shutil
 import logging
 import os
 import subprocess
+from dataclasses import dataclass
 from typing import Literal, cast
 
 from src.hermes_orchestrator.config_writer import ConfigWriter
@@ -19,6 +21,13 @@ DEFAULT_PERIODIC_INTERVAL_SEC = 900
 ALLOWED_RESTART_SERVICES = {"polimarket-agent.service", "live-trading.service", "btc-auto.service"}
 TARGETS = {"multi_agent", "btc_auto", "live_trading"}
 Target = Literal["multi_agent", "btc_auto", "live_trading"]
+
+
+@dataclass(frozen=True)
+class RestartResult:
+    service: str
+    ok: bool
+    message: str
 
 
 class HermesOrchestrator:
@@ -43,10 +52,14 @@ class HermesOrchestrator:
         )
         self._cycle_lock = asyncio.Lock()
 
-        self._writer = ConfigWriter(config_path)
-        self._collector = DataCollector(dynamo_reader=build_dynamo_reader_from_env(), target=self._target)
-        self._reasoner = GeminiReasoner(api_key=gemini_key, target=self._target)
         self._live_controller = LiveTradingController() if self._target == "live_trading" else None
+        self._writer = ConfigWriter(config_path, target=self._target)
+        self._collector = DataCollector(
+            dynamo_reader=build_dynamo_reader_from_env(),
+            target=self._target,
+            live_controller=self._live_controller,
+        )
+        self._reasoner = GeminiReasoner(api_key=gemini_key, target=self._target)
         self._monitor = EventMonitor(
             data_collector=self._collector,
             on_emergency=self._run_cycle,
@@ -67,16 +80,17 @@ class HermesOrchestrator:
             await self._run_cycle()
             await asyncio.sleep(self._periodic_interval_sec)
 
-    async def _run_cycle(self) -> None:
+    async def _run_cycle(self, perf: object | None = None, ctx: object | None = None) -> None:
         if self._cycle_lock.locked():
             _LOGGER.info("orchestrator.cycle_skipped reason=cycle_already_running")
             return
         async with self._cycle_lock:
-            await self._run_cycle_locked()
+            await self._run_cycle_locked(perf=perf, ctx=ctx)
 
-    async def _run_cycle_locked(self) -> None:
+    async def _run_cycle_locked(self, *, perf: object | None = None, ctx: object | None = None) -> None:
         try:
-            perf, ctx = await self._collector.collect()
+            if perf is None or ctx is None:
+                perf, ctx = await self._collector.collect()
             current = self._writer.read()
             patch = await self._reasoner.propose_patch(perf, ctx, current)
             if not patch:
@@ -104,21 +118,77 @@ class HermesOrchestrator:
                     )
 
             if (result.requires_restart or live_apply_failed) and self._apply_mode == "write_then_restart":
-                self._restart_targets()
+                restart_results = self._restart_targets()
+                failed_restarts = [item for item in restart_results if not item.ok]
+                if failed_restarts:
+                    _LOGGER.error("orchestrator.restart_failed services=%s", failed_restarts)
             _LOGGER.info("orchestrator.patch_applied keys=%s", list(patch.keys()))
         except Exception:
             _LOGGER.exception("orchestrator.cycle_failed")
 
-    def _restart_targets(self) -> None:
+    def _restart_targets(self) -> list[RestartResult]:
+        systemctl = shutil.which("systemctl") or "/bin/systemctl"
+        if not self._systemctl_preflight(systemctl):
+            return [
+                RestartResult(
+                    service=service,
+                    ok=False,
+                    message=f"systemctl preflight failed for {systemctl}",
+                )
+                for service in self._restart_services
+            ]
+
+        results: list[RestartResult] = []
         for service in self._restart_services:
-            subprocess.run(
-                ["sudo", "/bin/systemctl", "restart", service],
-                check=True,
+            try:
+                completed = subprocess.run(
+                    ["sudo", systemctl, "restart", service],
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                )
+            except Exception as exc:
+                message = str(exc)
+                _LOGGER.exception("orchestrator.restart_exception service=%s", service)
+                results.append(RestartResult(service=service, ok=False, message=message))
+                continue
+
+            output = (completed.stderr or completed.stdout or "").strip()
+            if completed.returncode == 0:
+                _LOGGER.info("orchestrator.restarted_service service=%s", service)
+                results.append(RestartResult(service=service, ok=True, message=output))
+            else:
+                _LOGGER.error(
+                    "orchestrator.restart_service_failed service=%s returncode=%s output=%s",
+                    service,
+                    completed.returncode,
+                    output,
+                )
+                results.append(RestartResult(service=service, ok=False, message=output))
+        return results
+
+    @staticmethod
+    def _systemctl_preflight(systemctl: str) -> bool:
+        try:
+            completed = subprocess.run(
+                ["sudo", systemctl, "--version"],
+                check=False,
                 capture_output=True,
                 text=True,
-                timeout=30,
+                timeout=10,
             )
-            _LOGGER.info("orchestrator.restarted_service service=%s", service)
+        except Exception:
+            _LOGGER.exception("orchestrator.systemctl_preflight_exception")
+            return False
+        if completed.returncode != 0:
+            _LOGGER.error(
+                "orchestrator.systemctl_preflight_failed returncode=%s output=%s",
+                completed.returncode,
+                (completed.stderr or completed.stdout or "").strip(),
+            )
+            return False
+        return True
 
     @staticmethod
     def _resolve_gemini_key() -> str:

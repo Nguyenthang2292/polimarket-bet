@@ -142,7 +142,7 @@ class InformationTradeLedger:
                     bayesian_prior_yes_probability, bayesian_posterior_yes_probability,
                     p_market, p_model, entropy_bits, kl_bits, ev_per_share,
                     stake_usdc, entry_status, created_at, settlement_status
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     record_id,

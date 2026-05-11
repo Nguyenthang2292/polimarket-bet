@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import sqlite3
 import time
+import uuid
 from datetime import datetime
 from typing import Any, Literal, Protocol, cast
 
@@ -121,6 +122,10 @@ class PositionThesisRevalidationService:
         for row in tracked_positions:
             token_id = str(row["token_id"])
             market_id = str(row["market_id"])
+            if self._close_coordinator.is_token_closing(token_id) or self._close_coordinator.is_market_closing(market_id):
+                self._log_skip(market_id=market_id, token_id=token_id, reason="already_closing")
+                continue
+
             if token_id not in current_wallet_positions:
                 self._log_skip(market_id=market_id, token_id=token_id, reason="token_not_in_wallet")
                 continue
@@ -207,6 +212,14 @@ class PositionThesisRevalidationService:
                 self._log_skip(market_id=market_id, token_id=token_id, reason="missing_entry_snapshot")
                 continue
 
+            logger.info(
+                "position_revalidation.snapshot_loaded",
+                market_id=market_id,
+                token_id=token_id,
+                side=entry_snapshot.side,
+                probability_source=entry_snapshot.entry_probability_source,
+            )
+
             market_snapshot = CurrentMarketSnapshot(
                 market_id=candidate.market_id,
                 current_market_yes_probability=float(candidate.implied_prob_yes),
@@ -268,7 +281,7 @@ class PositionThesisRevalidationService:
                     logger.info("position_revalidation.close_requested", market_id=market_id, token_id=token_id)
                     close_result = await self._close_executor.close_position(
                         pos,
-                        idempotency_key=f"reval-{token_id}-{int(now_ts)}",
+                        idempotency_key=f"reval-{token_id}-{uuid.uuid4().hex[:12]}",
                         override_qty=pos.net_qty,
                     )
                     if close_result.success:

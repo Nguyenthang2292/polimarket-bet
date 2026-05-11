@@ -56,7 +56,7 @@ live_trade:
     position_revalidation_slippage_reserve_pct: 2.0
     position_revalidation_allow_stale_quote_close: true
     position_revalidation_close_reason: thesis_revalidation_failed_profit_exit
-    position_revalidation_shadow_only: true
+    position_revalidation_shadow_only: false
 hedge:
   hybrid:
     feature_flag: false

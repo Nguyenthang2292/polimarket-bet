@@ -50,6 +50,24 @@ class LiveControlResponse:
         return json.dumps(asdict(self)) + "\n"
 
 
+@dataclass(frozen=True)
+class LiveControlHandlerResult:
+    message: str
+    data: dict[str, Any] = field(default_factory=dict)
+
+    def __str__(self) -> str:
+        return self.message
+
+    def __contains__(self, item: object) -> bool:
+        return str(item) in self.message
+
+
+class LiveControlHandlerError(ValueError):
+    def __init__(self, message: str, *, error_code: str = "invalid_args") -> None:
+        super().__init__(message)
+        self.error_code = error_code
+
+
 class LiveControlServer:
     def __init__(
         self,
@@ -68,7 +86,7 @@ class LiveControlServer:
 
         self._handlers = self._build_handlers()
 
-    def _build_handlers(self) -> dict[str, Callable[[list[str]], str]]:
+    def _build_handlers(self) -> dict[str, Callable[[list[str]], str | LiveControlHandlerResult]]:
         from src.config import settings
 
         def _format_usdc(value: Any) -> str:
@@ -121,6 +139,25 @@ class LiveControlServer:
                 if isinstance(state, dict) and bool(state.get("open"))
             )
 
+        def _status_payload() -> dict[str, Any]:
+            snapshot: Any = getattr(self._runtime, "_provider_circuit_snapshot", lambda: {})()
+            scan_enabled = bool(getattr(self._runtime, "is_scan_enabled")())
+            balance_payload = _fetch_balance_payload() or {}
+            raw_open_orders_count = getattr(self._runtime, "_last_open_orders_count", None)
+            open_orders_count = raw_open_orders_count if isinstance(raw_open_orders_count, (int, float)) else None
+            return {
+                "engine_state": "RUNNING" if scan_enabled else "STOPPED",
+                "scan_state": "IDLE" if scan_enabled else "STOPPED",
+                "scan_enabled": scan_enabled,
+                "provider_circuits": snapshot if isinstance(snapshot, dict) else {},
+                "open_providers": _open_providers(snapshot),
+                "open_orders_count": open_orders_count,
+                "account_balance": balance_payload.get("account_balance"),
+                "account_allowance": balance_payload.get("account_allowance"),
+                "wallet_balance": balance_payload.get("wallet_balance"),
+                "clob_balance": balance_payload.get("clob_balance"),
+            }
+
         def _status(_args: list[str]) -> str:
             snapshot: Any = getattr(self._runtime, "_provider_circuit_snapshot", lambda: {})()
             lines = [
@@ -154,14 +191,14 @@ class LiveControlServer:
                 ]
             )
 
-        def _status_full(args: list[str]) -> str:
+        def _status_full(args: list[str]) -> LiveControlHandlerResult:
             scan_section = _status(args)
             balance_section = _balance(args)
             balance_lines = balance_section.splitlines()
             balance_body = "\n".join(balance_lines[1:]) if len(balance_lines) > 1 else ""
             if not balance_body:
-                return scan_section
-            return "\n".join([scan_section, "", balance_body])
+                return LiveControlHandlerResult(message=scan_section, data=_status_payload())
+            return LiveControlHandlerResult(message="\n".join([scan_section, "", balance_body]), data=_status_payload())
 
         def _scan_now(_args: list[str]) -> str:
             trigger = getattr(self._runtime, "trigger_scan_now")
@@ -180,7 +217,7 @@ class LiveControlServer:
         def _provider_reset(args: list[str]) -> str:
             raw_provider = str(args[0]).strip().lower() if args else "all"
             if raw_provider not in {"all", "grok", "gemini"}:
-                return "Usage: /live provider_reset [all|grok|gemini]"
+                raise LiveControlHandlerError("Usage: /live provider_reset [all|grok|gemini]")
             provider = None if raw_provider == "all" else raw_provider
             reset_raw: Any = getattr(self._runtime, "reset_provider_circuit")(provider)
             reset_providers = _provider_names(reset_raw)
@@ -207,13 +244,14 @@ class LiveControlServer:
                     default=bool(getattr(settings, "fast_scan_enabled", False)),
                 )
                 state_label = "on" if current_state else "off"
-                return "\n".join(
+                message = "\n".join(
                     [
                         "[LIVE-BOT] Pre-filter (FastScanner)",
                         f"Current: {state_label}",
                         "Usage: /live prefilter on | /live prefilter off",
                     ]
                 )
+                return message
 
             enabled = raw == "on"
             if _write_control_config_patch({"fast_scan_enabled": enabled}):
@@ -246,13 +284,14 @@ class LiveControlServer:
                     except Exception:
                         pass
                 state_label = "on" if current_state else "off"
-                return "\n".join(
+                message = "\n".join(
                     [
                         "[LIVE-BOT] Take profit",
                         f"Current: {state_label}",
                         "Usage: /live take_profit on | /live take_profit off",
                     ]
                 )
+                return message
 
             enabled = raw == "on"
             if not _write_control_config_patch({"tp_pos_enabled": enabled}):
@@ -301,15 +340,18 @@ class LiveControlServer:
             try:
                 new_cap = float(raw)
             except ValueError:
-                return "Usage: /live order_cap <amount>"
+                raise LiveControlHandlerError("Usage: /live order_cap <amount>")
             
             if new_cap < 0:
-                return "[LIVE-BOT] Order cap must be >= 0"
+                raise LiveControlHandlerError("[LIVE-BOT] Order cap must be >= 0")
 
             if _write_control_config_patch({"order_max_usdc": new_cap}):
                 label = f"{new_cap:.2f} USDC" if new_cap > 0 else "disabled"
                 return f"[LIVE-BOT] Order max USDC cap\nSet: {label}\nChange applies within 5 seconds."
-            return "[LIVE-BOT] Order max USDC cap\nStatus: failed to persist control_config.yaml"
+            raise LiveControlHandlerError(
+                "[LIVE-BOT] Order max USDC cap\nStatus: failed to persist control_config.yaml",
+                error_code="persist_failed",
+            )
 
         def _help(_args: list[str]) -> str:
             return (
@@ -445,24 +487,29 @@ class LiveControlServer:
             args_list: list[str] = request.args.get("args_list", [])
 
             if asyncio.iscoroutinefunction(handler):
-                message = await handler(args_list)
+                handler_result = await handler(args_list)
             else:
-                message = handler(args_list)
+                handler_result = handler(args_list)
 
-            # Check if message indicates an error (usage text or [ERROR])
-            if message.startswith("Usage:") or message.startswith("[ERROR]"):
-                return LiveControlResponse(
-                    ok=False,
-                    request_id=request.request_id,
-                    error_code="invalid_args",
-                    message=message,
-                )
+            if isinstance(handler_result, LiveControlHandlerResult):
+                message = handler_result.message
+                data = {"action": action, **handler_result.data}
+            else:
+                message = str(handler_result)
+                data = {"action": action}
 
             return LiveControlResponse(
                 ok=True,
                 request_id=request.request_id,
                 message=message,
-                data={"action": action}
+                data=data,
+            )
+        except LiveControlHandlerError as exc:
+            return LiveControlResponse(
+                ok=False,
+                request_id=request.request_id,
+                error_code=exc.error_code,
+                message=str(exc),
             )
         except Exception as exc:
             logger.exception("live_control_server.handler_failed", action=action)

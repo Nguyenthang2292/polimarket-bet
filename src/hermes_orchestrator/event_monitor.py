@@ -16,7 +16,7 @@ class EventMonitor:
     def __init__(
         self,
         data_collector: Any,
-        on_emergency: Callable[[], Awaitable[None]],
+        on_emergency: Callable[[Any, Any], Awaitable[None]],
         poll_interval_sec: int = 60,
         drawdown_trigger_pct: float = DRAWDOWN_TRIGGER_PCT,
         consecutive_loss_trigger: int = CONSECUTIVE_LOSS_TRIGGER,
@@ -34,7 +34,7 @@ class EventMonitor:
         while True:
             await asyncio.sleep(self._poll)
             try:
-                perf, _ = await self._collector.collect()
+                perf, ctx = await self._collector.collect()
                 if self._should_trigger(perf):
                     now = time.monotonic()
                     if now - self._last_triggered > self._throttle_sec:
@@ -44,7 +44,7 @@ class EventMonitor:
                             perf.ensemble_drawdown_pct,
                             perf.consecutive_losses,
                         )
-                        await self._on_emergency()
+                        await self._on_emergency(perf, ctx)
             except Exception:
                 _LOGGER.exception("event_monitor.poll_failed")
 

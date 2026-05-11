@@ -306,6 +306,39 @@ BTC_AUTO_POSITION_CAP_PATHS = {
 }
 
 
+MULTI_AGENT_ALLOWED_PATCH_FIELDS = frozenset(
+    {
+        *(f"multi_agent.agents.{agent}.{field}" for agent in ALLOWED_AGENTS for field in AGENT_FIELDS),
+        *(f"multi_agent.ensemble.{field}" for field in ENSEMBLE_FIELDS),
+        *(f"wallet_copy.sizing.{field}" for field in WALLET_COPY_SIZING_FIELDS),
+        *ROOT_FIELDS,
+    }
+)
+
+BTC_AUTO_ALLOWED_PATCH_FIELDS = frozenset(
+    {
+        *(f"btc_auto.signal.{field}" for field in BTC_AUTO_SIGNAL_FIELDS),
+        *(f"btc_auto.entry.{field}" for field in BTC_AUTO_ENTRY_FIELDS),
+        *(f"btc_auto.sizing.{field}" for field in BTC_AUTO_SIZING_FIELDS),
+        *(f"btc_auto.ml.{field}" for field in BTC_AUTO_ML_FIELDS),
+        *(f"btc_auto.ml.auto_pipeline.{field}" for field in BTC_AUTO_ML_AUTO_PIPELINE_FIELDS),
+        *(f"btc_auto.{section}.{field}" for section, fields in BTC_AUTO_STRATEGY_FIELDS.items() for field in fields),
+        *(
+            f"btc_auto.{section}.{subsection}.{field}"
+            for (section, subsection), fields in BTC_AUTO_NESTED_STRATEGY_FIELDS.items()
+            for field in fields
+        ),
+    }
+)
+
+LIVE_TRADING_ALLOWED_PATCH_FIELDS = frozenset(
+    {
+        *LIVE_TRADING_FIELDS,
+        *(f"live_trade.{field}" for field in LIVE_TRADING_FIELDS),
+    }
+)
+
+
 @dataclass
 class ValidationResult:
     valid: bool
@@ -547,8 +580,9 @@ class HardLimitValidator:
             else:
                 if new_order_max_f < 0:
                     violations.append("order_max_usdc must be >= 0")
-                if new_order_max_f > min(current, self._max_order_usdc):
-                    violations.append(f"order_max_usdc {new_order_max} > cap {self._max_order_usdc}")
+                cap = min(current, self._max_order_usdc)
+                if new_order_max_f > cap:
+                    violations.append(f"order_max_usdc {new_order_max} > cap {cap}")
                 if self._balance is not None and self._balance < 20.0 and new_order_max_f > 1.0:
                     violations.append(
                         f"balance={self._balance:.2f} < $20: order_max_usdc must be <= 1"
@@ -580,9 +614,21 @@ class HardLimitValidator:
 
     def _live_config_value(self, key: str, default: Any) -> Any:
         live_config = self._config.get("live_trade")
-        if isinstance(live_config, dict) and key in live_config:
-            return live_config.get(key)
+        if isinstance(live_config, dict):
+            found, value = self._find_nested_key(live_config, key)
+            if found:
+                return value
         return self._config.get(key, default)
+
+    def _find_nested_key(self, node: dict[str, Any], key: str) -> tuple[bool, Any]:
+        if key in node:
+            return True, node[key]
+        for value in node.values():
+            if isinstance(value, dict):
+                found, nested = self._find_nested_key(value, key)
+                if found:
+                    return True, nested
+        return False, None
 
     def _validate_btc_auto_value(self, path: str, value: Any, violations: list[str]) -> None:
         if path in BTC_AUTO_BOOL_FIELDS or path.endswith(BTC_AUTO_BOOL_SUFFIXES):

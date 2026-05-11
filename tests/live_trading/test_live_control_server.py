@@ -27,9 +27,10 @@ def test_live_control_provider_reset_usage_uses_live_namespace() -> None:
     runtime = MagicMock()
     server = LiveControlServer(runtime=runtime, tp_position_service=None)
 
-    reply = server._handlers["provider_reset"](["invalid"])
+    with pytest.raises(ValueError) as exc_info:
+        server._handlers["provider_reset"](["invalid"])
 
-    assert reply == "Usage: /live provider_reset [all|grok|gemini]"
+    assert str(exc_info.value) == "Usage: /live provider_reset [all|grok|gemini]"
 
 
 @pytest.mark.asyncio
@@ -43,6 +44,38 @@ async def test_live_control_rejects_unsupported_protocol_version() -> None:
     assert not response.ok
     assert response.request_id == "req-1"
     assert response.error_code == "unsupported_version"
+
+
+@pytest.mark.asyncio
+async def test_live_control_invalid_args_are_structured_errors() -> None:
+    server = LiveControlServer(runtime=MagicMock(), tp_position_service=None)
+
+    response = await server._dispatch(
+        LiveControlRequest(action="provider_reset", args={"args_list": ["invalid"]}, request_id="req-2")
+    )
+
+    assert not response.ok
+    assert response.request_id == "req-2"
+    assert response.error_code == "invalid_args"
+    assert response.message == "Usage: /live provider_reset [all|grok|gemini]"
+
+
+@pytest.mark.asyncio
+async def test_live_control_status_full_returns_structured_data() -> None:
+    runtime = MagicMock()
+    runtime.is_scan_enabled.return_value = True
+    runtime._provider_circuit_snapshot.return_value = {"gemini": {"open": True, "reason": "quota"}}
+    runtime.get_account_balance_allowance.return_value = {"account_balance": 12.5}
+    runtime._last_open_orders_count = 2
+    server = LiveControlServer(runtime=runtime, tp_position_service=None)
+
+    response = await server._dispatch(LiveControlRequest(action="status_full", request_id="req-3"))
+
+    assert response.ok
+    assert response.data["scan_enabled"] is True
+    assert response.data["open_orders_count"] == 2
+    assert response.data["account_balance"] == 12.5
+    assert response.data["open_providers"] == ["gemini"]
 
 
 @pytest.mark.asyncio

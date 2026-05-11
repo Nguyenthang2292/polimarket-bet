@@ -28,7 +28,10 @@ from src.live_trading.headless import (
 
 
 @pytest.fixture(autouse=True)
-def _default_live_headless_mode(monkeypatch: pytest.MonkeyPatch) -> None:
+def _default_live_headless_mode(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    control_config_path = tmp_path / "control_config.yaml"
+    control_config_path.write_text("{}\n", encoding="utf-8")
+    monkeypatch.setenv("CONTROL_CONFIG_PATH", str(control_config_path))
     monkeypatch.setattr(settings, "paper_mode", False)
 
 

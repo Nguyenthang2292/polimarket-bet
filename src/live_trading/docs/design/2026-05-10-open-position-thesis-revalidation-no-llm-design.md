@@ -193,8 +193,8 @@ and abs(current_edge) >= POSITION_REVALIDATION_REVERSAL_BUFFER_PP
 Fail when the current market probability moved against the held side by more than a configured threshold:
 
 ```text
-YES: current_market_yes_probability - entry_market_yes_probability >= adverse_move_pp
-NO:  entry_market_yes_probability - current_market_yes_probability >= adverse_move_pp
+YES: entry_market_yes_probability - current_market_yes_probability >= adverse_move_pp
+NO:  current_market_yes_probability - entry_market_yes_probability >= adverse_move_pp
 ```
 
 4. **Information EV Decay Gate**

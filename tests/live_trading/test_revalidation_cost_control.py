@@ -61,6 +61,8 @@ def _service(
     row: dict[str, object],
     evaluator_result: CachedThesisRevalidationResult,
     min_recheck_sec: int = 900,
+    token_closing: bool = False,
+    market_closing: bool = False,
 ) -> tuple[PositionThesisRevalidationService, MagicMock, MagicMock, MagicMock]:
     ledger = MagicMock()
     ledger.list_tracked_open_positions.return_value = [row]
@@ -79,6 +81,8 @@ def _service(
     )
 
     close_coordinator = MagicMock()
+    close_coordinator.is_token_closing.return_value = token_closing
+    close_coordinator.is_market_closing.return_value = market_closing
     close_coordinator.try_acquire.return_value = True
 
     service = PositionThesisRevalidationService(
@@ -186,3 +190,57 @@ async def test_non_shadow_revalidation_executes_close_when_thesis_fails(
     evaluator.evaluate.assert_called_once()
     close_executor.close_position.assert_awaited_once()
     ledger.record_early_close.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_revalidation_skips_already_closing_position_before_evaluation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings, "position_revalidation_enabled", True)
+    monkeypatch.setattr(settings, "position_revalidation_shadow_only", False)
+
+    service, _, evaluator, close_executor = _service(
+        row=_tracked_row(),
+        evaluator_result=CachedThesisRevalidationResult(approved=True, reason="thesis_valid_entry_snapshot"),
+        token_closing=True,
+    )
+
+    await service.revalidate_once()
+
+    evaluator.evaluate.assert_not_called()
+    close_executor.close_position.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_revalidation_emits_snapshot_loaded_and_uuid_idempotency_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings, "position_revalidation_enabled", True)
+    monkeypatch.setattr(settings, "position_revalidation_shadow_only", False)
+    monkeypatch.setattr(settings, "position_revalidation_allow_stale_quote_close", True)
+    monkeypatch.setattr(settings, "position_revalidation_slippage_reserve_pct", 0.0)
+    monkeypatch.setattr(settings, "position_revalidation_min_pnl_usdc", 0.01)
+    monkeypatch.setattr(settings, "position_revalidation_min_pnl_pct", 0.01)
+    monkeypatch.setattr(revalidation_module.uuid, "uuid4", lambda: SimpleNamespace(hex="abcdef1234567890"))
+
+    log_info = MagicMock()
+    monkeypatch.setattr(
+        revalidation_module,
+        "logger",
+        SimpleNamespace(info=log_info, error=MagicMock()),
+    )
+
+    service, _, _, close_executor = _service(
+        row=_tracked_row(),
+        evaluator_result=CachedThesisRevalidationResult(
+            approved=False,
+            reason="edge_decay_gate_failed",
+            failed_gate="edge_decay",
+        ),
+    )
+
+    await service.revalidate_once()
+
+    assert any(call.args and call.args[0] == "position_revalidation.snapshot_loaded" for call in log_info.call_args_list)
+    close_executor.close_position.assert_awaited_once()
+    assert close_executor.close_position.await_args.kwargs["idempotency_key"] == "reval-yes-token-abcdef123456"

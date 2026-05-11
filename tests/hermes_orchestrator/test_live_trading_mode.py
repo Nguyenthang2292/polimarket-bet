@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
+from types import SimpleNamespace
 
 from src.hermes_orchestrator.config_writer import ConfigWriter
+from src.hermes_orchestrator.gemini_reasoner import GeminiReasoner
 from src.hermes_orchestrator.hard_limit_validator import HardLimitValidator
 from src.hermes_orchestrator.live_controller import LiveTradingController
 from src.multi_agent.live_control_client import LiveControlResult
@@ -63,6 +65,25 @@ def test_live_trading_validator_accepts_grouped_patch() -> None:
     assert not result.requires_restart
 
 
+def test_live_trading_validator_uses_grouped_current_cap() -> None:
+    result = HardLimitValidator(
+        {
+            "live_trade": {
+                "execution": {
+                    "order_max_usdc": 1.0,
+                    "max_concurrent_live_orders": 1,
+                },
+            },
+        },
+        balance_usdc=100.0,
+        target="live_trading",
+    ).validate({"order_max_usdc": 2.0, "max_concurrent_live_orders": 2})
+
+    assert not result.valid
+    assert any("order_max_usdc 2.0 > cap 1.0" in item for item in result.violations)
+    assert any("max_concurrent_live_orders 2 > cap 1" in item for item in result.violations)
+
+
 def test_live_trading_controller_maps_hot_fields(monkeypatch) -> None:
     calls: list[tuple[str, list[str] | None]] = []
 
@@ -111,14 +132,62 @@ def test_config_writer_routes_live_patch_to_live_trade_group(tmp_path: Path) -> 
     config_path = tmp_path / "control_config.yaml"
     config_path.write_text("live_trade:\n  order_max_usdc: 5.0\nwallet_copy:\n  enabled: true\n", encoding="utf-8")
 
-    writer = ConfigWriter(str(config_path))
+    writer = ConfigWriter(str(config_path), target="live_trading")
 
     assert writer.apply_patch({"order_max_usdc": 1.0})
 
     payload = writer.read()
-    assert payload["live_trade"]["order_max_usdc"] == 1.0
+    assert payload["live_trade"]["execution"]["order_max_usdc"] == 1.0
     assert "order_max_usdc" not in payload
     assert payload["wallet_copy"]["enabled"] is True
+
+
+def test_config_writer_keeps_root_controls_for_multi_agent_target(tmp_path: Path) -> None:
+    config_path = tmp_path / "control_config.yaml"
+    config_path.write_text("risk_profile: balanced\norder_max_usdc: 5.0\n", encoding="utf-8")
+
+    writer = ConfigWriter(str(config_path), target="multi_agent")
+
+    assert writer.apply_patch({"risk_profile": "light", "order_max_usdc": 2.0})
+
+    payload = writer.read()
+    assert payload["risk_profile"] == "light"
+    assert payload["order_max_usdc"] == 2.0
+    assert "live_trade" not in payload
+
+
+def test_live_trading_prompt_reads_grouped_current_config() -> None:
+    reasoner = GeminiReasoner(api_key="test-key", client=object(), target="live_trading")
+    perf = SimpleNamespace(
+        runtime_status={},
+        open_positions_count=0,
+        balance_usdc=100.0,
+    )
+    ctx = SimpleNamespace(
+        btc_price_usd=100000.0,
+        btc_24h_change_pct=0.0,
+        fear_greed_index=50,
+        fear_greed_label="Neutral",
+        btc_funding_rate=0.0,
+        btc_realized_vol_24h=0.0,
+    )
+
+    prompt = reasoner._build_live_trading_prompt(
+        perf,
+        ctx,
+        {
+            "live_trade": {
+                "mode": {"risk_profile": "light"},
+                "execution": {"order_max_usdc": 1.0, "fast_scan_enabled": False},
+                "take_profit": {"tp_pos_enabled": True},
+            },
+        },
+    )
+
+    assert '"order_max_usdc": 1.0' in prompt
+    assert '"risk_profile": "light"' in prompt
+    assert '"tp_pos_enabled": true' in prompt
+    assert "Current order_max_usdc: 1.0" in prompt
 
 
 def test_hermes_live_plugin_registers_native_live_command() -> None:

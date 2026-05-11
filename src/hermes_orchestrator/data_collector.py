@@ -64,11 +64,18 @@ class DataCollector:
         "?ids=bitcoin&vs_currencies=usd&include_24hr_change=true"
     )
 
-    def __init__(self, dynamo_reader: Any, *, target: str = "multi_agent") -> None:
+    def __init__(
+        self,
+        dynamo_reader: Any,
+        *,
+        target: str = "multi_agent",
+        live_controller: Any | None = None,
+    ) -> None:
         if dynamo_reader is None:
             raise ValueError("dynamo_reader is required; do not run with fake performance data")
         self._dynamo = dynamo_reader
         self._target = target
+        self._live_controller = live_controller
 
     async def collect(self) -> tuple[PerformanceSnapshot, MarketContext]:
         if self._target == "btc_auto":
@@ -161,21 +168,23 @@ class DataCollector:
         balance_usdc = await self._collect_balance_usdc()
         open_count = await self._collect_open_positions_count()
 
-        status = await asyncio.to_thread(LiveTradingController().status)
+        controller = self._live_controller or LiveTradingController()
+        status = await asyncio.to_thread(controller.status)
         runtime_status = {
             "ok": status.ok,
             "message": status.message,
             "error_code": status.error_code,
             "data": status.data or {},
         }
+        live_metrics = _extract_live_trading_metrics(runtime_status, default_open_positions=open_count)
 
         return PerformanceSnapshot(
-            agent_win_rates={"live_trading": 0.0},
-            agent_pnl_usdc={"live_trading": 0.0},
-            agent_trade_counts={"live_trading": 0},
-            ensemble_drawdown_pct=0.0,
-            consecutive_losses=0,
-            open_positions_count=open_count,
+            agent_win_rates={"live_trading": live_metrics["win_rate"]},
+            agent_pnl_usdc={"live_trading": live_metrics["pnl_usdc"]},
+            agent_trade_counts={"live_trading": int(live_metrics["trade_count"])},
+            ensemble_drawdown_pct=live_metrics["drawdown_pct"],
+            consecutive_losses=int(live_metrics["consecutive_losses"]),
+            open_positions_count=int(live_metrics["open_positions_count"]),
             balance_usdc=balance_usdc,
             runtime_status=runtime_status,
         )
@@ -248,3 +257,50 @@ def _plain_value(value: Any) -> Any:
     if isinstance(value, list):
         return [_plain_value(item) for item in value]
     return value
+
+
+def _extract_live_trading_metrics(
+    runtime_status: dict[str, Any],
+    *,
+    default_open_positions: int,
+) -> dict[str, float]:
+    data = runtime_status.get("data")
+    data = data if isinstance(data, dict) else {}
+    ok = bool(runtime_status.get("ok"))
+    scan_state = str(data.get("scan_state") or "").strip().upper()
+    engine_state = str(data.get("engine_state") or "").strip().upper()
+    error_code = str(runtime_status.get("error_code") or "").strip()
+
+    pnl_usdc = _first_number(data, ("pnl_usdc", "session_pnl_usdc", "realized_pnl_usdc"), 0.0)
+    trade_count = int(_first_number(data, ("trade_count", "session_trade_count", "closed_trades_count"), 0.0))
+    wins = _first_number(data, ("wins", "trades_won"), 0.0)
+    losses = _first_number(data, ("losses", "trades_lost"), 0.0)
+    win_rate = _first_number(data, ("win_rate", "session_win_rate"), 0.0)
+    if not win_rate and wins + losses > 0:
+        win_rate = wins / (wins + losses)
+    if trade_count <= 0 and wins + losses > 0:
+        trade_count = int(wins + losses)
+
+    drawdown_pct = _first_number(data, ("drawdown_pct", "daily_loss_pct", "ensemble_drawdown_pct"), 0.0)
+    consecutive_losses = int(_first_number(data, ("consecutive_losses", "loss_streak"), 0.0))
+    if not ok or error_code or scan_state == "ERROR" or engine_state == "ERROR":
+        drawdown_pct = max(drawdown_pct, 100.0)
+        consecutive_losses = max(consecutive_losses, 1)
+
+    open_positions_count = int(_first_number(data, ("open_positions_count", "open_orders_count"), default_open_positions))
+    return {
+        "win_rate": float(win_rate),
+        "pnl_usdc": float(pnl_usdc),
+        "trade_count": float(trade_count),
+        "drawdown_pct": max(float(drawdown_pct), 0.0),
+        "consecutive_losses": float(max(consecutive_losses, 0)),
+        "open_positions_count": float(max(open_positions_count, 0)),
+    }
+
+
+def _first_number(data: dict[str, Any], keys: tuple[str, ...], default: float) -> float:
+    for key in keys:
+        if key not in data:
+            continue
+        return _plain_number(data.get(key), default)
+    return float(default)

@@ -197,7 +197,7 @@ class CachedEntryThesisEvaluator:
                 metrics=metrics,
             )
 
-        if current_ev_per_share <= self._min_remaining_ev:
+        if entry.entry_information_ev_per_share is not None and current_ev_per_share <= self._min_remaining_ev:
             return CachedThesisRevalidationResult(
                 approved=False,
                 reason=(
