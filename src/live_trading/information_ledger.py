@@ -8,6 +8,22 @@ from src.events.schemas import EnrichedSignalEvent, ExecutionResultEvent, Market
 
 
 class InformationTradeLedger:
+    _MIGRATED_COLUMNS: dict[str, str] = {
+        "entry_confidence_score": "REAL",
+        "entry_agreement_ratio": "REAL",
+        "entry_source_quality": "REAL",
+        "entry_edge_score": "REAL",
+        "entry_final_confidence": "REAL",
+        "entry_probability_source": "TEXT",
+        "bayesian_prior_yes_probability": "REAL",
+        "bayesian_posterior_yes_probability": "REAL",
+        "last_revalidated_at": "TEXT",
+        "last_revalidation_status": "TEXT",
+        "last_revalidation_reason": "TEXT",
+        "close_reason": "TEXT",
+        "close_order_id": "TEXT",
+    }
+
     def __init__(self, db_path: str) -> None:
         self.db_path = db_path
         self._init_db()
@@ -70,7 +86,18 @@ class InformationTradeLedger:
                 )
                 """
             )
+            self._ensure_schema_columns(conn)
             conn.commit()
+
+    def _ensure_schema_columns(self, conn: sqlite3.Connection) -> None:
+        existing_columns = {
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(information_trade_ledger)").fetchall()
+        }
+        for column_name, column_type in self._MIGRATED_COLUMNS.items():
+            if column_name in existing_columns:
+                continue
+            conn.execute(f"ALTER TABLE information_trade_ledger ADD COLUMN {column_name} {column_type}")
 
     def list_tracked_open_positions(self) -> list[sqlite3.Row]:
         """Returns records that are ORDER_POSTED or OPEN and not yet SETTLED or EARLY_CLOSED."""
