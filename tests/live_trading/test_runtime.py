@@ -418,6 +418,45 @@ def test_run_cycle_uplifts_low_balance_stake_to_market_minimum(monkeypatch) -> N
     assert any("live_low_balance_market_min_uplift" in item for item in decision.reasons)
 
 
+def test_run_cycle_uplifts_low_balance_stake_to_clob_buy_notional_floor(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "paper_mode", False)
+    monkeypatch.setattr(settings, "iching_filter_enabled", False)
+    monkeypatch.setenv("LIVE_LOW_BALANCE_FIXED_STAKE_USDC", "0.98")
+    monkeypatch.setenv("LIVE_LOW_BALANCE_MARKET_MIN_UPLIFT_MAX_USDC", "5.00")
+
+    from src.live_trading.runtime import LiveTradingRuntime
+
+    trade_executor = MagicMock()
+    trade_executor.execute_enter = AsyncMock(
+        return_value=ExecutionResultEvent(
+            market_id="mkt-low-balance-notional",
+            success=True,
+            order_id="ord-low-notional",
+            order_status="LIVE",
+            fill_price=0.63,
+            fill_size=1.0,
+        )
+    )
+
+    runtime = LiveTradingRuntime(
+        bus=AppEventBus(),
+        dynamo_reader=_FakeDynamoReader(balance=10.0),
+        market_client=_FakeMarketClient([_candidate("mkt-low-balance-notional")]),
+        enrichment_service=_FakeEnrichmentService(signal=_enriched("mkt-low-balance-notional")),
+        trade_executor=trade_executor,
+        quote_resolver=_FakeQuoteResolver(ExecutionQuote(token_id="token-yes", price=0.63)),
+        profile_loader=lambda _name: _profile(),
+        market_limit=5,
+    )
+
+    asyncio.run(runtime.run_cycle())
+
+    decision = trade_executor.execute_enter.call_args.args[0]
+    assert decision.stake_usdc == pytest.approx(1.00)
+    assert decision.sizing_mode == "fixed_low_balance_market_min"
+    assert any("live_low_balance_market_min_uplift" in item for item in decision.reasons)
+
+
 def test_run_cycle_skips_when_signal_fails(monkeypatch) -> None:
     monkeypatch.setattr(settings, "paper_mode", False)
     monkeypatch.setattr(settings, "iching_filter_enabled", False)

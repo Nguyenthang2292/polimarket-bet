@@ -46,6 +46,15 @@ class Settings(BaseSettings):
     serpapi_min_results_for_primary: int = 3
     serpapi_min_relevance_for_primary: float = 0.12
 
+    # DeepSeek primary LLM
+    deepseek_api_key: str = ""
+    deepseek_api_keys: str = ""
+    deepseek_base_url: str = "https://api.deepseek.com"
+    deepseek_text_model: str = "auto"
+    deepseek_flash_model: str = "deepseek-v4-flash"
+    deepseek_pro_model: str = "deepseek-v4-pro"
+    deepseek_timeout: float = 70.0
+
     # Gemini text fallback
     gemini_text_api_key: str = ""
     gemini_text_api_keys: str = ""

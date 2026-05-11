@@ -1,6 +1,7 @@
 # Minimal direct dependencies for headless live trading on linux/arm64.
 # Excludes GUI / heavy ML / PDF stacks.
 httpx>=0.27
+openai>=1.109.1
 boto3>=1.34
 pydantic>=2.7
 pydantic-settings>=2.3

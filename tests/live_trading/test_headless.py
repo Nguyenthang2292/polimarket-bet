@@ -38,6 +38,11 @@ def _default_live_headless_mode(monkeypatch: pytest.MonkeyPatch, tmp_path: Path)
 def _fake_settings() -> SimpleNamespace:
     return SimpleNamespace(
         gemini_text_model="gemini-test",
+        deepseek_text_model="auto",
+        deepseek_base_url="https://api.deepseek.com",
+        deepseek_flash_model="deepseek-v4-flash",
+        deepseek_pro_model="deepseek-v4-pro",
+        deepseek_timeout=70.0,
         grok_api_key="grok-api-key",
         grok_base_url="https://api.x.ai",
         grok_timeout=15.0,
@@ -86,6 +91,9 @@ def _factory_patch_context(settings: SimpleNamespace | None = None) -> tuple[Exi
         grok_api=object(),
         gemini_api=object(),
         rotating_gemini_api=object(),
+        deepseek_api=object(),
+        rotating_deepseek_api=object(),
+        fallback_api=object(),
         grok_session=object(),
         gemini_session=object(),
         grok_web=object(),
@@ -107,6 +115,18 @@ def _factory_patch_context(settings: SimpleNamespace | None = None) -> tuple[Exi
             "src.enrichment.rotating_gemini_client.RotatingGeminiClient.from_key_string",
             return_value=mocks.rotating_gemini_api,
         )
+    )
+    mocks.DeepSeekTextClient = stack.enter_context(
+        patch("src.enrichment.deepseek_text_client.DeepSeekTextClient", return_value=mocks.deepseek_api)
+    )
+    mocks.RotatingDeepSeekFromKeys = stack.enter_context(
+        patch(
+            "src.enrichment.rotating_deepseek_client.RotatingDeepSeekClient.from_key_string",
+            return_value=mocks.rotating_deepseek_api,
+        )
+    )
+    mocks.FallbackLLMClient = stack.enter_context(
+        patch("src.enrichment.fallback_llm_client.FallbackLLMClient", return_value=mocks.fallback_api)
     )
     mocks.WebSessionManager = stack.enter_context(
         patch(
@@ -155,6 +175,7 @@ def test_resolve_gemini_key_string_prefers_gemini_api_keys(monkeypatch: pytest.M
 def test_validate_env_accepts_legacy_gemini_text_api_keys(monkeypatch: pytest.MonkeyPatch) -> None:
     for key in _REQUIRED_KEYS:
         monkeypatch.setenv(key, "dummy")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "deepseek")
     monkeypatch.setenv("GEMINI_TEXT_API_KEYS", "k1,k2")
 
     _validate_env()
@@ -318,6 +339,7 @@ def test_validate_env_rejects_paper_mode(monkeypatch: pytest.MonkeyPatch) -> Non
     for key in _REQUIRED_KEYS:
         monkeypatch.setenv(key, "dummy")
     monkeypatch.setenv("GEMINI_TEXT_API_KEY", "single")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "deepseek")
     monkeypatch.setattr(settings, "paper_mode", True)
 
     with pytest.raises(RuntimeError, match="PAPER_MODE must be false"):
@@ -331,6 +353,7 @@ def test_validate_env_rejects_browser_mode_api_fallback(monkeypatch: pytest.Monk
     monkeypatch.setenv("USE_HEADLESS_GEMINI", "true")
     monkeypatch.setenv("GROK_API_FALLBACK_ENABLED", "true")
     monkeypatch.setenv("GEMINI_API_FALLBACK_ENABLED", "false")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "deepseek")
 
     with pytest.raises(RuntimeError, match="GROK_API_FALLBACK_ENABLED is disabled"):
         _validate_env()
@@ -347,6 +370,7 @@ def test_validate_env_raises_when_missing_polymarket_secret(monkeypatch: pytest.
         monkeypatch.setenv(key, "dummy")
     monkeypatch.delenv("POLYMARKET_API_SECRET", raising=False)
     monkeypatch.setenv("GEMINI_TEXT_API_KEY", "single")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "deepseek")
 
     with pytest.raises(RuntimeError, match="POLYMARKET_API_SECRET"):
         _validate_env()
@@ -357,6 +381,7 @@ def test_build_enrichment_service_api_only_uses_api_clients(monkeypatch: pytest.
     monkeypatch.setenv("USE_HEADLESS_GEMINI", "false")
     monkeypatch.setenv("GROK_API_FALLBACK_ENABLED", "false")
     monkeypatch.setenv("GEMINI_API_FALLBACK_ENABLED", "false")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "deepseek")
     monkeypatch.delenv("GEMINI_API_KEYS", raising=False)
     monkeypatch.delenv("GEMINI_TEXT_API_KEYS", raising=False)
     monkeypatch.setenv("GEMINI_TEXT_API_KEY", "single")
@@ -367,14 +392,29 @@ def test_build_enrichment_service_api_only_uses_api_clients(monkeypatch: pytest.
 
     assert service is mocks.service
     mocks.GrokClient.assert_called_once()
+    mocks.DeepSeekTextClient.assert_called_once_with(
+        api_key="deepseek",
+        model="auto",
+        base_url="https://api.deepseek.com",
+        flash_model="deepseek-v4-flash",
+        pro_model="deepseek-v4-pro",
+        timeout=70.0,
+    )
     mocks.GeminiTextClient.assert_called_once_with(api_key="single", model="gemini-test")
+    mocks.FallbackLLMClient.assert_called_once_with(
+        mocks.deepseek_api,
+        mocks.gemini_api,
+        primary_name="deepseek",
+        fallback_name="gemini",
+    )
     mocks.RotatingFromKeys.assert_not_called()
+    mocks.RotatingDeepSeekFromKeys.assert_not_called()
     mocks.WebSessionManager.assert_not_called()
     mocks.GrokWebClient.assert_not_called()
     mocks.GeminiWebClient.assert_not_called()
     assert mocks.DataGatherer.call_args.kwargs["grok_client"] is mocks.grok_api
-    assert mocks.DataGatherer.call_args.kwargs["gemini_client"] is mocks.gemini_api
-    assert mocks.SignalExtractor.call_args.kwargs["gemini_client"] is mocks.gemini_api
+    assert mocks.DataGatherer.call_args.kwargs["gemini_client"] is mocks.fallback_api
+    assert mocks.SignalExtractor.call_args.kwargs["gemini_client"] is mocks.fallback_api
     assert mocks.DualSignalExtractor.call_args.kwargs["grok_client"] is mocks.grok_api
 
 
@@ -397,6 +437,8 @@ def test_build_enrichment_service_browser_mode_without_fallback(monkeypatch: pyt
     mocks.GrokClient.assert_not_called()
     mocks.GeminiTextClient.assert_not_called()
     mocks.RotatingFromKeys.assert_not_called()
+    mocks.DeepSeekTextClient.assert_not_called()
+    mocks.RotatingDeepSeekFromKeys.assert_not_called()
     assert mocks.WebSessionManager.call_count == 2
     grok_session_kwargs = mocks.WebSessionManager.call_args_list[0].kwargs
     gemini_session_kwargs = mocks.WebSessionManager.call_args_list[1].kwargs
@@ -476,6 +518,8 @@ def test_build_enrichment_service_browser_mode_ignores_api_fallbacks(monkeypatch
     mocks.GrokClient.assert_not_called()
     mocks.GeminiTextClient.assert_not_called()
     mocks.RotatingFromKeys.assert_not_called()
+    mocks.DeepSeekTextClient.assert_not_called()
+    mocks.RotatingDeepSeekFromKeys.assert_not_called()
     mocks.GrokWebClient.assert_called_once_with(
         session_manager=mocks.grok_session,
         fallback_client=None,
@@ -714,6 +758,7 @@ def test_main_starts_and_stops_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
     for key in _REQUIRED_KEYS:
         monkeypatch.setenv(key, "dummy")
     monkeypatch.setenv("GEMINI_TEXT_API_KEY", "single")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "deepseek")
 
     mock_runtime = MagicMock()
     enrichment_service = MagicMock()
@@ -766,6 +811,7 @@ def test_main_wires_tp_service_into_runtime(monkeypatch: pytest.MonkeyPatch) -> 
     for key in _REQUIRED_KEYS:
         monkeypatch.setenv(key, "dummy")
     monkeypatch.setenv("GEMINI_TEXT_API_KEY", "single")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "deepseek")
 
     mock_runtime = MagicMock()
     runtime_ctor = MagicMock(return_value=mock_runtime)

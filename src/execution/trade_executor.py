@@ -12,6 +12,8 @@ from src.execution.order_builder import LimitOrderRequest, MarketOrderRequest, O
 
 logger = structlog.get_logger()
 
+_MIN_BUY_NOTIONAL_USDC = Decimal("1.00")
+
 
 @dataclass(frozen=True)
 class ExecutionQuote:
@@ -201,6 +203,15 @@ def _resolve_buy_size_for_quote(*, stake_usdc: float, quote: ExecutionQuote) -> 
             min_size=max(size_step, _safe_min_size_decimal(quote.min_size)),
         )
 
+    if stake.quantize(Decimal("0.01"), rounding=ROUND_DOWN) < _MIN_BUY_NOTIONAL_USDC:
+        return None, _format_size_skip_message(
+            stake=stake,
+            price=price,
+            required_size=max(size_step, _safe_min_size_decimal(quote.min_size)),
+            min_size=_safe_min_size_decimal(quote.min_size),
+            required_notional=_MIN_BUY_NOTIONAL_USDC,
+        )
+
     min_size = _safe_min_size_decimal(quote.min_size)
     if min_size > 0:
         required_size = _ceil_to_step(min_size, size_step, size_precision)
@@ -234,7 +245,7 @@ def resolve_minimum_tradable_stake_usdc(quote: ExecutionQuote) -> float | None:
         return None
 
     required_notional = (required_size * price).quantize(Decimal("0.01"), rounding=ROUND_UP)
-    return float(required_notional)
+    return float(max(required_notional, _MIN_BUY_NOTIONAL_USDC))
 
 
 def _safe_tick_decimal(tick_size: str) -> Decimal:
@@ -296,8 +307,10 @@ def _format_size_skip_message(
     price: Decimal,
     required_size: Decimal,
     min_size: Decimal,
+    required_notional: Decimal | None = None,
 ) -> str:
-    required_notional = (required_size * price).quantize(Decimal("0.01"), rounding=ROUND_UP)
+    if required_notional is None:
+        required_notional = (required_size * price).quantize(Decimal("0.01"), rounding=ROUND_UP)
     min_size_text = f"{min_size.normalize():f}" if min_size > 0 else f"{required_size.normalize():f}"
     return (
         "stake below minimum tradable size: "

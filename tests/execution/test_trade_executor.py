@@ -286,6 +286,36 @@ async def test_execute_enter_skips_when_stake_cannot_reach_market_min_size() -> 
     assert builder.requests == []
 
 
+@pytest.mark.asyncio
+async def test_execute_enter_skips_taker_buy_below_one_dollar_notional() -> None:
+    decision = make_enter_decision()
+    decision.stake_usdc = 0.98
+    builder = StubOrderBuilder()
+    clob = StubCLOBClient()
+    executor = TradeExecutor(
+        order_builder=builder,
+        clob_client=clob,
+    )
+
+    result = await executor.execute_enter(
+        decision,
+        ExecutionQuote(
+            token_id="0xYES",
+            price=0.63,
+            execution_role="TAKER",
+            order_type="FAK",
+            post_only=False,
+        ),
+    )
+
+    assert result.success is False
+    assert result.order_status == "SKIPPED"
+    assert result.error_message is not None
+    assert "required_stake>=$1.00" in result.error_message
+    assert builder.market_requests == []
+    assert clob.calls == []
+
+
 def test_resolve_buy_size_clamps_precision_to_four_decimals() -> None:
     size, skip_reason = _resolve_buy_size_for_quote(
         stake_usdc=100.0,
@@ -304,3 +334,11 @@ def test_resolve_minimum_tradable_stake_uses_market_min_size() -> None:
     )
 
     assert required == pytest.approx(3.95)
+
+
+def test_resolve_minimum_tradable_stake_enforces_one_dollar_floor() -> None:
+    required = resolve_minimum_tradable_stake_usdc(
+        ExecutionQuote(token_id="0xYES", price=0.79, tick_size="0.01")
+    )
+
+    assert required == pytest.approx(1.00)

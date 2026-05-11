@@ -182,6 +182,14 @@ def _resolve_gemini_key_string() -> str:
     return ""
 
 
+def _resolve_deepseek_key_string() -> str:
+    for var in ("DEEPSEEK_API_KEYS", "DEEPSEEK_API_KEY"):
+        value = str(os.getenv(var, "")).strip()
+        if value:
+            return value
+    return ""
+
+
 def _float_env(name: str, default: float) -> float:
     val = str(os.getenv(name, "")).strip()
     if not val:
@@ -885,17 +893,20 @@ def _validate_env() -> None:
                 "Refresh Grok login through EC2 noVNC, or set USE_HEADLESS_GROK=false and redeploy intentionally."
             )
 
-    # 3. Gemini mode validation
+    # 3. DeepSeek primary + Gemini fallback validation
     use_gemini_web = _use_headless_gemini()
     gemini_fallback = _gemini_api_fallback_enabled()
+    deepseek_key_string = _resolve_deepseek_key_string()
     gemini_key_string = _resolve_gemini_key_string()
 
     if not use_gemini_web:
-        # API-only mode
-        if not gemini_key_string:
+        # API-only mode: DeepSeek is primary, Gemini remains optional fallback.
+        if not deepseek_key_string:
             raise RuntimeError(
-                "Gemini key is required for API-only mode (USE_HEADLESS_GEMINI=false). "
-                "Set GEMINI_API_KEYS, GEMINI_TEXT_API_KEYS, or GEMINI_TEXT_API_KEY"
+                "DeepSeek key is required for API-only mode (USE_HEADLESS_GEMINI=false). "
+                "Set DEEPSEEK_API_KEYS or DEEPSEEK_API_KEY. "
+                "Gemini can remain configured as fallback via GEMINI_API_KEYS, "
+                "GEMINI_TEXT_API_KEYS, or GEMINI_TEXT_API_KEY"
             )
     else:
         # Browser mode

@@ -13,6 +13,7 @@ from src.live_trading.headless_mod.config import (  # noqa: F401
 	_normalize_float,
 	_normalize_int,
 	_resolve_cookie_path,
+	_resolve_deepseek_key_string,
 	_resolve_fast_scan_enabled,
 	_resolve_gemini_key_string,
 	_resolve_gemini_search_timeout_sec,

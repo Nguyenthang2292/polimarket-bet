@@ -10,6 +10,7 @@ from typing import Literal, cast
 
 from src.hermes_orchestrator.config_writer import ConfigWriter
 from src.hermes_orchestrator.data_collector import DataCollector, build_dynamo_reader_from_env
+from src.hermes_orchestrator.deepseek_reasoner import DeepSeekReasoner
 from src.hermes_orchestrator.event_monitor import EventMonitor
 from src.hermes_orchestrator.gemini_reasoner import GeminiReasoner
 from src.hermes_orchestrator.hard_limit_validator import HardLimitValidator
@@ -33,7 +34,10 @@ class RestartResult:
 class HermesOrchestrator:
     def __init__(self) -> None:
         config_path = os.getenv("MULTI_AGENT_CONFIG_PATH", "./control_config.yaml")
+        deepseek_keys = self._resolve_deepseek_keys()
         gemini_key = self._resolve_gemini_key()
+        if not deepseek_keys:
+            raise ValueError("DEEPSEEK_API_KEY is required")
         target_raw = os.getenv("HERMES_ORCHESTRATOR_TARGET", "multi_agent").strip().lower()
         if target_raw not in TARGETS:
             raise ValueError(f"Unsupported HERMES_ORCHESTRATOR_TARGET: {target_raw!r}")
@@ -59,7 +63,13 @@ class HermesOrchestrator:
             target=self._target,
             live_controller=self._live_controller,
         )
-        self._reasoner = GeminiReasoner(api_key=gemini_key, target=self._target)
+        fallback_reasoner = GeminiReasoner(api_key=gemini_key, target=self._target) if gemini_key else None
+        self._reasoner = DeepSeekReasoner(
+            api_key=deepseek_keys[0],
+            api_keys=deepseek_keys[1:],
+            fallback_reasoner=fallback_reasoner,
+            target=self._target,
+        )
         self._monitor = EventMonitor(
             data_collector=self._collector,
             on_emergency=self._run_cycle,
@@ -198,3 +208,13 @@ class HermesOrchestrator:
                 if key:
                     return key
         return ""
+
+    @staticmethod
+    def _resolve_deepseek_keys() -> list[str]:
+        keys: list[str] = []
+        for name in ("DEEPSEEK_API_KEYS", "DEEPSEEK_API_KEY"):
+            for item in os.getenv(name, "").split(","):
+                key = item.strip()
+                if key:
+                    keys.append(key)
+        return list(dict.fromkeys(keys))

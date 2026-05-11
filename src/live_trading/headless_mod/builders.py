@@ -8,6 +8,7 @@ from src.live_trading.headless_mod.config import (
     _float_env,
     _int_env,
     _resolve_cookie_path,
+    _resolve_deepseek_key_string,
     _resolve_gemini_key_string,
     _resolve_gemini_search_timeout_sec,
     _resolve_grok_extract_timeout_sec,
@@ -25,8 +26,10 @@ logger = structlog.get_logger()
 def _build_enrichment_service():
     from src.config import settings
     from src.enrichment.data_gatherer import DataGatherer
+    from src.enrichment.deepseek_text_client import DeepSeekTextClient
     from src.enrichment.dual_signal_extractor import DualSignalExtractor
     from src.enrichment.enrichment_service import EnrichmentService
+    from src.enrichment.fallback_llm_client import FallbackLLMClient
     from src.enrichment.gemini_text_client import GeminiTextClient
     from src.enrichment.gemini_web_client import GeminiWebClient
     from src.enrichment.grok_client import GrokClient
@@ -34,6 +37,7 @@ def _build_enrichment_service():
     from src.enrichment.protocols import GeminiLike, GrokLike
     from src.enrichment.provider_breaker_instances import build_circuit_breaker
     from src.enrichment.pytrends_adapter import PyTrendsAdapter
+    from src.enrichment.rotating_deepseek_client import RotatingDeepSeekClient
     from src.enrichment.rotating_gemini_client import RotatingGeminiClient
     from src.enrichment.serp_client import SerpApiClient
     from src.enrichment.signal_extractor import SignalExtractor
@@ -43,20 +47,54 @@ def _build_enrichment_service():
         def publish(self, _event: object) -> None:
             return None
 
+    deepseek_key_string = _resolve_deepseek_key_string()
     gemini_key_string = _resolve_gemini_key_string()
 
     gemini_api_client = None
     if not _use_headless_gemini():
-        gemini_api_client = (
+        gemini_fallback_client = (
             RotatingGeminiClient.from_key_string(
                 gemini_key_string,
                 model=str(settings.gemini_text_model),
             )
-            if "," in gemini_key_string
+            if gemini_key_string and "," in gemini_key_string
             else GeminiTextClient(
                 api_key=gemini_key_string,
                 model=str(settings.gemini_text_model),
             )
+            if gemini_key_string
+            else None
+        )
+        deepseek_primary_client = (
+            RotatingDeepSeekClient.from_key_string(
+                deepseek_key_string,
+                model=str(getattr(settings, "deepseek_text_model", "auto")),
+                base_url=str(getattr(settings, "deepseek_base_url", "https://api.deepseek.com")),
+                flash_model=str(getattr(settings, "deepseek_flash_model", "deepseek-v4-flash")),
+                pro_model=str(getattr(settings, "deepseek_pro_model", "deepseek-v4-pro")),
+                timeout=float(getattr(settings, "deepseek_timeout", 70.0)),
+            )
+            if deepseek_key_string and "," in deepseek_key_string
+            else DeepSeekTextClient(
+                api_key=deepseek_key_string,
+                model=str(getattr(settings, "deepseek_text_model", "auto")),
+                base_url=str(getattr(settings, "deepseek_base_url", "https://api.deepseek.com")),
+                flash_model=str(getattr(settings, "deepseek_flash_model", "deepseek-v4-flash")),
+                pro_model=str(getattr(settings, "deepseek_pro_model", "deepseek-v4-pro")),
+                timeout=float(getattr(settings, "deepseek_timeout", 70.0)),
+            )
+            if deepseek_key_string
+            else None
+        )
+        gemini_api_client = (
+            FallbackLLMClient(
+                deepseek_primary_client,
+                gemini_fallback_client,
+                primary_name="deepseek",
+                fallback_name="gemini",
+            )
+            if deepseek_primary_client is not None
+            else gemini_fallback_client
         )
 
     grok_api_client = None
@@ -153,9 +191,12 @@ def _build_enrichment_service():
 
 def _build_sentiment_service():
     from src.config import settings
+    from src.enrichment.deepseek_text_client import DeepSeekTextClient
+    from src.enrichment.fallback_llm_client import FallbackLLMClient
     from src.enrichment.provider_breaker_instances import build_circuit_breaker
     from src.enrichment.gemini_text_client import GeminiTextClient
     from src.enrichment.gemini_web_client import GeminiWebClient
+    from src.enrichment.rotating_deepseek_client import RotatingDeepSeekClient
     from src.enrichment.rotating_gemini_client import RotatingGeminiClient
     from src.enrichment.web_session_manager import WebSessionManager
     from src.sentiment.comprehend_client import ComprehendClient
@@ -169,6 +210,7 @@ def _build_sentiment_service():
     if not _sentiment_pipeline_enabled():
         return None
 
+    deepseek_key_string = _resolve_deepseek_key_string()
     gemini_key_string = _resolve_gemini_key_string()
     if _use_headless_gemini():
         gemini_session = WebSessionManager(
@@ -187,16 +229,49 @@ def _build_sentiment_service():
             response_timeout_sec=_float_env("WEB_CLIENT_TIMEOUT_SEC", 90.0),
         )
     else:
-        gemini_client = (
+        gemini_fallback_client = (
             RotatingGeminiClient.from_key_string(
                 gemini_key_string,
                 model=str(settings.gemini_text_model),
             )
-            if "," in gemini_key_string
+            if gemini_key_string and "," in gemini_key_string
             else GeminiTextClient(
                 api_key=gemini_key_string,
                 model=str(settings.gemini_text_model),
             )
+            if gemini_key_string
+            else None
+        )
+        deepseek_primary_client = (
+            RotatingDeepSeekClient.from_key_string(
+                deepseek_key_string,
+                model=str(getattr(settings, "deepseek_text_model", "auto")),
+                base_url=str(getattr(settings, "deepseek_base_url", "https://api.deepseek.com")),
+                flash_model=str(getattr(settings, "deepseek_flash_model", "deepseek-v4-flash")),
+                pro_model=str(getattr(settings, "deepseek_pro_model", "deepseek-v4-pro")),
+                timeout=float(getattr(settings, "deepseek_timeout", 70.0)),
+            )
+            if deepseek_key_string and "," in deepseek_key_string
+            else DeepSeekTextClient(
+                api_key=deepseek_key_string,
+                model=str(getattr(settings, "deepseek_text_model", "auto")),
+                base_url=str(getattr(settings, "deepseek_base_url", "https://api.deepseek.com")),
+                flash_model=str(getattr(settings, "deepseek_flash_model", "deepseek-v4-flash")),
+                pro_model=str(getattr(settings, "deepseek_pro_model", "deepseek-v4-pro")),
+                timeout=float(getattr(settings, "deepseek_timeout", 70.0)),
+            )
+            if deepseek_key_string
+            else None
+        )
+        gemini_client = (
+            FallbackLLMClient(
+                deepseek_primary_client,
+                gemini_fallback_client,
+                primary_name="deepseek",
+                fallback_name="gemini",
+            )
+            if deepseek_primary_client is not None
+            else gemini_fallback_client
         )
 
     provider_circuit = build_circuit_breaker() if settings.provider_circuit_enabled else None
