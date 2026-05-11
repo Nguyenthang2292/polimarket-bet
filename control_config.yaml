@@ -11,6 +11,7 @@ live_trade:
     maker_repost_timeout_sec: 60
     maker_reprice_ticks: 2
     scan_interval_sec: 600
+    scan_market_limit: 10
     fast_scan_enabled: false
     order_max_usdc: 500.0
   take_profit:
@@ -33,13 +34,13 @@ live_trade:
         floor_pct: 40
   information:
     information_gate_enabled: true
-    information_min_kl_bits: 0.05
-    information_max_kl_bits: 0.3
-    information_min_entropy_bits: 0.2
-    information_max_entropy_bits: 0.98
-    information_require_ev_positive: true
-    information_prob_clip_min: 0.05
-    information_prob_clip_max: 0.95
+    information_min_kl_bits: 0.02
+    information_max_kl_bits: 0.5
+    information_min_entropy_bits: 0.1
+    information_max_entropy_bits: 0.995
+    information_require_ev_positive: false
+    information_prob_clip_min: 0.01
+    information_prob_clip_max: 0.99
     information_ledger_enabled: true
     information_ledger_path: runtime/information_trade_ledger.sqlite3
     information_settlement_reconcile_interval_sec: 300

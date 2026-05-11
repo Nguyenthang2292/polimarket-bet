@@ -113,6 +113,7 @@ def test_apply_control_config_runtime_overrides_for_live_fields(
                 "order_max_usdc: 1",
                 "fast_scan_enabled: true",
                 "scan_interval_sec: 600",
+                "scan_market_limit: 10",
                 "information_gate_enabled: true",
                 "information_min_kl_bits: 0.12",
                 "information_max_kl_bits: 0.45",
@@ -135,6 +136,7 @@ def test_apply_control_config_runtime_overrides_for_live_fields(
     monkeypatch.setattr(settings, "order_max_usdc", settings.order_max_usdc)
     monkeypatch.setattr(settings, "fast_scan_enabled", settings.fast_scan_enabled)
     monkeypatch.setattr(settings, "scan_interval_sec", settings.scan_interval_sec)
+    monkeypatch.setattr(settings, "scan_market_limit", settings.scan_market_limit)
     monkeypatch.setattr(settings, "information_gate_enabled", settings.information_gate_enabled)
     monkeypatch.setattr(settings, "information_min_kl_bits", settings.information_min_kl_bits)
     monkeypatch.setattr(settings, "information_max_kl_bits", settings.information_max_kl_bits)
@@ -163,6 +165,7 @@ def test_apply_control_config_runtime_overrides_for_live_fields(
     assert settings.order_max_usdc == 1.0
     assert settings.fast_scan_enabled is True
     assert settings.scan_interval_sec == 600
+    assert settings.scan_market_limit == 10
     assert settings.information_gate_enabled is True
     assert settings.information_min_kl_bits == 0.12
     assert settings.information_max_kl_bits == 0.45
@@ -193,6 +196,7 @@ def test_apply_control_config_runtime_overrides_for_grouped_live_fields(
                 "  order_max_usdc: 1",
                 "  fast_scan_enabled: true",
                 "  scan_interval_sec: 600",
+                "  scan_market_limit: 10",
                 "  information_gate_enabled: true",
                 "  information_min_kl_bits: 0.12",
                 "  information_max_kl_bits: 0.45",
@@ -215,6 +219,7 @@ def test_apply_control_config_runtime_overrides_for_grouped_live_fields(
     monkeypatch.setattr(settings, "order_max_usdc", settings.order_max_usdc)
     monkeypatch.setattr(settings, "fast_scan_enabled", settings.fast_scan_enabled)
     monkeypatch.setattr(settings, "scan_interval_sec", settings.scan_interval_sec)
+    monkeypatch.setattr(settings, "scan_market_limit", settings.scan_market_limit)
     monkeypatch.setattr(settings, "information_gate_enabled", settings.information_gate_enabled)
     monkeypatch.setattr(settings, "information_min_kl_bits", settings.information_min_kl_bits)
     monkeypatch.setattr(settings, "information_max_kl_bits", settings.information_max_kl_bits)
@@ -243,6 +248,7 @@ def test_apply_control_config_runtime_overrides_for_grouped_live_fields(
     assert settings.order_max_usdc == 1.0
     assert settings.fast_scan_enabled is True
     assert settings.scan_interval_sec == 600
+    assert settings.scan_market_limit == 10
     assert settings.information_gate_enabled is True
     assert settings.information_min_kl_bits == 0.12
     assert settings.information_max_kl_bits == 0.45

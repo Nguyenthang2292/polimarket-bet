@@ -39,6 +39,7 @@ _LIVE_TRADE_CONTROL_KEYS: frozenset[str] = frozenset(
         "maker_repost_timeout_sec",
         "maker_reprice_ticks",
         "scan_interval_sec",
+        "scan_market_limit",
         "fast_scan_enabled",
         "order_max_usdc",
         "max_concurrent_live_orders",
@@ -95,6 +96,7 @@ _LIVE_TRADE_GROUP_BY_KEY: dict[str, str] = {
     "maker_repost_timeout_sec": "execution",
     "maker_reprice_ticks": "execution",
     "scan_interval_sec": "execution",
+    "scan_market_limit": "execution",
     "fast_scan_enabled": "execution",
     "order_max_usdc": "execution",
     "max_concurrent_live_orders": "execution",
@@ -536,6 +538,14 @@ def _apply_control_config_runtime_overrides() -> None:
             default=int(getattr(settings, "scan_interval_sec", 30)),
             minimum=1,
             maximum=86_400,
+        )
+
+    if _control_config_has(payload, "scan_market_limit"):
+        settings.scan_market_limit = _normalize_int(
+            _control_config_value(payload, "scan_market_limit"),
+            default=int(getattr(settings, "scan_market_limit", 30)),
+            minimum=1,
+            maximum=500,
         )
 
     if _control_config_has(payload, "information_gate_enabled"):
