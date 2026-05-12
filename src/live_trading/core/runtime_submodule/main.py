@@ -946,6 +946,7 @@ class LiveTradingRuntime:
 
         profile = self._profile_loader(_setting_value(settings.risk_profile))
         open_orders_count = max(int(open_position_count), 0)
+        db_position_count = open_orders_count
         if self._open_position_counter is not None:
             try:
                 open_orders_count = max(open_orders_count, max(int(self._open_position_counter()), 0))
@@ -959,9 +960,10 @@ class LiveTradingRuntime:
             counter=None,
             max_open_positions=max_live_orders,
         )
-        if self._skip_new_enrichment_due_to_open_orders(open_orders_count, max_open_orders=max_live_orders):
+        if self._skip_new_enrichment_due_to_open_orders(db_position_count, max_open_orders=max_live_orders):
             logger.info(
                 "live.enrichment_skipped_open_orders",
+                db_position_count=db_position_count,
                 open_orders_count=open_orders_count,
                 max_live_orders=max_live_orders,
                 reason="active_open_orders",

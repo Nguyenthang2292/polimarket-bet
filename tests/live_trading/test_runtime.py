@@ -1562,3 +1562,130 @@ def test_live_runtime_blocks_execution_when_ledger_entry_fails_with_information_
     trade_executor.execute_enter.assert_not_called()
     assert any(event.get("summary") == "information_ledger_entry_failed" for event in live_events)
 
+
+# ---------------------------------------------------------------------------
+# Tests for db_position_count / open_position_counter gate fix
+# ---------------------------------------------------------------------------
+
+
+def test_skip_gate_does_not_fire_when_only_clob_orders_are_open(monkeypatch) -> None:
+    """Unfilled CLOB maker orders must NOT block scanning (only DB positions count)."""
+    monkeypatch.setattr(settings, "paper_mode", False)
+    monkeypatch.setattr(settings, "iching_filter_enabled", False)
+    monkeypatch.setattr(settings, "skip_new_enrichment_when_open_orders", True)
+    monkeypatch.setattr(settings, "max_concurrent_live_orders", 5)
+
+    from src.live_trading.runtime import LiveTradingRuntime
+
+    bus = AppEventBus()
+    live_events: list[dict] = []
+    bus.subscribe("LIVE_SIGNAL_EVENT", lambda payload: live_events.append(payload))
+
+    trade_executor = MagicMock()
+    trade_executor.execute_enter = AsyncMock(
+        return_value=ExecutionResultEvent(
+            market_id="mkt-001",
+            success=True,
+            order_id="ord-001",
+            order_status="LIVE",
+        )
+    )
+
+    runtime = LiveTradingRuntime(
+        bus=bus,
+        # DynamoDB reports 0 filled positions
+        dynamo_reader=_FakeDynamoReader(balance=500.0, positions=0),
+        # CLOB reports 5 unfilled maker orders (would have blocked scanning before fix)
+        open_position_counter=lambda: 5,
+        market_client=_FakeMarketClient([_candidate("mkt-001")]),
+        enrichment_service=_FakeEnrichmentService(),
+        trade_executor=trade_executor,
+        quote_resolver=_FakeQuoteResolver(),
+        profile_loader=lambda _name: _profile(),
+        market_limit=5,
+    )
+
+    asyncio.run(runtime.run_cycle())
+    bus.drain()
+
+    # Cycle must proceed and execute, NOT be blocked by unfilled CLOB orders
+    trade_executor.execute_enter.assert_called_once()
+    assert any(event.get("phase") == "EXECUTED" for event in live_events)
+
+
+def test_skip_gate_fires_when_db_positions_reach_limit(monkeypatch) -> None:
+    """Gate must still fire when DB-tracked filled positions reach max_concurrent_live_orders."""
+    monkeypatch.setattr(settings, "paper_mode", False)
+    monkeypatch.setattr(settings, "iching_filter_enabled", False)
+    monkeypatch.setattr(settings, "skip_new_enrichment_when_open_orders", True)
+    monkeypatch.setattr(settings, "max_concurrent_live_orders", 5)
+
+    from src.live_trading.runtime import LiveTradingRuntime
+
+    bus = AppEventBus()
+    live_statuses: list[dict] = []
+    bus.subscribe("LIVE_STATUS", lambda payload: live_statuses.append(payload))
+
+    trade_executor = MagicMock()
+    trade_executor.execute_enter = AsyncMock()
+
+    runtime = LiveTradingRuntime(
+        bus=bus,
+        # DynamoDB reports 5 filled positions — at the limit
+        dynamo_reader=_FakeDynamoReader(balance=500.0, positions=5),
+        open_position_counter=lambda: 0,
+        market_client=_FakeMarketClient([_candidate("mkt-001")]),
+        enrichment_service=_FakeEnrichmentService(),
+        trade_executor=trade_executor,
+        quote_resolver=_FakeQuoteResolver(),
+        profile_loader=lambda _name: _profile(),
+        market_limit=5,
+    )
+
+    asyncio.run(runtime.run_cycle())
+    bus.drain()
+
+    # Enrichment and execution must be skipped entirely
+    trade_executor.execute_enter.assert_not_called()
+    assert any(
+        event.get("enrichment_paused_reason") == "active_open_orders"
+        for event in live_statuses
+    )
+
+
+def test_skip_gate_uses_db_count_not_clob_count_for_threshold(monkeypatch) -> None:
+    """db_position_count=3 + clob_count=5 → gate does NOT fire (db < limit=5)."""
+    monkeypatch.setattr(settings, "paper_mode", False)
+    monkeypatch.setattr(settings, "iching_filter_enabled", False)
+    monkeypatch.setattr(settings, "skip_new_enrichment_when_open_orders", True)
+    monkeypatch.setattr(settings, "max_concurrent_live_orders", 5)
+
+    from src.live_trading.runtime import LiveTradingRuntime
+
+    trade_executor = MagicMock()
+    trade_executor.execute_enter = AsyncMock(
+        return_value=ExecutionResultEvent(
+            market_id="mkt-001",
+            success=True,
+            order_id="ord-001",
+            order_status="LIVE",
+        )
+    )
+
+    runtime = LiveTradingRuntime(
+        bus=AppEventBus(),
+        dynamo_reader=_FakeDynamoReader(balance=500.0, positions=3),
+        open_position_counter=lambda: 5,
+        market_client=_FakeMarketClient([_candidate("mkt-001")]),
+        enrichment_service=_FakeEnrichmentService(),
+        trade_executor=trade_executor,
+        quote_resolver=_FakeQuoteResolver(),
+        profile_loader=lambda _name: _profile(),
+        market_limit=5,
+    )
+
+    asyncio.run(runtime.run_cycle())
+
+    # db_position_count=3 < limit=5 → scanning proceeds
+    trade_executor.execute_enter.assert_called_once()
+

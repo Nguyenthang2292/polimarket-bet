@@ -53,6 +53,7 @@ hermes_orchestrator
 ### 1. `src/live_trading/headless_mod/builders.py`
 
 **Xóa imports:**
+
 - `_resolve_grok_extract_timeout_sec` (từ headless_mod/config)
 - `_use_headless_grok` (từ headless_mod/config)
 - `GrokClient` (từ enrichment)
@@ -60,10 +61,12 @@ hermes_orchestrator
 - `GrokLike` (từ enrichment.protocols)
 
 **Xóa logic khởi tạo Grok client** (~30 dòng):
+
 - Không còn `grok_api_client = GrokClient(...)` cho API mode
 - Không còn `GrokWebClient(...)` cho headless/browser mode
 
 **Cập nhật truyền tham số:**
+
 ```python
 # Trước
 DataGatherer(grok_client=cast(GrokLike, grok_client), grok_fallback_fail_fast=_use_headless_grok())
@@ -98,6 +101,7 @@ else:
 `GROK_API_KEY` không còn bắt buộc khi khởi động live_trading.
 
 **Đơn giản hóa `_resolve_scan_interval()`:**
+
 ```python
 # Trước
 if _use_headless_grok() or _use_headless_gemini():
@@ -111,6 +115,7 @@ if _use_headless_gemini():
 ### 3. `src/live_trading/core/runtime_submodule/main.py`
 
 **Thay imports:**
+
 ```python
 # Xóa
 from src.enrichment.grok_client import GrokClient
@@ -134,6 +139,7 @@ llm_client = FallbackLLMClient(deepseek_client, gemini_fallback_client) if gemin
 ```
 
 Kết quả:
+
 - `DataGatherer`: `grok_client=None`, `gemini_client=llm_client` (DeepSeek→Gemini)
 - `DualSignalExtractor`: `grok_client=None`, `grok_extract_timeout_sec=None`, extractor dùng `llm_client`
 - Required env var đổi từ `GEMINI_TEXT_API_KEY` → `DEEPSEEK_API_KEY`
@@ -143,11 +149,13 @@ Kết quả:
 ### 4. `src/hermes_orchestrator/orchestrator.py`
 
 **Xóa imports:**
+
 ```python
 from src.hermes_orchestrator.gemini_reasoner import GeminiReasoner  # removed
 ```
 
 **Xóa Gemini fallback trong `HermesOrchestrator.__init__()`:**
+
 ```python
 # Trước
 gemini_key = self._resolve_gemini_key()

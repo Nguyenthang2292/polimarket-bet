@@ -4,6 +4,7 @@ from decimal import Decimal
 
 import pytest
 
+from src.execution import trade_executor as trade_executor_module
 from src.events.schemas import ExecutionResultEvent, TradeDecisionEvent
 from src.execution.clob_client import CLOBError, OrderResult
 from src.execution.trade_executor import (
@@ -132,9 +133,10 @@ async def test_execute_enter_builder_failure() -> None:
 
 @pytest.mark.asyncio
 async def test_execute_enter_clob_failure() -> None:
+    clob = StubCLOBClient(error=CLOBError("order failed"))
     executor = TradeExecutor(
         order_builder=StubOrderBuilder(),
-        clob_client=StubCLOBClient(error=CLOBError("order failed")),
+        clob_client=clob,
     )
 
     result = await executor.execute_enter(
@@ -144,6 +146,58 @@ async def test_execute_enter_clob_failure() -> None:
 
     assert result.success is False
     assert "order failed" in (result.error_message or "")
+    assert len(clob.calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_execute_enter_retries_clob_service_not_ready_then_succeeds(monkeypatch) -> None:
+    sleep_calls: list[float] = []
+
+    async def _fake_sleep(delay: float) -> None:
+        sleep_calls.append(delay)
+
+    monkeypatch.setattr(trade_executor_module.asyncio, "sleep", _fake_sleep)
+
+    class FlakyCLOBClient:
+        def __init__(self) -> None:
+            self.calls: list[dict] = []
+
+        async def post_signed_order(
+            self,
+            signed_order: dict,
+            order_type: str = "GTC",
+            post_only: bool = False,
+            idempotency_key: str | None = None,
+        ) -> OrderResult:
+            self.calls.append(
+                {
+                    "signed_order": signed_order,
+                    "order_type": order_type,
+                    "post_only": post_only,
+                    "idempotency_key": idempotency_key,
+                }
+            )
+            if len(self.calls) == 1:
+                raise CLOBError(
+                    "CLOB order failed: PolyApiException[status_code=425, error_message=service not ready]"
+                )
+            return OrderResult(order_id="ord-retry", success=True, status="LIVE")
+
+    clob = FlakyCLOBClient()
+    executor = TradeExecutor(
+        order_builder=StubOrderBuilder(),
+        clob_client=clob,
+    )
+
+    result = await executor.execute_enter(
+        make_enter_decision(),
+        ExecutionQuote(token_id="0xYES", price=0.5),
+    )
+
+    assert result.success is True
+    assert result.order_id == "ord-retry"
+    assert len(clob.calls) == 2
+    assert sleep_calls == [0.5]
 
 
 @pytest.mark.asyncio

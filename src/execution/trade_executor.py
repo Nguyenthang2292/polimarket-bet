@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from decimal import Decimal, ROUND_DOWN, ROUND_UP
 from typing import Any, Literal, Protocol
@@ -13,6 +14,8 @@ from src.execution.order_builder import LimitOrderRequest, MarketOrderRequest, O
 logger = structlog.get_logger()
 
 _MIN_BUY_NOTIONAL_USDC = Decimal("1.00")
+_CLOB_POST_RETRY_ATTEMPTS = 3
+_CLOB_POST_RETRY_BASE_DELAY_SEC = 0.5
 
 
 @dataclass(frozen=True)
@@ -150,10 +153,10 @@ class TradeExecutor:
                         neg_risk=quote.neg_risk,
                     ),
                 )
-            result = await self.clob_client.post_signed_order(
-                signed_order,
-                order_type=quote.order_type,
-                post_only=quote.post_only,
+            result = await self._post_signed_order_with_transient_retry(
+                signed_order=signed_order,
+                quote=quote,
+                market_id=decision.market_id,
             )
         except (OrderBuilderError, CLOBError, Exception) as exc:
             logger.error(
@@ -176,6 +179,40 @@ class TradeExecutor:
             fill_size=result.fill_size,
             error_message=result.error,
         )
+
+    async def _post_signed_order_with_transient_retry(
+        self,
+        *,
+        signed_order: Any,
+        quote: ExecutionQuote,
+        market_id: str,
+    ) -> Any:
+        last_exc: CLOBError | None = None
+        for attempt in range(1, _CLOB_POST_RETRY_ATTEMPTS + 1):
+            try:
+                return await self.clob_client.post_signed_order(
+                    signed_order,
+                    order_type=quote.order_type,
+                    post_only=quote.post_only,
+                )
+            except CLOBError as exc:
+                last_exc = exc
+                if attempt >= _CLOB_POST_RETRY_ATTEMPTS or not _is_retryable_clob_post_error(exc):
+                    raise
+                delay_sec = _CLOB_POST_RETRY_BASE_DELAY_SEC * float(2 ** (attempt - 1))
+                logger.warning(
+                    "execution.enter_clob_post_retry",
+                    market_id=market_id,
+                    attempt=attempt,
+                    max_attempts=_CLOB_POST_RETRY_ATTEMPTS,
+                    retry_delay_sec=delay_sec,
+                    error=str(exc),
+                )
+                await asyncio.sleep(delay_sec)
+
+        if last_exc is not None:
+            raise last_exc
+        raise CLOBError("CLOB order failed before post attempt")
 
 
 def _resolve_buy_size_for_quote(*, stake_usdc: float, quote: ExecutionQuote) -> tuple[float | None, str | None]:
@@ -246,6 +283,11 @@ def resolve_minimum_tradable_stake_usdc(quote: ExecutionQuote) -> float | None:
 
     required_notional = (required_size * price).quantize(Decimal("0.01"), rounding=ROUND_UP)
     return float(max(required_notional, _MIN_BUY_NOTIONAL_USDC))
+
+
+def _is_retryable_clob_post_error(exc: CLOBError) -> bool:
+    message = str(exc).lower()
+    return "status_code=425" in message or "service not ready" in message
 
 
 def _safe_tick_decimal(tick_size: str) -> Decimal:
