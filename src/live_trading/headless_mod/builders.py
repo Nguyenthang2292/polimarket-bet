@@ -11,13 +11,11 @@ from src.live_trading.headless_mod.config import (
     _resolve_deepseek_key_string,
     _resolve_gemini_key_string,
     _resolve_gemini_search_timeout_sec,
-    _resolve_grok_extract_timeout_sec,
     _resolve_profile_dir,
     _resolve_web_client_headless,
     _sentiment_pipeline_enabled,
     _use_headless_twitter,
     _use_headless_gemini,
-    _use_headless_grok,
 )
 
 logger = structlog.get_logger()
@@ -32,9 +30,7 @@ def _build_enrichment_service():
     from src.enrichment.fallback_llm_client import FallbackLLMClient
     from src.enrichment.gemini_text_client import GeminiTextClient
     from src.enrichment.gemini_web_client import GeminiWebClient
-    from src.enrichment.grok_client import GrokClient
-    from src.enrichment.grok_web_client import GrokWebClient
-    from src.enrichment.protocols import GeminiLike, GrokLike
+    from src.enrichment.protocols import GeminiLike
     from src.enrichment.provider_breaker_instances import build_circuit_breaker
     from src.enrichment.pytrends_adapter import PyTrendsAdapter
     from src.enrichment.rotating_deepseek_client import RotatingDeepSeekClient
@@ -97,33 +93,6 @@ def _build_enrichment_service():
             else gemini_fallback_client
         )
 
-    grok_api_client = None
-    if not _use_headless_grok():
-        grok_api_client = GrokClient(
-            api_key=settings.grok_api_key,
-            base_url=settings.grok_base_url,
-            timeout=settings.grok_timeout,
-            max_retries=settings.grok_max_retries,
-        )
-
-    grok_client = grok_api_client
-    if _use_headless_grok():
-        grok_session = WebSessionManager(
-            provider="grok",
-            cookie_path=_resolve_cookie_path("grok"),
-            profile_dir=_resolve_profile_dir("grok"),
-            base_url="https://grok.com",
-            headless=_resolve_web_client_headless(),
-            stealth=True,
-            conv_cleanup_every_n=_int_env("CONV_CLEANUP_EVERY_N", 20),
-            conv_keep_last_n=_int_env("CONV_KEEP_LAST_N", 3),
-        )
-        grok_client = GrokWebClient(
-            session_manager=grok_session,
-            fallback_client=None,
-            response_timeout_sec=_float_env("WEB_CLIENT_TIMEOUT_SEC", 90.0),
-        )
-
     gemini_client = gemini_api_client
     if _use_headless_gemini():
         gemini_session = WebSessionManager(
@@ -155,7 +124,7 @@ def _build_enrichment_service():
 
     data_gatherer = DataGatherer(
         serp_client=serp_client,
-        grok_client=cast(GrokLike, grok_client),
+        grok_client=None,
         pytrends_adapter=pytrends_adapter,
         gemini_client=cast(GeminiLike | None, gemini_client),
         grok_search_max_results=settings.grok_search_max_results,
@@ -164,7 +133,7 @@ def _build_enrichment_service():
         provider_circuit=provider_circuit,
         gemini_search_timeout_sec=_resolve_gemini_search_timeout_sec(),
         gemini_search_fail_fast=_use_headless_gemini(),
-        grok_fallback_fail_fast=_use_headless_grok(),
+        grok_fallback_fail_fast=False,
     )
     gemini_extractor = SignalExtractor(
         gemini_client=cast(GeminiLike, gemini_client),
@@ -172,9 +141,9 @@ def _build_enrichment_service():
     )
     extractor = DualSignalExtractor(
         gemini_extractor=gemini_extractor,
-        grok_client=cast(GrokLike, grok_client),
+        grok_client=None,
         grok_search_max_results=settings.grok_search_max_results,
-        grok_extract_timeout_sec=_resolve_grok_extract_timeout_sec(),
+        grok_extract_timeout_sec=None,
         provider_circuit=provider_circuit,
     )
     return EnrichmentService(

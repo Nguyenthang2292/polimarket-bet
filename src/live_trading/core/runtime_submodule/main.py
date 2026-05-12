@@ -15,8 +15,9 @@ from src.db.models import RiskProfileConfig
 from src.enrichment.data_gatherer import DataGatherer
 from src.enrichment.dual_signal_extractor import DualSignalExtractor
 from src.enrichment.enrichment_service import EnrichmentService
+from src.enrichment.deepseek_text_client import DeepSeekTextClient
+from src.enrichment.fallback_llm_client import FallbackLLMClient
 from src.enrichment.gemini_text_client import GeminiTextClient
-from src.enrichment.grok_client import GrokClient
 from src.live_trading.prefilter.prefilter_queue import PrefilterPriorityQueue
 from src.enrichment.provider_breaker_instances import build_circuit_breaker
 from src.enrichment.provider_circuit import ProviderCircuitBreaker, ProviderName
@@ -262,6 +263,8 @@ def _classify_execution_failure(
         "connection",
         "rate limit",
         "too many requests",
+        "service not ready",
+        "status_code=425",
         "maker-safe executable price",
         "best bid missing",
         "crosses book",
@@ -315,19 +318,36 @@ def _load_profile(profile_name: str) -> RiskProfileConfig:
 
 def _build_default_enrichment_service() -> EnrichmentService:
     provider_circuit = build_circuit_breaker() if settings.provider_circuit_enabled else None
-    grok_client = GrokClient(
-        api_key=settings.grok_api_key,
-        base_url=settings.grok_base_url,
-        timeout=settings.grok_timeout,
-        max_retries=settings.grok_max_retries,
+
+    deepseek_api_key = str(getattr(settings, "deepseek_api_key", "") or "").strip()
+    if not deepseek_api_key:
+        raise ValueError("DEEPSEEK_API_KEY is required for enrichment extraction")
+
+    deepseek_client = DeepSeekTextClient(
+        api_key=deepseek_api_key,
+        model=str(getattr(settings, "deepseek_text_model", "auto")),
+        base_url=str(getattr(settings, "deepseek_base_url", "https://api.deepseek.com")),
+        flash_model=str(getattr(settings, "deepseek_flash_model", "deepseek-v4-flash")),
+        pro_model=str(getattr(settings, "deepseek_pro_model", "deepseek-v4-pro")),
+        timeout=float(getattr(settings, "deepseek_timeout", 70.0)),
     )
-
-    if not settings.gemini_text_api_key:
-        raise ValueError("GEMINI_TEXT_API_KEY is required for enrichment extraction")
-
-    gemini_client = GeminiTextClient(
-        api_key=settings.gemini_text_api_key,
-        model=settings.gemini_text_model,
+    gemini_fallback_client = (
+        GeminiTextClient(
+            api_key=settings.gemini_text_api_key,
+            model=settings.gemini_text_model,
+        )
+        if settings.gemini_text_api_key
+        else None
+    )
+    llm_client = (
+        FallbackLLMClient(
+            deepseek_client,
+            gemini_fallback_client,
+            primary_name="deepseek",
+            fallback_name="gemini",
+        )
+        if gemini_fallback_client is not None
+        else deepseek_client
     )
     serp_client = SerpApiClient(
         api_key=settings.serpapi_api_key,
@@ -340,22 +360,23 @@ def _build_default_enrichment_service() -> EnrichmentService:
     )
     data_gatherer = DataGatherer(
         serp_client=serp_client,
-        grok_client=grok_client,
+        grok_client=None,
         pytrends_adapter=pytrends_adapter,
-        gemini_client=gemini_client,
+        gemini_client=llm_client,
         grok_search_max_results=settings.grok_search_max_results,
         serp_min_results_for_primary=settings.serpapi_min_results_for_primary,
         serp_min_relevance_for_primary=settings.serpapi_min_relevance_for_primary,
         provider_circuit=provider_circuit,
     )
     gemini_extractor = SignalExtractor(
-        gemini_client=gemini_client,
+        gemini_client=llm_client,
         provider_circuit=provider_circuit,
     )
     extractor = DualSignalExtractor(
         gemini_extractor=gemini_extractor,
-        grok_client=grok_client,
+        grok_client=None,
         grok_search_max_results=settings.grok_search_max_results,
+        grok_extract_timeout_sec=None,
         provider_circuit=provider_circuit,
     )
     return EnrichmentService(

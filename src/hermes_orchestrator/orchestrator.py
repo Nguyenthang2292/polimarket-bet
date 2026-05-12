@@ -12,7 +12,6 @@ from src.hermes_orchestrator.config_writer import ConfigWriter
 from src.hermes_orchestrator.data_collector import DataCollector, build_dynamo_reader_from_env
 from src.hermes_orchestrator.deepseek_reasoner import DeepSeekReasoner
 from src.hermes_orchestrator.event_monitor import EventMonitor
-from src.hermes_orchestrator.gemini_reasoner import GeminiReasoner
 from src.hermes_orchestrator.hard_limit_validator import HardLimitValidator
 from src.hermes_orchestrator.live_controller import LiveTradingController
 
@@ -35,7 +34,6 @@ class HermesOrchestrator:
     def __init__(self) -> None:
         config_path = os.getenv("MULTI_AGENT_CONFIG_PATH", "./control_config.yaml")
         deepseek_keys = self._resolve_deepseek_keys()
-        gemini_key = self._resolve_gemini_key()
         if not deepseek_keys:
             raise ValueError("DEEPSEEK_API_KEY is required")
         target_raw = os.getenv("HERMES_ORCHESTRATOR_TARGET", "multi_agent").strip().lower()
@@ -63,11 +61,9 @@ class HermesOrchestrator:
             target=self._target,
             live_controller=self._live_controller,
         )
-        fallback_reasoner = GeminiReasoner(api_key=gemini_key, target=self._target) if gemini_key else None
         self._reasoner = DeepSeekReasoner(
             api_key=deepseek_keys[0],
             api_keys=deepseek_keys[1:],
-            fallback_reasoner=fallback_reasoner,
             target=self._target,
         )
         self._monitor = EventMonitor(
@@ -128,6 +124,11 @@ class HermesOrchestrator:
                     )
 
             if (result.requires_restart or live_apply_failed) and self._apply_mode == "write_then_restart":
+                if live_apply_failed:
+                    pre_restart_wait = max(0, int(os.getenv("HERMES_ORCHESTRATOR_PRE_RESTART_WAIT_SEC", "6")))
+                    if pre_restart_wait > 0:
+                        _LOGGER.info("orchestrator.pre_restart_wait sec=%d", pre_restart_wait)
+                        await asyncio.sleep(pre_restart_wait)
                 restart_results = self._restart_targets()
                 failed_restarts = [item for item in restart_results if not item.ok]
                 if failed_restarts:
@@ -199,15 +200,6 @@ class HermesOrchestrator:
             )
             return False
         return True
-
-    @staticmethod
-    def _resolve_gemini_key() -> str:
-        for name in ("GEMINI_TEXT_API_KEY", "GEMINI_TEXT_API_KEYS", "GEMINI_API_KEYS"):
-            for item in os.getenv(name, "").split(","):
-                key = item.strip()
-                if key:
-                    return key
-        return ""
 
     @staticmethod
     def _resolve_deepseek_keys() -> list[str]:

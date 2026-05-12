@@ -814,7 +814,7 @@ def _resolve_cookie_path(provider: str) -> Path:
 
 def _resolve_scan_interval() -> float:
     from src.config import settings
-    if _use_headless_grok() or _use_headless_gemini():
+    if _use_headless_gemini():
         return max(_float_env("HEADLESS_SCAN_INTERVAL_SEC", 600.0), 300.0)
     return float(settings.scan_interval_sec)
 
@@ -876,24 +876,7 @@ def _validate_env() -> None:
             "When PAPER_MODE=true the runtime stays up but skips every scan cycle."
         )
 
-    # 2. Grok mode validation
-    use_grok_web = _use_headless_grok()
-    grok_fallback = _grok_api_fallback_enabled()
-    grok_api_key = str(os.getenv("GROK_API_KEY", "")).strip()
-
-    if not use_grok_web:
-        # API-only mode
-        if not grok_api_key:
-            raise RuntimeError("GROK_API_KEY is required for API-only mode (USE_HEADLESS_GROK=false)")
-    else:
-        # Browser mode
-        if grok_fallback:
-            raise RuntimeError(
-                "GROK_API_FALLBACK_ENABLED is disabled for live headless web-client mode. "
-                "Refresh Grok login through EC2 noVNC, or set USE_HEADLESS_GROK=false and redeploy intentionally."
-            )
-
-    # 3. DeepSeek primary + Gemini fallback validation
+    # 2. DeepSeek primary + Gemini fallback validation
     use_gemini_web = _use_headless_gemini()
     gemini_fallback = _gemini_api_fallback_enabled()
     deepseek_key_string = _resolve_deepseek_key_string()

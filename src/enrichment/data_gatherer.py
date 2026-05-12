@@ -191,6 +191,9 @@ class DataGatherer:
         raise DataGatheringError("All sources failed")
 
     async def _try_grok_fallback(self, event: MarketCandidateEvent, reason: str) -> str | None:
+        if self.grok_client is None:
+            return None
+
         state = self.provider_circuit.get("grok")
         if state is not None:
             logger.info(

@@ -519,3 +519,77 @@ async def test_gemini_circuit_returns_grok_only() -> None:
     assert isinstance(result, ExtractedSignal)
     assert extractor.last_metadata.missing_sources == ("gemini_operator_circuit",)
 
+
+# ---------------------------------------------------------------------------
+# Bug-fix regression: grok_client=None must never apply a confidence penalty
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_grok_disabled_returns_gemini_with_no_penalty() -> None:
+    """When grok_client is None, extract() must return the Gemini signal as-is
+    and leave last_metadata in its default (no-penalty) state.
+
+    Regression for: AttributeError on None client was caught as BaseException →
+    last_metadata set to DegradeMetadata(penalty_applied=0.08, degraded=True) →
+    EnrichmentService subtracted 0.08 from every confidence score → signals below
+    confidence_gate=0.60 → all trades SKIPped.
+    """
+    gemini_signal = _sig(predicted_yes_probability=0.65, confidence_score=0.80)
+    gemini_extractor = MagicMock(spec=SignalExtractor)
+    gemini_extractor.extract = AsyncMock(return_value=gemini_signal)
+
+    extractor = DualSignalExtractor(
+        gemini_extractor=gemini_extractor,
+        grok_client=None,
+    )
+
+    result = await extractor.extract(_gathered(), _event())
+
+    assert result is gemini_signal
+    # last_metadata must be the clean default — no penalty, not degraded
+    assert extractor.last_metadata.penalty_applied == 0.0
+    assert extractor.last_metadata.degraded is False
+    assert extractor.last_metadata.fallback_used is False
+    assert extractor.last_metadata.missing_sources == ()
+
+
+@pytest.mark.asyncio
+async def test_grok_disabled_gemini_called_exactly_once() -> None:
+    """With grok_client=None, only the Gemini extractor is called — no parallel grok task."""
+    gemini_signal = _sig()
+    gemini_extractor = MagicMock(spec=SignalExtractor)
+    gemini_extractor.extract = AsyncMock(return_value=gemini_signal)
+
+    extractor = DualSignalExtractor(
+        gemini_extractor=gemini_extractor,
+        grok_client=None,
+    )
+
+    await extractor.extract(_gathered(), _event())
+
+    gemini_extractor.extract.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_grok_enabled_and_failing_still_applies_penalty() -> None:
+    """Regression guard: when a real grok_client IS provided but fails,
+    the GROK_MISSING_PENALTY must still be applied (existing behavior preserved)."""
+    gemini_signal = _sig(predicted_yes_probability=0.65, confidence_score=0.80)
+    gemini_extractor = MagicMock(spec=SignalExtractor)
+    gemini_extractor.extract = AsyncMock(return_value=gemini_signal)
+
+    grok_client = MagicMock()
+    grok_client.get_latest_model = AsyncMock(side_effect=RuntimeError("API down"))
+
+    extractor = DualSignalExtractor(
+        gemini_extractor=gemini_extractor,
+        grok_client=grok_client,
+    )
+
+    result = await extractor.extract(_gathered(), _event())
+
+    assert result is gemini_signal
+    assert extractor.last_metadata.degraded is True
+    assert extractor.last_metadata.penalty_applied > 0.0
+

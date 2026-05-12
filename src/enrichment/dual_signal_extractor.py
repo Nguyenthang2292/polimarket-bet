@@ -71,6 +71,11 @@ class DualSignalExtractor:
         event: MarketCandidateEvent,
     ) -> ExtractedSignal:
         self.last_metadata = DegradeMetadata()
+
+        # Grok disabled — delegate to Gemini extractor only, no penalty
+        if self._grok_client is None:
+            return await self._gemini.extract(gathered_data, event)
+
         grok_state = self.provider_circuit.get("grok")
         gemini_state = self.provider_circuit.get("gemini")
 

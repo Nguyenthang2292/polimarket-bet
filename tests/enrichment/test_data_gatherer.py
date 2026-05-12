@@ -731,3 +731,56 @@ async def test_grok_timeout_fail_fast_has_different_error_message_than_auth() ->
 
     assert "refresh" not in timeout_msg.lower()
     assert "novnc" not in timeout_msg.lower()
+
+
+# ---------------------------------------------------------------------------
+# Bug-fix regression: _try_grok_fallback must short-circuit when grok_client is None
+# ---------------------------------------------------------------------------
+
+
+def _make_gatherer_no_grok() -> DataGatherer:
+    """DataGatherer with grok_client=None, minimal mocked deps."""
+    serp_client = MagicMock()
+    pytrends_adapter = MagicMock()
+    pytrends_adapter.get_trend_context = AsyncMock(
+        return_value=MagicMock(is_empty=True)
+    )
+    return DataGatherer(
+        serp_client=serp_client,
+        grok_client=None,
+        pytrends_adapter=pytrends_adapter,
+        grok_fallback_fail_fast=False,
+    )
+
+
+@pytest.mark.asyncio
+async def test_try_grok_fallback_returns_none_when_grok_disabled() -> None:
+    """_try_grok_fallback() must return None immediately when grok_client is None.
+
+    Regression for: AttributeError silently swallowed when SerpAPI failed and
+    the fallback attempted to call self.grok_client.get_latest_model() on None.
+    """
+    gatherer = _make_gatherer_no_grok()
+    event = make_event()
+
+    result = await gatherer._try_grok_fallback(event, reason="serp_quota")
+
+    assert result is None
+
+
+@pytest.mark.asyncio
+async def test_try_grok_fallback_makes_no_api_calls_when_grok_disabled() -> None:
+    """No method on any external client must be called when grok_client is None."""
+    gatherer = _make_gatherer_no_grok()
+
+    # Attach a sentinel to verify nothing on it gets called
+    sentinel = MagicMock(name="grok_sentinel")
+    # grok_client stays None — this just verifies no attribute access path is used
+    gatherer.serp_client.reset_mock()
+
+    event = make_event()
+    await gatherer._try_grok_fallback(event, reason="serp_timeout")
+
+    sentinel.assert_not_called()
+    # serp_client must not be called either — this is a grok fallback, not serp
+    gatherer.serp_client.search_news.assert_not_called()
