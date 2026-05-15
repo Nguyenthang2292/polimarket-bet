@@ -1,14 +1,16 @@
 from __future__ import annotations
 
+import sys
 import threading
 from functools import partial
 from pathlib import Path
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
-from dotenv import load_dotenv
-
-load_dotenv(Path(__file__).resolve().parents[1] / ".env")
+# Add project root to sys.path for proper module imports
+_PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(_PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(_PROJECT_ROOT))
 
 from src.utils.pdf_tools_gemini import convert_pdf_to_markdown_gemini
 from src.utils.pdf_tools import configure_marker_env, convert_pdf_to_markdown, extract_pdf_page_range
@@ -490,7 +492,10 @@ class SmallPdfApp:
 
 
 def main() -> None:
+    from dotenv import load_dotenv  # noqa: PLC0415
     import logging  # noqa: PLC0415
+    
+    load_dotenv(Path(__file__).resolve().parents[1] / ".env")
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
