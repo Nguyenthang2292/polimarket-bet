@@ -7,6 +7,7 @@
 - Cắt PDF theo khoảng trang.
 - Chuyển PDF sang Markdown bằng chế độ Local (marker trên máy).
 - Chuyển PDF sang Markdown bằng chế độ AWS SageMaker (opt-in, zero idle cost).
+- Chuyển EPUB sang PDF bằng Playwright Chromium.
 
 ## Cài đặt
 
@@ -15,6 +16,11 @@ pip install -e .[pdf]
 ```
 
 Chạy lệnh trên tại thư mục gốc của project để dùng dependency tập trung từ `pyproject.toml` chính.
+Nếu chưa có Chromium cho Playwright, chạy thêm:
+
+```powershell
+python -m playwright install chromium
+```
 
 ## Cấu hình AWS (tuỳ chọn)
 

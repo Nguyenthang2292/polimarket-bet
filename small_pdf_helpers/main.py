@@ -13,6 +13,7 @@ if str(_PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(_PROJECT_ROOT))
 
 from src.utils.pdf_tools_gemini import convert_pdf_to_markdown_gemini
+from src.utils.epub_tools import convert_epub_to_pdf
 from src.utils.pdf_tools import configure_marker_env, convert_pdf_to_markdown, extract_pdf_page_range
 from src.utils.pdf_tools_aws import AwsJobCancelledError, convert_pdf_to_markdown_aws
 
@@ -443,6 +444,135 @@ class PdfToMarkdownTab(ttk.Frame):
             self._aws_cancel_event.set()
 
 
+class EpubToPdfTab(ttk.Frame):
+    def __init__(self, parent: ttk.Notebook) -> None:
+        super().__init__(parent, padding=16)
+        self.input_epub_var = tk.StringVar()
+        self.output_dir_var = tk.StringVar()
+        self.progress_text_var = tk.StringVar(value="")
+        self.progress_value_var = tk.DoubleVar(value=0.0)
+        self.progress_bar: ttk.Progressbar | None = None
+        self.convert_button: ttk.Button | None = None
+        self._build_ui()
+
+    def _build_ui(self) -> None:
+        self.columnconfigure(0, weight=1)
+
+        ttk.Label(self, text="File EPUB nguon").grid(row=0, column=0, sticky="w", pady=(0, 6))
+        input_row = ttk.Frame(self)
+        input_row.grid(row=1, column=0, sticky="ew", pady=(0, 12))
+        input_row.columnconfigure(0, weight=1)
+        ttk.Entry(input_row, textvariable=self.input_epub_var, width=52).grid(row=0, column=0, sticky="ew")
+        ttk.Button(input_row, text="Chon EPUB", command=self.choose_input_epub).grid(row=0, column=1, padx=(8, 0))
+
+        ttk.Label(self, text="Thu muc luu file PDF").grid(row=2, column=0, sticky="w", pady=(0, 6))
+        output_row = ttk.Frame(self)
+        output_row.grid(row=3, column=0, sticky="ew", pady=(0, 12))
+        output_row.columnconfigure(0, weight=1)
+        ttk.Entry(output_row, textvariable=self.output_dir_var, width=52).grid(row=0, column=0, sticky="ew")
+        ttk.Button(output_row, text="Chon thu muc", command=self.choose_output_dir).grid(row=0, column=1, padx=(8, 0))
+
+        ttk.Label(
+            self,
+            text="EPUB: doc spine trong sach, inline anh/CSS, xuat PDF bang Playwright Chromium.",
+        ).grid(row=4, column=0, sticky="w", pady=(0, 16))
+
+        self.progress_bar = ttk.Progressbar(
+            self,
+            orient="horizontal",
+            mode="determinate",
+            variable=self.progress_value_var,
+            maximum=100,
+        )
+        self.progress_bar.grid(row=5, column=0, sticky="ew", pady=(0, 6))
+        ttk.Label(self, textvariable=self.progress_text_var).grid(row=6, column=0, sticky="w", pady=(0, 10))
+
+        self.convert_button = ttk.Button(self, text="Chuyen sang PDF", command=self.convert_epub)
+        self.convert_button.grid(row=7, column=0, sticky="e")
+
+    def choose_input_epub(self) -> None:
+        selected_file = filedialog.askopenfilename(
+            title="Chon file EPUB",
+            filetypes=[("EPUB files", "*.epub")],
+        )
+        if selected_file:
+            self.input_epub_var.set(selected_file)
+
+    def choose_output_dir(self) -> None:
+        selected_dir = filedialog.askdirectory(title="Chon thu muc luu file")
+        if selected_dir:
+            self.output_dir_var.set(selected_dir)
+
+    def _validate_inputs(self) -> tuple[str, str] | None:
+        input_epub = self.input_epub_var.get().strip()
+        output_dir = self.output_dir_var.get().strip()
+
+        if not input_epub:
+            messagebox.showerror("Thieu du lieu", "Vui long chon file EPUB nguon.")
+            return None
+
+        if not output_dir:
+            messagebox.showerror("Thieu du lieu", "Vui long chon thu muc luu file.")
+            return None
+
+        return input_epub, output_dir
+
+    def _set_busy(self, busy: bool) -> None:
+        if self.convert_button is not None:
+            self.convert_button.configure(state="disabled" if busy else "normal")
+
+    def _on_progress(self, processed: int, total: int) -> None:
+        if total <= 0:
+            self.progress_value_var.set(0.0)
+            self.progress_text_var.set("Dang doc EPUB...")
+            return
+
+        pct = (processed / total) * 100
+        self.progress_value_var.set(pct)
+        self.progress_text_var.set(f"Dang xu ly chapter {processed}/{total}...")
+
+        if processed == total:
+            self.progress_text_var.set("Dang xuat PDF...")
+
+    def _dispatch_progress(self, processed: int, total: int) -> None:
+        self.after(0, lambda: self._on_progress(processed, total))
+
+    def convert_epub(self) -> None:
+        validated = self._validate_inputs()
+        if validated is None:
+            return
+
+        input_epub, output_dir = validated
+        self.progress_value_var.set(0.0)
+        self.progress_text_var.set("")
+        self._set_busy(True)
+
+        def _run() -> None:
+            try:
+                output_path = convert_epub_to_pdf(
+                    input_epub,
+                    output_dir,
+                    progress_callback=self._dispatch_progress,
+                )
+                self.after(0, partial(_on_done, output_path))
+            except Exception as error:
+                self.after(0, partial(_on_error, error))
+
+        def _on_done(output_path: str) -> None:
+            self._set_busy(False)
+            self.progress_value_var.set(100.0)
+            self.progress_text_var.set("Hoan tat chuyen doi.")
+            messagebox.showinfo("Thanh cong", f"Da tao file PDF tai:\n{output_path}")
+
+        def _on_error(error: Exception) -> None:
+            self._set_busy(False)
+            self.progress_value_var.set(0.0)
+            self.progress_text_var.set("")
+            messagebox.showerror("Loi xu ly", f"Khong the chuyen file EPUB sang PDF.\nChi tiet: {error}")
+
+        threading.Thread(target=_run, daemon=True).start()
+
+
 class SmallPdfApp:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
@@ -468,6 +598,8 @@ class SmallPdfApp:
 
         self.pdf_to_markdown_tab = PdfToMarkdownTab(notebook)
         notebook.add(self.pdf_to_markdown_tab, text="PDF -> MD")
+
+        notebook.add(EpubToPdfTab(notebook), text="EPUB -> PDF")
 
     def _on_close(self) -> None:
         if self.pdf_to_markdown_tab is None or not self.pdf_to_markdown_tab.is_aws_job_running():
